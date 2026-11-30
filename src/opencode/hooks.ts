@@ -101,6 +101,8 @@ import type {
   OpenCodePart,
   OpenCodeToolResult,
 } from "./types.js";
+import type { HostPort } from "./core/host.js";
+import { createV1Host } from "./v1-host.js";
 import { debug } from "../lib/logger.js";
 
 const SOURCE = "opencode-hooks";
@@ -139,7 +141,8 @@ interface AideState {
   lastUserPrompt: string | null;
   /** Per-session metadata for agent-like tracking */
   sessionInfoMap: Map<string, SessionInfo>;
-  client: OpenCodeClient;
+  /** Host-specific operations (logging, session continuation) */
+  host: HostPort;
   /** Context pruning tracker for dedup/supersede/purge of tool outputs */
   pruningTrackers: SessionPruningTrackers;
   contextSessions: Set<string>;
@@ -170,7 +173,7 @@ export async function createHooks(
     pendingSkillsContext: null,
     lastUserPrompt: null,
     sessionInfoMap: new Map(),
-    client,
+    host: createV1Host(client),
     pruningTrackers: new SessionPruningTrackers(cwd),
     contextSessions: new Set(),
   };
@@ -178,17 +181,10 @@ export async function createHooks(
   // Run one-time initialization (directories, binary, config)
   initializeAide(state);
 
-  try {
-    await client.app.log({
-      body: {
-        service: "aide",
-        level: "info",
-        message: `aide hooks init: cwd=${state.cwd} worktree=${state.worktree} pluginRoot=${state.pluginRoot ?? "unknown"} binary=${state.binary ?? "not-found"} skipInit=${state.skipInit}`,
-      },
-    });
-  } catch (err) {
-    debug(SOURCE, `Init log failed (non-fatal): ${err}`);
-  }
+  await state.host.log(
+    "info",
+    `aide hooks init: cwd=${state.cwd} worktree=${state.worktree} pluginRoot=${state.pluginRoot ?? "unknown"} binary=${state.binary ?? "not-found"} skipInit=${state.skipInit}`,
+  );
 
   return {
     event: createEventHandler(state),
@@ -325,13 +321,10 @@ function createCommandHandler(state: AideState): (
 
         debug(SOURCE, `Command handler activated skill: ${skillName}`);
 
-        await state.client.app.log({
-          body: {
-            service: "aide",
-            level: "info",
-            message: `Activated skill: ${skillName}${args ? ` with args: ${args.slice(0, 50)}` : ""}`,
-          },
-        });
+        await state.host.log(
+          "info",
+          `Activated skill: ${skillName}${args ? ` with args: ${args.slice(0, 50)}` : ""}`,
+        );
       } else {
         debug(SOURCE, `Command handler: unknown skill "${skillName}"`);
       }
@@ -565,17 +558,10 @@ async function handleSessionCreated(
   }
 
   // Log startup info
-  try {
-    await state.client.app.log({
-      body: {
-        service: "aide",
-        level: "info",
-        message: `aide initialized for session ${sessionId.slice(0, 8)}`,
-      },
-    });
-  } catch (err) {
-    debug(SOURCE, `Failed to log session creation (non-critical): ${err}`);
-  }
+  await state.host.log(
+    "info",
+    `aide initialized for session ${sessionId.slice(0, 8)}`,
+  );
 }
 
 async function handleSessionIdle(
@@ -601,36 +587,19 @@ async function handleSessionIdle(
         );
 
         // Re-prompt the session to continue working
-        try {
-          await state.client.session.prompt({
-            path: { id: sessionId },
-            body: {
-              parts: [
-                {
-                  type: "text",
-                  text: persistResult.reason,
-                },
-              ],
-            },
-          });
+        if (
+          await state.host.continueSession(sessionId, persistResult.reason)
+        ) {
           debug(
             SOURCE,
             `Re-prompted session ${sessionId.slice(0, 8)} for persistence`,
           );
-        } catch (err) {
-          debug(SOURCE, `Failed to re-prompt session for persistence: ${err}`);
+        } else {
           // Fall back to logging
-          try {
-            await state.client.app.log({
-              body: {
-                service: "aide",
-                level: "warn",
-                message: `[aide:${activeMode || "persistence"}] Session went idle but persistence mode is active. Work may be incomplete.`,
-              },
-            });
-          } catch (logErr) {
-            debug(SOURCE, `Failed to log persistence warning: ${logErr}`);
-          }
+          await state.host.log(
+            "warn",
+            `[aide:${activeMode || "persistence"}] Session went idle but persistence mode is active. Work may be incomplete.`,
+          );
         }
       }
     } catch (err) {
@@ -669,17 +638,10 @@ async function handleSessionDeleted(
       // without the subcommand fails on every session end, and this
       // failure class was invisible for months as debug-only.
       debug(SOURCE, `session end failed (non-fatal): ${err}`);
-      try {
-        await state.client.app.log({
-          body: {
-            service: "aide",
-            level: "warn",
-            message: `session teardown failed (stale aide binary without 'session end'?): ${err}`,
-          },
-        });
-      } catch {
-        /* log channel unavailable */
-      }
+      await state.host.log(
+        "warn",
+        `session teardown failed (stale aide binary without 'session end'?): ${err}`,
+      );
     }
   }
 
@@ -752,13 +714,10 @@ async function handleMessagePartUpdated(
   if (matched.length > 0) {
     try {
       const context = formatSkillsContext(matched);
-      await state.client.app.log({
-        body: {
-          service: "aide",
-          level: "info",
-          message: `Matched ${matched.length} skills: ${matched.map((s) => s.name).join(", ")}`,
-        },
-      });
+      await state.host.log(
+        "info",
+        `Matched ${matched.length} skills: ${matched.map((s) => s.name).join(", ")}`,
+      );
       // Store matched skills for injection in system transform
       state.pendingSkillsContext = context;
     } catch (err) {

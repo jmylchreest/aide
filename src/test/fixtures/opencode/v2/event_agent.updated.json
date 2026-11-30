@@ -1,0 +1,9 @@
+{
+  "id": "evt_22c294adc0015XFl3yWr5mVhBY",
+  "created": 1796037233372,
+  "type": "agent.updated",
+  "location": {
+    "directory": "/work"
+  },
+  "data": {}
+}

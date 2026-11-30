@@ -1,0 +1,15 @@
+{
+  "id": "evt_22c28ff85001OrMRNjmG6YfE1Q",
+  "type": "message.part.updated",
+  "properties": {
+    "sessionID": "ses_dd3d70376ffezQQ2FCsrZmBZN9",
+    "part": {
+      "type": "text",
+      "text": "\"Probe run: please run a command\"",
+      "messageID": "msg_22c28fcda001dCFZWKtRysslIN",
+      "sessionID": "ses_dd3d70376ffezQQ2FCsrZmBZN9",
+      "id": "prt_22c28fce20013Hxr20Okv8d7q2"
+    },
+    "time": 1796037214085
+  }
+}

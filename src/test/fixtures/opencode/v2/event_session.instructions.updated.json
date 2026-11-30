@@ -1,0 +1,27 @@
+{
+  "id": "evt_22c294b29001O7T61bEp24Ke48",
+  "created": 1796037233449,
+  "metadata": {
+    "instructions": {
+      "initial": true
+    }
+  },
+  "type": "session.instructions.updated",
+  "durable": {
+    "aggregateID": "ses_dd3d6b84effeKVaxlCLgwnV9Kk",
+    "seq": 3,
+    "version": 2
+  },
+  "location": {
+    "directory": "/work"
+  },
+  "data": {
+    "sessionID": "ses_dd3d6b84effeKVaxlCLgwnV9Kk",
+    "delta": {
+      "core/codemode": "16f5908742f291740137db31af2fae51c7cc57352763b4b0086a8677a0f2ac5e",
+      "core/skill-guidance": "8394362d28c82fa4d13c7a9f5568c05680f6687e07db8f426a0e3c92f3027dc9",
+      "core/date": "8d8711504d14bf7fb81e99951b7c856460e3b4989805b223aa90988160ef1eff",
+      "core/environment": "be29d76f201c46e6cea6b6320e0368cb6ced15d899ab5e721109b2a7bf19d4d9"
+    }
+  }
+}
