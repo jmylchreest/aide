@@ -9,6 +9,7 @@
 #                    install with: npm i --prefix "$PROBE_WORK/v2pkg" @opencode/cli)
 #   PROBE_WORK       scratch dir for isolated homes + output (default: mktemp)
 #   PROBE_MCP=1      also configure the mini MCP server (V1-shaped mcp.aide config)
+#   PROBE_EXTRA      extra top-level JSON members, e.g. '"permission": {"bash": "ask"}'
 #   TMO              run timeout in seconds (default 180)
 #   DBG              extra opencode flags, e.g. --print-logs
 #
@@ -30,6 +31,8 @@ if [[ -n "${PROBE_MCP:-}" ]]; then
   \"mcp\": { \"aide\": { \"type\": \"local\", \"command\": [\"bun\", \"$HERE/mini-mcp.ts\", \"$WORK/out/mcp-$HOST.log\"],
     \"environment\": { \"AIDE_FORCE_INIT\": \"1\" }, \"enabled\": true } }"
 fi
+[[ -n "${PROBE_EXTRA:-}" ]] && MCP="$MCP,
+  $PROBE_EXTRA"
 
 if [[ "$HOST" == v2* ]]; then
   PORT=4999

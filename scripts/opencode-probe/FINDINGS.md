@@ -35,11 +35,11 @@ Payload fixtures: `src/test/fixtures/opencode/{v1,v2}/*.json` (paths scrubbed to
 - V1 first run with an `npm` provider stalls ~minutes on cold cache (package install) — pre-warm in CI.
 - V1 may need `--print-logs` to see why a run is stuck.
 
-## Side finding (V1, needs confirmation)
+## Side finding (V1, confirmed)
 
-On V1 1.18.35 an `ask` permission (external_directory) emitted the `permission.asked` event but the
-`permission.ask` plugin hook was **not** invoked. Aide's V1 `createPermissionHandler` may be dead
-code on current V1. Worth a check before Slice 2 preserves it.
+On V1 1.18.35 an `ask` permission emitted the `permission.asked` event but the `permission.ask`
+plugin hook was **not** invoked — both for `external_directory` and with `permission: {bash: "ask"}`
+forced (`PROBE_EXTRA`). The event's `tool` is `{messageID, callID}`; the category is `permission`.
 
 ## Still open
 

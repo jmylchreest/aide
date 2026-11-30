@@ -103,6 +103,7 @@ import type {
 } from "./types.js";
 import type { HostPort } from "./core/host.js";
 import { createV1Host } from "./v1-host.js";
+import { canonicalOpenCodeToolName, normaliseTool } from "./core/tools.js";
 import { debug } from "../lib/logger.js";
 
 const SOURCE = "opencode-hooks";
@@ -741,13 +742,11 @@ function createToolBeforeHandler(
 ) => Promise<void> {
   return async (input, _output) => {
     establishContext(state, input.sessionID, "unknown");
+    // Read-only view in aide's tool vocabulary; never mutate _output.args.
+    const tool = normaliseTool(input.tool, _output.args);
     // Write guard: block Write tool on existing files
     try {
-      const guardResult = checkWriteGuard(
-        input.tool,
-        _output.args || {},
-        state.cwd,
-      );
+      const guardResult = checkWriteGuard(tool.name, tool.args, state.cwd);
       if (!guardResult.allowed) {
         debug(SOURCE, `Write guard blocked: ${guardResult.message}`);
         throw new Error(guardResult.message);
@@ -772,11 +771,11 @@ function createToolBeforeHandler(
         const toolMode = state.binary
           ? getState(state.binary, state.cwd, "mode")
           : null;
-        const enforcement = evaluateToolUse(input.tool, agentName, toolMode);
+        const enforcement = evaluateToolUse(tool.name, agentName, toolMode);
         if (!enforcement.allowed) {
           debug(
             SOURCE,
-            `Tool ${input.tool} denied for agent ${agentName}: ${enforcement.denyMessage}`,
+            `Tool ${tool.name} denied for agent ${agentName}: ${enforcement.denyMessage}`,
           );
         }
       }
@@ -788,12 +787,12 @@ function createToolBeforeHandler(
     if (!state.binary) return;
 
     enqueueObservation({ kind: "tool-start", binary: state.binary, cwd: state.cwd, info: {
-      toolName: input.tool,
+      toolName: tool.name,
       agentId: input.sessionID,
       toolInput: {
-        command: _output.args?.command as string | undefined,
-        file_path: _output.args?.file_path as string | undefined,
-        description: _output.args?.description as string | undefined,
+        command: tool.command,
+        file_path: tool.filePath,
+        description: tool.description,
       },
     } });
   };
@@ -818,10 +817,13 @@ function createToolAfterHandler(state: AideState): (
     };
     const window = contextWindow(state.binary, state.cwd, identity);
     let recoveryPath: string | undefined;
-    const toolArgs = (input.args || _output.metadata?.args || {}) as Record<
-      string,
-      unknown
-    >;
+    const tool = normaliseTool(
+      input.tool,
+      (input.args || _output.metadata?.args) as
+        | Record<string, unknown>
+        | undefined,
+    );
+    const toolArgs = tool.args;
     let retrievalHint: string | undefined;
     // OpenCode's before hook can change arguments, but cannot add model
     // context. Prepare advice here, before recording this read as earlier
@@ -832,7 +834,7 @@ function createToolAfterHandler(state: AideState): (
     ) {
       try {
         const smartRead = checkSmartReadHint(
-          input.tool,
+          tool.name,
           toolArgs,
           state.cwd,
           state.binary,
@@ -842,7 +844,7 @@ function createToolAfterHandler(state: AideState): (
           retrievalHint = smartRead.hint;
         } else {
           const guard = checkContextGuard(
-            input.tool,
+            tool.name,
             toolArgs,
             state.cwd,
             input.sessionID,
@@ -850,7 +852,7 @@ function createToolAfterHandler(state: AideState): (
           if (guard.shouldAdvise) retrievalHint = guard.advisory;
         }
         const search = checkSearchEnrichment(
-          input.tool,
+          tool.name,
           toolArgs,
           state.cwd,
           state.binary,
@@ -868,21 +870,17 @@ function createToolAfterHandler(state: AideState): (
     // passed for the clear or the tool shows as forever-running.
     enqueueObservation({
       kind: "tool-stats", binary: state.binary, cwd: state.cwd,
-      tool: input.tool, session: input.sessionID, agent: input.sessionID,
+      tool: tool.name, session: input.sessionID, agent: input.sessionID,
     });
 
     // Write a partial memory for significant tool uses
     try {
-      const toolArgs = (input.args || _output.metadata?.args || {}) as Record<
-        string,
-        unknown
-      >;
       enqueueObservation({ kind: "partial-memory", binary: state.binary, cwd: state.cwd, info: {
-        toolName: input.tool,
+        toolName: tool.name,
         sessionId: input.sessionID,
-        filePath: toolArgs.file_path as string | undefined,
-        command: toolArgs.command as string | undefined,
-        description: toolArgs.description as string | undefined,
+        filePath: tool.filePath,
+        command: tool.command,
+        description: tool.description,
       } });
     } catch (err) {
       debug(SOURCE, `Partial memory write failed (non-fatal): ${err}`);
@@ -892,12 +890,8 @@ function createToolAfterHandler(state: AideState): (
     // MCP middleware's server observations. Also handles
     // smart-read-hint state via recordFileRead inside the core module.
     try {
-      const toolArgs = (input.args || _output.metadata?.args || {}) as Record<
-        string,
-        unknown
-      >;
       recordToolEvent(state.binary, state.cwd, {
-        toolName: input.tool,
+        toolName: tool.name,
         toolInput: toolArgs as {
           file_path?: string;
           offset?: number;
@@ -910,7 +904,7 @@ function createToolAfterHandler(state: AideState): (
         toolResponse: _output,
         // The existing OpenCode bash hook puts status in metadata.exit. Keep
         // raw values for validation; never read a same-named MCP metadata key.
-        exitCode: input.tool === "bash" ? _output.metadata?.exit : undefined,
+        exitCode: tool.name === "Bash" ? _output.metadata?.exit : undefined,
         sessionId: input.sessionID,
         host: "opencode",
         invocationId: input.callID,
@@ -926,14 +920,10 @@ function createToolAfterHandler(state: AideState): (
 
     // Context pruning: dedup/supersede/purge tool outputs
     try {
-      const toolArgs = (input.args || _output.metadata?.args || {}) as Record<
-        string,
-        unknown
-      >;
       const pruneResult = state.pruningTrackers.process(
         input.sessionID,
         input.callID,
-        input.tool,
+        tool.name,
         toolArgs,
         _output.output,
         (candidate) =>
@@ -951,7 +941,7 @@ function createToolAfterHandler(state: AideState): (
         recoveryPath = pruneResult.recoveryPath;
         debug(
           SOURCE,
-          `Context pruning [${pruneResult.strategy}]: adapter text delta ${pruneResult.bytesSaved} bytes for ${input.tool}`,
+          `Context pruning [${pruneResult.strategy}]: adapter text delta ${pruneResult.bytesSaved} bytes for ${tool.name}`,
         );
       }
     } catch (err) {
@@ -960,13 +950,9 @@ function createToolAfterHandler(state: AideState): (
 
     // Comment checker: detect excessive comments in Write/Edit output
     try {
-      const toolArgs = (input.args || _output.metadata?.args || {}) as Record<
-        string,
-        unknown
-      >;
-      const filePath = getCheckableFilePath(input.tool, toolArgs);
+      const filePath = getCheckableFilePath(tool.name, toolArgs);
       if (filePath) {
-        const contentResult = getContentToCheck(input.tool, toolArgs);
+        const contentResult = getContentToCheck(tool.name, toolArgs);
         if (contentResult) {
           const [content, isNewContent] = contentResult;
           const result = checkComments(filePath, content, isNewContent);
@@ -1007,7 +993,7 @@ function createToolAfterHandler(state: AideState): (
       identity,
       window,
       input.callID,
-      input.tool,
+      tool.name,
       originalOutput,
       _output.output,
       "adapter_change",
@@ -1296,11 +1282,20 @@ Use aide MCP tools to coordinate with other agents or sessions:
 function createPermissionHandler(
   state: AideState,
 ): (
-  input: { tool: string; permission: string; patterns: string[] },
+  // V1 1.18.x sends the tool category in `permission` ("bash", "edit", ...)
+  // and `tool` as {messageID, callID}. Note: on 1.18.35 this hook was not
+  // observed to fire at all (only the permission.asked event does); kept for
+  // hosts that still call it, and as the logic V2's permission.evaluate reuses.
+  input: { permission?: string; tool?: unknown; patterns?: string[] },
   output: { status: "ask" | "deny" | "allow" },
 ) => Promise<void> {
   return async (input, output) => {
     try {
+      const raw =
+        input.permission ??
+        (typeof input.tool === "string" ? input.tool : undefined);
+      if (!raw) return;
+      const toolName = canonicalOpenCodeToolName(raw);
       const activeMode = state.binary
         ? getState(state.binary, state.cwd, "mode")
         : null;
@@ -1309,10 +1304,10 @@ function createPermissionHandler(
       // are assigned specific roles (architect, reviewer, etc.)
       if (activeMode === "swarm") {
         for (const [_sessionId, info] of state.sessionInfoMap) {
-          if (info.agentName && isToolDenied(info.agentName, input.tool)) {
+          if (info.agentName && isToolDenied(info.agentName, toolName)) {
             debug(
               SOURCE,
-              `permission.ask: denying ${input.tool} for agent role ${info.agentName}`,
+              `permission.ask: denying ${toolName} for agent role ${info.agentName}`,
             );
             output.status = "deny";
             return;
@@ -1323,11 +1318,11 @@ function createPermissionHandler(
       // For write tools in eco mode, add advisory logging
       if (
         activeMode === "eco" &&
-        ["Edit", "Write", "Bash"].includes(input.tool)
+        ["Edit", "Write", "Bash"].includes(toolName)
       ) {
         debug(
           SOURCE,
-          `permission.ask: eco mode active, allowing ${input.tool} (advisory only)`,
+          `permission.ask: eco mode active, allowing ${toolName} (advisory only)`,
         );
       }
     } catch (err) {
