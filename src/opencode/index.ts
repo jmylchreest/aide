@@ -1,5 +1,12 @@
 /**
- * aide OpenCode plugin entry point.
+ * aide OpenCode plugin entry point — one package for OpenCode V1 and V2.
+ *
+ * The default export is a plain object both hosts understand (verified live
+ * on V1 1.18.35 and V2 2.4.3):
+ *   - V2 (`Plugin.define` shape) calls `setup(ctx)` → ./v2.ts
+ *   - V1 ≥ 1.18.29 calls `server(ctx)`              → ./v1.ts
+ * The named `AidePlugin` function export serves V1 hosts older than 1.18.29,
+ * which call exported functions instead.
  *
  * Provides first-class integration with OpenCode (opencode.ai),
  * reusing the same core logic as the Claude Code hooks.
@@ -33,10 +40,12 @@
 
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
-import { createHooks } from "./hooks.js";
+import { createHooks } from "./v1.js";
 import { isDebugEnabled } from "../lib/logger.js";
 import { resolveProjectRoot } from "./resolve-root.js";
 import { createV1Host } from "./v1-host.js";
+import { v2Setup } from "./v2.js";
+import type { V2Context } from "./v2-types.js";
 import type { Plugin, PluginInput, Hooks } from "./types.js";
 
 // Resolve the plugin package root so we can find bundled skills.
@@ -79,7 +88,13 @@ export const AidePlugin: Plugin = async (ctx: PluginInput): Promise<Hooks> => {
   });
 };
 
-export default AidePlugin;
+/** OpenCode V2 entry: one call per location; returns cleanup. */
+async function setup(ctx: V2Context): Promise<() => Promise<void>> {
+  return v2Setup(ctx, pluginRoot);
+}
+
+const plugin = { id: "aide", setup, server: AidePlugin };
+export default plugin;
 
 // Re-export types for consumers
 export type { Plugin, PluginInput, Hooks } from "./types.js";
