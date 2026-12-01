@@ -1,6 +1,16 @@
 # OpenCode V2 compatibility plan
 
-Status: planned · Spike done 2026-11-30 · Tested against OpenCode V2 `@opencode/cli` 2.4.3 and V1 1.18.35
+Status: implemented on `feat/opencode-v2` (2026-12-01) · Verified end-to-end on OpenCode V2 2.4.3 and
+V1 1.18.35 / 1.19.6 (`scripts/opencode-probe/e2e.sh`) · CI smoke job not done (see Slice 6)
+
+## Outcome summary
+
+All slices landed. Beyond the plan, end-to-end runs of the real plugin found and fixed:
+- aide's observation worker never ran on OpenCode at all (spawned via the opencode binary);
+- V1 calls the default export's `setup` too, which started a second engine and blanked debug logs;
+- V1 treated assistant text as user prompts for skill matching / reflection;
+- queued observations were lost when a host exited right after a tool call.
+See `scripts/opencode-probe/FINDINGS.md`.
 
 ## Goal
 
@@ -19,7 +29,8 @@ One package, one default export that both hosts understand (verified live on bot
 export default { id: "aide", setup: v2Setup, server: v1Plugin };
 ```
 
-V2 calls only `setup`; V1 (≥ 1.18.29) calls only `server`. Behind both sits a host-neutral core
+V2 calls only `setup`; V1 (≥ 1.18.29) calls `server` — and 1.19.x also calls `setup` with its V1
+context, so `setup` ignores non-V2 contexts. Behind both sits a host-neutral core
 extracted from today's `src/opencode/hooks.ts`, so each feature is implemented once and wired twice.
 
 ```
@@ -49,14 +60,14 @@ extracted from today's `src/opencode/hooks.ts`, so each feature is implemented o
 | Compacted signal | `session.compacted` event | `session.compaction.ended` event |
 | Persistence (autopilot) | `session.idle` event → `client.session.prompt` (reactive) | `session.hook("experimental.idle")` → `ctx.session.synthetic({sessionID, text, delivery:"queue"})` — **continues the same execution (preventive)** |
 | Summary / reflect on stop | `session.idle` event | `session.execution.succeeded` event |
-| Session teardown | `session.deleted` event | **open** — see Slice 4a |
+| Session teardown | `session.deleted` event | `session.deleted` event + location cleanup |
 | Slash commands | `config` hook → `command[...] = { template }` + `command.execute.before` | `command.transform(ed => ed.add({ name, description, execute }))` |
 | Skill dirs for native skill tool | `config` hook → `skills.paths` | `skill.transform` (add untested) |
 | Tool tracking | `tool.execute.before/after` | `tool.hook("execute.before"/"execute.after")` |
 | Tool failures | not observable | `execute.after` with `status:"error"`; `error.message` is **non-enumerable** |
 | Permission | `permission.ask` | `permission.hook("evaluate")` (`action`, `resources`, `effect`) |
 | Shell env | `shell.env` | `shell.hook("create.before")` → `e.env` |
-| Token usage | `message.part.updated` (step parts) | `session.usage.updated` event |
+| Token usage | `message.part.updated` (step parts) | `session.step.ended` event (`session.usage.updated` is cumulative) |
 | MCP server | installer writes `mcp.aide` | installer config works as-is; plugin can also self-register via `ctx.mcp.transform` |
 
 Tool names/args per host (observed):
@@ -194,7 +205,10 @@ contract suite's lifecycle cases pass for both hosts. Ship as "V2 preview" if de
 - `skills/context-usage`: V2 tables are `session_v2` / `session_message` / `session_part` (same DB path).
   Add V2 queries with detection.
 - CI smoke job: run the probe harness against pinned V1 and V2 binaries (`--standalone`, isolated
-  `XDG_*`, pre-warmed V1 provider cache).
+  `XDG_*`, pre-warmed V1 provider cache). **Not done:** `e2e.sh` exists and passes locally, but V1
+  `run` stalls intermittently at startup (before any plugin hook), so a CI job needs retry/quarantine
+  design first, plus an aide binary built from the branch (the E2E's persistence check needs
+  `state increment`, newer than the 0.2.2 release).
 
 ## Testing notes (from the spike)
 
@@ -207,8 +221,9 @@ contract suite's lifecycle cases pass for both hosts. Ship as "V2 preview" if de
 
 ## Open questions
 
-1. V2 session teardown signal (Slice 4a).
-2. Keep a named `AidePlugin` export for V1 < 1.18.29, or set 1.18.29 as the V1 floor (Slice 3)?
-3. MCP via config vs plugin self-registration on V2 (Slice 5).
+1. ~~V2 session teardown signal~~ `session.deleted`, plus location cleanup (process end, like Claude
+   Code's SessionEnd), after draining queued observations.
+2. ~~Named `AidePlugin` export?~~ Removed; V1 floor is 1.18.29 (`status` reports older as unsupported).
+3. ~~MCP via config vs self-registration?~~ Config on both hosts: one path, verified on both.
 4. ~~Is V1's `permission.ask` hook dead on 1.18.x?~~ Yes on 1.18.35 (Slice 1b).
 5. V1 end-of-support: none planned; revisit when OpenCode announces V1 EOL.

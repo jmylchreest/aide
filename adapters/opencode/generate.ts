@@ -197,6 +197,11 @@ export { default } from "${pluginPath}/dist/opencode/index.js";
     writeFileSync(symlinkTarget, content);
     console.log(`Created: ${symlinkTarget}`);
     console.log(`  Points to: ${pluginPath}/dist/opencode/`);
+    console.log(
+      "\nOpenCode 2.x loads plugin directories, not files. For 2.x run\n" +
+        `  (cd ${pluginPath}/packages/opencode-plugin && bun run copy-src)\n` +
+        `and add "plugins": ["${pluginPath}/packages/opencode-plugin"] to opencode.json.`,
+    );
   }
 
   console.log("\nSetup complete. Start OpenCode to use aide integration.");

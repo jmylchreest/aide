@@ -4,6 +4,19 @@ sidebar_position: 3
 
 # OpenCode
 
+## Supported Versions
+
+One package supports both OpenCode plugin APIs:
+
+| OpenCode | Plugin API | Status |
+| --- | --- | --- |
+| 2.x (`@opencode/cli`) | `Plugin.define` domains | Supported (tested on 2.4.3) |
+| 1.18.29 and later (`opencode-ai`) | V1 `server` hooks | Supported (tested on 1.18.35, 1.19.6) |
+| older than 1.18.29 | V1 | Not supported — upgrade OpenCode |
+
+The install command writes the same config for both; OpenCode 2.x reads it as is.
+`status` shows which version you have and which API it uses.
+
 ## From npm
 
 ```bash
@@ -62,9 +75,20 @@ bunx @jmylchreest/aide-plugin@latest uninstall && bunx @jmylchreest/aide-plugin@
 
 The OpenCode adapter integrates through:
 
-- **System prompt transforms** for skill injection
+- **System prompt injection** for memories, decisions and matched skills (every model step)
 - **Slash commands** for skill activation (`/aide:memorise`, `/aide:recall`, etc.)
+- **Tool hooks** for tool tracking, retrieval hints and output pruning
 - **Session-based tracking** for observational agent lifecycle
 - **MCP server** for all 32 tools
+
+On OpenCode 2.x, failed tool calls are recorded too, and autopilot keeps the
+same run going instead of re-prompting after the agent stops.
+
+## Debugging
+
+Set `AIDE_DEBUG=1` (or `touch .aide/.debug` in the project) and every OpenCode
+hook aide handles writes a line to `.aide/_logs/debug.log`, tagged
+`opencode-v1` or `opencode-v2`. OpenCode 2.x gives plugins no log API, so this
+file is where aide's OpenCode 2.x messages go.
 
 See the [Platform Comparison](/docs/reference/platform-comparison) for detailed differences between Claude Code and OpenCode support.

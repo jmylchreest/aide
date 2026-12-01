@@ -26,7 +26,8 @@ and token costs by querying the OpenCode SQLite database directly.
   - `$OPENCODE=1` — set by the OpenCode runtime
   - `$AIDE_PLATFORM=opencode` — set by aide when running under OpenCode
   - `$AIDE_SESSION_ID` — the current session ID (injected by aide)
-- The OpenCode database is at `~/.local/share/opencode/opencode.db`.
+- The OpenCode database is at `${XDG_DATA_HOME:-~/.local/share}/opencode/opencode.db`
+  (same path on OpenCode 1.x and 2.x; the schema differs — see Step 1b).
 - `sqlite3` must be available on the system.
 
 If `$OPENCODE` is not `1` or `$AIDE_PLATFORM` is not `opencode`, abort immediately
@@ -52,6 +53,17 @@ test -n "$AIDE_SESSION_ID" && echo "Session: $AIDE_SESSION_ID" || echo "ERROR: A
 
 If `OPENCODE` is not `1`, stop immediately — this skill cannot work outside OpenCode.
 If `AIDE_SESSION_ID` is not set, stop and inform the user.
+
+### Step 1b: Detect the schema
+
+```bash
+DB="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/opencode.db"
+sqlite3 "$DB" "SELECT CASE WHEN EXISTS (SELECT 1 FROM sqlite_master WHERE name='session_v2') THEN 'v2' ELSE 'v1' END;"
+```
+
+- `v1` (OpenCode 1.x): tables `session`, `message`, `part` — use Steps 2–5 as written.
+- `v2` (OpenCode 2.x): tables `session_v2`, `session_message`, `session_part` — use the
+  **V2 queries** section instead of Steps 2–5.
 
 ### Step 2: Session overview
 
@@ -120,6 +132,50 @@ WHERE session_id = '$AIDE_SESSION_ID'
   AND json_extract(data, '$.type') = 'tool';
 "
 ```
+
+### V2 queries (OpenCode 2.x)
+
+Session totals live on the session row; there are no `step-finish` parts.
+
+```bash
+DB="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/opencode.db"
+sqlite3 "$DB" "
+SELECT
+  s.title,
+  s.slug,
+  ROUND((julianday('now') - julianday(datetime(s.time_created/1000, 'unixepoch'))) * 24, 1) as hours_old,
+  (SELECT COUNT(*) FROM session_message m WHERE m.session_id = s.id AND m.type IN ('user','assistant')) as messages,
+  CASE WHEN s.time_compacting IS NOT NULL THEN 'yes' ELSE 'no' END as compacted,
+  s.tokens_input, s.tokens_output, s.tokens_cache_read, s.tokens_cache_write, s.tokens_reasoning,
+  s.tokens_input + s.tokens_output + s.tokens_cache_read + s.tokens_cache_write as total_tokens,
+  (SELECT COUNT(*) FROM session_message m WHERE m.session_id = s.id AND m.type = 'assistant') as llm_turns,
+  s.cost
+FROM session_v2 s
+WHERE s.id = '$AIDE_SESSION_ID';
+" && sqlite3 "$DB" "
+SELECT
+  json_extract(data, '$.name') as tool,
+  COUNT(*) as calls,
+  SUM(length(json_extract(data, '$.state.content'))) as total_output_bytes,
+  ROUND(AVG(length(json_extract(data, '$.state.content')))) as avg_bytes,
+  MAX(length(json_extract(data, '$.state.content'))) as max_bytes,
+  SUM(json_extract(data, '$.state.status') = 'error') as errors
+FROM session_part
+WHERE session_id = '$AIDE_SESSION_ID' AND type = 'tool'
+GROUP BY tool
+ORDER BY total_output_bytes DESC;
+" && sqlite3 "$DB" "
+SELECT
+  SUM(length(json_extract(data, '$.state.content'))) as tool_output_bytes,
+  SUM(length(json_extract(data, '$.state.input'))) as tool_input_bytes,
+  SUM(length(data)) as total_part_bytes
+FROM session_part
+WHERE session_id = '$AIDE_SESSION_ID' AND type = 'tool';
+"
+```
+
+Tool output size on V2 is the JSON-encoded `state.content` array (slightly over the raw text).
+Report `errors` per tool when non-zero.
 
 ## Output Format
 
