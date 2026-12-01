@@ -4,7 +4,7 @@
  * (src/test/fixtures/opencode/{v1,v2}). A behaviour added to the engine must
  * be wired on both hosts, or this suite says which one is missing.
  */
-vi.mock("../lib/background-observability.js", () => ({ enqueueObservation: vi.fn(() => true) }));
+vi.mock("../lib/background-observability.js", () => ({ enqueueObservation: vi.fn(() => true), drainObservations: vi.fn(async () => true) }));
 vi.mock("child_process", () => ({ execFileSync: vi.fn(() => "") }));
 vi.mock("../core/mcp-sync.js", () => ({ syncMcpServers: vi.fn() }));
 vi.mock("../core/session-init.js", async (original) => ({
@@ -394,5 +394,29 @@ describe("OpenCode v2 specifics", () => {
     const d = await v2Driver();
     await d.stop("ses_other");
     expect(jobs("session-summary")).toEqual([]);
+  });
+});
+
+describe("OpenCode v1 specifics", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("does not treat assistant text as a user prompt", async () => {
+    const client = { app: { log: async () => {} } } as unknown as OpenCodeClient;
+    const engine = await createEngine({ cwd: "/tmp", worktree: "/tmp", host: createV1Host(client) });
+    const hooks = v1Hooks(engine);
+    const sid = "ses_v1";
+    await hooks.event!({ event: { type: "session.created", properties: { info: { id: sid } } } });
+    await hooks.event!({
+      event: { type: "message.updated", properties: { info: { id: "m_asst", role: "assistant", sessionID: sid } } },
+    });
+    await hooks.event!({
+      event: {
+        type: "message.part.updated",
+        properties: { part: { id: "p1", type: "text", text: "I will do magic", sessionID: sid, messageID: "m_asst" } },
+      },
+    });
+    const out = { system: [] as string[] };
+    await hooks["experimental.chat.system.transform"]!({ sessionID: sid, model: { providerID: "p", modelID: "m" } }, out);
+    expect(out.system.join("\n")).not.toContain("SKILLBODY");
   });
 });

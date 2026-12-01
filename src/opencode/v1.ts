@@ -51,6 +51,7 @@ export function v1Hooks(engine: AideEngine): Hooks {
     event: ({ event }) => onEvent(engine, event, assistantMessages),
     config: async (input) => registerCommands(engine, input),
     "command.execute.before": async (input, output) => {
+      debug(SOURCE, `hook command.execute.before ${input.command} session=${short(input.sessionID)}`);
       if (!input.command.startsWith("aide:")) return;
       const instruction = await engine.activateSkill(
         input.sessionID,
@@ -59,20 +60,53 @@ export function v1Hooks(engine: AideEngine): Hooks {
       );
       if (instruction) output.parts.push({ type: "text", text: instruction });
     },
-    "tool.execute.before": engine.toolBefore,
-    "tool.execute.after": engine.toolAfter,
-    "experimental.session.compacting": engine.compaction,
-    "experimental.chat.system.transform": engine.systemTransform,
-    "permission.ask": engine.permission,
-    "shell.env": engine.shellEnv,
+    "tool.execute.before": async (input, output) => {
+      debug(SOURCE, `hook tool.execute.before ${input.tool} call=${input.callID}`);
+      await engine.toolBefore(input, output);
+    },
+    "tool.execute.after": async (input, output) => {
+      debug(SOURCE, `hook tool.execute.after ${input.tool} call=${input.callID}`);
+      await engine.toolAfter(input, output);
+    },
+    "experimental.session.compacting": async (input, output) => {
+      const before = output.context.length;
+      await engine.compaction(input, output);
+      debug(SOURCE, `hook session.compacting session=${short(input.sessionID)} injected=${output.context.length - before}`);
+    },
+    "experimental.chat.system.transform": async (input, output) => {
+      const before = output.system.length;
+      await engine.systemTransform(input, output);
+      debug(SOURCE, `hook chat.system.transform session=${short(input.sessionID)} injected=${output.system.length - before}`);
+    },
+    "permission.ask": async (input, output) => {
+      const before = output.status;
+      await engine.permission(input, output);
+      debug(SOURCE, `hook permission.ask ${input.permission ?? "?"} ${before} → ${output.status}`);
+    },
+    "shell.env": async (input, output) => {
+      await engine.shellEnv(input, output);
+      debug(SOURCE, `hook shell.env set=${Object.keys(output.env).filter((k) => k.startsWith("AIDE_")).join(",")}`);
+    },
   };
 }
+
+const short = (id?: string) => (id ?? "?").slice(0, 12);
+
+/** V1 events aide acts on; everything else is ignored (and not logged). */
+const HANDLED_EVENTS = new Set([
+  "session.created",
+  "session.compacted",
+  "session.idle",
+  "session.deleted",
+]);
 
 async function onEvent(
   engine: AideEngine,
   event: OpenCodeEvent,
   assistantMessages: Set<string>,
 ): Promise<void> {
+  if (HANDLED_EVENTS.has(event.type))
+    debug(SOURCE, `event ${event.type} session=${short(extractSessionId(event))}`);
   switch (event.type) {
     case "session.created":
       await engine.sessionStarted(extractSessionId(event));

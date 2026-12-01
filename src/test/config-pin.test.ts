@@ -211,7 +211,7 @@ describe("describeOpenCodeHost", () => {
     const { describeOpenCodeHost } = await import("../cli/status.js");
     expect(describeOpenCodeHost(() => "1.18.35\n")).toBe("1.18.35 (V1 plugin API)");
     expect(describeOpenCodeHost(() => "2.4.3\n")).toBe("2.4.3 (V2 plugin API)");
-    expect(describeOpenCodeHost(() => "1.17.2")).toMatch(/older than 1.18.29/);
+    expect(describeOpenCodeHost(() => "1.17.2")).toMatch(/older than 1.18.29: not supported/);
     expect(describeOpenCodeHost(() => null)).toBe("not found on PATH");
   });
 });

@@ -23,6 +23,7 @@ import { createEngine } from "./core/engine.js";
 import type { HostLogLevel, HostPort } from "./core/host.js";
 import { resolveRootFrom } from "./resolve-root.js";
 import { openCodeUsageEvent } from "../core/model-usage.js";
+import { drainObservations } from "../lib/background-observability.js";
 import { debug, setDebugCwd } from "../lib/logger.js";
 import type { OpenCodeToolResult } from "./types.js";
 import type {
@@ -196,17 +197,18 @@ export async function wireV2(
       guard("permission.evaluate", async () => {
         const out = { status: e.effect };
         await engine.permission({ permission: e.action, patterns: [...e.resources] }, out);
-        if (out.status !== e.effect) {
-          debug(SOURCE, `permission.evaluate: ${e.action} ${e.effect} → ${out.status}`);
-          e.effect = out.status;
-        }
+        debug(SOURCE, `hook permission.evaluate ${e.action} ${e.effect} → ${out.status}`);
+        if (out.status !== e.effect) e.effect = out.status;
       }),
     ),
   );
 
   await register("shell.create.before", () =>
     ctx.shell.hook("create.before", (e) =>
-      guard("shell.create.before", () => engine.shellEnv({ cwd: e.cwd }, { env: e.env })),
+      guard("shell.create.before", async () => {
+        await engine.shellEnv({ cwd: e.cwd }, { env: e.env });
+        debug(SOURCE, `hook shell.create.before set=${Object.keys(e.env).filter((k) => k.startsWith("AIDE_")).join(",")}`);
+      }),
     ),
   );
 
@@ -276,6 +278,10 @@ export async function wireV2(
     debug(SOURCE, `cleanup: ending ${started.size} session(s)`);
     ac.abort();
     for (const r of regs) await r.dispose().catch(() => {});
+    // Let queued observations (tool tracking, partial memories) land first:
+    // the host may exit right after cleanup, and session end reads them.
+    const drained = await drainObservations();
+    debug(SOURCE, `cleanup: observations ${drained ? "drained" : "drain timed out"}`);
     // Location shutdown is the V2 equivalent of the process ending a session
     // (Claude Code's SessionEnd): run the same teardown.
     for (const sessionId of started) await engine.sessionEnded(sessionId);
@@ -311,6 +317,7 @@ async function onEvent(engine: AideEngine, started: Set<string>, ev: V2Event): P
         tokens: data.tokens,
       });
       if (usage) engine.recordObserve([usage]);
+      debug(SOURCE, `event ${ev.type} session=${sessionId.slice(0, 12)} usage=${usage ? "recorded" : "skipped"}`);
       break;
     }
     case "session.deleted":

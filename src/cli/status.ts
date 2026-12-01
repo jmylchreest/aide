@@ -72,7 +72,7 @@ export function describeOpenCodeHost(
   const [, minor, patch] = version.split(".").map(Number);
   // V1 >= 1.18.29 loads the { setup, server } default export via `server`.
   const dualExport = minor > 18 || (minor === 18 && patch >= 29);
-  return `${version} (V1 plugin API${dualExport ? "" : "; older than 1.18.29, uses the named AidePlugin export"})`;
+  return `${version} (V1 plugin API${dualExport ? "" : "; older than 1.18.29: not supported, upgrade OpenCode"})`;
 }
 
 function showOpenCodeStatus(): void {
