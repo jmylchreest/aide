@@ -8,7 +8,7 @@ Payload fixtures: `src/test/fixtures/opencode/{v1,v2}/*.json` (paths scrubbed to
 
 | Question | Answer (observed) |
 |---|---|
-| Dual export | `export default { id, setup, server }` (plain object, no `@opencode/plugin` import) works on both. V2 called only `setup`; V1 1.18.35 called only `server`. No double registration. |
+| Dual export | `export default { id, setup, server }` (plain object, no `@opencode/plugin` import) works on both. V2 calls only `setup`. **Correction (2026-12-01):** V1 1.19.6 calls `server` *and* `setup` (with its V1 context); the spike missed it because the probe logged `setup` calls to `v2.jsonl`. `setup` must ignore non-V2 contexts. |
 | Instance model | One `setup` per location (directory); torn down on `location.shutdown` via the returned cleanup. Aide's per-cwd state fits. |
 | `ctx.location` | `{ directory, project: { id, directory, canonical } }`. No `worktree`. `project.id` = root commit hash as in V1. |
 | Logging | No log API on the V2 context. Need own logger (debug file / stderr). |
@@ -19,7 +19,7 @@ Payload fixtures: `src/test/fixtures/opencode/{v1,v2}/*.json` (paths scrubbed to
 | Persistence / autopilot | `session.hook("experimental.idle")` + `ctx.session.synthetic({sessionID, text, delivery:"queue"})` **continued the same execution** — preventive stop-blocking, better than V1's reactive re-prompt. Payload `{sessionID, background:[…]}`; `background` lists running subagents/shells. |
 | Tools | `tool.hook("execute.before"/"execute.after")`. Names/args changed: `bash`→`shell`, `read` takes `path` (not `filePath`). Need a V2 name/arg normalisation map for tool tracking. |
 | Tool errors | `execute.after` with `status:"error"`; `error.message` readable but **non-enumerable** (JSON.stringify shows only `_tag`). Closes the FUTURES.md friction gap on V2. |
-| Usage | `session.usage.updated` event: `{sessionID, cost, tokens:{input, output, reasoning, cache:{read, write}}}`. |
+| Usage | `session.usage.updated` is **cumulative** per session; `session.step.ended` `{sessionID, assistantMessageID, finish, tokens}` is per step (the V1 step-finish equivalent). |
 | End of execution | `session.execution.succeeded/failed/interrupted` (replace `session.idle` for summaries/reflection). |
 | Permission | `permission.hook("evaluate")`: `{sessionID, agent, action:"shell", resources:[cmd], source:{type:"tool",…}, effect}`. |
 | Shell env | `shell.hook("create.before")` env mutation worked (`PROBE_ENV` visible to the command). |
@@ -40,6 +40,32 @@ Payload fixtures: `src/test/fixtures/opencode/{v1,v2}/*.json` (paths scrubbed to
 On V1 1.18.35 an `ask` permission emitted the `permission.asked` event but the `permission.ask`
 plugin hook was **not** invoked — both for `external_directory` and with `permission: {bash: "ask"}`
 forced (`PROBE_EXTRA`). The event's `tool` is `{messageID, callID}`; the category is `permission`.
+
+## End-to-end with the real plugin (2026-12-01)
+
+`e2e.sh` runs the packaged plugin (copy-src) on V1 1.18.35, V1 1.19.6 and V2 2.4.3 with
+`AIDE_DEBUG=1`, `aide mcp`, a git project, and a fake model that runs a shell command, reads a
+missing file and writes a comment-heavy file. All hooks and observations checked from
+`.aide/_logs/debug.log`; aide-web (0.2.2, isolated HOME) shows the same tool calls, per-step
+usage and injections for all three. Findings:
+
+- **Observation worker never ran on OpenCode (V1 or V2).** It was spawned as
+  `process.execPath worker.ts`; inside OpenCode execPath is the compiled opencode binary.
+  Fixed with `BUN_BE_BUN=1`.
+- V2 loads a plugin **directory** (package.json), not a file: "configured plugin path must be a
+  directory".
+- V1 does not call `tool.execute.after` for a failed tool; V2 does (`status:"error"`).
+- V1 `message.part.updated` text parts carry no role; assistant text was treated as a prompt.
+- V1 1.19.x `run` auto-rejects `external_directory` permissions, ending the session.
+- Persistence: V2 `experimental.idle` + `session.synthetic` kept one execution going for 20
+  continuations, then released at the cap. V1 re-prompted after idle.
+- aide 0.2.2 (installed) predates `state increment`; persistence on current TS needs a newer
+  binary (it safely allows stop otherwise). The E2E used a shim.
+
+Harness quirks (not aide): V1 `run` intermittently stalls at startup ("init") before any plugin
+hook, with any plugin; a bare `opencode --version` against the real home reproduced it once.
+With `--print-logs`, V2 lost aide's detached workers. Don't override `XDG_RUNTIME_DIR`: aide's
+sockets go there and long paths overflow the 108-byte limit.
 
 ## Still open
 

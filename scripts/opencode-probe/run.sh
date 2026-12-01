@@ -10,10 +10,17 @@
 #   PROBE_WORK       scratch dir for isolated homes + output (default: mktemp)
 #   PROBE_MCP=1      also configure the mini MCP server (V1-shaped mcp.aide config)
 #   PROBE_EXTRA      extra top-level JSON members, e.g. '"permission": {"bash": "ask"}'
+#   PROBE_AIDE_BIN   aide binary: put on PATH and register `aide mcp` as the MCP server
+#   PROBE_GIT=1      make the project a git repo (aide only initialises in projects)
+#   PROBE_PROMPT     user prompt (default "Probe run: please run a command")
+#   PROBE_PROJECT    project directory (default $PROBE_WORK/project-<host>)
+#   PROBE_SHELL_CMD  command the fake model runs (e.g. "aide state set mode autopilot")
 #   TMO              run timeout in seconds (default 180)
 #   DBG              extra opencode flags, e.g. --print-logs
 #
-# Isolation: every XDG_* var is set (V2 ignores $HOME), and V2 runs with
+# Isolation: HOME and the XDG config/data/state/cache vars are set (V2 ignores
+# $HOME). XDG_RUNTIME_DIR is left alone: aide puts its sockets there and long
+# scratch paths overflow the 108-byte socket limit. V2 runs with
 # --standalone so it never touches the shared background service on :49374.
 # Output lands in $PROBE_WORK/out/<host>.jsonl.
 set -u
@@ -22,7 +29,15 @@ HOST=${1:?usage: run.sh v1|v2 [plugin-path]}
 PLUGIN=${2:-$HERE/probe}
 WORK=${PROBE_WORK:-$(mktemp -d -t opencode-probe.XXXXXX)}
 H=$WORK/home-$HOST
-mkdir -p "$H/.config/opencode" "$WORK/out" "$WORK/project"
+PROJECT=${PROBE_PROJECT:-$WORK/project-$HOST}
+mkdir -p "$H/.config/opencode" "$WORK/out" "$PROJECT"
+if [[ -n "${PROBE_GIT:-}" && ! -d "$PROJECT/.git" ]]; then
+  git -C "$PROJECT" init -q && echo "# probe project" > "$PROJECT/README.md" &&
+    git -C "$PROJECT" add README.md &&
+    git -C "$PROJECT" -c user.email=probe@example.invalid -c user.name=probe commit -qm init
+fi
+export PROBE_WRITE_PATH=$PROJECT/probe-written.ts
+[[ -n "${PROBE_GIT:-}" ]] && export PROBE_READ_PATH=$PROJECT/probe-missing.txt
 
 # V1-shaped MCP entry (what aide's installer writes); V2 accepts it too.
 MCP=""
@@ -30,6 +45,12 @@ if [[ -n "${PROBE_MCP:-}" ]]; then
   MCP=",
   \"mcp\": { \"aide\": { \"type\": \"local\", \"command\": [\"bun\", \"$HERE/mini-mcp.ts\", \"$WORK/out/mcp-$HOST.log\"],
     \"environment\": { \"AIDE_FORCE_INIT\": \"1\" }, \"enabled\": true } }"
+fi
+if [[ -n "${PROBE_AIDE_BIN:-}" ]]; then
+  export PATH="$(dirname "$PROBE_AIDE_BIN"):$PATH"
+  MCP=",
+  \"mcp\": { \"aide\": { \"type\": \"local\", \"command\": [\"$PROBE_AIDE_BIN\", \"mcp\"],
+    \"environment\": { \"AIDE_DEBUG\": \"${AIDE_DEBUG:-0}\" }, \"enabled\": true } }"
 fi
 [[ -n "${PROBE_EXTRA:-}" ]] && MCP="$MCP,
   $PROBE_EXTRA"
@@ -62,7 +83,7 @@ else
   EXTRA=""
   MODEL=local/probe-model
   # V1 loads plugin files, not directories.
-  [[ -d "$PLUGIN" ]] && PLUGIN=$PLUGIN/index.ts
+  [[ -d "$PLUGIN" && -f "$PLUGIN/index.ts" ]] && PLUGIN=$PLUGIN/index.ts
   cat > "$H/.config/opencode/opencode.json" <<EOF
 {
   "\$schema": "https://opencode.ai/config.json",
@@ -89,8 +110,8 @@ rm -f "$WORK/out/$HOST.jsonl" "$WORK/out/requests-$HOST.jsonl"
 bun "$HERE/fake-llm.ts" & LLM=$!
 trap 'kill $LLM 2>/dev/null' EXIT
 sleep 1
-cd "$WORK/project"
+cd "$PROJECT"
 # shellcheck disable=SC2086
-timeout "${TMO:-180}" "$BIN" run $EXTRA ${DBG:-} --model "$MODEL" "Probe run: please run a command" \
+timeout "${TMO:-180}" "$BIN" run $EXTRA ${DBG:-} --model "$MODEL" "${PROBE_PROMPT:-Probe run: please run a command}" \
   > "$WORK/out/stdout-$HOST.txt" 2> "$WORK/out/stderr-$HOST.txt"
 echo "exit=$? out=$WORK/out/$HOST.jsonl"
