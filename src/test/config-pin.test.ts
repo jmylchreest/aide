@@ -163,3 +163,55 @@ describe("isAideConfigured / removeAideFromConfig", () => {
     expect(cleaned.mcp).toBeUndefined();
   });
 });
+
+describe("OpenCode V2-shaped configs", () => {
+  const v2: OpenCodeConfig = {
+    plugins: ["other", `${PLUGIN_NAME}@0.1.0`],
+    mcp: {
+      servers: {
+        aide: { type: "local", command: mcpCommand("0.1.0"), disabled: false },
+        other: { type: "local", command: ["x"] },
+      },
+    } as unknown as OpenCodeConfig["mcp"],
+  };
+
+  it("detects plugin and MCP in V2 shape", () => {
+    expect(isAideConfigured(v2)).toEqual({ plugin: true, mcp: true });
+    expect(configuredPluginVersion(v2)).toBe("0.1.0");
+    expect(isMcpCommandCurrent(v2, "0.1.0")).toBe(true);
+  });
+
+  it("re-pins in place without adding V1-shaped duplicates", () => {
+    const out = addAideToConfig(v2, { version: "0.2.0" });
+    expect(out.plugin).toBeUndefined();
+    expect(out.plugins).toEqual(["other", `${PLUGIN_NAME}@0.2.0`]);
+    const servers = (out.mcp as unknown as { servers: Record<string, { command: string[] }> }).servers;
+    expect(servers.aide.command).toEqual(mcpCommand("0.2.0"));
+    expect(servers.other.command).toEqual(["x"]);
+    expect(out.mcp?.aide).toBeUndefined();
+  });
+
+  it("uninstall removes both shapes and keeps other entries", () => {
+    const out = removeAideFromConfig(v2);
+    expect(out.plugins).toEqual(["other"]);
+    expect(out.mcp).toEqual({ servers: { other: { type: "local", command: ["x"] } } });
+    expect(isAideConfigured(out)).toEqual({ plugin: false, mcp: false });
+  });
+
+  it("does not mutate the input config", () => {
+    const before = JSON.stringify(v2);
+    addAideToConfig(v2, { version: "0.2.0" });
+    removeAideFromConfig(v2);
+    expect(JSON.stringify(v2)).toBe(before);
+  });
+});
+
+describe("describeOpenCodeHost", () => {
+  it("classifies V1 and V2 versions", async () => {
+    const { describeOpenCodeHost } = await import("../cli/status.js");
+    expect(describeOpenCodeHost(() => "1.18.35\n")).toBe("1.18.35 (V1 plugin API)");
+    expect(describeOpenCodeHost(() => "2.4.3\n")).toBe("2.4.3 (V2 plugin API)");
+    expect(describeOpenCodeHost(() => "1.17.2")).toMatch(/older than 1.18.29/);
+    expect(describeOpenCodeHost(() => null)).toBe("not found on PATH");
+  });
+});

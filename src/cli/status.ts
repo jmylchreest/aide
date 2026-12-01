@@ -3,6 +3,7 @@
  */
 
 import { existsSync } from "fs";
+import { spawnSync } from "child_process";
 import {
   configuredPluginVersion,
   getGlobalConfigPath,
@@ -53,8 +54,30 @@ function showOpenCodeConfig(path: string, running: string | null): void {
   }
 }
 
+/**
+ * Installed OpenCode version and API generation. aide supports both: V1
+ * (1.x, `server` hooks) and V2 (2.x, `Plugin.define` domains).
+ */
+export function describeOpenCodeHost(
+  run: () => string | null = () => {
+    const r = spawnSync("opencode", ["--version"], { encoding: "utf8", timeout: 10000 });
+    return r.status === 0 ? r.stdout : null;
+  },
+): string {
+  const out = run();
+  const version = out?.match(/\d+\.\d+\.\d+[^\s]*/)?.[0];
+  if (!version) return "not found on PATH";
+  const major = Number(version.split(".")[0]);
+  if (major >= 2) return `${version} (V2 plugin API)`;
+  const [, minor, patch] = version.split(".").map(Number);
+  // V1 >= 1.18.29 loads the { setup, server } default export via `server`.
+  const dualExport = minor > 18 || (minor === 18 && patch >= 29);
+  return `${version} (V1 plugin API${dualExport ? "" : "; older than 1.18.29, uses the named AidePlugin export"})`;
+}
+
 function showOpenCodeStatus(): void {
   console.log("aide plugin status (OpenCode)\n");
+  console.log(`OpenCode: ${describeOpenCodeHost()}\n`);
 
   const running = getRunningPluginVersion();
   const globalPath = getGlobalConfigPath();

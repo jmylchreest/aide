@@ -239,7 +239,7 @@ async function v2Driver(): Promise<Driver> {
     async compaction(sid) {
       const e = { ...contextFx, sessionID: sid, system: [] as { text: string }[] };
       await call("session.compaction", e);
-      return e.system.map((p) => p.text);
+      return e.system.map((p: { text: string }) => p.text);
     },
     async readCall(sid) {
       const e = { ...read, sessionID: sid, input: { ...read.input } };

@@ -190,7 +190,8 @@ function main(): void {
     const content = `// aide OpenCode plugin (local development)
 // This file re-exports from the aide source tree.
 // For production, use: "plugin": ["@jmylchreest/aide-plugin"] in opencode.json
-export { AidePlugin as default } from "${pluginPath}/dist/opencode/index.js";
+// The default export serves both OpenCode V1 (server) and V2 (setup).
+export { default } from "${pluginPath}/dist/opencode/index.js";
 `;
 
     writeFileSync(symlinkTarget, content);
