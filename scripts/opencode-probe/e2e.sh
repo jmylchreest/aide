@@ -20,6 +20,7 @@ export PROBE_WORK=${PROBE_WORK:-$(mktemp -d -t aide-e2e.XXXXXX)}
 AIDE_BIN=${AIDE_BIN:-$REPO/.aide/bin/aide}
 PROMPT=${PROMPT:-"Probe run: please run a command, then debug this failing build"}
 PKG=$REPO/packages/opencode-plugin
+mkdir -p "$PROBE_WORK/out"
 
 (cd "$PKG" && bun run copy-src >/dev/null) || { echo "copy-src failed"; exit 1; }
 
