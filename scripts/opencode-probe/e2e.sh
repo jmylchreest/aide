@@ -3,8 +3,8 @@
 #
 # For each host: builds the publishable package tree (copy-src), runs one
 # offline session (fake model: shell, failing read, comment-heavy write) in a
-# fresh git project with AIDE_DEBUG=1 and `aide mcp` configured, then checks
-# .aide/_logs/debug.log for every hook and observation aide should produce.
+# fresh Git project with AIDE_DEBUG=1 and `aide mcp` configured, then checks
+# hook traces. V2 also runs persisted lifecycle assertions via its API.
 #
 # usage: e2e.sh LABEL=BINARY [LABEL=BINARY ...]
 #   labels starting with v2 run as OpenCode V2, others as V1, e.g.
@@ -14,6 +14,10 @@
 #   PROMPT      user prompt (default triggers the aide "debug" skill)
 # Leaves projects in place so `aide mcp` + aide-web can be pointed at them.
 set -u
+if [[ $# == 0 ]]; then
+  echo "Usage: $0 LABEL=BINARY [LABEL=BINARY ...]" >&2
+  exit 2
+fi
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 export PROBE_WORK=${PROBE_WORK:-$(mktemp -d -t aide-e2e.XXXXXX)}
@@ -72,9 +76,17 @@ COMMON_EXPECT=(
 fail=0
 for spec in "$@"; do
   label=${spec%%=*}; bin=${spec#*=}
+  if [[ "$spec" != *=* || ! "$label" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ || ! -x "$bin" ]]; then
+    echo "Invalid host specification: $spec" >&2
+    exit 2
+  fi
+  if [[ "$bin" != /* ]]; then bin=$PWD/$bin; fi
   if [[ "$label" == v2* ]]; then plugin=$PKG; expect=("${V2_EXPECT[@]}" "${COMMON_EXPECT[@]}"); export OPENCODE_V2_BIN=$bin
   else plugin=$PKG/src/opencode/index.ts; expect=("${V1_EXPECT[@]}" "${COMMON_EXPECT[@]}"); export OPENCODE_V1_BIN=$bin; fi
   rm -rf "$PROBE_WORK/project-$label" "$PROBE_WORK/home-$label/.local/share/opencode/log"
+  if [[ "$label" == v2* ]]; then
+    rm -rf "$PROBE_WORK/project-$label-lifecycle" "$PROBE_WORK/home-$label-lifecycle"
+  fi
   echo "== $label ($bin)"
   # V1 `run` intermittently stalls at startup ("init"), with any plugin;
   # one retry on timeout keeps the check about aide, not that.
@@ -82,15 +94,21 @@ for spec in "$@"; do
   # startup before any plugin hook ran. V2 must not: with it, aide's detached
   # observation workers never ran. (Both observed; see FINDINGS.md.)
   if [[ "$label" == v2* ]]; then export DBG=${E2E_DBG_V2:-}; else export DBG=${E2E_DBG_V1:---print-logs}; fi
+  run_exit=1
   for attempt in 1 2; do
     # Not via $(...): the backgrounded fake model would hold the capture pipe.
     AIDE_DEBUG=1 PROBE_GIT=1 PROBE_AIDE_BIN=$AIDE_BIN PROBE_PROMPT=$PROMPT TMO=${TMO:-120} \
       "$HERE/run.sh" "$label" "$plugin" > "$PROBE_WORK/out/run-$label.txt" 2>&1
+    run_exit=$?
     grep "^exit=" "$PROBE_WORK/out/run-$label.txt"
-    grep -q "exit=124" "$PROBE_WORK/out/run-$label.txt" && [[ $attempt == 1 ]] || break
+    [[ "$label" != v2* && ( $run_exit == 124 || $run_exit == 137 ) && $attempt == 1 ]] || break
     echo "  (timed out; retrying once)"
     rm -rf "$PROBE_WORK/project-$label"
   done
+  if [[ $run_exit != 0 ]]; then
+    echo "  BAD   host exited with status $run_exit"
+    fail=1
+  fi
   sleep 3 # background observation worker
   log=$PROBE_WORK/project-$label/.aide/_logs/debug.log
   for re in "${expect[@]}"; do
@@ -100,8 +118,16 @@ for spec in "$@"; do
   if [[ "$label" != v2* ]] && grep -Eq -- "$V1_REJECT" "$log" 2>/dev/null; then
     echo "  BAD   V2 setup ran on a V1 host"; fail=1
   fi
-  errs=$(grep -Eci "failed|error" "$log" 2>/dev/null | head -1)
-  echo "  debug.log: $(wc -l < "$log" 2>/dev/null || echo 0) lines, $errs mentioning failed/error"
+  if [[ "$label" == v2* && $run_exit == 0 ]]; then
+    AIDE_DEBUG=1 PROBE_GIT=1 PROBE_AIDE_BIN=$AIDE_BIN PROBE_V2_LIFECYCLE=1 TMO=${TMO:-120} \
+      "$HERE/run.sh" "$label-lifecycle" "$plugin" > "$PROBE_WORK/out/run-$label-lifecycle.txt" 2>&1
+    if [[ $? == 0 ]]; then
+      cat "$PROBE_WORK/out/stdout-$label-lifecycle.txt"
+    else
+      echo "  BAD   V2 lifecycle check failed; see $PROBE_WORK/out/stderr-$label-lifecycle.txt"
+      fail=1
+    fi
+  fi
 done
 echo "work: $PROBE_WORK"
 exit $fail

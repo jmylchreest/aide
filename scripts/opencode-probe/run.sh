@@ -15,6 +15,7 @@
 #   PROBE_PROMPT     user prompt (default "Probe run: please run a command")
 #   PROBE_PROJECT    project directory (default $PROBE_WORK/project-<host>)
 #   PROBE_SHELL_CMD  command the fake model runs (e.g. "aide state set mode autopilot")
+#   PROBE_V2_LIFECYCLE=1  Exercise V2 slash commands, compaction and deletion through the API
 #   TMO              run timeout in seconds (default 180)
 #   DBG              extra opencode flags, e.g. --print-logs
 #
@@ -23,11 +24,12 @@
 # scratch paths overflow the 108-byte socket limit. V2 runs with
 # --standalone so it never touches the shared background service on :49374.
 # Output lands in $PROBE_WORK/out/<host>.jsonl.
-set -u
+set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 HOST=${1:?usage: run.sh v1|v2 [plugin-path]}
 PLUGIN=${2:-$HERE/probe}
 WORK=${PROBE_WORK:-$(mktemp -d -t opencode-probe.XXXXXX)}
+if [[ "$WORK" != /* ]]; then WORK=$PWD/$WORK; fi
 H=$WORK/home-$HOST
 PROJECT=${PROBE_PROJECT:-$WORK/project-$HOST}
 mkdir -p "$H/.config/opencode" "$WORK/out" "$PROJECT"
@@ -52,13 +54,48 @@ if [[ -n "${PROBE_AIDE_BIN:-}" ]]; then
   \"mcp\": { \"aide\": { \"type\": \"local\", \"command\": [\"$PROBE_AIDE_BIN\", \"mcp\"],
     \"environment\": { \"AIDE_DEBUG\": \"${AIDE_DEBUG:-0}\" }, \"enabled\": true } }"
 fi
+if [[ "$HOST" == v2* && "${PROBE_V2_LIFECYCLE:-}" == 1 ]]; then
+  : "${PROBE_AIDE_BIN:?V2 lifecycle requires PROBE_AIDE_BIN}"
+  MCP=",
+  \"mcp\": {
+    \"timeout\": { \"catalog\": 10000 },
+    \"servers\": {
+      \"aide\": { \"type\": \"local\", \"command\": [\"$PROBE_AIDE_BIN\", \"mcp\"] },
+      \"disabled-probe\": { \"type\": \"remote\", \"url\": \"https://example.invalid\", \"disabled\": true }
+    }
+  }"
+  cat > "$H/.mcp.json" <<EOF
+{ "mcpServers": { "imported-probe": { "type": "stdio", "command": "bun", "args": ["$HERE/mini-mcp.ts", "$WORK/out/imported-$HOST.log"] } } }
+EOF
+fi
 [[ -n "${PROBE_EXTRA:-}" ]] && MCP="$MCP,
   $PROBE_EXTRA"
 
+export HOME=$H XDG_CONFIG_HOME=$H/.config XDG_DATA_HOME=$H/.local/share \
+  XDG_STATE_HOME=$H/.local/state XDG_CACHE_HOME=$H/.cache
+unset AIDE_PLUGIN_ROOT AIDE_SESSION_ID OPENCODE OPENCODE_SESSION_ID
+unset OPENCODE_CONFIG OPENCODE_CONFIG_DIR OPENCODE_CONFIG_CONTENT
+export PROBE_OUT=$WORK/out OUT=$WORK/out LABEL=$HOST \
+  OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_MODELS_FETCH=1 OPENCODE_DISABLE_DEFAULT_PLUGINS=1
+rm -f "$WORK/out/$HOST.jsonl" "$WORK/out/requests-$HOST.jsonl"
+
+PORT_FILE=$(mktemp "$WORK/out/port-$HOST.XXXXXX")
+PORT=0 PROBE_PROVIDER_PORT="$PORT_FILE" bun "$HERE/fake-llm.ts" & LLM=$!
+trap 'kill "$LLM" 2>/dev/null || true; rm -f "$PORT_FILE"' EXIT
+for ((attempt = 0; attempt < 100; attempt++)); do
+  [[ -s "$PORT_FILE" ]] && break
+  kill -0 "$LLM" 2>/dev/null || exit 1
+  sleep 0.05
+done
+if [[ ! -s "$PORT_FILE" ]]; then
+  echo "Fake model did not start" >&2
+  exit 1
+fi
+PORT=$(cat "$PORT_FILE")
+
 if [[ "$HOST" == v2* ]]; then
-  PORT=4999
   BIN=${OPENCODE_V2_BIN:-$WORK/v2pkg/node_modules/.bin/opencode}
-  EXTRA="--standalone --auto"
+  EXTRA=(--standalone --auto)
   MODEL=local/probe
   cat > "$H/.config/opencode/opencode.json" <<EOF
 {
@@ -78,9 +115,8 @@ if [[ "$HOST" == v2* ]]; then
 }
 EOF
 else
-  PORT=4998
   BIN=${OPENCODE_V1_BIN:-opencode}
-  EXTRA=""
+  EXTRA=(--dir "$PROJECT")
   MODEL=local/probe-model
   # V1 loads plugin files, not directories.
   [[ -d "$PLUGIN" && -f "$PLUGIN/index.ts" ]] && PLUGIN=$PLUGIN/index.ts
@@ -101,17 +137,15 @@ else
 EOF
 fi
 
-export HOME=$H XDG_CONFIG_HOME=$H/.config XDG_DATA_HOME=$H/.local/share \
-  XDG_STATE_HOME=$H/.local/state XDG_CACHE_HOME=$H/.cache
-export PROBE_OUT=$WORK/out OUT=$WORK/out LABEL=$HOST PORT \
-  OPENCODE_DISABLE_AUTOUPDATE=1
-rm -f "$WORK/out/$HOST.jsonl" "$WORK/out/requests-$HOST.jsonl"
-
-bun "$HERE/fake-llm.ts" & LLM=$!
-trap 'kill $LLM 2>/dev/null' EXIT
-sleep 1
 cd "$PROJECT"
+exit_code=0
+if [[ "$HOST" == v2* && "${PROBE_V2_LIFECYCLE:-}" == 1 ]]; then
+  timeout --kill-after=10s "${TMO:-180}" python3 "$HERE/v2-lifecycle.py" "$BIN" "$PROBE_AIDE_BIN" \
+    > "$WORK/out/stdout-$HOST.txt" 2> "$WORK/out/stderr-$HOST.txt" || exit_code=$?
+else
 # shellcheck disable=SC2086
-timeout "${TMO:-180}" "$BIN" run $EXTRA ${DBG:-} --model "$MODEL" "${PROBE_PROMPT:-Probe run: please run a command}" \
-  > "$WORK/out/stdout-$HOST.txt" 2> "$WORK/out/stderr-$HOST.txt"
-echo "exit=$? out=$WORK/out/$HOST.jsonl"
+  timeout --kill-after=10s "${TMO:-180}" "$BIN" run "${EXTRA[@]}" ${DBG:-} --model "$MODEL" "${PROBE_PROMPT:-Probe run: please run a command}" \
+    > "$WORK/out/stdout-$HOST.txt" 2> "$WORK/out/stderr-$HOST.txt" || exit_code=$?
+fi
+echo "exit=$exit_code out=$WORK/out/$HOST.jsonl"
+exit "$exit_code"

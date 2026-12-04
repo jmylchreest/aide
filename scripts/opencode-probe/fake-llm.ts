@@ -25,7 +25,8 @@ function text(c: unknown): string {
 }
 
 const WRITE_PATH = process.env.PROBE_WRITE_PATH;
-const SHELL_CMD = process.env.PROBE_SHELL_CMD ?? "echo PROBE_ENV=$PROBE_ENV AIDE_PLATFORM=$AIDE_PLATFORM";
+const SHELL_CMD = process.env.PROBE_SHELL_CMD ??
+  "echo PROBE_ENV=$PROBE_ENV AIDE_PLATFORM=$AIDE_PLATFORM AIDE_SESSION_ID=$AIDE_SESSION_ID OPENCODE_SESSION_ID=$OPENCODE_SESSION_ID";
 // Missing file, so the read fails. Inside the project when given: V1 1.19.x
 // auto-rejects external directories in `run`, which ends the session early.
 const READ_PATH = process.env.PROBE_READ_PATH ?? "/nonexistent/probe-missing.txt";
@@ -48,10 +49,24 @@ function fillArgs(tool: ToolDef, kind: "shell" | "read" | "write"): Record<strin
 function decide(body: any): { tool?: { name: string; args: Record<string, unknown> }; text?: string } {
   const tools: ToolDef[] = body.tools ?? [];
   const msgs: Msg[] = body.messages ?? [];
+  // OpenCode renders catalog updates as user-role messages. They are not turns.
+  const users = msgs.filter((message) =>
+    message.role === "user" && !text(message.content).startsWith("<system-update>"));
+  const lastUser = users.at(-1);
+  if (/summarize the conversation above|exact section headings/i.test(text(lastUser?.content))) {
+    return { text: [
+      "## Objective", "- Verify the Aide compaction hook.",
+      "## Requirements", "- Use a local fake model.",
+      "## Decisions", "- Use the real OpenCode host.",
+      "## Work State", "### Completed", "- The first prompt finished.",
+      "### Active", "- Compact the conversation.", "### Blocked", "- (none)",
+      "## Next Move", "1. Check the saved summary.",
+      "## Relevant Files", "- (none)", "## Important Context", "- (none)",
+    ].join("\n") };
+  }
   if (tools.length === 0) return { text: "Probe title" };
-  const lastUser = [...msgs].reverse().find((m) => m.role === "user");
   if (lastUser && text(lastUser.content).includes("PROBE-CONTINUE")) return { text: "continued" };
-  if (msgs.filter((m) => m.role === "user").length > 1) return { text: "continued" };
+  if (users.length > 1) return { text: "continued" };
   // Count tool results since the last real user prompt.
   const lastUserIdx = msgs.lastIndexOf(lastUser as Msg);
   const toolResults = msgs.slice(lastUserIdx + 1).filter((m) => m.role === "tool").length;
@@ -73,7 +88,7 @@ function decide(body: any): { tool?: { name: string; args: Record<string, unknow
 
 const usage = { prompt_tokens: 120, completion_tokens: 12, total_tokens: 132 };
 
-Bun.serve({
+const server = Bun.serve({
   port,
   hostname: "127.0.0.1",
   async fetch(req) {
@@ -106,4 +121,7 @@ Bun.serve({
     return new Response(sse, { headers: { "content-type": "text/event-stream" } });
   },
 });
-console.error(`fake-llm listening on ${port} (${label})`);
+if (process.env.PROBE_PROVIDER_PORT) {
+  appendFileSync(process.env.PROBE_PROVIDER_PORT, String(server.port));
+}
+console.error(`fake-llm listening on ${server.port} (${label})`);

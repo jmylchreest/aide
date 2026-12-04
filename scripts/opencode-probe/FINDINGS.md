@@ -1,4 +1,4 @@
-# OpenCode V2 spike — findings (2026-11-30)
+# OpenCode V2 probe findings
 
 Tested live: OpenCode V2 `@opencode/cli` 2.4.3 and V1 1.18.35, offline against a fake
 OpenAI-compatible model (`fake-llm.ts`), probe plugin `probe/index.ts`, isolated XDG homes.
@@ -12,7 +12,7 @@ Payload fixtures: `src/test/fixtures/opencode/{v1,v2}/*.json` (paths scrubbed to
 | Instance model | One `setup` per location (directory); torn down on `location.shutdown` via the returned cleanup. Aide's per-cwd state fits. |
 | `ctx.location` | `{ directory, project: { id, directory, canonical } }`. No `worktree`. `project.id` = root commit hash as in V1. |
 | Logging | No log API on the V2 context. Need own logger (debug file / stderr). |
-| V1 events Aide uses | **None fire on V2**: no `session.created`, `session.idle`, `session.deleted`, `session.compacted`, `message.part.updated`. |
+| V1 events Aide uses | V2 uses prompt and context hooks rather than `message.part.updated`. Aide handles V2 execution and compaction events and listens for `session.deleted`. |
 | Session start | First signal is `session.prompt` hook (`{sessionID, messageID, prompt:{text, files}, delivery}`) — use for lazy session init + skill matching (replaces part-streaming dedup). |
 | Context injection | `session.hook("context")`: `e.system.push({type:"text", text})` reached the model. Fires **every step** (4× in a 3-tool-call turn) — must be idempotent. Not run for title requests. |
 | Compaction | `session.hook("compaction")` payload = context payload (+ optional `result`). Events `session.compaction.started/ended/failed` replace `session.compacted`. |
@@ -67,10 +67,12 @@ hook, with any plugin; a bare `opencode --version` against the real home reprodu
 With `--print-logs`, V2 lost aide's detached workers. Don't override `XDG_RUNTIME_DIR`: aide's
 sockets go there and long paths overflow the 108-byte limit.
 
-## Still open
+## Lifecycle verification
 
-- `session.deleted` equivalent on V2 (session removal / archive) — not exercised; check
-  `session.archived` / location shutdown for `aide session end` teardown.
-- `skill.transform` for registering Aide skill directories (listing works; `add` untested).
-- Subagent lifecycle: only visible via `experimental.idle.background` (kind `subagent`) and the
-  `subagent` tool — no start/stop hooks.
+- The V2 probe executes `aide:debug` with an attachment, requests compaction,
+  and deletes the session. It checks the saved prompt and compaction checkpoint,
+  checks that compaction preserves Aide's mode, and waits for Aide's session
+  state to be removed.
+- The packaged V2 plugin registers skills through `skill.transform`.
+- The V2 shell creation hook does not expose a session ID. The model's `shell`
+  tool sets `OPENCODE_SESSION_ID` after the hook.

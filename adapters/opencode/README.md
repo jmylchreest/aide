@@ -117,15 +117,25 @@ The package's default export is `{ id, setup, server }`. Both hosts share one en
 
 ## Known Limitations
 
-### 1. Stop Blocking (Persistence / Autopilot Mode) — V1 only
+V1 provides the session ID to `shell.env`; Aide exposes it as `AIDE_SESSION_ID`.
+The V2 model's `shell` tool sets `OPENCODE_SESSION_ID` itself. V2.4's
+`shell.create.before` hook provides no session ID. Aide leaves `AIDE_SESSION_ID`
+unset, and V2 interactive shells may have neither ID.
 
-**Impact**: Medium on V1 — autopilot works with a different mechanism than Claude Code.
+Aide applies swarm role restrictions to the agent that requested the tool.
+It uses V2's permission callback and the host's agent identity. On V1 hosts
+that do not call `permission.ask`, `tool.execute.before` enforces restrictions
+for model tool calls using the agent from `chat.params`.
+
+### 1. Stop Blocking (Persistence / Autopilot Mode) on V1
+
+**Impact**: V1 autopilot can briefly appear idle between continuations.
 
 Claude Code's Stop hook can return `{ decision: "block" }` to prevent the agent from stopping (preventive).
 
 - **V2**: `session.hook("experimental.idle")` runs just before the session goes idle; aide queues a
-  continuation with `session.synthetic(...)`, which keeps the **same execution** going — preventive,
-  like Claude Code. Skipped while the session's own shells or subagents are still running.
+  continuation with `session.synthetic(...)`, which keeps the **same execution** going.
+  Aide skips the continuation while the session's own shells or subagents are still running.
 - **V1**: there is no equivalent; `session.idle` fires _after_ the agent stopped. aide re-prompts
   with `session.prompt()` (reactive). The agent may briefly appear idle before continuing.
 
@@ -167,7 +177,7 @@ Claude Code exposes OAuth-based API usage statistics (5-hour and weekly limits).
 
 **Workaround**: None. Usage tracking is omitted from the OpenCode integration.
 
-### 6. Skill Injection Timing — V1 only
+### 6. Skill Injection Timing on V1
 
 **Impact**: Low — potential for duplicate processing.
 

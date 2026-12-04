@@ -4,47 +4,36 @@
  * Handles reading, merging, and writing opencode.json at both
  * global ($XDG_CONFIG_HOME/opencode/opencode.json) and project (./opencode.json) scopes.
  *
- * OpenCode V1 and V2 both accept the shape aide writes (`plugin: [...]`,
- * `mcp.aide {type, command, enabled}`; verified live on V2 2.4.3). V2's own
- * shape (`plugins: [...]`, `mcp.servers.aide`) is also recognised, so status,
- * re-pinning and uninstall work on configs migrated to it.
+ * Use the shape shared by both hosts for fresh installs. Existing native or
+ * mixed V2 entries retain their shape and options when re-pinned.
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
-import { dirname, isAbsolute, join } from "path";
-import { homedir } from "os";
+import { dirname, isAbsolute, join, resolve } from "path";
+import { fileURLToPath } from "node:url";
+import {
+  configRecord,
+  nativeMcpServers,
+  type OpenCodeMcpConfig,
+  type OpenCodeMcpServer,
+} from "../lib/opencode-config.js";
 
-export interface McpServerConfig {
-  type?: string;
-  command?: string[];
-  environment?: Record<string, string>;
-  enabled?: boolean;
-  /** V2 shape */
-  disabled?: boolean;
-}
+export { getGlobalConfigPath } from "../lib/opencode-config.js";
+
+type LegacyPluginEntry = string | [string, options: Record<string, unknown>];
+type NativePluginEntry = string | { package: string; options?: Record<string, unknown> };
 
 export interface OpenCodeConfig {
   $schema?: string;
-  plugin?: string[];
-  /** V2 shape */
-  plugins?: unknown[];
-  /** V1 shape `mcp.<name>`; V2 shape `mcp.servers.<name>` (see v2Servers). */
-  mcp?: Record<string, McpServerConfig>;
+  plugin?: LegacyPluginEntry[];
+  plugins?: NativePluginEntry[];
+  mcp?: OpenCodeMcpConfig;
   [key: string]: unknown;
 }
 
 const PLUGIN_NAME = "@jmylchreest/aide-plugin";
 const MCP_SERVER_NAME = "aide";
 const SCHEMA_URL = "https://opencode.ai/config.json";
-
-/**
- * Get the path to the global OpenCode config file.
- */
-export function getGlobalConfigPath(): string {
-  // V2 resolves config from XDG_CONFIG_HOME and ignores $HOME.
-  const base = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
-  return join(base, "opencode", "opencode.json");
-}
 
 /**
  * Get the path to the project-level OpenCode config file.
@@ -54,8 +43,7 @@ export function getProjectConfigPath(): string {
 }
 
 /**
- * Read and parse an opencode.json file. Returns an empty config if
- * the file doesn't exist or can't be parsed.
+ * Treat a missing config as empty. Refuse to overwrite one we cannot parse.
  */
 export function readConfig(configPath: string): OpenCodeConfig {
   if (!existsSync(configPath)) {
@@ -63,12 +51,14 @@ export function readConfig(configPath: string): OpenCodeConfig {
   }
   try {
     const raw = readFileSync(configPath, "utf-8");
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
-      return {};
+    const parsed = configRecord(JSON.parse(raw));
+    if (!parsed) throw new Error("expected a config object");
     return parsed as OpenCodeConfig;
-  } catch {
-    return {};
+  } catch (error) {
+    throw new Error(
+      `Cannot read OpenCode config ${configPath}: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
   }
 }
 
@@ -86,22 +76,39 @@ export function writeConfig(configPath: string, config: OpenCodeConfig): void {
  * Is this plugin-array entry ours? Matches the bare name and any pin
  * (`@jmylchreest/aide-plugin@0.1.13`, `...@latest`, `...@^0.1.0`).
  */
-export function isAidePluginEntry(entry: unknown): boolean {
+function pluginPackage(entry: LegacyPluginEntry | NativePluginEntry): string | undefined {
+  if (typeof entry === "string") return entry;
+  return Array.isArray(entry) ? entry[0] : entry?.package;
+}
+
+export function isAidePluginEntry(
+  entry: LegacyPluginEntry | NativePluginEntry,
+  configDirectory?: string,
+): boolean {
+  const spec = pluginPackage(entry);
   return (
-    typeof entry === "string" &&
-    (entry === PLUGIN_NAME ||
-      entry.startsWith(`${PLUGIN_NAME}@`) ||
-      localAidePluginPath(entry) !== null)
+    typeof spec === "string" &&
+    (spec === PLUGIN_NAME ||
+      spec.startsWith(`${PLUGIN_NAME}@`) ||
+      localAidePluginPath(spec, configDirectory) !== null)
   );
 }
 
 /**
- * A local development install: an absolute path (or file:// URL) to the
+ * A local development install: a path (or file URL) to the
  * plugin package directory (V2 loads directories) or to a file inside it
  * (V1 loads files). Returns the package directory, or null.
  */
-export function localAidePluginPath(entry: string): string | null {
-  const path = entry.startsWith("file://") ? entry.slice("file://".length) : entry;
+function localAidePluginPath(entry: string, configDirectory?: string): string | null {
+  let path = entry;
+  try {
+    if (entry.startsWith("file:")) path = fileURLToPath(entry);
+    else if (configDirectory && /^\.\.?[/\\]/.test(entry)) {
+      path = resolve(configDirectory, entry);
+    }
+  } catch {
+    return null;
+  }
   if (!isAbsolute(path)) return null;
   let dir = path;
   for (let i = 0; i < 5; i++) {
@@ -120,22 +127,15 @@ export function localAidePluginPath(entry: string): string | null {
   return null;
 }
 
-/** Plugin entries from both V1 (`plugin`) and V2 (`plugins`) arrays. */
-function pluginEntries(config: OpenCodeConfig): unknown[] {
-  return [...(config.plugin ?? []), ...(config.plugins ?? [])];
+function pluginEntries(config: OpenCodeConfig): (LegacyPluginEntry | NativePluginEntry)[] {
+  // Native entries take precedence in a mixed config.
+  return [...(config.plugins ?? []), ...(config.plugin ?? [])];
 }
 
-/** V2's `mcp.servers` map, if present. */
-function v2Servers(config: OpenCodeConfig): Record<string, McpServerConfig> | undefined {
-  const servers = (config.mcp as { servers?: unknown } | undefined)?.servers;
-  return servers && typeof servers === "object"
-    ? (servers as Record<string, McpServerConfig>)
-    : undefined;
-}
-
-/** The aide MCP entry, V1 (`mcp.aide`) or V2 (`mcp.servers.aide`) shape. */
-function aideMcpEntry(config: OpenCodeConfig): McpServerConfig | undefined {
-  return config.mcp?.[MCP_SERVER_NAME] ?? v2Servers(config)?.[MCP_SERVER_NAME];
+function aideMcpEntries(config: OpenCodeConfig): OpenCodeMcpServer[] {
+  return [nativeMcpServers(config.mcp?.servers)?.aide, config.mcp?.aide].filter(
+    (entry): entry is OpenCodeMcpServer => entry != null,
+  );
 }
 
 /**
@@ -164,12 +164,17 @@ export function mcpCommand(version?: string | null): string[] {
  * Version pinned in a config's plugin array, "" when unpinned, null when
  * absent, `local:<dir>` for a local development install.
  */
-export function configuredPluginVersion(config: OpenCodeConfig): string | null {
-  const entry = pluginEntries(config).find(isAidePluginEntry) as string | undefined;
+export function configuredPluginVersion(
+  config: OpenCodeConfig,
+  configDirectory?: string,
+): string | null {
+  const entry = pluginEntries(config).find((item) => isAidePluginEntry(item, configDirectory));
   if (entry === undefined) return null;
-  const local = localAidePluginPath(entry);
+  const spec = pluginPackage(entry);
+  if (spec === undefined) return null;
+  const local = localAidePluginPath(spec, configDirectory);
   if (local) return `local:${local}`;
-  return entry === PLUGIN_NAME ? "" : entry.slice(PLUGIN_NAME.length + 1);
+  return spec === PLUGIN_NAME ? "" : spec.slice(PLUGIN_NAME.length + 1);
 }
 
 /** Does the configured MCP command already launch the wanted version? */
@@ -177,12 +182,26 @@ export function isMcpCommandCurrent(
   config: OpenCodeConfig,
   version?: string | null,
 ): boolean {
-  const command = aideMcpEntry(config)?.command;
-  if (!command) return false;
+  const entries = aideMcpEntries(config);
   const wanted = mcpCommand(version);
-  return (
-    command.length === wanted.length && command.every((part, i) => part === wanted[i])
+  return entries.length > 0 && entries.every(({ command }) =>
+    Array.isArray(command) &&
+    command.length === wanted.length &&
+    command.every((part, i) => part === wanted[i]),
   );
+}
+
+function repinPlugin<T extends LegacyPluginEntry | NativePluginEntry>(
+  entries: T[],
+  replacement: (entry?: T) => T,
+  configDirectory?: string,
+): T[] {
+  const index = entries.findIndex((entry) => isAidePluginEntry(entry, configDirectory));
+  if (index === -1) return [...entries, replacement()];
+  return entries.flatMap((entry, i) => {
+    if (i === index) return [replacement(entry)];
+    return isAidePluginEntry(entry, configDirectory) ? [] : [entry];
+  });
 }
 
 /**
@@ -192,7 +211,7 @@ export function isMcpCommandCurrent(
  */
 export function addAideToConfig(
   config: OpenCodeConfig,
-  options: { noMcp?: boolean; version?: string | null } = {},
+  options: { noMcp?: boolean; version?: string | null; configDirectory?: string } = {},
 ): OpenCodeConfig {
   const result = { ...config };
   const spec = pluginSpec(options.version);
@@ -202,44 +221,40 @@ export function addAideToConfig(
     result.$schema = SCHEMA_URL;
   }
 
-  // Replace any existing aide entry (bare or differently pinned) in place,
-  // so re-running install upgrades rather than accumulating duplicates.
-  // A config already on V2's `plugins` array keeps using it.
-  if (result.plugins && !result.plugin) {
-    const plugins = result.plugins.filter((p) => !isAidePluginEntry(p));
-    plugins.push(spec);
-    result.plugins = plugins;
-  } else {
-    const plugins = (result.plugin ?? []).filter((p) => !isAidePluginEntry(p));
-    plugins.push(spec);
-    result.plugin = plugins;
-    if (result.plugins) {
-      result.plugins = result.plugins.filter((p) => !isAidePluginEntry(p));
-    }
+  const hasAide = (entry: LegacyPluginEntry | NativePluginEntry) =>
+    isAidePluginEntry(entry, options.configDirectory);
+  const hasLegacy = config.plugin?.some(hasAide);
+  const hasNative = config.plugins?.some(hasAide);
+  // Keep both pins current if a mixed config already has both spellings.
+  if (hasLegacy || (!hasNative && !config.plugins)) {
+    result.plugin = repinPlugin(config.plugin ?? [], (entry) =>
+      Array.isArray(entry) ? [spec, entry[1]] : spec,
+      options.configDirectory,
+    );
+  }
+  if (hasNative || (config.plugins && !hasLegacy)) {
+    result.plugins = repinPlugin(config.plugins ?? [], (entry) =>
+      entry && typeof entry !== "string" ? { ...entry, package: spec } : spec,
+      options.configDirectory,
+    );
   }
 
-  // Add or re-pin the MCP server config
   if (!options.noMcp) {
-    const servers = v2Servers(result);
-    const v2Existing = servers?.[MCP_SERVER_NAME];
-    if (v2Existing && !result.mcp?.[MCP_SERVER_NAME]) {
-      // Re-pin a V2-shaped entry where it is.
-      const updated = {
-        ...servers,
-        [MCP_SERVER_NAME]: { ...v2Existing, command: mcpCommand(options.version) },
-      };
-      result.mcp = { ...result.mcp, servers: updated as McpServerConfig };
-      return result;
+    const command = mcpCommand(options.version);
+    const mcp = { ...config.mcp };
+    const legacy = mcp.aide;
+    const servers = nativeMcpServers(mcp.servers);
+    const native = servers?.aide;
+    const useNative = servers != null || (mcp.servers == null && config.plugins != null);
+    if (legacy || (!native && !useNative)) {
+      mcp.aide = { ...(legacy ?? { type: "local", enabled: true }), command };
     }
-    const mcp = result.mcp ?? {};
-    const existing = mcp[MCP_SERVER_NAME];
-    mcp[MCP_SERVER_NAME] = existing
-      ? { ...existing, command: mcpCommand(options.version) }
-      : {
-          type: "local",
-          command: mcpCommand(options.version),
-          enabled: true,
-        };
+    if (native || (!legacy && useNative)) {
+      mcp.servers = {
+        ...servers,
+        aide: { ...(native ?? { type: "local", disabled: false }), command },
+      };
+    }
     result.mcp = mcp;
   }
 
@@ -249,18 +264,21 @@ export function addAideToConfig(
 /**
  * Remove the aide plugin and MCP server from a config object.
  */
-export function removeAideFromConfig(config: OpenCodeConfig): OpenCodeConfig {
+export function removeAideFromConfig(
+  config: OpenCodeConfig,
+  configDirectory?: string,
+): OpenCodeConfig {
   const result = { ...config };
 
   // Remove plugin from arrays (bare or pinned; V1 `plugin`, V2 `plugins`)
   if (result.plugin) {
-    result.plugin = result.plugin.filter((p) => !isAidePluginEntry(p));
+    result.plugin = result.plugin.filter((p) => !isAidePluginEntry(p, configDirectory));
     if (result.plugin.length === 0) {
       delete result.plugin;
     }
   }
   if (result.plugins) {
-    result.plugins = result.plugins.filter((p) => !isAidePluginEntry(p));
+    result.plugins = result.plugins.filter((p) => !isAidePluginEntry(p, configDirectory));
     if (result.plugins.length === 0) {
       delete result.plugins;
     }
@@ -270,12 +288,12 @@ export function removeAideFromConfig(config: OpenCodeConfig): OpenCodeConfig {
   if (result.mcp) {
     const mcp = { ...result.mcp };
     delete mcp[MCP_SERVER_NAME];
-    const v2 = v2Servers(result);
+    const v2 = nativeMcpServers(mcp.servers);
     if (v2) {
       const servers = { ...v2 };
       delete servers[MCP_SERVER_NAME];
       if (Object.keys(servers).length === 0) delete mcp.servers;
-      else mcp.servers = servers as McpServerConfig;
+      else mcp.servers = servers;
     }
     if (Object.keys(mcp).length === 0) delete result.mcp;
     else result.mcp = mcp;
@@ -287,13 +305,13 @@ export function removeAideFromConfig(config: OpenCodeConfig): OpenCodeConfig {
 /**
  * Check if aide is configured in a config object.
  */
-export function isAideConfigured(config: OpenCodeConfig): {
+export function isAideConfigured(config: OpenCodeConfig, configDirectory?: string): {
   plugin: boolean;
   mcp: boolean;
 } {
   return {
-    plugin: pluginEntries(config).some(isAidePluginEntry),
-    mcp: aideMcpEntry(config) != null,
+    plugin: pluginEntries(config).some((entry) => isAidePluginEntry(entry, configDirectory)),
+    mcp: aideMcpEntries(config).length > 0,
   };
 }
 

@@ -17,10 +17,18 @@ export interface V2SystemPart {
   [k: string]: unknown;
 }
 
+interface V2Prompt {
+  text: string;
+  files?: { uri: string }[];
+  agents?: { name: string }[];
+  skills?: { id: string; name: string }[];
+}
+
 export interface V2SessionPrompt {
   readonly sessionID: string;
   readonly messageID: string;
-  prompt: { text: string; files?: unknown[] };
+  prompt: V2Prompt;
+  metadata?: Record<string, unknown>;
   delivery?: string;
 }
 
@@ -62,6 +70,7 @@ export type V2ToolAfter = {
 
 export interface V2PermissionEvaluate {
   readonly sessionID: string;
+  readonly agent?: string;
   readonly action: string;
   readonly resources: readonly string[];
   effect: "allow" | "deny" | "ask";
@@ -70,12 +79,12 @@ export interface V2PermissionEvaluate {
 export interface V2ShellCreate {
   readonly command: string;
   readonly cwd: string;
-  env: Record<string, string>;
+  env: Record<string, string | undefined>;
 }
 
 export interface V2CommandInvocation {
   readonly sessionID: string;
-  readonly prompt: { text?: string };
+  readonly prompt: V2Prompt;
   readonly delivery?: string;
 }
 
@@ -123,7 +132,11 @@ export interface V2Context {
       delivery?: string;
       description?: string;
     }): Promise<unknown>;
-    prompt(input: { sessionID: string; text: string; delivery?: string }): Promise<unknown>;
+    prompt(input: V2Prompt & {
+      sessionID: string;
+      delivery?: string;
+      metadata?: Record<string, unknown>;
+    }): Promise<unknown>;
   };
   readonly tool: {
     hook(name: "execute.before", fn: V2Hook<V2ToolBefore>): Promise<V2Disposable>;

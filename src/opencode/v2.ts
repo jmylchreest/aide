@@ -1,10 +1,9 @@
 /**
  * OpenCode V2 wiring: translates `Plugin.define` domains onto AideEngine.
- * No aide logic lives here — only V2 shapes. One setup() runs per location
+ * One setup() runs per location
  * (project directory); the returned cleanup runs on location shutdown.
  *
- * V2 has none of the V1 events aide used (session.created/idle/deleted,
- * message.part.updated). Equivalents (verified live, see
+ * V2 replaces most V1 lifecycle events. Equivalents (verified live, see
  * scripts/opencode-probe/FINDINGS.md):
  *   first session.prompt hook   → sessionStarted (lazy, per session)
  *   session.prompt hook         → userPrompt
@@ -34,6 +33,7 @@ import type {
 } from "./v2-types.js";
 
 const SOURCE = "opencode-v2";
+const SKILL_COMMAND = "aide.skill-command";
 
 export function createV2Host(ctx: V2Context): HostPort {
   return {
@@ -116,7 +116,9 @@ export async function wireV2(
       guard("session.prompt", async () => {
         debug(SOURCE, `hook session.prompt session=${e.sessionID.slice(0, 12)} len=${e.prompt?.text?.length ?? 0}`);
         await ensureStarted(e.sessionID);
-        await engine.userPrompt(e.sessionID, e.prompt?.text ?? "", e.messageID);
+        if (e.metadata?.[SKILL_COMMAND] !== true) {
+          await engine.userPrompt(e.sessionID, e.prompt.text, e.messageID);
+        }
       }),
     ),
   );
@@ -125,6 +127,7 @@ export async function wireV2(
     ctx.session.hook("context", (e) =>
       guard("session.context", async () => {
         await ensureStarted(e.sessionID);
+        if (e.agent) engine.sessionAgent(e.sessionID, e.agent);
         const system: string[] = [];
         await engine.systemTransform({ sessionID: e.sessionID }, { system });
         for (const text of system) e.system.push({ type: "text", text });
@@ -136,6 +139,7 @@ export async function wireV2(
   await register("session.compaction", () =>
     ctx.session.hook("compaction", (e) =>
       guard("session.compaction", async () => {
+        await ensureStarted(e.sessionID);
         const context: string[] = [];
         await engine.compaction({ sessionID: e.sessionID }, { context });
         for (const text of context) e.system.push({ type: "text", text });
@@ -173,11 +177,11 @@ export async function wireV2(
           debug(SOURCE, `hook tool.execute.before ${e.tool} call=${e.id}`);
           await ensureStarted(e.sessionID);
           await engine.toolBefore(
-            { tool: e.tool, sessionID: e.sessionID, callID: e.id },
+            { tool: e.tool, sessionID: e.sessionID, callID: e.id, agent: e.agent },
             { args: asRecord(e.input) },
           );
         },
-        true, // write guard blocks by throwing
+          true, // Intentional tool denials must reach the host.
       ),
     ),
   );
@@ -196,7 +200,7 @@ export async function wireV2(
     ctx.permission.hook("evaluate", (e) =>
       guard("permission.evaluate", async () => {
         const out = { status: e.effect };
-        await engine.permission({ permission: e.action, patterns: [...e.resources] }, out);
+        await engine.permission({ sessionID: e.sessionID, agent: e.agent, permission: e.action }, out);
         debug(SOURCE, `hook permission.evaluate ${e.action} ${e.effect} → ${out.status}`);
         if (out.status !== e.effect) e.effect = out.status;
       }),
@@ -206,7 +210,10 @@ export async function wireV2(
   await register("shell.create.before", () =>
     ctx.shell.hook("create.before", (e) =>
       guard("shell.create.before", async () => {
-        await engine.shellEnv({ cwd: e.cwd }, { env: e.env });
+        // V2.4 does not give this hook a session ID. The model's shell tool
+        // adds OPENCODE_SESSION_ID after this hook, so never infer it here.
+        delete e.env.OPENCODE_SESSION_ID;
+        await engine.shellEnv({}, { env: e.env });
         debug(SOURCE, `hook shell.create.before set=${Object.keys(e.env).filter((k) => k.startsWith("AIDE_")).join(",")}`);
       }),
     ),
@@ -222,16 +229,19 @@ export async function wireV2(
           description: cmd.description,
           execute: (inv) =>
             guard(`command ${cmd.name}`, async () => {
-              const args = (inv.prompt?.text ?? "").trim();
-              const instruction = await engine.activateSkill(inv.sessionID, cmd.skill, args);
-              if (!instruction) return;
               await ensureStarted(inv.sessionID);
+              const args = inv.prompt.text;
+              const instruction = await engine.activateSkill(inv.sessionID, cmd.skill, args.trim());
+              if (!instruction) return;
               await ctx.session.prompt({
+                ...inv.prompt,
                 sessionID: inv.sessionID,
-                text: args ? `${instruction}\n\n${args}` : instruction,
+                // Append to keep the original attachment mention offsets valid.
+                text: args ? `${args}\n\n${instruction}` : instruction,
                 delivery: inv.delivery,
+                metadata: { [SKILL_COMMAND]: true },
               });
-            }),
+            }, true),
         });
       }
       debug(SOURCE, `registered ${commands.length} aide commands`);
@@ -320,11 +330,14 @@ async function onEvent(engine: AideEngine, started: Set<string>, ev: V2Event): P
       debug(SOURCE, `event ${ev.type} session=${sessionId.slice(0, 12)} usage=${usage ? "recorded" : "skipped"}`);
       break;
     }
-    case "session.deleted":
+    case "session.deleted": {
       debug(SOURCE, `event ${ev.type} session=${sessionId.slice(0, 12)}`);
       started.delete(sessionId);
+      const drained = await drainObservations();
+      if (!drained) debug(SOURCE, `Timed out draining observations for deleted session ${sessionId.slice(0, 12)}`);
       await engine.sessionEnded(sessionId);
       break;
+    }
     default:
       break;
   }

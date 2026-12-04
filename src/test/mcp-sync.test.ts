@@ -49,6 +49,60 @@ describe("syncMcpServers", () => {
     rmSync(tempHome, { recursive: true, force: true });
   });
 
+  it("preserves native and mixed OpenCode MCP entries and settings when importing a server", async () => {
+    const { syncMcpServers } = await import("../core/mcp-sync.js");
+    const path = join(projectDir, "opencode.json");
+    const native = {
+      type: "local",
+      command: ["aide", "mcp"],
+      disabled: true,
+      timeout: { execution: 1234 },
+    };
+    const legacy = { type: "local", command: ["aide-old", "mcp"], enabled: false };
+    writeFileSync(path, JSON.stringify({
+      plugins: ["example"],
+      mcp: {
+        timeout: { catalog: 10000 },
+        aide: legacy,
+        servers: { aide: native, remote: { type: "remote", url: "https://example.invalid", oauth: false } },
+      },
+    }));
+    writeFileSync(join(projectDir, ".mcp.json"), JSON.stringify({
+      mcpServers: { imported: { command: "example" } },
+    }));
+
+    syncMcpServers("opencode", projectDir);
+    const out = readJson(path);
+    expect(out).toMatchObject({
+      plugins: ["example"],
+      mcp: {
+        timeout: { catalog: 10000 },
+        aide: legacy,
+        servers: {
+          aide: native,
+          remote: { type: "remote", url: "https://example.invalid", oauth: false },
+          imported: { type: "local", command: ["example"], disabled: false },
+        },
+      },
+    });
+    expect(readJson(join(projectDir, ".aide", "config", "mcp.json")).mcpServers.aide)
+      .toMatchObject({ command: "aide", enabled: false });
+    expect(syncMcpServers("opencode", projectDir).project.modified).toBe(false);
+  });
+
+  it("leaves a config with unsupported syntax intact", async () => {
+    const { syncMcpServers } = await import("../core/mcp-sync.js");
+    const path = join(projectDir, "opencode.json");
+    const jsonc = '{ /* user comment */ "plugins": ["example"] }\n';
+    writeFileSync(path, jsonc);
+    writeFileSync(join(projectDir, ".mcp.json"), JSON.stringify({
+      mcpServers: { imported: { command: "example" } },
+    }));
+
+    syncMcpServers("opencode", projectDir);
+    expect(readFileSync(path, "utf-8")).toBe(jsonc);
+  });
+
   it("writes empty assistant config when servers removed", async () => {
     const { syncMcpServers } = await import("../core/mcp-sync.js");
 

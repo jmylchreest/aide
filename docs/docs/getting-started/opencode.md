@@ -12,7 +12,7 @@ One package supports both OpenCode plugin APIs:
 | --- | --- | --- |
 | 2.x (`@opencode/cli`) | `Plugin.define` domains | Supported (tested on 2.4.3) |
 | 1.18.29 and later (`opencode-ai`) | V1 `server` hooks | Supported (tested on 1.18.35, 1.19.6) |
-| older than 1.18.29 | V1 | Not supported — upgrade OpenCode |
+| older than 1.18.29 | V1 | Upgrade OpenCode to use this plugin release |
 
 The install command writes the same config for both; OpenCode 2.x reads it as is.
 `status` shows which version you have and which API it uses.

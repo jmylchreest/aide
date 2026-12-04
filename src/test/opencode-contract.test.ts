@@ -21,7 +21,7 @@ vi.mock("../core/session-init.js", async (original) => ({
 vi.mock("../core/aide-client.js", async (original) => ({
   ...(await original<object>()),
   findAideBinary: () => "aide",
-  getState: () => null,
+  getState: vi.fn(() => null),
   setState: vi.fn(),
 }));
 vi.mock("../core/skill-matcher.js", () => {
@@ -47,6 +47,7 @@ import { join } from "path";
 import { execFileSync } from "child_process";
 import { enqueueObservation } from "../lib/background-observability.js";
 import { checkPersistence } from "../core/persistence-logic.js";
+import { getState } from "../core/aide-client.js";
 import { recordToolEvent } from "../core/tool-observe.js";
 import { createEngine } from "../opencode/core/engine.js";
 import { v1Hooks } from "../opencode/v1.js";
@@ -72,13 +73,20 @@ interface Driver {
   stop(sessionId: string): Promise<void>;
   /** Host's session teardown signal. */
   end(sessionId: string): Promise<void>;
-  shellEnv(): Promise<Record<string, string>>;
+  shellEnv(sessionId: string): Promise<Record<string, string>>;
+  toolAllowed(sessionId: string, agent: string): Promise<boolean>;
   commands(): Promise<string[]>;
   runCommand(sessionId: string, name: string, args: string): Promise<void>;
   /** Texts the host was asked to continue the session with. */
   continuations(): string[];
   /** Texts the host was asked to send as prompts (commands). */
   prompts(): string[];
+}
+
+interface V2Driver extends Driver {
+  commandPrompt(): Parameters<V2Context["session"]["prompt"]>[0] | undefined;
+  errorWrite(sessionId: string): Promise<void> | void;
+  executeCommand(sessionId: string, prompt: { text: string; files: unknown[] }): Promise<void>;
 }
 
 // ----------------------------------------------------------------- V1 driver
@@ -98,13 +106,14 @@ async function v1Driver(): Promise<Driver> {
   const hooks: Hooks = v1Hooks(engine);
   const before = fx<any[]>("v1", "hook_tool.execute.before.json").find((c) => c.input.tool === "read");
   const commandParts: string[] = [];
+  let promptNumber = 0;
   return {
     async start(sid, prompt) {
       await hooks.event!({ event: { type: "session.created", properties: { info: { id: sid } } } });
       await hooks.event!({
         event: {
           type: "message.part.updated",
-          properties: { part: { id: `p-${sid}`, type: "text", text: prompt, sessionID: sid, messageID: "m" } },
+          properties: { part: { id: `p-${++promptNumber}`, type: "text", text: prompt, sessionID: sid, messageID: "m" } },
         },
       });
     },
@@ -132,14 +141,26 @@ async function v1Driver(): Promise<Driver> {
     async end(sid) {
       await hooks.event!({ event: { type: "session.deleted", properties: { info: { id: sid } } } });
     },
-    async shellEnv() {
+    async shellEnv(sid) {
       const out = { env: {} as Record<string, string> };
-      await hooks["shell.env"]!({ cwd: "/tmp" }, out);
+      await hooks["shell.env"]!({ cwd: "/tmp", sessionID: sid }, out);
       return out.env;
+    },
+    async toolAllowed(sid, agent) {
+      await hooks["chat.params"]!({ sessionID: sid, agent });
+      try {
+        await hooks["tool.execute.before"]!({ tool: "bash", sessionID: sid, callID: "tool" }, { args: {} });
+        return true;
+      } catch (error) {
+        expect(error).toBeInstanceOf(Error);
+        expect((error as Error).message).toContain("not allowed");
+        return false;
+      }
     },
     async commands() {
       const cfg: Record<string, any> = {};
       await hooks.config!(cfg);
+      expect(cfg.command["aide:magic"].template).toContain("$ARGUMENTS");
       return Object.keys(cfg.command ?? {});
     },
     async runCommand(sid, name, args) {
@@ -177,12 +198,13 @@ function channel<T>() {
   };
 }
 
-async function v2Driver(): Promise<Driver> {
+async function v2Driver(): Promise<V2Driver> {
   const hooks = new Map<string, (e: any) => Promise<void> | void>();
   const commandDefs: { name: string; execute: (i: any) => Promise<void> }[] = [];
   const synthetic: string[] = [];
-  const prompted: string[] = [];
+  const prompted: Array<Parameters<V2Context["session"]["prompt"]>[0]> = [];
   const events = channel<V2Event>();
+  let promptNumber = 0;
   const domain = (d: string) => ({
     hook: async (name: string, fn: any) => {
       hooks.set(`${d}.${name}`, fn);
@@ -196,8 +218,14 @@ async function v2Driver(): Promise<Driver> {
       synthetic: async (i: { text: string }) => {
         synthetic.push(i.text);
       },
-      prompt: async (i: { text: string }) => {
-        prompted.push(i.text);
+      prompt: async (input: Parameters<V2Context["session"]["prompt"]>[0]) => {
+        prompted.push(input);
+        await hooks.get("session.prompt")?.({
+          sessionID: input.sessionID,
+          messageID: `p-${++promptNumber}`,
+          prompt: { text: input.text },
+          metadata: input.metadata,
+        });
       },
     },
     tool: domain("tool"),
@@ -229,7 +257,9 @@ async function v2Driver(): Promise<Driver> {
   return {
     async start(sid, prompt) {
       const e = fx("v2", "hook_session.prompt.json");
-      await call("session.prompt", { ...e, sessionID: sid, prompt: { text: prompt, files: [] } });
+      await call("session.prompt", {
+        ...e, sessionID: sid, messageID: `p-${++promptNumber}`, prompt: { text: prompt, files: [] },
+      });
     },
     async system(sid) {
       const e = { ...contextFx, sessionID: sid, system: [{ type: "text", text: "host system" }] };
@@ -237,7 +267,7 @@ async function v2Driver(): Promise<Driver> {
       return e.system.slice(1).map((p: { text: string }) => p.text);
     },
     async compaction(sid) {
-      const e = { ...contextFx, sessionID: sid, system: [] as { text: string }[] };
+      const e = { ...fx("v2", "hook_session.compaction.json"), sessionID: sid, system: [] as { text: string }[] };
       await call("session.compaction", e);
       return e.system.map((p: { text: string }) => p.text);
     },
@@ -256,9 +286,17 @@ async function v2Driver(): Promise<Driver> {
       await emit("session.deleted", sid);
     },
     async shellEnv() {
-      const e = { ...fx("v2", "hook_shell.create.before.json"), env: {} as Record<string, string> };
+      const e = {
+        ...fx("v2", "hook_shell.create.before.json"),
+        env: { AIDE_SESSION_ID: "inherited", OPENCODE_SESSION_ID: "inherited" },
+      };
       await call("shell.create.before", e);
       return e.env;
+    },
+    async toolAllowed(sid, agent) {
+      const e = { ...fx("v2", "hook_permission.evaluate.json"), sessionID: sid, agent, effect: "allow" };
+      await call("permission.evaluate", e);
+      return e.effect === "allow";
     },
     async commands() {
       return commandDefs.map((d) => d.name);
@@ -267,7 +305,17 @@ async function v2Driver(): Promise<Driver> {
       await commandDefs.find((d) => d.name === name)!.execute({ sessionID: sid, prompt: { text: args }, delivery: "steer" });
     },
     continuations: () => synthetic,
-    prompts: () => prompted,
+    prompts: () => prompted.map((input) => input.text),
+    commandPrompt: () => prompted.at(-1),
+    errorWrite: (sid: string) => call("tool.execute.after", {
+      sessionID: sid, id: "failed-write", tool: "write",
+      input: { path: "/project/failed.ts" }, status: "error",
+      error: new Error("write failed"),
+    }),
+    executeCommand: (sid: string, prompt: { text: string; files: unknown[] }) =>
+      commandDefs.find((command) => command.name === "aide:magic")!.execute({
+        sessionID: sid, prompt, delivery: "steer",
+      }),
   };
 }
 
@@ -281,11 +329,12 @@ const jobs = (kind: string) =>
 describe.each([
   ["v1", v1Driver],
   ["v2", v2Driver],
-])("OpenCode %s host contract", (_host, make) => {
+])("OpenCode %s host contract", (host, make) => {
   let d: Driver;
   beforeEach(async () => {
     vi.clearAllMocks();
     vi.mocked(checkPersistence).mockReturnValue(null);
+    vi.mocked(getState).mockReturnValue(null);
     d = await make();
   });
 
@@ -307,7 +356,13 @@ describe.each([
 
   it("adds aide context to compaction", async () => {
     await d.start("ses_a", "hello");
+    vi.mocked(execFileSync).mockClear();
     expect(await d.compaction("ses_a")).toContain("<aide-welcome>WELCOME</aide-welcome>");
+    expect(vi.mocked(execFileSync)).toHaveBeenCalledWith(
+      "aide", ["session", "context", "--project=test", "--session-limit=2"], expect.anything(),
+    );
+    expect(vi.mocked(execFileSync).mock.calls.some(([, args]) =>
+      Array.isArray(args) && args[0] === "session" && args[1] === "init")).toBe(false);
   });
 
   it("records the read's file path and canonical tool name", async () => {
@@ -357,9 +412,32 @@ describe.each([
     );
   });
 
-  it("injects AIDE_* env into shells", async () => {
+  it("injects shell environment without borrowing another session's identity", async () => {
     await d.start("ses_a", "hello");
-    expect(await d.shellEnv()).toMatchObject({ AIDE_PLATFORM: "opencode", AIDE_SESSION_ID: "ses_a" });
+    await d.start("ses_b", "hello");
+    const env = await d.shellEnv("ses_a");
+    expect(env.AIDE_PLATFORM).toBe("opencode");
+    expect(env.AIDE_SESSION_ID).toBe(host === "v1" ? "ses_a" : undefined);
+    if (host === "v2") expect(env.OPENCODE_SESSION_ID).toBeUndefined();
+  });
+
+  it("isolates matched skills and clears them when the next prompt does not match", async () => {
+    await d.start("ses_a", "hello");
+    await d.start("ses_b", "please do magic");
+    expect(await d.system("ses_a")).not.toContain("<skills>SKILLBODY</skills>");
+    expect(await d.system("ses_b")).toContain("<skills>SKILLBODY</skills>");
+    await d.start("ses_b", "hello again");
+    expect(await d.system("ses_b")).not.toContain("<skills>SKILLBODY</skills>");
+  });
+
+  it("enforces the requesting agent's role only in swarm mode", async () => {
+    await d.start("ses_a", "hello");
+    await d.start("ses_b", "hello");
+    vi.mocked(getState).mockReturnValue("swarm");
+    expect(await d.toolAllowed("ses_a", "architect")).toBe(false);
+    expect(await d.toolAllowed("ses_b", "executor")).toBe(true);
+    vi.mocked(getState).mockReturnValue(null);
+    expect(await d.toolAllowed("ses_a", "architect")).toBe(true);
   });
 
   it("registers aide:<skill> commands and injects instructions when run", async () => {
@@ -386,6 +464,30 @@ describe("OpenCode v2 specifics", () => {
       expect.objectContaining({
         toolName: "Read",
         toolResponse: expect.objectContaining({ isError: true, error: "Error: file not found" }),
+      }),
+    );
+  });
+
+  it("preserves command attachments and their mention offsets", async () => {
+    const d = await v2Driver();
+    const prompt = {
+      text: " @file",
+      files: [{ uri: "file:///project/file", mention: { start: 1, end: 6, text: "@file" } }],
+    };
+    await d.executeCommand("ses_a", prompt);
+    expect(d.commandPrompt()).toMatchObject({ files: prompt.files, delivery: "steer" });
+    expect(d.commandPrompt()?.text).toMatch(/^ @file\n\n<aide-instructions>/);
+    expect(await d.system("ses_a")).toContain("<skills>SKILLBODY</skills>");
+  });
+
+  it("records a failed mutation without creating a success memory", async () => {
+    const d = await v2Driver();
+    await d.start("ses_a", "hello");
+    await d.errorWrite("ses_a");
+    expect(jobs("partial-memory")).toEqual([]);
+    expect(vi.mocked(recordToolEvent)).toHaveBeenCalledWith(
+      "aide", "/tmp", expect.objectContaining({
+        toolName: "Write", toolResponse: expect.objectContaining({ isError: true, error: "write failed" }),
       }),
     );
   });

@@ -3,7 +3,8 @@
  */
 
 import { existsSync } from "fs";
-import { spawnSync } from "child_process";
+import { sync } from "cross-spawn";
+import { dirname } from "node:path";
 import {
   configuredPluginVersion,
   getGlobalConfigPath,
@@ -44,8 +45,8 @@ function showOpenCodeConfig(path: string, running: string | null): void {
     return;
   }
   const config = readConfig(path);
-  const s = isAideConfigured(config);
-  const pinned = configuredPluginVersion(config);
+  const s = isAideConfigured(config, dirname(path));
+  const pinned = configuredPluginVersion(config, dirname(path));
   console.log(`  plugin: ${describePin(pinned, running)}`);
   if (!s.mcp) {
     console.log("  mcp:    not found");
@@ -64,16 +65,18 @@ function showOpenCodeConfig(path: string, running: string | null): void {
  */
 export function describeOpenCodeHost(
   run: () => string | null = () => {
-    const r = spawnSync("opencode", ["--version"], { encoding: "utf8", timeout: 10000 });
+    const r = sync("opencode", ["--version"], { encoding: "utf8", timeout: 10000 });
     return r.status === 0 ? r.stdout : null;
   },
 ): string {
   const out = run();
-  const version = out?.match(/\d+\.\d+\.\d+[^\s]*/)?.[0];
-  if (!version) return "not found on PATH";
-  const major = Number(version.split(".")[0]);
+  const match = out?.match(/(\d+)\.(\d+)\.(\d+)[^\s]*/);
+  if (!match) return "not found on PATH";
+  const [version, majorText, minorText, patchText] = match;
+  const major = Number(majorText);
   if (major >= 2) return `${version} (V2 plugin API)`;
-  const [, minor, patch] = version.split(".").map(Number);
+  const minor = Number(minorText);
+  const patch = Number(patchText);
   // V1 >= 1.18.29 loads the { setup, server } default export via `server`.
   const dualExport = minor > 18 || (minor === 18 && patch >= 29);
   return `${version} (V1 plugin API${dualExport ? "" : "; older than 1.18.29: not supported, upgrade OpenCode"})`;
