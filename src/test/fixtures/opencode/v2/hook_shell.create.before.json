@@ -1,0 +1,11 @@
+{
+  "command": "echo PROBE_ENV=$PROBE_ENV",
+  "cwd": "/work",
+  "timeout": 120000,
+  "shell": "/usr/bin/zsh",
+  "env": {
+    "PROBE_OUT": "/spike/out",
+    "PATH": "/usr/bin:/bin",
+    "HOME": "/spike/home"
+  }
+}

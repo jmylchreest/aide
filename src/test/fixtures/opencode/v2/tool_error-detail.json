@@ -1,0 +1,17 @@
+{
+  "message": "File not found: /nonexistent/probe-missing.txt\n\nThe folder /nonexistent does not exist. The nearest folder that does is /.",
+  "str": "Tool.Error: File not found: /nonexistent/probe-missing.txt\n\nThe folder /nonexistent does not exist. The nearest folder that does is /.",
+  "own": [
+    "message",
+    "_tag",
+    "originalLine",
+    "originalColumn",
+    "line",
+    "column",
+    "sourceURL",
+    "stack"
+  ],
+  "proto": [
+    "constructor"
+  ]
+}

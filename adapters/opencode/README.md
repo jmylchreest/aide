@@ -73,34 +73,79 @@ Or use the generator script, which creates an `opencode.json` and `.opencode/plu
 npx tsx adapters/opencode/generate.ts --plugin-path /path/to/aide
 ```
 
+OpenCode 2.x loads a plugin **directory** (with a `package.json`), not a `.ts` file. For local
+development on 2.x, build the package tree and point `plugins` at it:
+
+```bash
+(cd packages/opencode-plugin && bun run copy-src)
+# opencode.json: "plugins": ["/path/to/aide/packages/opencode-plugin"]
+```
+
+To check a change against real OpenCode builds (offline, fake model, isolated homes):
+
+```bash
+scripts/opencode-probe/e2e.sh v1=$(which opencode) v2=/path/to/@opencode/cli/bin/opencode
+```
+
+## OpenCode Versions
+
+| OpenCode | Plugin API | Status |
+| --- | --- | --- |
+| 2.x (`@opencode/cli`) | `Plugin.define` → `setup` | Supported (tested on 2.4.3) |
+| ≥ 1.18.29 (`opencode-ai`) | V1 hooks → `server` | Supported (tested on 1.18.35, 1.19.6) |
+| < 1.18.29 | V1 | Not supported |
+
+The package's default export is `{ id, setup, server }`. Both hosts share one engine
+(`src/opencode/core/engine.ts`); `v1.ts` and `v2.ts` only translate host shapes.
+
 ## What Works
 
 | Feature            | Status | Notes                                                                    |
 | ------------------ | ------ | ------------------------------------------------------------------------ |
-| Memory injection   | ✅     | Global + project memories injected via system prompt transform           |
-| Skill matching     | ✅     | Fuzzy matching on user messages, injected via system transform           |
-| Tool tracking      | ✅     | PreToolUse/PostToolUse tracking via `tool.execute.*` hooks               |
-| Session summaries  | ✅     | Git-based summaries on session idle (no transcript access)               |
-| Context compaction | ✅     | State snapshot + context injection via `experimental.session.compacting` |
-| Session cleanup    | ✅     | State cleanup on session delete                                          |
-| MCP tools          | ✅     | `memory_search`, `code_search`, `decision_get`, etc. via aide MCP        |
-| Decisions          | ✅     | Injected in welcome context from `aide session init`                     |
+| Feature            | V1 | V2 | Notes                                                                 |
+| ------------------ | -- | -- | --------------------------------------------------------------------- |
+| Memory injection   | ✅ | ✅ | Global + project memories in the system prompt (every model step)     |
+| Skill matching     | ✅ | ✅ | Fuzzy matching on user prompts (V1: user text parts; V2: prompt hook) |
+| Tool tracking      | ✅ | ✅ | Canonical names (`Bash`, `Read`, ...) and file paths                  |
+| Tool failures      | ❌ | ✅ | V1 never calls `tool.execute.after` for a failed tool                 |
+| Session summaries  | ✅ | ✅ | Git + partial-memory summaries when the agent stops                   |
+| Context compaction | ✅ | ✅ | State snapshot + context injection                                    |
+| Session cleanup    | ✅ | ✅ | `aide session end` (V1: session deleted; V2: deleted or location shutdown) |
+| Model usage        | ✅ | ✅ | Per-step tokens (V1: step-finish parts; V2: `session.step.ended`)     |
+| MCP tools          | ✅ | ✅ | `memory_search`, `code_search`, `decision_get`, etc. via aide MCP     |
+| Decisions          | ✅ | ✅ | Injected in welcome context from `aide session init`                  |
 
 ## Known Limitations
 
-### 1. No Stop Blocking (Persistence / Autopilot Mode)
+V1 provides the session ID to `shell.env`; Aide exposes it as `AIDE_SESSION_ID`.
+The V2 model's `shell` tool sets `OPENCODE_SESSION_ID` itself. V2.4's
+`shell.create.before` hook provides no session ID. Aide leaves `AIDE_SESSION_ID`
+unset, and V2 interactive shells may have neither ID.
 
-**Impact**: Medium — autopilot mode works but with a different mechanism than Claude Code.
+Aide applies swarm role restrictions to the agent that requested the tool.
+It uses V2's permission callback and the host's agent identity. On V1 hosts
+that do not call `permission.ask`, `tool.execute.before` enforces restrictions
+for model tool calls using the agent from `chat.params`.
 
-Claude Code's Stop hook can return `{ decision: "block" }` to prevent the agent from stopping (preventive). OpenCode has no equivalent mechanism — the `session.idle` event fires _after_ the agent has already stopped responding.
+### 1. Stop Blocking (Persistence / Autopilot Mode) on V1
 
-**Implementation**: The plugin uses `session.prompt()` to re-prompt the session when idle with a persistence mode active (autopilot, swarm). This is reactive (post-stop re-prompting) rather than preventive (block stop), using the same `checkPersistence()` core logic as Claude Code. The agent may briefly appear idle before being re-prompted to continue.
+**Impact**: V1 autopilot can briefly appear idle between continuations.
+
+Claude Code's Stop hook can return `{ decision: "block" }` to prevent the agent from stopping (preventive).
+
+- **V2**: `session.hook("experimental.idle")` runs just before the session goes idle; aide queues a
+  continuation with `session.synthetic(...)`, which keeps the **same execution** going.
+  Aide skips the continuation while the session's own shells or subagents are still running.
+- **V1**: there is no equivalent; `session.idle` fires _after_ the agent stopped. aide re-prompts
+  with `session.prompt()` (reactive). The agent may briefly appear idle before continuing.
+
+Both use the same `checkPersistence()` logic and iteration cap as Claude Code.
 
 ### 2. No Subagent Hooks
 
 **Impact**: Medium — swarm mode (parallel agents) is not available.
 
-Claude Code provides `SubagentStart` and `SubagentStop` hooks that aide uses for worktree management and parallel agent coordination. OpenCode does not have subagent lifecycle hooks.
+Claude Code provides `SubagentStart` and `SubagentStop` hooks that aide uses for worktree management and parallel agent coordination. OpenCode does not have subagent lifecycle hooks (V2 only lists running subagents in `experimental.idle`'s `background`).
 
 **Workarounds**:
 
@@ -132,13 +177,11 @@ Claude Code exposes OAuth-based API usage statistics (5-hour and weekly limits).
 
 **Workaround**: None. Usage tracking is omitted from the OpenCode integration.
 
-### 6. Skill Injection Timing
+### 6. Skill Injection Timing on V1
 
 **Impact**: Low — potential for duplicate processing.
 
-OpenCode's `message.part.updated` event may fire multiple times for the same message as parts are streamed. The plugin deduplicates by tracking processed part IDs, but edge cases may exist.
-
-**Workaround**: Built-in dedup with a capped set (auto-clears after 1000 entries).
+V1's `message.part.updated` event may fire multiple times for the same message as parts are streamed, and text parts carry no role. The plugin deduplicates by part ID and skips parts of assistant messages (tracked from `message.updated`). V2 delivers each user prompt once through `session.hook("prompt")`.
 
 ## Multi-Instance Orchestration
 

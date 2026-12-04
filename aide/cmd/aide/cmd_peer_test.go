@@ -90,7 +90,7 @@ func TestSessionPeerDecisions(t *testing.T) {
 	defer backend.Close()
 
 	result := SessionInitResult{}
-	sessionFetchContext(backend, "", 0, &result)
+	sessionFetchContext(backend, "", 0, true, &result)
 
 	if d := decisionByTopic(result.Decisions, "shared-topic"); d == nil || d.Value != "local-version" || d.Origin != "" {
 		t.Errorf("shared-topic = %+v, want local-version with no origin", d)
@@ -117,7 +117,7 @@ func TestSessionPeerKillSwitch(t *testing.T) {
 	defer backend.Close()
 
 	result := SessionInitResult{}
-	sessionFetchContext(backend, "", 0, &result)
+	sessionFetchContext(backend, "", 0, true, &result)
 	if d := decisionByTopic(result.Decisions, "peer-only"); d != nil {
 		t.Errorf("peer layer ran despite kill switch: %+v", d)
 	}

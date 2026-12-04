@@ -1,0 +1,31 @@
+{
+  "id": "evt_22c295cad001UYR0v4cwXi05YG",
+  "created": 1796037237933,
+  "type": "session.compaction.failed",
+  "durable": {
+    "aggregateID": "ses_dd3d6a980ffej6e6RYEE0I0G41",
+    "seq": 10,
+    "version": 1
+  },
+  "location": {
+    "directory": "/work"
+  },
+  "data": {
+    "sessionID": "ses_dd3d6a980ffej6e6RYEE0I0G41",
+    "reason": "auto",
+    "error": {
+      "type": "compaction.failed",
+      "message": "Compaction produced no summary"
+    },
+    "cost": 0,
+    "tokens": {
+      "input": 240,
+      "output": 24,
+      "reasoning": 0,
+      "cache": {
+        "read": 0,
+        "write": 0
+      }
+    }
+  }
+}

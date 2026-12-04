@@ -1,0 +1,164 @@
+"""Check V2 lifecycle hooks through a real, isolated OpenCode API server."""
+
+import base64
+import json
+import os
+from pathlib import Path
+import secrets
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+
+def eventually(check, message):
+    for _ in range(100):
+        if check():
+            return
+        time.sleep(0.1)
+    raise AssertionError(message)
+
+
+def main(opencode, aide):
+    project = Path.cwd()
+    password = secrets.token_urlsafe(24)
+    token = base64.b64encode(f"opencode:{password}".encode()).decode()
+    env = {**os.environ, "OPENCODE_PASSWORD": password}
+    url_file = Path(os.environ["OUT"]) / f"server-{os.environ['LABEL']}.log"
+    with url_file.open("w+") as log, subprocess.Popen(
+        [opencode, "serve", "--hostname", "127.0.0.1", "--port", "0"],
+        env=env,
+        stdout=log,
+    ) as server:
+        try:
+            base = None
+
+            def call(method, path, payload=None):
+                request = urllib.request.Request(
+                    base + path,
+                    method=method,
+                    data=json.dumps(payload).encode() if payload is not None else None,
+                    headers={"Authorization": f"Basic {token}", "Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    return json.load(response) if response.status != 204 else None
+
+            def ready():
+                nonlocal base
+                if server.poll() is not None:
+                    raise RuntimeError(f"OpenCode exited; see {url_file}")
+                log.seek(0)
+                for line in log:
+                    if line.startswith("server listening on "):
+                        base = line.removeprefix("server listening on ").strip()
+                        break
+                if not base:
+                    return False
+                try:
+                    return bool(call("GET", "/api/info"))
+                except urllib.error.HTTPError as error:
+                    if error.code != 503:
+                        raise
+                    return False
+                except urllib.error.URLError:
+                    return False
+
+            eventually(ready, "OpenCode API did not become ready")
+            session = call("POST", "/api/session", {"title": "Aide lifecycle probe"})["data"]["id"]
+            route = f"/api/session/{session}"
+            wait_route = f"/api/experimental/session/{session}/wait"
+            call("POST", route + "/prompt", {"text": "Hello from the first session."})
+            call("POST", wait_route)
+
+            other = call("POST", "/api/session", {"title": "Other Aide probe session"})["data"]["id"]
+            call("POST", f"/api/session/{other}/prompt", {"text": "Please debug this failing build."})
+            call("POST", f"/api/experimental/session/{other}/wait")
+            marker = "PROBE-CONTINUE the first session"
+            call("POST", route + "/synthetic", {"text": marker})
+            call("POST", wait_route)
+
+            requests = Path(os.environ["OUT"]) / f"requests-{os.environ['LABEL']}.jsonl"
+
+            def model_requests():
+                return [json.loads(line)["body"]["messages"] for line in requests.read_text().splitlines()]
+
+            continuation = [
+                messages for messages in model_requests()
+                if any(marker in str(message.get("content")) for message in messages)
+            ]
+            assert continuation, "the first session did not resume"
+            assert all(
+                "### debug" not in str(message.get("content"))
+                for messages in continuation for message in messages if message["role"] == "system"
+            ), "the first session inherited the second session's matched skill"
+
+            attachment = project / "probe-attachment.txt"
+            attachment.write_text("Aide lifecycle probe attachment\n")
+            call("POST", route + "/command", {
+                "name": "aide:debug",
+                "text": "Check how the command preserves attachments.",
+                "files": [{"uri": attachment.as_uri()}],
+            })
+            call("POST", wait_route)
+            config_path = Path(os.environ["XDG_CONFIG_HOME"]) / "opencode" / "opencode.json"
+            mcp = json.loads(config_path.read_text())["mcp"]
+            assert mcp["timeout"] == {"catalog": 10000}, "MCP sync lost native defaults"
+            assert mcp["servers"]["aide"]["command"] == [aide, "mcp"], "MCP sync removed Aide"
+            assert mcp["servers"]["disabled-probe"]["disabled"], "MCP sync enabled a disabled server"
+            assert "imported-probe" in mcp["servers"], "MCP sync did not merge the other assistant's server"
+
+            shell_results = [
+                str(message.get("content")) for messages in model_requests() for message in messages
+                if message["role"] == "tool" and "OPENCODE_SESSION_ID=" in str(message.get("content"))
+            ]
+            assert any(f"AIDE_SESSION_ID= OPENCODE_SESSION_ID={session}" in result
+                       for result in shell_results), "V2 model shell did not report its host session ID"
+            call("POST", route + "/shell", {
+                "command": "test -z \"$AIDE_SESSION_ID$OPENCODE_SESSION_ID\" && echo ok > probe-interactive-shell.txt",
+            })
+            eventually(lambda: (project / "probe-interactive-shell.txt").exists(),
+                       "V2 interactive shell received an unrelated Aide session ID")
+
+            db = Path(os.environ["XDG_DATA_HOME"]) / "opencode" / "opencode.db"
+            with sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True) as conn:
+                prompt = conn.execute(
+                    "SELECT data FROM session_message WHERE session_id = ? AND type = 'user' ORDER BY seq DESC LIMIT 1",
+                    (session,),
+                ).fetchone()
+                assert prompt and "<aide-instructions>" in prompt[0], "skill command did not submit instructions"
+                assert attachment.name in prompt[0], "skill command lost its attachment"
+
+                subprocess.run([aide, "state", "set", "mode", "eco"], check=True)
+                call("POST", route + "/compact", {})
+                call("POST", wait_route)
+                compacted = conn.execute(
+                    "SELECT 1 FROM session_message WHERE session_id = ? AND type = 'compaction' "
+                    "AND json_extract(data, '$.status') = 'completed'",
+                    (session,),
+                ).fetchone()
+                assert compacted, "compaction did not persist a completed checkpoint"
+
+            def state(key, agent=None):
+                args = [aide, "state", "get", key]
+                if agent:
+                    args.append(f"--agent={agent}")
+                return subprocess.check_output(args, text=True)
+
+            assert "eco" in state("mode"), "compaction cleared the active project mode"
+            assert "running" in state("status", session), "session was never registered"
+            call("DELETE", route)
+            eventually(lambda: "No state found" in state("status", session),
+                       "deleted session left its Aide state behind")
+
+            trace = project / ".aide" / "_logs" / "debug.log"
+            log_text = trace.read_text()
+            assert "hook session.compaction" in log_text and "event session.compaction.ended" in log_text
+            print("  ok    V2 native MCP sync, shell identity, command attachments, compaction and deletion")
+        finally:
+            server.terminate()
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

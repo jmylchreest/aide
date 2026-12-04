@@ -206,8 +206,9 @@ export interface ToolObserveInput {
  * pollute the dashboard with an "other" bucket.
  *
  * Lookup order: exact → case-insensitive → cross-harness alias.
+ * Exported so host adapters map names onto the same vocabulary.
  */
-function canonicalTool(name: string): string | undefined {
+export function canonicalToolName(name: string): string | undefined {
   return (
     Object.keys(NATIVE_TOOL_TAXONOMY).find(
       (k) => k.toLowerCase() === name.toLowerCase(),
@@ -218,7 +219,7 @@ function canonicalTool(name: string): string | undefined {
 function prepareToolObservation(cwd: string, input: ToolObserveInput) {
   const retrieval = aideRetrievalTool(input.toolName);
   const aideTool = aideWorkTool(input.toolName);
-  const name = canonicalTool(input.toolName) ?? aideTool;
+  const name = canonicalToolName(input.toolName) ?? aideTool;
   const tax = retrieval
     ? {
         category: "consume",

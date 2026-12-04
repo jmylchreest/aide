@@ -1,0 +1,25 @@
+{
+  "id": "evt_22c294b14001Mk7mO5pZK4Sc7a",
+  "created": 1796037233428,
+  "type": "session.inbox.enqueued",
+  "durable": {
+    "aggregateID": "ses_dd3d6b84effeKVaxlCLgwnV9Kk",
+    "seq": 1,
+    "version": 1
+  },
+  "location": {
+    "directory": "/work"
+  },
+  "data": {
+    "sessionID": "ses_dd3d6b84effeKVaxlCLgwnV9Kk",
+    "inboxID": "msg_22c2949f60014yx03rMObXvucu",
+    "item": {
+      "type": "user",
+      "payload": {
+        "text": "Probe run: please run a command",
+        "files": []
+      },
+      "delivery": "steer"
+    }
+  }
+}

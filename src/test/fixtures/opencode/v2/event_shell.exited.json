@@ -1,0 +1,13 @@
+{
+  "id": "evt_22c294bd9001hVJJtazZmwyx01",
+  "created": 1796037233625,
+  "type": "shell.exited",
+  "location": {
+    "directory": "/work"
+  },
+  "data": {
+    "id": "sh_22c294b91001n3HUVtJ72Z072W",
+    "exit": 0,
+    "status": "exited"
+  }
+}

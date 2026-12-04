@@ -2,6 +2,7 @@
  * Uninstall command — removes aide plugin and MCP server from OpenCode or Codex CLI config.
  */
 
+import { dirname } from "node:path";
 import {
   getGlobalConfigPath,
   getProjectConfigPath,
@@ -26,7 +27,7 @@ async function uninstallOpenCode(flags: UninstallFlags): Promise<void> {
   console.log(`Uninstalling aide plugin from OpenCode (${scope})...\n`);
 
   const existing = readConfig(configPath);
-  const before = isAideConfigured(existing);
+  const before = isAideConfigured(existing, dirname(configPath));
 
   if (!before.plugin && !before.mcp) {
     console.log(`aide is not configured in ${configPath}`);
@@ -34,7 +35,7 @@ async function uninstallOpenCode(flags: UninstallFlags): Promise<void> {
     return;
   }
 
-  const updated = removeAideFromConfig(existing);
+  const updated = removeAideFromConfig(existing, dirname(configPath));
   writeConfig(configPath, updated);
 
   console.log(`Updated: ${configPath}\n`);

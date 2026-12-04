@@ -1,0 +1,26 @@
+{
+  "id": "evt_22c294bd6001SzTypZZaoA610k",
+  "created": 1796037233622,
+  "type": "shell.created",
+  "location": {
+    "directory": "/work"
+  },
+  "data": {
+    "info": {
+      "id": "sh_22c294b91001n3HUVtJ72Z072W",
+      "status": "running",
+      "command": "echo PROBE_ENV=$PROBE_ENV",
+      "cwd": "/work",
+      "shell": "/usr/bin/zsh",
+      "file": "/spike/home-v2/.local/share/opencode/shell/3793427ba2c4827da242393401b100eec686c594/sh_22c294b91001n3HUVtJ72Z072W.out",
+      "pid": 1732636,
+      "metadata": {
+        "sessionID": "ses_dd3d6b84effeKVaxlCLgwnV9Kk",
+        "callID": "call_1796037233483"
+      },
+      "time": {
+        "started": 1796037233620
+      }
+    }
+  }
+}
