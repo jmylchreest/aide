@@ -11,7 +11,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
-import { dirname, join } from "path";
+import { dirname, isAbsolute, join } from "path";
 import { homedir } from "os";
 
 export interface McpServerConfig {
@@ -89,8 +89,35 @@ export function writeConfig(configPath: string, config: OpenCodeConfig): void {
 export function isAidePluginEntry(entry: unknown): boolean {
   return (
     typeof entry === "string" &&
-    (entry === PLUGIN_NAME || entry.startsWith(`${PLUGIN_NAME}@`))
+    (entry === PLUGIN_NAME ||
+      entry.startsWith(`${PLUGIN_NAME}@`) ||
+      localAidePluginPath(entry) !== null)
   );
+}
+
+/**
+ * A local development install: an absolute path (or file:// URL) to the
+ * plugin package directory (V2 loads directories) or to a file inside it
+ * (V1 loads files). Returns the package directory, or null.
+ */
+export function localAidePluginPath(entry: string): string | null {
+  const path = entry.startsWith("file://") ? entry.slice("file://".length) : entry;
+  if (!isAbsolute(path)) return null;
+  let dir = path;
+  for (let i = 0; i < 5; i++) {
+    const pkg = join(dir, "package.json");
+    if (existsSync(pkg)) {
+      try {
+        if (JSON.parse(readFileSync(pkg, "utf-8")).name === PLUGIN_NAME) return dir;
+      } catch {
+        /* unreadable package.json: keep walking */
+      }
+    }
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return null;
 }
 
 /** Plugin entries from both V1 (`plugin`) and V2 (`plugins`) arrays. */
@@ -133,10 +160,15 @@ export function mcpCommand(version?: string | null): string[] {
   return ["bunx", "-y", pluginSpec(version), "mcp"];
 }
 
-/** Version pinned in a config's plugin array, "" when unpinned, null when absent. */
+/**
+ * Version pinned in a config's plugin array, "" when unpinned, null when
+ * absent, `local:<dir>` for a local development install.
+ */
 export function configuredPluginVersion(config: OpenCodeConfig): string | null {
   const entry = pluginEntries(config).find(isAidePluginEntry) as string | undefined;
   if (entry === undefined) return null;
+  const local = localAidePluginPath(entry);
+  if (local) return `local:${local}`;
   return entry === PLUGIN_NAME ? "" : entry.slice(PLUGIN_NAME.length + 1);
 }
 

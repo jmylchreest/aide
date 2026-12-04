@@ -31,6 +31,7 @@ export interface StatusFlags {
 function describePin(pinned: string | null, running: string | null): string {
   if (pinned === null) return "not found";
   if (pinned === "") return "registered (unpinned — run install to pin a version)";
+  if (pinned.startsWith("local:")) return `local development build (${pinned.slice("local:".length)})`;
   if (running && pinned !== running) {
     return `v${pinned} (stale — this package is v${running}, run install to re-pin)`;
   }
@@ -44,9 +45,12 @@ function showOpenCodeConfig(path: string, running: string | null): void {
   }
   const config = readConfig(path);
   const s = isAideConfigured(config);
-  console.log(`  plugin: ${describePin(configuredPluginVersion(config), running)}`);
+  const pinned = configuredPluginVersion(config);
+  console.log(`  plugin: ${describePin(pinned, running)}`);
   if (!s.mcp) {
     console.log("  mcp:    not found");
+  } else if (pinned?.startsWith("local:")) {
+    console.log("  mcp:    registered (custom command; install would switch to the release)");
   } else if (isMcpCommandCurrent(config, running)) {
     console.log("  mcp:    registered");
   } else {

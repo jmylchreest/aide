@@ -11,6 +11,7 @@
  */
 
 import { describe, it, expect } from "vitest";
+import { join } from "path";
 import {
   addAideToConfig,
   configuredPluginVersion,
@@ -213,5 +214,28 @@ describe("describeOpenCodeHost", () => {
     expect(describeOpenCodeHost(() => "2.4.3\n")).toBe("2.4.3 (V2 plugin API)");
     expect(describeOpenCodeHost(() => "1.17.2")).toMatch(/older than 1.18.29: not supported/);
     expect(describeOpenCodeHost(() => null)).toBe("not found on PATH");
+  });
+});
+
+describe("local development installs", () => {
+  const pkgDir = join(__dirname, "..", "..", "packages", "opencode-plugin");
+
+  it("recognises the package directory (V2) and a file inside it (V1)", () => {
+    expect(isAidePluginEntry(pkgDir)).toBe(true);
+    expect(isAidePluginEntry(join(pkgDir, "src", "opencode", "index.ts"))).toBe(true);
+    expect(isAidePluginEntry(`file://${pkgDir}`)).toBe(true);
+    expect(isAidePluginEntry("/nonexistent/aide")).toBe(false);
+    expect(isAidePluginEntry("relative/path")).toBe(false);
+  });
+
+  it("reports and uninstalls a local entry", () => {
+    const config: OpenCodeConfig = { plugin: ["other", pkgDir] };
+    expect(configuredPluginVersion(config)).toBe(`local:${pkgDir}`);
+    expect(removeAideFromConfig(config).plugin).toEqual(["other"]);
+  });
+
+  it("install replaces a local entry with the release pin", () => {
+    const out = addAideToConfig({ plugin: [pkgDir] }, { version: "0.3.0" });
+    expect(out.plugin).toEqual([`${PLUGIN_NAME}@0.3.0`]);
   });
 });
