@@ -1,0 +1,47 @@
+{
+  "id": "evt_22c28fc8a001IOBV6LAsGLUZRz",
+  "type": "session.created",
+  "properties": {
+    "sessionID": "ses_dd3d70376ffezQQ2FCsrZmBZN9",
+    "info": {
+      "id": "ses_dd3d70376ffezQQ2FCsrZmBZN9",
+      "slug": "calm-circuit",
+      "version": "1.18.35",
+      "projectID": "3793427ba2c4827da242393401b100eec686c594",
+      "directory": "/work",
+      "path": "",
+      "title": "New session - 2026-11-30T11:13:33.321Z",
+      "permission": [
+        {
+          "permission": "question",
+          "pattern": "*",
+          "action": "deny"
+        },
+        {
+          "permission": "plan_enter",
+          "pattern": "*",
+          "action": "deny"
+        },
+        {
+          "permission": "plan_exit",
+          "pattern": "*",
+          "action": "deny"
+        }
+      ],
+      "cost": 0,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      },
+      "time": {
+        "created": 1796037213321,
+        "updated": 1796037213321
+      }
+    }
+  }
+}

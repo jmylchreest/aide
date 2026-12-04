@@ -1,0 +1,9 @@
+{
+  "id": "evt_22c294ca00014lVb6LhM6S8pDO",
+  "created": 1796037233824,
+  "type": "location.shutdown",
+  "location": {
+    "directory": "/work"
+  },
+  "data": {}
+}

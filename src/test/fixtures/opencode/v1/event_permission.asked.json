@@ -1,0 +1,23 @@
+{
+  "id": "evt_22c2903fa001OPX9iazDZH3Wfd",
+  "type": "permission.asked",
+  "properties": {
+    "id": "per_22c2903f9001tf7rtuwAmwg3Rp",
+    "sessionID": "ses_dd3d70376ffezQQ2FCsrZmBZN9",
+    "permission": "external_directory",
+    "patterns": [
+      "/nonexistent/*"
+    ],
+    "metadata": {
+      "filepath": "/nonexistent/probe-missing.txt",
+      "parentDir": "/nonexistent"
+    },
+    "always": [
+      "/nonexistent/*"
+    ],
+    "tool": {
+      "messageID": "msg_22c290380001oRRIWmeJ07GA1x",
+      "callID": "call_1796037215199"
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "id": "evt_22c294adb0013SWvvSsabFLMQU",
+  "created": 1796037233371,
+  "type": "vcs.branch.updated",
+  "location": {
+    "directory": "/work"
+  },
+  "data": {
+    "branch": "master"
+  }
+}
