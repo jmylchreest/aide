@@ -46,8 +46,9 @@ export async function createHooks(
 }
 
 export function v1Hooks(engine: AideEngine): Hooks {
+  const assistantMessages = new Set<string>();
   return {
-    event: ({ event }) => onEvent(engine, event),
+    event: ({ event }) => onEvent(engine, event, assistantMessages),
     config: async (input) => registerCommands(engine, input),
     "command.execute.before": async (input, output) => {
       if (!input.command.startsWith("aide:")) return;
@@ -67,7 +68,11 @@ export function v1Hooks(engine: AideEngine): Hooks {
   };
 }
 
-async function onEvent(engine: AideEngine, event: OpenCodeEvent): Promise<void> {
+async function onEvent(
+  engine: AideEngine,
+  event: OpenCodeEvent,
+  assistantMessages: Set<string>,
+): Promise<void> {
   switch (event.type) {
     case "session.created":
       await engine.sessionStarted(extractSessionId(event));
@@ -95,13 +100,28 @@ async function onEvent(engine: AideEngine, event: OpenCodeEvent): Promise<void> 
     case "session.deleted":
       await engine.sessionEnded(extractSessionId(event));
       break;
+    case "message.updated": {
+      // Text parts carry no role; remember assistant messages (announced
+      // before their parts stream) so their text isn't treated as a prompt.
+      const info = event.properties.info as { id?: string; role?: string } | undefined;
+      if (info?.id && info.role === "assistant") {
+        assistantMessages.add(info.id);
+        if (assistantMessages.size > 1000) {
+          const keep = Array.from(assistantMessages).slice(-500);
+          assistantMessages.clear();
+          for (const id of keep) assistantMessages.add(id);
+        }
+      }
+      break;
+    }
     case "message.part.updated": {
       const part = event.properties.part as OpenCodePart | undefined;
       if (!part) break;
       const usage = openCodeUsageEvent(part);
       if (usage) engine.recordObserve([usage]);
       // Skill matching: user text parts only
-      if (part.type === "text") {
+      const messageID = (part as { messageID?: string }).messageID;
+      if (part.type === "text" && !(messageID && assistantMessages.has(messageID))) {
         const text = (part as { text?: string }).text;
         if (text) await engine.userPrompt(extractSessionId(event), text, part.id || "");
       }
