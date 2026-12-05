@@ -25,6 +25,11 @@ import { BACKGROUND_HOOKS, BACKGROUND_HOOK_TIMEOUT_SECONDS } from "../lib/hook-p
 const MCP_SERVER_NAME = "aide";
 const AIDE_PLUGIN_BIN_NAME = "aide-plugin";
 
+// Package runners add node_modules/.bin to PATH only for their child process.
+function isPackageRunnerShim(path: string): boolean {
+  return /[\\/]node_modules[\\/]\.bin[\\/]/i.test(path);
+}
+
 /** Check if a hook command belongs to aide (matches both global install and local dev paths). */
 export function isAideHookCommand(command?: string): boolean {
   if (!command) return false;
@@ -58,12 +63,21 @@ function isHookCommandRunnable(command: string): boolean {
 /**
  * Resolve the command prefix for hook/mcp commands.
  *
- * If `aide-plugin` is on PATH (global npm install), use it directly.
+ * Use bunx for package-runner shims and the executable for global installs.
  * Otherwise fall back to `bun <path-to-cli>` for local dev.
  */
 function resolvePluginCommand(): { bin: string; hookPrefix: string; mcpCommand: string; mcpArgs: string[]; wrapperEnv?: Record<string, string> } {
   try {
     const resolved = whichSync.sync(AIDE_PLUGIN_BIN_NAME, { nothrow: true });
+    if (resolved && isPackageRunnerShim(resolved)) {
+      const args = ["-y", "@jmylchreest/aide-plugin"];
+      return {
+        bin: "bunx",
+        hookPrefix: `bunx ${args.join(" ")} hook`,
+        mcpCommand: "bunx",
+        mcpArgs: [...args, "mcp"],
+      };
+    }
     if (resolved) {
       return {
         bin: AIDE_PLUGIN_BIN_NAME,
@@ -581,6 +595,7 @@ export function installCodex(scope: "user" | "project"): {
   } else {
     const existingMcpRunnable =
       existingMcp &&
+      (existingMcp.command !== AIDE_PLUGIN_BIN_NAME || resolved.mcpCommand === AIDE_PLUGIN_BIN_NAME) &&
       commandIsRunnable(
         typeof existingMcp.command === "string" ? existingMcp.command : "",
         Array.isArray(existingMcp.args) ? (existingMcp.args as string[]) : [],
@@ -589,6 +604,7 @@ export function installCodex(scope: "user" | "project"): {
     if (!existingMcp || !existingMcpRunnable) {
       mcpRepaired = Boolean(existingMcp);
       mcpServers[MCP_SERVER_NAME] = {
+        ...(existingMcp?.command === AIDE_PLUGIN_BIN_NAME ? existingMcp : {}),
         command: resolved.mcpCommand,
         args: resolved.mcpArgs,
         ...(resolved.wrapperEnv ? { env: resolved.wrapperEnv } : {}),
@@ -618,6 +634,17 @@ export function installCodex(scope: "user" | "project"): {
   // so the block below regenerates them with the freshly resolved prefix.
   let hooksRepaired = false;
   if (existingHooks?.hooks) {
+    // Repair the launcher in place so custom matchers and timeouts survive.
+    if (resolved.mcpCommand !== AIDE_PLUGIN_BIN_NAME) {
+      for (const matcher of Object.values(existingHooks.hooks).flat()) {
+        for (const hook of matcher.hooks ?? []) {
+          if (hook.command?.startsWith("aide-plugin hook ")) {
+            hook.command = hook.command.replace("aide-plugin hook", () => resolved.hookPrefix);
+            hooksRepaired = true;
+          }
+        }
+      }
+    }
     const aideCommands = Object.values(existingHooks.hooks)
       .flat()
       .flatMap((m) => m.hooks ?? [])
@@ -668,7 +695,7 @@ export function installCodex(scope: "user" | "project"): {
     }
   }
 
-  if (missingEvents.length > 0 || backgroundHooksChanged) {
+  if (missingEvents.length > 0 || backgroundHooksChanged || hooksRepaired) {
     const dir = dirname(hooksPath);
     mkdirSync(dir, { recursive: true });
 
