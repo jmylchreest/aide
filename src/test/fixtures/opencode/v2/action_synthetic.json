@@ -1,0 +1,12 @@
+{
+  "id": "msg_22c294c59001dZUtKhzKiLhI2n",
+  "sessionID": "ses_dd3d6b84effeKVaxlCLgwnV9Kk",
+  "time": {
+    "created": 1796037233753
+  },
+  "type": "synthetic",
+  "payload": {
+    "text": "PROBE-CONTINUE"
+  },
+  "delivery": "queue"
+}

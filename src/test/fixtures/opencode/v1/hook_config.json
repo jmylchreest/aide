@@ -1,0 +1,13 @@
+{
+  "keys": [
+    "$schema",
+    "model",
+    "plugin",
+    "provider",
+    "plugin_origins",
+    "agent",
+    "mode",
+    "command",
+    "username"
+  ]
+}

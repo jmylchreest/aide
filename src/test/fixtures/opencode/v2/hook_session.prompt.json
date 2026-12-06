@@ -1,0 +1,9 @@
+{
+  "sessionID": "ses_dd3d6b84effeKVaxlCLgwnV9Kk",
+  "messageID": "msg_22c2949f60014yx03rMObXvucu",
+  "prompt": {
+    "text": "Probe run: please run a command",
+    "files": []
+  },
+  "delivery": "steer"
+}

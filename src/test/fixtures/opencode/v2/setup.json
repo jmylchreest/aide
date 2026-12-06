@@ -1,0 +1,45 @@
+{
+  "keys": [
+    "app",
+    "location",
+    "options",
+    "agent",
+    "aisdk",
+    "command",
+    "credential",
+    "event",
+    "experimental",
+    "generate",
+    "model",
+    "provider",
+    "integration",
+    "mcp",
+    "permission",
+    "plugin",
+    "reference",
+    "rpc",
+    "skill",
+    "storage",
+    "tool",
+    "vcs",
+    "websearch",
+    "worktree",
+    "session",
+    "shell"
+  ],
+  "location": {
+    "directory": "/work",
+    "project": {
+      "id": "3793427ba2c4827da242393401b100eec686c594",
+      "directory": "/work",
+      "canonical": "/work"
+    }
+  },
+  "app": {
+    "name": "cli",
+    "version": "2.4.3",
+    "channel": "latest"
+  },
+  "options": {},
+  "cwd": "/work"
+}

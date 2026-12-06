@@ -1,0 +1,9 @@
+{
+  "id": "evt_22c294ab7001BSl8DMRkkWXCT9",
+  "created": 1796037233335,
+  "type": "integration.updated",
+  "location": {
+    "directory": "/work"
+  },
+  "data": {}
+}
