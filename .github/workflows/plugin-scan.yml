@@ -33,7 +33,7 @@ jobs:
   scan:
     name: HOL Plugin Scanner
     if: ${{ !inputs.source_sha || inputs.source_sha == github.workflow_sha }}
-    runs-on: ${{ github.event_name != 'pull_request' && inputs.backend != 'hosted' && 'aide-linux' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && inputs.backend != 'hosted' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

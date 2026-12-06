@@ -32,7 +32,7 @@ permissions:
 jobs:
   version:
     name: Create Documentation Version
-    runs-on: ${{ github.event_name != 'pull_request' && 'aide-linux' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
     steps:
       - name: Validate tag format
         run: |

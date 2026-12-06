@@ -14,7 +14,7 @@ on:
 jobs:
   bench-smoke:
     name: Benchmark smoke (compile + run 1x)
-    runs-on: ${{ github.event_name != 'pull_request' && 'aide-linux' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: aide
@@ -36,7 +36,7 @@ jobs:
 
   bench-measure:
     name: Benchmark measurement
-    runs-on: ${{ github.event_name != 'pull_request' && 'aide-linux' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: aide
