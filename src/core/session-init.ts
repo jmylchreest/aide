@@ -345,11 +345,38 @@ export function runSessionInit(
   sessionLimit: number,
   config?: AideConfig,
 ): MemoryInjection {
-  const result: MemoryInjection = {
+  const shareImport =
+    config?.share?.autoImport || isTruthy(process.env.AIDE_SHARE_AUTO_IMPORT);
+  return loadSessionContext(binary, cwd, projectName, sessionLimit, "init", shareImport)
+    ?? emptyMemoryInjection();
+}
+
+/** Refresh context without startup side effects. Keep cached context on failure. */
+export function readSessionContext(
+  binary: string,
+  cwd: string,
+  projectName: string,
+  sessionLimit: number,
+): MemoryInjection | null {
+  return loadSessionContext(binary, cwd, projectName, sessionLimit, "context");
+}
+
+function emptyMemoryInjection(): MemoryInjection {
+  return {
     static: { global: [], project: [], decisions: [], overridingDecisions: [] },
     dynamic: { sessions: [] },
   };
+}
 
+function loadSessionContext(
+  binary: string,
+  cwd: string,
+  projectName: string,
+  sessionLimit: number,
+  command: "init" | "context",
+  shareImport = false,
+): MemoryInjection | null {
+  const result = emptyMemoryInjection();
   if (isFalsy(process.env.AIDE_MEMORY_INJECT)) {
     return result;
   }
@@ -357,18 +384,13 @@ export function runSessionInit(
   try {
     const args = [
       "session",
-      "init",
+      command,
       `--project=${projectName}`,
       `--session-limit=${sessionLimit}`,
     ];
 
     // Add --share-import if configured or env var set
-    if (
-      config?.share?.autoImport ||
-      isTruthy(process.env.AIDE_SHARE_AUTO_IMPORT)
-    ) {
-      args.push("--share-import");
-    }
+    if (shareImport) args.push("--share-import");
 
     const output = execFileSync(binary, args, {
       cwd,
@@ -376,7 +398,7 @@ export function runSessionInit(
       timeout: 15000,
     }).trim();
 
-    if (!output) return result;
+    if (!output) return null;
 
     const data: SessionInitResult = JSON.parse(output);
 
@@ -494,7 +516,8 @@ export function runSessionInit(
     }
     result.sources = sources;
   } catch {
-    // Best effort
+    // Older binaries lack the read-only command. Never fall back to init.
+    return null;
   }
 
   return result;

@@ -1,0 +1,24 @@
+{
+  "keys": [
+    "client",
+    "project",
+    "worktree",
+    "directory",
+    "experimental_workspace",
+    "serverUrl",
+    "$"
+  ],
+  "directory": "/work",
+  "worktree": "/work",
+  "project": {
+    "id": "3793427ba2c4827da242393401b100eec686c594",
+    "worktree": "/work",
+    "vcs": "git",
+    "time": {
+      "created": 1796037018791,
+      "updated": 1796037213003
+    },
+    "sandboxes": []
+  },
+  "cwd": "/work"
+}

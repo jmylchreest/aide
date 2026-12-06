@@ -1,0 +1,18 @@
+{
+  "id": "evt_22c294b57001yKiT1VR1x3ORwE",
+  "created": 1796037233495,
+  "type": "session.usage.updated",
+  "data": {
+    "sessionID": "ses_dd3d6b84effeKVaxlCLgwnV9Kk",
+    "cost": 0,
+    "tokens": {
+      "input": 120,
+      "output": 12,
+      "reasoning": 0,
+      "cache": {
+        "read": 0,
+        "write": 0
+      }
+    }
+  }
+}

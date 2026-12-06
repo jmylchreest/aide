@@ -111,6 +111,7 @@ type SessionDecision struct {
 func cmdSession(dbPath string, args []string) error {
 	return dispatchSubcmd("session", args, printSessionUsage, []subcmd{
 		{name: "init", handler: func(a []string) error { return sessionInit(dbPath, a) }},
+		{name: "context", handler: func(a []string) error { return sessionContext(dbPath, a) }},
 		{name: "end", handler: func(a []string) error { return sessionEnd(dbPath, a) }},
 	})
 }
@@ -123,13 +124,15 @@ Usage:
 
 Subcommands:
   init       Initialize a new session (reset state, cleanup, fetch context)
+  context    Fetch session context without running startup cleanup or import
   end        End a session (record end message, clear transient state)
 
 Options:
-  init:
+  init and context:
     --project=NAME       Project name for memory filtering
-    --cleanup-age=DUR    Max age for stale agent entries (default: 30m)
     --session-limit=N    Number of recent sessions to include (default: 3)
+  init only:
+    --cleanup-age=DUR    Max age for stale agent entries (default: 30m)
     --share-import       Import shared data from .aide/shared/ on session start
     --format=json        Output as JSON (default)
   end:
@@ -270,7 +273,6 @@ func sessionEndPublish(backend *Backend, dbPath string) int {
 // 5. Fetch decisions (latest per topic)
 // 6. Fetch recent session memories
 func sessionInit(dbPath string, args []string) error {
-	project := parseFlag(args, "--project=")
 	cleanupAge := DefaultSessionCleanupAge
 
 	if dur := parseFlag(args, "--cleanup-age="); dur != "" {
@@ -323,13 +325,27 @@ func sessionInit(dbPath string, args []string) error {
 		}
 	}
 
-	// 4-7. Gather context (skip if project root is invalid)
-	if validateProjectRoot(dbPath) {
-		sessionFetchContext(backend, project, sessionLimit, &result)
-	}
+	return writeSessionContext(backend, args, sessionLimit, true, &result)
+}
 
-	// Ensure nil slices become empty arrays in JSON
-	sessionInitDefaults(&result)
+func sessionContext(dbPath string, args []string) error {
+	sessionLimit, err := parseIntFlag(args, "--session-limit=", DefaultSessionLimit)
+	if err != nil {
+		return err
+	}
+	backend, err := NewBackend(dbPath)
+	if err != nil {
+		return err
+	}
+	defer backend.Close()
+	return writeSessionContext(backend, args, sessionLimit, false, &SessionInitResult{})
+}
+
+func writeSessionContext(backend *Backend, args []string, sessionLimit int, refreshPeers bool, result *SessionInitResult) error {
+	if validateProjectRoot(backend.dbPath) {
+		sessionFetchContext(backend, parseFlag(args, "--project="), sessionLimit, refreshPeers, result)
+	}
+	sessionInitDefaults(result)
 
 	out, err := json.Marshal(result)
 	if err != nil {
@@ -394,7 +410,7 @@ func autoImportShared(backend *Backend, sharedDir string) int {
 // When memory scoring is enabled (default), memories are sorted by computed
 // priority score (highest first). When scoring is disabled via
 // AIDE_MEMORY_SCORING_DISABLED=1, chronological ULID order is preserved.
-func sessionFetchContext(backend *Backend, project string, sessionLimit int, result *SessionInitResult) {
+func sessionFetchContext(backend *Backend, project string, sessionLimit int, refreshPeers bool, result *SessionInitResult) {
 	now := time.Now()
 	cfg := memoryScoringConfig()
 
@@ -481,7 +497,11 @@ func sessionFetchContext(backend *Backend, project string, sessionLimit int, res
 		}
 	}
 	result.Decisions = append(result.Decisions, cascadeDecisions(backend.dbPath, seenTopics)...)
-	result.Decisions = append(result.Decisions, peerDecisions(backend.dbPath, seenTopics)...)
+	if refreshPeers {
+		result.Decisions = append(result.Decisions, peerDecisions(backend.dbPath, seenTopics)...)
+	} else {
+		result.Decisions = append(result.Decisions, collectPeerDecisions(backend.dbPath, seenTopics, subscription.CachedRoot)...)
+	}
 
 	// Highest precedence first so guardrails lead the injected block; the
 	// ring order (local > parent > peer) is preserved within a weight, and
@@ -573,6 +593,14 @@ const peerSyncMaxAge = time.Hour
 // seenTopics is read and updated so callers can layer rings in precedence
 // order; shared by session init and `aide decision list --origin`.
 func peerDecisions(dbPath string, seenTopics map[string]bool) []SessionDecision {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return collectPeerDecisions(dbPath, seenTopics, func(root string, sub config.SubscriptionConfig) (string, error) {
+		return subscription.EnsureFresh(ctx, root, sub, peerSyncMaxAge)
+	})
+}
+
+func collectPeerDecisions(dbPath string, seenTopics map[string]bool, shareRootFor func(string, config.SubscriptionConfig) (string, error)) []SessionDecision {
 	if v := os.Getenv("AIDE_CASCADE_DISABLED"); v == "1" || strings.EqualFold(v, "true") {
 		return nil
 	}
@@ -582,10 +610,8 @@ func peerDecisions(dbPath string, seenTopics map[string]bool) []SessionDecision 
 	}
 	var out []SessionDecision
 	root := store.ProjectRootFromDB(dbPath)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	for _, sub := range subs {
-		shareRoot, err := subscription.EnsureFresh(ctx, root, sub, peerSyncMaxAge)
+		shareRoot, err := shareRootFor(root, sub)
 		if err != nil {
 			continue
 		}

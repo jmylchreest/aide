@@ -126,6 +126,33 @@ func TestSessionEndValidation(t *testing.T) {
 	}
 }
 
+func TestSessionContextPreservesActiveMode(t *testing.T) {
+	dbPath := newSessionTestDB(t)
+	backend, err := NewBackend(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.SetState("mode", "eco", ""); err != nil {
+		backend.Close()
+		t.Fatal(err)
+	}
+	backend.Close()
+
+	if err := cmdSession(dbPath, []string{"context", "--project=test", "--session-limit=2"}); err != nil {
+		t.Fatal(err)
+	}
+
+	backend, err = NewBackend(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	mode, err := backend.GetState("mode", "")
+	if err != nil || mode == nil || mode.Value != "eco" {
+		t.Fatalf("session context changed the active mode: state=%v err=%v", mode, err)
+	}
+}
+
 // TestSessionEndRoundsSeconds pins the human-readable suffix to rounding
 // (matching the original TS cleanupSession's Math.round), not truncation.
 func TestSessionEndRoundsSeconds(t *testing.T) {

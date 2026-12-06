@@ -39,7 +39,27 @@ export function resolveProjectRoot(ctx: PluginInput): {
   root: string;
   hasProjectRoot: boolean;
 } {
-  const directory = ctx.directory;
+  return resolveRootFrom({
+    directory: ctx.directory,
+    projectWorktree: ctx.project?.worktree,
+    worktree: ctx.worktree,
+  });
+}
+
+/**
+ * Host-neutral form. V1 passes ctx.directory / ctx.project.worktree /
+ * ctx.worktree; V2 passes location.directory / location.project.directory
+ * (V2 has no separate worktree).
+ */
+export function resolveRootFrom(dirs: {
+  directory?: string;
+  projectWorktree?: string;
+  worktree?: string;
+}): {
+  root: string;
+  hasProjectRoot: boolean;
+} {
+  const directory = dirs.directory;
 
   // 1. Canonical resolver, seeded with where OpenCode was invoked. Same walk
   // as the Go binary and all hooks, so every half of the session agrees on
@@ -54,11 +74,11 @@ export function resolveProjectRoot(ctx: PluginInput): {
   // 2. Fallback to OpenCode's own git resolution when the canonical walk
   // found no marker. project.worktree is dirname(git rev-parse
   // --git-common-dir), shared across worktrees; worktree is show-toplevel.
-  const projectWorktree = ctx.project?.worktree;
+  const projectWorktree = dirs.projectWorktree;
   if (projectWorktree && projectWorktree !== "/") {
     return { root: resolve(projectWorktree), hasProjectRoot: true };
   }
-  const worktree = ctx.worktree;
+  const worktree = dirs.worktree;
   if (worktree && worktree !== "/") {
     return { root: resolve(worktree), hasProjectRoot: true };
   }
