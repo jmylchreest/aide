@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 
 	"context"
 
+	"github.com/jmylchreest/aide/aide/internal/loom"
 	"github.com/jmylchreest/aide/aide/pkg/anchor"
 	"github.com/jmylchreest/aide/aide/pkg/code"
 	"github.com/jmylchreest/aide/aide/pkg/config"
@@ -48,6 +50,8 @@ type SessionInitResult struct {
 	RecentSessions             []*SessionGroup          `json:"recent_sessions"`
 	PersonalContext            []personalcontext.Record `json:"personal_context,omitempty"`
 	PersonalContextDiagnostics []string                 `json:"personal_context_diagnostics,omitempty"`
+	LoomContextHash            string                   `json:"loom_context_hash,omitempty"`
+	SuppressedGuidance         []suppressedGuidance     `json:"suppressed_guidance,omitempty"`
 
 	// Codebase Map — module entries from the survey modules analyzer,
 	// largest first, capped. Empty when the analyzer has never run.
@@ -124,6 +128,7 @@ type SessionDecision struct {
 func cmdSession(dbPath string, args []string) error {
 	return dispatchSubcmd("session", args, printSessionUsage, []subcmd{
 		{name: "init", handler: func(a []string) error { return sessionInit(dbPath, a) }},
+		{name: "context", handler: func(a []string) error { return sessionContext(dbPath, a) }},
 		{name: "end", handler: func(a []string) error { return sessionEnd(dbPath, a) }},
 	})
 }
@@ -136,6 +141,7 @@ Usage:
 
 Subcommands:
   init       Initialize a new session (reset state, cleanup, fetch context)
+  context    Read the current context without running startup actions
   end        End a session (record end message, clear transient state)
 
 Options:
@@ -145,6 +151,11 @@ Options:
     --session-limit=N    Number of recent sessions to include (default: 3)
     --share-import       Import shared data from .aide/shared/ on session start
     --format=json        Output as JSON (default)
+  context:
+    --project=NAME       Project name for memory filtering
+    --session-limit=N    Number of recent sessions to include (default: 3)
+    --if-loom-unchanged=HASH  Return only an unchanged marker when Loom inputs match
+    --harness-context-stdin  Read JSON containing already_injected absolute file paths
   end:
     --session=ID         Session ID to end (required)
     --duration=MS        Session duration in milliseconds (optional)
@@ -352,6 +363,39 @@ func sessionInit(dbPath string, args []string) error {
 	return nil
 }
 
+// sessionContext refreshes model context without resetting an active session or importing data.
+func sessionContext(dbPath string, args []string) error {
+	project := parseFlag(args, "--project=")
+	sessionLimit, err := parseIntFlag(args, "--session-limit=", DefaultSessionLimit)
+	if err != nil {
+		return err
+	}
+
+	loomInputs := readSessionLoom()
+	if hasFlag(args, "--harness-context-stdin") {
+		loomInputs, err = loomInputs.withHarnessContext(os.Stdin)
+		if err != nil {
+			return err
+		}
+	}
+	if previous := parseFlag(args, "--if-loom-unchanged="); previous != "" && previous == loomInputs.Hash {
+		return printJSON(struct {
+			NotModified bool `json:"not_modified"`
+		}{true})
+	}
+	var result SessionInitResult
+	if validateProjectRoot(dbPath) {
+		backend, err := NewBackend(dbPath)
+		if err != nil {
+			return err
+		}
+		defer backend.Close()
+		fetchSessionContext(backend, project, sessionLimit, &result, loomInputs)
+	}
+	sessionInitDefaults(&result)
+	return printJSON(result)
+}
+
 // autoImportShared imports shared data from sharedDir at session init under the
 // share.{decisions,memories}.import policy. It runs the per-record importer when
 // that layout is present and the legacy importer when flat aggregate files
@@ -403,11 +447,94 @@ func autoImportShared(backend *Backend, sharedDir string) int {
 	return imported
 }
 
+type suppressedGuidance struct {
+	SourceID string `json:"source_id"`
+	Path     string `json:"path"`
+}
+
+type sessionLoom struct {
+	Disabled   bool
+	Read       personalcontext.ReadResult
+	Teams      []string
+	Hash       string
+	Suppressed []suppressedGuidance
+}
+
+func readSessionLoom() sessionLoom {
+	var snapshot sessionLoom
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("AIDE_MEMORY_INJECT"))) {
+	case "0", "false", "off", "no":
+		snapshot.Disabled = true
+	default:
+		snapshot.Read, snapshot.Teams = loom.Read()
+	}
+	// The collection hash covers records. Admission, diagnostics and the
+	// injection budget can change even when all those records stay identical.
+	snapshot.Hash = personalcontext.HashJSON(struct {
+		Collection  string
+		Diagnostics []string
+		Teams       []string
+		Budget      int
+		Scoring     memory.ScoringConfig
+	}{snapshot.Read.Hash, snapshot.Read.Diagnostics, snapshot.Teams,
+		config.Get().Memory.InjectionTokenBudget, memoryScoringConfig()})
+	return snapshot
+}
+
+// Harness evidence applies to this read only. It never changes Loom's shared
+// inventory, watcher, or snapshot used by other sessions.
+func (snapshot sessionLoom) withHarnessContext(input io.Reader) (sessionLoom, error) {
+	data, err := io.ReadAll(io.LimitReader(input, personalcontext.MaxRequest+1))
+	if err != nil {
+		return snapshot, err
+	}
+	var report struct {
+		AlreadyInjected []string `json:"already_injected"`
+	}
+	if len(data) > personalcontext.MaxRequest || json.Unmarshal(data, &report) != nil || len(report.AlreadyInjected) > 512 {
+		return snapshot, errors.New("invalid harness context report")
+	}
+	reported := make(map[string]bool, len(report.AlreadyInjected))
+	for _, path := range report.AlreadyInjected {
+		if !filepath.IsAbs(path) {
+			continue
+		}
+		resolved, err := filepath.EvalSymlinks(path)
+		if err == nil {
+			reported[personalcontext.SourceFileID(resolved)] = true
+		}
+	}
+	var kept []personalcontext.Record
+	var skipped []string
+	for _, record := range snapshot.Read.Records {
+		if (record.Kind == "guidance" || record.Kind == "reference") && reported[record.SourceFileID] {
+			snapshot.Suppressed = append(snapshot.Suppressed, suppressedGuidance{record.SourceID, record.SourcePath})
+			skipped = append(skipped, record.Hash)
+			continue
+		}
+		kept = append(kept, record)
+	}
+	if len(skipped) > 0 {
+		snapshot.Read.Records = kept
+		snapshot.Hash = personalcontext.HashJSON(struct {
+			Base    string
+			Skipped []string
+		}{snapshot.Hash, skipped})
+	}
+	return snapshot, nil
+}
+
 // sessionFetchContext gathers memories, decisions, and recent sessions.
 // When memory scoring is enabled (default), memories are sorted by computed
 // priority score (highest first). When scoring is disabled via
 // AIDE_MEMORY_SCORING_DISABLED=1, chronological ULID order is preserved.
 func sessionFetchContext(backend *Backend, project string, sessionLimit int, result *SessionInitResult) {
+	fetchSessionContext(backend, project, sessionLimit, result, readSessionLoom())
+}
+
+func fetchSessionContext(backend *Backend, project string, sessionLimit int, result *SessionInitResult, loomInputs sessionLoom) {
+	result.LoomContextHash = loomInputs.Hash
+	result.SuppressedGuidance = loomInputs.Suppressed
 	now := time.Now()
 	cfg := memoryScoringConfig()
 
@@ -469,10 +596,11 @@ func sessionFetchContext(backend *Backend, project string, sessionLimit int, res
 
 	result.Decisions, _ = sessionProjectDecisions(backend)
 	var contextRecords []personalcontext.Record
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("AIDE_MEMORY_INJECT"))) {
-	case "0", "false", "off", "no":
-	default:
-		result.Decisions, contextRecords, result.PersonalContextDiagnostics = withPersonalContext(backend.dbPath, result.Decisions)
+	if !loomInputs.Disabled {
+		assessed, records := rankProjectContext(backend.dbPath, "", result.Decisions, loomInputs.Read, loomInputs.Teams)
+		result.Decisions = assessed.Decisions
+		result.PersonalContextDiagnostics = assessed.Diagnostics
+		contextRecords = records
 	}
 
 	var projectMems []*memory.Memory

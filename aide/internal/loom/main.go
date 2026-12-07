@@ -200,19 +200,16 @@ func listContext(inputs sourceInputs) personalcontext.ListResponse {
 		failed := source.Failed
 		latest := make(map[string]int)
 		for _, file := range source.Matches {
-			var data []byte
-			var err error
-			if file.Error != "" {
-				err = errors.New(file.Error)
-			} else {
-				data, err = readFile(file.Path)
-			}
+			data, err := readConfiguredFile(file)
 			if err == nil {
 				var record personalcontext.Record
 				record, err = decodeFile(source.fileSource, file.Relative, data)
 				if err == nil {
 					if strings.TrimSpace(record.Content) == "" {
 						continue
+					}
+					if record.Kind == "guidance" || record.Kind == "reference" {
+						record.SourceFileID = personalcontext.SourceFileID(file.ResolvedPath)
 					}
 					if record.Kind == "decision" {
 						if index, found := latest[record.Topic]; found {
@@ -385,6 +382,24 @@ func latestPersonalDecisions(inputs sourceInputs, sourceID string) (map[string]*
 		}
 	}
 	return latest, diagnostics
+}
+
+func readConfiguredFile(file observedFile) ([]byte, error) {
+	if file.Error != "" {
+		return nil, errors.New(file.Error)
+	}
+	resolved, err := filepath.EvalSymlinks(file.Path)
+	if err != nil {
+		return nil, err
+	}
+	if resolved != file.ResolvedPath {
+		return nil, errors.New("source path changed during discovery")
+	}
+	if executableSuffix(file.Path) {
+		return nil, errors.New("expected a regular, non-executable file")
+	}
+	// Open the verified target. readFile checks its type, permissions and identity.
+	return readFile(resolved)
 }
 
 func readFile(path string) ([]byte, error) {

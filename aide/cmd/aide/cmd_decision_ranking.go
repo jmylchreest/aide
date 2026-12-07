@@ -36,6 +36,10 @@ type effectiveContext struct {
 // AIDE applies scope admission and ranking to the user-owned Loom snapshot.
 func loadEffectiveContext(_ context.Context, dbPath, topic string, rows []SessionDecision) (effectiveContext, []personalcontext.Record) {
 	read, teams := loom.Read()
+	return rankProjectContext(dbPath, topic, rows, read, teams)
+}
+
+func rankProjectContext(dbPath, topic string, rows []SessionDecision, read personalcontext.ReadResult, teams []string) (effectiveContext, []personalcontext.Record) {
 	project := store.ProjectRootFromDB(dbPath)
 	if resolved, err := filepath.EvalSymlinks(project); err == nil {
 		project = resolved

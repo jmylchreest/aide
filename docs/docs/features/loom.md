@@ -41,7 +41,7 @@ The user config lives in `~/.aide/config/aide.json`.
 
 An include's `id` identifies the source. A decision carries its own `topic`, and a memory carries its own record ID. One include can produce many records. When two includes use the same ID, Loom ignores both until the collision is fixed and reports the conflicting entries. AIDE and unrelated sources continue to work.
 
-A file include accepts one `path` or a recursive `glob`. Relative locations and locations beginning with `~/` resolve from the user's home. For example, `"glob": "~/agents.d/**/*.md"` includes `~/agents.d/something.md` and matches nested Markdown files. Use an explicit absolute path for a source outside your home. Loom rejects `..` components before scanning and skips symlinks.
+A file include accepts one `path` or a recursive `glob`. Relative locations and locations beginning with `~/` resolve from the user's home. For example, `"glob": "~/agents.d/**/*.md"` includes `~/agents.d/something.md` and matches nested Markdown files. Use an explicit absolute path for a source outside your home. Loom rejects `..` components before scanning. An explicit file path can be a symlink, such as `~/AGENTS.md` pointing into a dotfiles checkout. Its target must be a readable, regular, non-executable text file. A glob can start at a symlinked directory. Within the glob, Loom follows file links whose targets stay inside the resolved glob root and skips traversal into nested symlinked directories. Use an explicit file include for a target outside the glob root. Managed stores keep their existing symlink restrictions.
 
 Scope defaults to `personal`. A team source uses a `scope_id` listed in `loom.teams`. A project source uses the active project's canonical absolute root as its `scope_id`. The source scope controls admission. Authored scope is preserved in the standalone wire records. Set project scope when a source contains records intended for a single checkout. AIDE reads Loom settings from the user file. Edit the JSON directly. Project configuration continues to control other project settings through the normal config hierarchy.
 
@@ -146,7 +146,53 @@ Filtering and budget trimming preserve the order of included files within a guid
 | `.claude/rules/**/*.md` | Claude Code discovers this directory natively. Opt in for another harness with `kind: guidance` and `format: claude-rules`. Loom preserves validated YAML `paths` as applicability in the prompt so the agent can apply the rule when working on matching files. |
 | `.claude/rules.d/**/*.md` | Use an explicit include if this is your own directory convention. Give the files sortable names when their ordering matters. |
 
-Loading the same file through a harness and Loom duplicates its content. Loom cannot see the harness's native instruction inventory. Use a supplemental directory for shared automatic injection, or keep a native-file include in a dedicated standalone workflow. Loom path order applies to Loom's output independently of the harness's order. See [Claude Code rule discovery](https://code.claude.com/docs/en/memory#organize-rules-with-clauderules).
+A harness adapter can report the files it already loaded. Without that information,
+the same file can appear in the harness's native instructions and Loom's output.
+Loom preserves its own path order. See [Claude Code rule discovery](https://code.claude.com/docs/en/memory#organize-rules-with-clauderules).
+
+## Changes during a session
+
+The primary AIDE MCP process watches Loom's user config, configured files and
+glob directories, and managed decision and memory stores. New directories are
+added to the watch set, and only files that match the configured glob are loaded.
+Changes publish an updated snapshot even when no session is asking for context.
+The explicit `aide-loom watch` command uses the same filesystem watcher.
+One-shot Loom commands build a snapshot and exit. They use no watcher or harness
+inventory. Periodic reconciliation covers missed filesystem events.
+
+A harness can call `aide session context` without running session startup.
+Pass `--if-loom-unchanged=HASH` to skip an unchanged response. To supply
+already-loaded guidance, pass `--harness-context-stdin` and send a JSON
+`already_injected` array of absolute paths to files the harness has loaded for
+that request. Loom resolves symlinks on both sides before comparing paths. A
+matching file's guidance or reference is omitted from that request, and the
+shared watch set stays available to other sessions. The adapter should report
+the files that are currently loaded, since the same path can have new contents.
+The response lists the suppressed sources, and the shared hook client writes
+them to the debug log when debug logging is enabled.
+
+OpenCode's system-prompt hook checks for Loom changes before each model request.
+It reuses the existing context when the inputs match and replaces it when an
+include, decision, memory, or guidance file changes. Removing a source stops AIDE
+from adding it to subsequent requests. A copy already in the conversation or
+in a compaction summary can remain in that history.
+
+Claude Code reports native instruction loads through `InstructionsLoaded`.
+AIDE records the loaded path for the current session, checkout, and actor. An
+edit, removal, or retargeted symlink invalidates that observation. AIDE clears
+the session's evidence at clear, resume, pre-compaction, and session end.
+
+Claude Code gets decisions and memories at session start. For file-backed
+guidance and references, AIDE waits for `UserPromptSubmit`, where it can use
+observations from Claude's asynchronous load hook. It adds each eligible file
+once per revision until the evidence state is reset. A late event can arrive
+after the first prompt, so duplication may still occur. AIDE can omit a file
+from future submissions. Claude retains text already added to the conversation.
+Claude's direct `AGENTS.md` loading through the Project instructions setting
+does not emit this event. See [Claude's hook reference](https://code.claude.com/docs/en/hooks#instructionsloaded).
+
+Codex receives Loom context through its session-start hook. OpenCode and Codex
+currently supply no loaded-file evidence.
 
 ## Inspect what was injected
 
@@ -177,4 +223,4 @@ Run `aide-loom` with one JSON request on stdin and read one JSON response on std
 
 A caller can reuse its last list if the status hash matches, or send `if_none_match` with `context.list` to receive `not_modified: true` and an empty record list when unchanged. Set `diagnostics: true` to request source diagnostics in JSON. Each operation checks its own version. Automatic AIDE lookups use the embedded provider.
 
-Loom scans the configured paths on demand, reuses private decoded snapshots when the inventory matches, and periodically revalidates file content. The optional `watch` command polls to warm that cache. AIDE sees edits on its next lookup. The watch process warms the cache without pushing changes into an already-rendered session prompt. A persistent protocol service with incremental updates remains a design goal. A future project backend could name an approved provider and namespace, with approval and credentials owned by the user.
+Loom scans the configured paths on demand, reuses private decoded snapshots when the inventory matches, and periodically revalidates file content. The optional `watch` command refreshes that cache on filesystem changes and periodically reconciles it. AIDE sees edits on its next lookup. The watch process leaves previously rendered session prompts in the harness's history. A persistent protocol service with incremental updates remains a design goal. A future project backend could name an approved provider and namespace, with approval and credentials owned by the user.

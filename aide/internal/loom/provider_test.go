@@ -171,3 +171,85 @@ func TestLoomHomeLocationsAndParentTraversal(t *testing.T) {
 		}
 	}
 }
+
+func TestLoomValidatesSymlinkTargets(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(root, "home")
+	for name, content := range map[string]string{
+		"dotfiles/AGENTS.md":      "Shared guidance.",
+		"dotfiles/next.md":        "Replacement note.",
+		"dotfiles/run.exe":        "Executable extension.",
+		"dotfiles/nested/hide.md": "Outside nested directory.",
+		"home/rules/text/source":  "Glob guidance.",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alias := filepath.Join(home, "AGENTS.md")
+	if err := os.Symlink(filepath.Join(root, "dotfiles", "AGENTS.md"), alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	link := func(name, target string) {
+		t.Helper()
+		if err := os.Symlink(filepath.Join(root, filepath.FromSlash(target)), filepath.Join(home, filepath.FromSlash(name))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link("rule-link", "home/rules")
+	link("rules/inside.md", "home/rules/text/source")
+	link("rules/outside.md", "dotfiles/AGENTS.md")
+	link("rules/nested", "dotfiles/nested")
+	link("executable.md", "dotfiles/run.exe")
+	link("broken.md", "dotfiles/missing")
+	cfg := settings{Enabled: true, Includes: []fileSource{
+		{ID: "exact", Provider: "file", Path: "~/AGENTS.md", Kind: "guidance"},
+		{ID: "glob", Provider: "file", Glob: "~/rule-link/**/*.md", Kind: "guidance"},
+		{ID: "executable", Provider: "file", Path: "~/executable.md"},
+		{ID: "broken", Provider: "file", Path: "~/broken.md"},
+	}}
+	config := filepath.Join(home, ".aide", "config", "aide.json")
+	if err := os.MkdirAll(filepath.Dir(config), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(map[string]settings{"loom": cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inputs := observeSources(home)
+	cache := new(snapshotCache)
+	first := cache.refresh(home)
+	records, _ := personalcontext.DecodeRecords(contentOnly(first))
+	if len(records) != 2 || records[0].SourcePath != "AGENTS.md" || records[0].Content != "Shared guidance." ||
+		records[1].SourcePath != "inside.md" || records[1].Content != "Glob guidance." {
+		t.Fatalf("unexpected records: %+v, diagnostics: %v", records, first.Diagnostics)
+	}
+	diagnostics := strings.Join(first.Diagnostics, "\n")
+	for _, expected := range []string{"outside the glob root", "non-executable file", "broken.md"} {
+		if !strings.Contains(diagnostics, expected) {
+			t.Errorf("missing %q diagnostic: %s", expected, diagnostics)
+		}
+	}
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	link("AGENTS.md", "dotfiles/next.md")
+	if _, err := readConfiguredFile(inputs.Files[0].Matches[0]); err == nil {
+		t.Fatal("read accepted a symlink retargeted after discovery")
+	}
+	second := cache.refresh(home)
+	records, _ = personalcontext.DecodeRecords(contentOnly(second))
+	if cache.State != "miss" || first.Hash == second.Hash || len(records) != 2 || records[0].Content != "Replacement note." {
+		t.Fatalf("retarget did not invalidate the cached content: %+v", records)
+	}
+}
