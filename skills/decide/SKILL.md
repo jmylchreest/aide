@@ -126,6 +126,10 @@ Wait for explicit user approval before recording:
 
 Record a decision when the user or team has deliberately chosen how something should work. Use the project layer for choices about the project’s features, design, or processes. Use the personal layer for defaults an individual wants their agent to follow and other developers can choose differently. Use `memorise` for experiences, findings, and feedback that inform future work.
 
+Classify a rule by whose work it governs. A merge, build, or release rule for one repository belongs to that project even when a team enforces it. A team or organisation policy can follow its members across repositories. Ask which audience the rule applies to when the wording leaves that unclear.
+
+Loom reads team policies from configured team sources. For a new or revised policy, ask the source owner where to submit it and follow their publication process. Keep the policy in that source so its audience and provenance are preserved.
+
 The current write layers are `project` and `personal`. Omitting `--layer` on `decision set` writes to the project store. A name such as `work` selects a personal store through `--personal-store=work`.
 
 | Wording | Layer and tags |
@@ -134,6 +138,8 @@ The current write layers are `project` and `personal`. Omitting `--layer` on `de
 | “For this project, put my worktrees under `~/worktrees/aide`.” | Personal. Add `project:<resolved-name>`. |
 | “For AIDE, use terse review notes when writing for me.” | Personal. Add `project:aide` after confirming the name. |
 | “Everyone runs `make check` before merging.” | Project. Save the shared build rule in the project store. |
+| “Maintainers verify migration notes before merging a major dependency upgrade in this repository.” | Project. The check governs this repository’s merge process. |
+| “Across our repositories, use organisation-approved models for work involving internal code.” | Team or organisation. Refer the policy to the owner of the team source. |
 | “Retry webhook deliveries for 24 hours.” | Project. Record the chosen product behaviour. |
 | “Keep the v1 API response shape until the next major release.” | Project. Record the agreed compatibility policy. |
 | “Deploy to staging and run smoke tests before promoting to production.” | Project. Record the release process. |
