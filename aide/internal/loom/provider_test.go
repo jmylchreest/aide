@@ -119,3 +119,55 @@ func TestLoomLocaleSort(t *testing.T) {
 		}
 	}
 }
+
+func TestLoomHomeLocationsAndParentTraversal(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	for name, content := range map[string]string{
+		"home/agents.d/something.md":      "First note.",
+		"home/agents.d/nested/testing.md": "Nested note.",
+		"elsewhere/outside.md":            "Explicit external source.",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	absolute := filepath.Join(root, "elsewhere", "outside.md")
+	includes := []fileSource{
+		{ID: "file", Provider: "file", Path: "~/agents.d/something.md"},
+		{ID: "glob", Provider: "file", Glob: "~/agents.d/**/*.md"},
+		{ID: "absolute", Provider: "file", Path: absolute},
+		{ID: "relative-escape", Provider: "file", Path: "../elsewhere/outside.md"},
+		{ID: "home-escape", Provider: "file", Glob: "~/../elsewhere/**/*.md"},
+		{ID: "absolute-escape", Provider: "file", Path: filepath.ToSlash(home) + "/../elsewhere/outside.md"},
+		{ID: "glob-escape", Provider: "file", Glob: "agents.d/**/../../*.md"},
+	}
+	response := listContext(observeSettings(home, settings{Enabled: true, Includes: includes}))
+	records, _ := personalcontext.DecodeRecords(contentOnly(response))
+	var sources []string
+	for _, record := range records {
+		sources = append(sources, record.SourceID)
+	}
+	if !reflect.DeepEqual(sources, []string{"file", "glob", "glob", "absolute"}) {
+		t.Fatalf("unexpected record sources %v; diagnostics: %v", sources, response.Diagnostics)
+	}
+	if len(response.Diagnostics) != 4 {
+		t.Fatalf("expected one diagnostic per rejected location: %v", response.Diagnostics)
+	}
+	for _, diagnostic := range response.Diagnostics {
+		if !strings.Contains(diagnostic, "parent directory (..)") {
+			t.Fatalf("expected a path validation diagnostic, got %q", diagnostic)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		for _, location := range []string{`~/.. /elsewhere/outside.md`, `~\..\elsewhere\outside.md`, `C:outside.md`, `\\.\C:\outside.md`} {
+			if _, err := resolveSourceLocation(home, location); err == nil {
+				t.Errorf("expected to reject %q", location)
+			}
+		}
+	}
+}
