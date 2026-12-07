@@ -66,6 +66,7 @@ const sidebars: SidebarsConfig = {
         "reference/cli",
         "reference/storage",
         "reference/hooks",
+        "reference/harness-integration",
         "reference/platform-comparison",
       ],
     },
