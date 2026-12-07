@@ -65,6 +65,7 @@ import {
   buildWelcomeContext as coreBuildWelcomeContext,
   formatTimeAgo,
 } from "../core/session-init.js";
+import { claudeInstructions, isFileGuidance } from "./claude-instructions.js";
 import { syncMcpServers } from "../core/mcp-sync.js";
 import type {
   AideConfig,
@@ -466,7 +467,7 @@ function persistSessionAnchor(
 }
 
 function initializeSessionContext(ctx: StartupContext) {
-  const { cwd, sessionId, log, hookStart } = ctx;
+  const { cwd, sessionId, data, log, hookStart } = ctx;
   // Reset HUD state for clean session start (FS only, fast)
   debugLog("resetHudState starting...");
   resetHudState(cwd, log);
@@ -492,6 +493,24 @@ function initializeSessionContext(ctx: StartupContext) {
   debugLog("sessionInit starting...");
   const memories = runSessionInit(cwd, projectName, 2, log, config);
   debugLog(`sessionInit complete (${Date.now() - hookStart}ms)`);
+
+  if (detectPlatform() === "claude-code" && !data.agent_id) {
+    try {
+      const instructions = claudeInstructions(data);
+      if (data.source === "clear" || data.source === "resume") instructions?.reset();
+      if (instructions) {
+        // InstructionsLoaded is asynchronous. The prompt hook can use evidence
+        // that arrives after startup, while startup still emits decisions and memories.
+        const deferred = new Set(memories.personalContext?.filter(isFileGuidance).map((record) => record.hash));
+        memories.personalContext = memories.personalContext?.filter((record) => !isFileGuidance(record));
+        memories.sources = memories.sources?.filter((source) =>
+          (source.kind !== "guidance" && source.kind !== "reference") || !deferred.has(source.id),
+        );
+      }
+    } catch (error) {
+      debugLog(`Claude instruction evidence unavailable: ${error}`);
+    }
+  }
 
   return { state, memories };
 }

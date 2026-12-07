@@ -12,6 +12,9 @@ func Enabled() bool {
 	if err != nil {
 		return false
 	}
+	if snapshot := liveSnapshot.Load(); snapshot != nil && snapshot.home == home {
+		return snapshot.inputs.Enabled
+	}
 	cfg, err := loadSettings(home)
 	return err == nil && cfg.Enabled
 }
@@ -21,20 +24,28 @@ func Read() (personalcontext.ReadResult, []string) {
 	if err != nil {
 		return personalcontext.ReadResult{}, nil
 	}
-	cfg, err := loadSettings(home)
-	if err != nil {
-		return personalcontext.ReadResult{Diagnostics: addDiagnostic(nil, "invalid user Loom config: %v", err)}, nil
+	if snapshot := liveSnapshot.Load(); snapshot != nil && snapshot.home == home {
+		return decodeSnapshot(snapshot.inputs, snapshot.cache)
 	}
-	if !cfg.Enabled {
-		return personalcontext.ReadResult{}, nil
+	_, inputs := collectSources(home)
+	if !inputs.Enabled {
+		return decodeSnapshot(inputs, snapshotCache{})
 	}
 	cache := new(snapshotCache)
-	response := cache.refreshInputs(home, observeSettings(home, cfg))
+	response := cache.refreshInputs(home, inputs)
+	return decodeSnapshot(inputs, snapshotCache{Response: response, State: cache.State})
+}
+
+func decodeSnapshot(inputs sourceInputs, cache snapshotCache) (personalcontext.ReadResult, []string) {
+	if !inputs.Enabled {
+		return personalcontext.ReadResult{Diagnostics: slices.Clone(inputs.Diagnostics)}, nil
+	}
+	response := cache.Response
 	records, diagnostics := personalcontext.DecodeRecords(response)
 	return personalcontext.ReadResult{
 		Records: records, Diagnostics: append(slices.Clone(response.Diagnostics), diagnostics...),
 		Hash: contentOnly(response).Hash, Cache: cache.State,
-	}, cfg.Teams
+	}, slices.Clone(inputs.Teams)
 }
 
 func Apply(input personalcontext.ApplyInput) (personalcontext.ApplyResponse, error) {

@@ -1,10 +1,14 @@
 package main
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/jmylchreest/aide/aide/pkg/code"
+	"github.com/jmylchreest/aide/aide/pkg/personalcontext"
 )
 
 func TestBudgetStateDisabled(t *testing.T) {
@@ -95,5 +99,60 @@ func TestSessionMemoryProjectTags(t *testing.T) {
 	}
 	if len(sessions) != 2 || !sessions["general"] || !sessions["matching"] {
 		t.Errorf("unexpected recent session groups: %v", sessions)
+	}
+}
+
+func TestSessionHarnessContextIsRequestScoped(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	guide := filepath.Join(dir, "AGENTS.md")
+	other := filepath.Join(dir, "other.md")
+	for _, file := range []string{guide, other} {
+		if err := os.WriteFile(file, []byte("Shared rule"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alias := filepath.Join(dir, "alias.md")
+	if err := os.Symlink(guide, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	initial := sessionLoom{Hash: "initial"}
+	initial.Read.Records = []personalcontext.Record{
+		{Kind: "guidance", SourceID: "shared", SourcePath: "AGENTS.md", SourceFileID: personalcontext.SourceFileID(guide), Content: "Shared rule", Hash: "guidance-1"},
+		{Kind: "reference", SourceFileID: personalcontext.SourceFileID(other), Content: "Shared rule", Hash: "guidance-2"},
+		{Kind: "decision", SourceFileID: personalcontext.SourceFileID(guide), Content: "Shared rule", Hash: "decision-1"},
+	}
+	report := func(paths ...string) *strings.Reader {
+		t.Helper()
+		data, err := json.Marshal(map[string][]string{"already_injected": paths})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.NewReader(string(data))
+	}
+	filtered, err := initial.withHarnessContext(report(alias, filepath.Join(dir, "missing.md")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filtered.Hash == initial.Hash || len(filtered.Read.Records) != 2 ||
+		filtered.Read.Records[0].Hash != "guidance-2" || filtered.Read.Records[1].Kind != "decision" ||
+		len(filtered.Suppressed) != 1 || filtered.Suppressed[0].Path != "AGENTS.md" {
+		t.Fatalf("unexpected filtered context: %+v", filtered)
+	}
+	unfiltered, err := initial.withHarnessContext(report())
+	if err != nil || unfiltered.Hash != initial.Hash || len(unfiltered.Read.Records) != 3 {
+		t.Fatalf("another request lost its guidance: %+v, %v", unfiltered.Read.Records, err)
+	}
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, alias); err != nil {
+		t.Fatal(err)
+	}
+	retargeted, err := initial.withHarnessContext(report(alias))
+	if err != nil || len(retargeted.Read.Records) != 2 || retargeted.Read.Records[0].Hash != "guidance-1" {
+		t.Fatalf("retargeted link did not match the new file: %+v, %v", retargeted.Read.Records, err)
 	}
 }

@@ -1,14 +1,12 @@
 package loom
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -24,12 +22,15 @@ import (
 )
 
 const (
-	snapshotVersion = 7
-	snapshotMaxAge  = 30 * time.Second
-	snapshotFile    = "snapshot-v1"
+	snapshotVersion  = 10
+	snapshotMaxAge   = 30 * time.Second
+	snapshotFile     = "snapshot-v1"
+	snapshotCacheDir = ".aide-loom-cache"
 )
 
 type sourceInputs struct {
+	Enabled         bool
+	Teams           []string
 	Managed         []observedStore
 	Decisions       []observedFile
 	DecisionsFailed bool
@@ -45,12 +46,13 @@ type observedSource struct {
 }
 
 type observedFile struct {
-	Path     string
-	Relative string
-	Size     int64
-	Mode     fs.FileMode
-	Modified int64
-	Error    string
+	Path         string
+	ResolvedPath string
+	Relative     string
+	Size         int64
+	Mode         fs.FileMode
+	Modified     int64
+	Error        string
 }
 
 func (f observedFile) withInfo(info fs.FileInfo, err error) observedFile {
@@ -170,11 +172,16 @@ func loadSettings(home string) (settings, error) {
 }
 
 func observeSources(home string) sourceInputs {
+	_, inputs := collectSources(home)
+	return inputs
+}
+
+func collectSources(home string) (settings, sourceInputs) {
 	cfg, err := loadSettings(home)
 	if err != nil {
-		return sourceInputs{ConfigFailed: true, Diagnostics: addDiagnostic(nil, "invalid user Loom config: %v", err)}
+		return settings{}, sourceInputs{ConfigFailed: true, Diagnostics: addDiagnostic(nil, "invalid user Loom config: %v", err)}
 	}
-	return observeSettings(home, cfg)
+	return cfg, observeSettings(home, cfg)
 }
 
 func addDiagnostic(entries []string, format string, args ...any) []string {
@@ -194,7 +201,7 @@ func observeSettings(home string, cfg settings) sourceInputs {
 	if canonical, err := filepath.EvalSymlinks(home); err == nil {
 		home = canonical
 	}
-	inputs := sourceInputs{}
+	inputs := sourceInputs{Enabled: true, Teams: cfg.Teams}
 	counts := map[string]int{"loom-config": 1}
 	for _, id := range cfg.storeIDs() {
 		counts[decisionSourceID(id)] = 1
@@ -278,14 +285,16 @@ func observeConfiguredSource(home string, source fileSource) (observedSource, er
 	}
 	paths := []string{name}
 	root := filepath.Dir(name)
+	var resolvedRoot string
 	if source.Glob != "" {
 		base, pattern := doublestar.SplitPattern(filepath.ToSlash(name))
 		root = filepath.FromSlash(base)
-		if err := checkSourcePath(root); err != nil {
+		resolvedRoot, err = filepath.EvalSymlinks(root)
+		if err != nil {
 			return fail(err)
 		}
 		paths = nil
-		err = doublestar.GlobWalk(os.DirFS(root), pattern, func(path string, entry fs.DirEntry) error {
+		err = doublestar.GlobWalk(os.DirFS(resolvedRoot), pattern, func(path string, entry fs.DirEntry) error {
 			if entry.IsDir() {
 				return nil
 			}
@@ -315,11 +324,7 @@ func observeConfiguredSource(home string, source fileSource) (observedSource, er
 			continue
 		}
 		file := observedFile{Path: path, Relative: relative(path)}
-		if err := checkSourcePath(path); err != nil {
-			observed.Matches = append(observed.Matches, file.withInfo(nil, err))
-		} else {
-			observed.Matches = append(observed.Matches, file.withInfo(os.Lstat(path)))
-		}
+		observed.Matches = append(observed.Matches, observeConfiguredFile(file, resolvedRoot))
 	}
 	if observed.Failed {
 		return observed, errors.New("glob scan incomplete")
@@ -328,6 +333,21 @@ func observeConfiguredSource(home string, source fileSource) (observedSource, er
 		return observed, errors.New("no files matched")
 	}
 	return observed, nil
+}
+
+func observeConfiguredFile(file observedFile, resolvedRoot string) observedFile {
+	resolved, err := filepath.EvalSymlinks(file.Path)
+	if err != nil {
+		return file.withInfo(nil, err)
+	}
+	if resolvedRoot != "" {
+		rel, err := filepath.Rel(resolvedRoot, resolved)
+		if err != nil || !filepath.IsLocal(rel) {
+			return file.withInfo(nil, errors.New("symlink target is outside the glob root; use an explicit path include"))
+		}
+	}
+	file.ResolvedPath = resolved
+	return file.withInfo(os.Lstat(resolved))
 }
 
 // Treat the home shorthand as a relative path after checking the original
@@ -445,9 +465,9 @@ func (cache *snapshotCache) refreshInputs(home string, inputs sourceInputs) pers
 
 	response := listContext(inputs)
 	if personalcontext.HashJSON(observeSources(home)) != hash {
-		// An edit overlapped the read. Return a fresh read and let the next
-		// lookup retry publication instead of caching a moving snapshot.
-		return listContext(observeSources(home))
+		// Let the next lookup retry publication. The captured records and
+		// their team settings must come from the same read.
+		return response
 	}
 	*cache = snapshotCache{Version: snapshotVersion, State: "miss", InputsHash: hash, ReadAt: time.Now(), Response: response}
 	if dir != nil {
@@ -478,26 +498,5 @@ func (cache *snapshotCache) save(dir *os.Root) {
 }
 
 func openCache(home string) *os.Root {
-	return personalcontext.OpenCache(home, ".aide-loom-cache")
-}
-
-func watch(home string) error {
-	dir := openCache(home)
-	if dir == nil {
-		return errors.New("watch requires a private personal context cache directory")
-	}
-	dir.Close()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	cache := new(snapshotCache)
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	for {
-		cache.refresh(home)
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-		}
-	}
+	return personalcontext.OpenCache(home, snapshotCacheDir)
 }

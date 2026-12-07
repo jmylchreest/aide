@@ -150,11 +150,15 @@ export interface SessionInitResult {
     scope_id?: string;
     applicability?: DecisionApplicability;
     source_id: string;
+    source_path?: string;
     hash?: string;
     weight_modifier?: number;
     content: string;
   }>;
   personal_context_diagnostics?: string[];
+  loom_context_hash?: string;
+  not_modified?: boolean;
+  suppressed_guidance?: Array<{ source_id: string; path: string }>;
   recent_sessions: Array<{
     session_id: string;
     last_at: string;
@@ -204,6 +208,7 @@ export interface MemoryInjection {
   retentionNote?: string;
   personalContext?: SessionInitResult["personal_context"];
   personalContextDiagnostics?: string[];
+  loomContextHash?: string;
   assessedDecisions?: boolean;
   sources?: InjectedSource[];
 }

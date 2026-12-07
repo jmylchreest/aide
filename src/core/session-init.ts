@@ -34,6 +34,7 @@ import type {
 import { DEFAULT_CONFIG, DECISION_PRECEDENCE_OVERRIDE } from "./types.js";
 import { isTruthy, isFalsy } from "../lib/hook-utils.js";
 import { anchoredRoot } from "../lib/anchor.js";
+import { debug } from "../lib/logger.js";
 
 /**
  * Ensure all .aide directories exist
@@ -346,40 +347,69 @@ export function runSessionInit(
   sessionLimit: number,
   config?: AideConfig,
 ): MemoryInjection {
+  const args = [
+    "session",
+    "init",
+    `--project=${projectName}`,
+    `--session-limit=${sessionLimit}`,
+  ];
+  if (config?.share?.autoImport || isTruthy(process.env.AIDE_SHARE_AUTO_IMPORT)) {
+    args.push("--share-import");
+  }
+  return loadSessionContext(binary, cwd, args) ?? {
+    static: { global: [], project: [], decisions: [], overridingDecisions: [] },
+    dynamic: { sessions: [] },
+  };
+}
+
+/** Refresh prompt data without running the session startup actions. */
+export function readSessionContext(
+  binary: string,
+  cwd: string,
+  projectName: string,
+  sessionLimit: number,
+  loomContextHash?: string,
+  alreadyInjectedPaths?: readonly string[],
+): MemoryInjection | undefined {
+  const args = [
+    "session",
+    "context",
+    `--project=${projectName}`,
+    `--session-limit=${sessionLimit}`,
+  ];
+  if (loomContextHash) args.push(`--if-loom-unchanged=${loomContextHash}`);
+  if (!alreadyInjectedPaths?.length) return loadSessionContext(binary, cwd, args);
+  args.push("--harness-context-stdin");
+  return loadSessionContext(binary, cwd, args, JSON.stringify({ already_injected: alreadyInjectedPaths }));
+}
+
+function loadSessionContext(
+  binary: string,
+  cwd: string,
+  args: string[],
+  input?: string,
+): MemoryInjection | undefined {
+  if (isFalsy(process.env.AIDE_MEMORY_INJECT)) return undefined;
+
   const result: MemoryInjection = {
     static: { global: [], project: [], decisions: [], overridingDecisions: [] },
     dynamic: { sessions: [] },
   };
-
-  if (isFalsy(process.env.AIDE_MEMORY_INJECT)) {
-    return result;
-  }
-
   try {
-    const args = [
-      "session",
-      "init",
-      `--project=${projectName}`,
-      `--session-limit=${sessionLimit}`,
-    ];
-
-    // Add --share-import if configured or env var set
-    if (
-      config?.share?.autoImport ||
-      isTruthy(process.env.AIDE_SHARE_AUTO_IMPORT)
-    ) {
-      args.push("--share-import");
-    }
-
     const output = execFileSync(binary, args, {
       cwd,
+      input,
       encoding: "utf-8",
       timeout: 15000,
     }).trim();
 
-    if (!output) return result;
+    if (!output) return undefined;
 
     const data: SessionInitResult = JSON.parse(output);
+    if (data.not_modified) return undefined;
+    for (const record of data.suppressed_guidance ?? []) {
+      debug("session-context", `Loom skipped already-loaded guidance ${JSON.stringify(record.path)} (source ${JSON.stringify(record.source_id)})`);
+    }
 
     // Surface retention pruning — a silent mass deletion (e.g. first sweep
     // after a default-TTL change) must leave a user-visible trace.
@@ -414,6 +444,7 @@ export function runSessionInit(
     );
     result.personalContext = data.personal_context;
     result.personalContextDiagnostics = data.personal_context_diagnostics;
+    result.loomContextHash = data.loom_context_hash;
     result.static.overridingDecisions = data.decisions
       .filter((d) => (d.precedence ?? 0) >= DECISION_PRECEDENCE_OVERRIDE)
       .map(renderDecision);
@@ -522,11 +553,11 @@ export function runSessionInit(
       });
     }
     result.sources = sources;
+    return result;
   } catch {
-    // Best effort
+    // Keep the last successful context when a refresh cannot reach AIDE.
+    return undefined;
   }
-
-  return result;
 }
 
 /**
@@ -562,6 +593,19 @@ export function formatTimeAgo(isoTimestamp: string): string {
   } catch {
     return "";
   }
+}
+
+export function formatLoomGuidance(records: NonNullable<MemoryInjection["personalContext"]>): string {
+  const lines = ["## Guidance and References", ""];
+  for (const record of records) {
+    lines.push(
+      `### ${record.kind} (${[record.source_id, record.scope, record.scope_id, applicabilityLabel(record.applicability)].filter(Boolean).join(", ")})`,
+      "",
+      record.content,
+      "",
+    );
+  }
+  return lines.join("\n");
 }
 
 /**
@@ -692,15 +736,7 @@ export function buildWelcomeContext(
   }
 
   if (memories.personalContext?.length) {
-    lines.push("## Guidance and References", "");
-    for (const record of memories.personalContext) {
-      lines.push(
-        `### ${record.kind} (${[record.source_id, record.scope, record.scope_id, applicabilityLabel(record.applicability)].filter(Boolean).join(", ")})`,
-        "",
-        record.content,
-        "",
-      );
-    }
+    lines.push(formatLoomGuidance(memories.personalContext));
   }
 
   if (memories.dynamic.sessions.length > 0) {

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/jmylchreest/aide/aide/pkg/memory"
@@ -109,6 +110,7 @@ type Record struct {
 	SourceScope    memory.DecisionScope       `json:"source_scope,omitempty"`
 	SourceScopeID  string                     `json:"source_scope_id,omitempty"`
 	SourcePath     string                     `json:"source_path,omitempty"`
+	SourceFileID   string                     `json:"source_file_id,omitempty"`
 	WeightModifier int                        `json:"weight_modifier,omitempty"`
 	Content        string                     `json:"content"`
 	Topic          string                     `json:"topic,omitempty"`
@@ -162,6 +164,11 @@ type Status struct {
 	Hash        string   `json:"hash"`
 	Diagnostics []string `json:"diagnostics,omitempty"`
 	Sources     []Source `json:"sources"`
+}
+
+// SourceFileID identifies a canonical local path without exposing it in the snapshot.
+func SourceFileID(realpath string) string {
+	return HashJSON(filepath.ToSlash(filepath.Clean(realpath)))
 }
 
 // HashJSON hashes the deterministic JSON encoding of typed wire values.

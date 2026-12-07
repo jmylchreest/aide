@@ -37,11 +37,6 @@ func decisionContext(backend *Backend, args []string) error {
 	return nil
 }
 
-func withPersonalContext(dbPath string, rows []SessionDecision) ([]SessionDecision, []personalcontext.Record, []string) {
-	result, other := loadEffectiveContext(context.Background(), dbPath, "", rows)
-	return result.Decisions, other, result.Diagnostics
-}
-
 type personalCandidate struct {
 	personalcontext.Record
 	sources    []string

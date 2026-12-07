@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "fs";
+import { mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 import { createHooks } from "../opencode/hooks.js";
@@ -78,6 +78,57 @@ Deploy instructions.
     const combined = output.system.join("\n");
     expect(combined).toContain("<aide-skills>");
     expect(combined).toContain("Deploy Skill");
+  });
+
+  it.skipIf(process.platform === "win32")("refreshes and removes Loom context without reinitializing the session", async () => {
+    const bin = join(projectDir, ".aide", "bin");
+    const config = join(projectDir, "context-response.json");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "aide"), `#!/bin/sh
+case "$1 $2" in
+  "session init"|"session context")
+    printf '%s\\n' "$*" >> context-requests.log
+    cat context-response.json
+    ;;
+esac
+`, { mode: 0o755 });
+    const context = (hash: string, content?: string) => {
+      writeFileSync(config, JSON.stringify({
+        loom_context_hash: hash,
+        global_memories: [],
+        project_memories: [],
+        decisions: [],
+        recent_sessions: [],
+        personal_context: content ? [{ kind: "guidance", source_id: "test", content }] : [],
+      }));
+    };
+    context("initial", "Initial Loom guidance");
+    const hooks = await createHooks(projectDir, projectDir, mockClient);
+    await hooks.event?.({ event: { type: "session.created", properties: { info: { id: "s-1" } } } });
+
+    async function prompt() {
+      const output = { system: [] as string[] };
+      await hooks["experimental.chat.system.transform"]?.(
+        { sessionID: "s-1", model: { providerID: "x", modelID: "y" } },
+        output,
+      );
+      return output.system.join("\n");
+    }
+
+    writeFileSync(config, JSON.stringify({ not_modified: true }));
+    expect(await prompt()).toContain("Initial Loom guidance");
+
+    context("changed", "New Loom guidance");
+    const updated = await prompt();
+    expect(updated).toContain("New Loom guidance");
+    expect(updated).not.toContain("Initial Loom guidance");
+
+    context("removed");
+    expect(await prompt()).not.toContain("New Loom guidance");
+    const requests = readFileSync(join(projectDir, "context-requests.log"), "utf8").trim().split("\n");
+    expect(requests.filter((request) => request.startsWith("session init"))).toHaveLength(1);
+    expect(requests.filter((request) => request.startsWith("session context"))).toHaveLength(3);
+    expect(requests.at(-1)).toContain("--if-loom-unchanged=changed");
   });
 
   it("config handler registers commands with template that avoids native skill tool", async () => {

@@ -37,6 +37,7 @@ import {
   cleanupStaleStateFiles,
   resetHudState,
   runSessionInit,
+  readSessionContext,
   buildWelcomeContext,
 } from "../core/session-init.js";
 import { syncMcpServers } from "../core/mcp-sync.js";
@@ -124,6 +125,7 @@ interface AideState {
   binary: string | null;
   cwd: string;
   worktree: string;
+  projectName: string;
   /** Root of the aide plugin package (for finding bundled skills) */
   pluginRoot: string | null;
   /** Skip initializing aide for non-project directories */
@@ -162,6 +164,7 @@ export async function createHooks(
     binary: null,
     cwd,
     worktree,
+    projectName: "",
     pluginRoot: pluginRoot || null,
     skipInit: options?.skipInit ?? false,
     sessionState: null,
@@ -382,11 +385,11 @@ function initializeAide(state: AideState): void {
     });
 
     if (state.binary) {
-      const projectName = getProjectName(state.cwd);
+      state.projectName = getProjectName(state.cwd);
       state.memories = runSessionInit(
         state.binary,
         state.cwd,
-        projectName,
+        state.projectName,
         2,
         config,
       );
@@ -1144,35 +1147,8 @@ function createCompactionHandler(
       }
     }
 
-    // Refresh welcomeContext so the just-saved session summary is included.
-    // Without this, post-compaction context would use the stale welcome built
-    // at session start — missing the current session's work-so-far summary.
-    if (state.binary && state.sessionState) {
-      try {
-        const projectName = getProjectName(state.cwd);
-        const freshMemories = runSessionInit(
-          state.binary,
-          state.cwd,
-          projectName,
-          2,
-        );
-        for (const diagnostic of freshMemories.personalContextDiagnostics ?? []) debug(SOURCE, diagnostic);
-        state.memories = freshMemories;
-        state.welcomeContext = buildWelcomeContext(
-          state.sessionState,
-          freshMemories,
-        );
-        debug(
-          SOURCE,
-          "Refreshed welcomeContext after pre-compaction summary save",
-        );
-      } catch (err) {
-        debug(
-          SOURCE,
-          `Failed to refresh welcomeContext (non-fatal, using stale): ${err}`,
-        );
-      }
-    }
+    // Read newly saved partial memories without rerunning session startup.
+    refreshWelcomeContext(state, true);
 
     // Inject preserved context into compaction
     if (state.welcomeContext) {
@@ -1187,6 +1163,24 @@ function createCompactionHandler(
 // =============================================================================
 // System prompt transform (memory + skill injection)
 // =============================================================================
+
+function refreshWelcomeContext(state: AideState, force = false): void {
+  const previousHash = state.memories?.loomContextHash;
+  if (!state.binary || !state.sessionState || !previousHash) return;
+
+  const context = readSessionContext(
+    state.binary,
+    state.cwd,
+    state.projectName,
+    2,
+    force ? undefined : previousHash,
+  );
+  if (!context) return;
+
+  for (const diagnostic of context.personalContextDiagnostics ?? []) debug(SOURCE, diagnostic);
+  state.memories = context;
+  state.welcomeContext = buildWelcomeContext(state.sessionState, context);
+}
 
 // Count the exact strings this adapter adds. These observations can recur on
 // each transform; they are neither unique source counts nor provider usage.
@@ -1229,6 +1223,7 @@ function createSystemTransformHandler(
 ) => Promise<void> {
   return async (_input, output) => {
     const previousLength = output.system.length;
+    refreshWelcomeContext(state);
     // Inject welcome context (memories, decisions, etc.) into system prompt
     if (state.welcomeContext) {
       output.system.push(state.welcomeContext);
