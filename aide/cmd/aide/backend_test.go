@@ -245,3 +245,30 @@ func TestReflectAcceptDaemonRetry(t *testing.T) {
 		t.Fatal(hits, err)
 	}
 }
+
+func TestReindexThroughLiveDaemon(t *testing.T) {
+	var st *store.CombinedStore
+	path := startDaemonWithStore(t, func(path string) (store.Store, error) {
+		var err error
+		st, err = store.NewCombinedStore(path)
+		return st, err
+	})
+	if err := st.Bolt().AddMemory(&memory.Memory{ID: "missing", Content: "kestrel"}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewBackend(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if !b.UsingGRPC() {
+		t.Fatal("expected daemon")
+	}
+	if err := cmdReindex(path); err != nil {
+		t.Fatal(err)
+	}
+	hits, err := b.SearchMemoriesWithScore("kestrel", 1, 0, nil)
+	if err != nil || len(hits) != 1 || hits[0].Memory.ID != "missing" {
+		t.Fatalf("got %v, %v", hits, err)
+	}
+}

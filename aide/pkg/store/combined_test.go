@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -414,5 +415,83 @@ func TestReopenRepairsIncompleteMemoryIndex(t *testing.T) {
 	hits, err := cs.SearchMemoriesWithScore("kestrel", 1, []string{})
 	if err != nil || len(hits) != 1 || hits[0].ID != "139" {
 		t.Fatalf("hits %v, err %v", hits, err)
+	}
+}
+
+func TestMemoryIndexAuditEqualCounts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "store.db")
+	makeDrift := func(st *CombinedStore) {
+		t.Helper()
+		if err := st.bolt.AddMemory(&memory.Memory{ID: "right", Content: "kestrel"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.search.DeleteMemory("right"); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.search.IndexMemory(&memory.Memory{ID: "wrong", Content: "orphan"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := NewCombinedStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeDrift(st)
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st, err = NewCombinedStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	check := func() {
+		t.Helper()
+		h, err := st.SearchMemories("kestrel", 1)
+		if err != nil || len(h) != 1 || h[0].ID != "right" {
+			t.Fatalf("hits %v, err %v", h, err)
+		}
+		n, err := st.SearchCount()
+		if err != nil || n != 1 {
+			t.Fatalf("count %v, err %v", n, err)
+		}
+	}
+	check()
+	makeDrift(st)
+	if _, err := st.ReindexMemories(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}
+
+func TestOnlineReindexWithReadsAndWrites(t *testing.T) {
+	st, _, cleanup := setupTestCombinedStore(t)
+	defer cleanup()
+	for i := 0; i < 260; i++ {
+		if err := st.bolt.AddMemory(&memory.Memory{ID: fmt.Sprint(i), Content: "old"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() { _, err := st.ReindexMemories(context.Background()); done <- err }()
+	if err := st.UpdateMemory(&memory.Memory{ID: "1", Content: "kestrel"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SearchMemories("old", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteMemory("259"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	h, err := st.SearchMemories("kestrel", 1)
+	if err != nil || len(h) != 1 || h[0].ID != "1" {
+		t.Fatalf("hits %v, err %v", h, err)
+	}
+	n, err := st.SearchCount()
+	if err != nil || n != 259 {
+		t.Fatalf("count %v, err %v", n, err)
 	}
 }
