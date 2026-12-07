@@ -19,7 +19,7 @@ describe("prepared context accounting", () => {
       name: "decision-topic", content: "Private guidance.",
       loomOrigins: [
         { source_id: "team-guide", scope: "team", weight_modifier: 3, hash: "hash-1" },
-        { source_id: "personal-decisions", scope: "personal", weight_modifier: 0, hash: "hash-2" },
+        { source_id: "personal-decisions:work", store_id: "work", scope: "personal", project_tags: ["project:aide"], weight_modifier: 0, hash: "hash-2" },
       ],
     };
     const provenance = loomProvenance(source, 2);

@@ -84,17 +84,23 @@ func run(args []string, input io.Reader, output io.Writer) error {
 			personalcontext.ListMethod:   {personalcontext.ListVersion},
 			personalcontext.StatusMethod: {personalcontext.StatusVersion},
 			personalcontext.PromptMethod: {personalcontext.PromptVersion},
-			personalcontext.ApplyMethod:  {personalcontext.ApplyVersion},
+			personalcontext.ApplyMethod:  {personalcontext.ApplyVersion, personalcontext.ApplyStoreVersion},
 		}})
-	case req.Method == personalcontext.ApplyMethod && req.Version == personalcontext.ApplyVersion:
+	case req.Method == personalcontext.ApplyMethod && (req.Version == personalcontext.ApplyVersion || req.Version == personalcontext.ApplyStoreVersion):
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return err
 		}
-		response, err := applyDecision(home, req.Apply)
-		if err != nil {
-			response = personalcontext.ApplyResponse{Version: personalcontext.ApplyVersion, Status: "rejected", Error: err.Error()}
+		var response personalcontext.ApplyResponse
+		if req.Version == personalcontext.ApplyVersion && req.Apply != nil && req.Apply.StoreID != "" {
+			err = errors.New("explicit store_id requires decision.apply version 2")
+		} else {
+			response, err = applyDecision(home, req.Apply)
 		}
+		if err != nil {
+			response = personalcontext.ApplyResponse{Status: "rejected", Error: err.Error()}
+		}
+		response.Version = req.Version
 		return encoder.Encode(response)
 	case req.Method == personalcontext.ListMethod && req.Version == personalcontext.ListVersion,
 		req.Method == personalcontext.StatusMethod && req.Version == personalcontext.StatusVersion,
@@ -161,9 +167,10 @@ func listContext(inputs sourceInputs) personalcontext.ListResponse {
 		response.Sources = append(response.Sources, personalcontext.Source{ID: id, Status: status})
 	}
 
-	if inputs.Enabled {
-		records, status, diagnostics := decisionRecords(fileSource{ID: decisionsID, Scope: memory.DecisionScopePersonal}, inputs)
-		appendSource(decisionsID, status, records)
+	for _, managed := range inputs.Managed {
+		sourceID := decisionSourceID(managed.ID)
+		records, status, diagnostics := decisionRecords(sourceID, managed.ID, managed.Inputs)
+		appendSource(sourceID, status, records)
 		for _, diagnostic := range diagnostics {
 			response.Diagnostics = addDiagnostic(response.Diagnostics, "%s", diagnostic)
 		}
@@ -303,8 +310,8 @@ func markdownParts(data []byte) (front, body []byte, ok bool) {
 	return nil, nil, false
 }
 
-func decisionRecords(source fileSource, inputs sourceInputs) ([]personalcontext.Record, string, []string) {
-	latest, diagnostics := latestPersonalDecisions(inputs)
+func decisionRecords(sourceID, storeID string, inputs sourceInputs) ([]personalcontext.Record, string, []string) {
+	latest, diagnostics := latestPersonalDecisions(inputs, sourceID)
 	topics := make([]string, 0, len(latest))
 	for topic := range latest {
 		topics = append(topics, topic)
@@ -315,16 +322,10 @@ func decisionRecords(source fileSource, inputs sourceInputs) ([]personalcontext.
 		d := latest[topic]
 		metadata := d.DecisionMetadata
 		if metadata.Scope == "" {
-			metadata.Scope = source.Scope
-			if metadata.Scope == "" {
-				metadata.Scope = memory.DecisionScopePersonal
-			}
-		}
-		if metadata.ScopeID == "" && metadata.Scope == source.Scope {
-			metadata.ScopeID = source.ScopeID
+			metadata.Scope = memory.DecisionScopePersonal
 		}
 		records = append(records, personalcontext.Record{
-			Kind: "decision", SourceID: source.ID, SourceScope: memory.DecisionScopePersonal, Topic: d.Topic, Content: d.Decision,
+			Kind: "decision", StoreID: storeID, SourceID: sourceID, SourceScope: memory.DecisionScopePersonal, Topic: d.Topic, Content: d.Decision,
 			Rationale: d.Rationale, Details: d.Details, DecisionContext: d.DecisionContext,
 			DecisionMetadata: metadata, CreatedAt: d.CreatedAt.UTC().Format(time.RFC3339Nano),
 			DecidedBy: d.DecidedBy, Precedence: &d.Precedence, References: d.References, Checkout: d.Checkout,
@@ -346,21 +347,21 @@ func sourceStatus(count int, failed bool) string {
 	}
 }
 
-func latestPersonalDecisions(inputs sourceInputs) (map[string]*memory.Decision, []string) {
+func latestPersonalDecisions(inputs sourceInputs, sourceID string) (map[string]*memory.Decision, []string) {
 	latest := make(map[string]*memory.Decision)
 	var diagnostics []string
 	if inputs.DecisionsFailed {
-		diagnostics = addDiagnostic(diagnostics, "personal decision scan incomplete")
+		diagnostics = addDiagnostic(diagnostics, "personal decision scan incomplete for %q", sourceID)
 	}
 	for _, file := range inputs.Decisions {
 		data, err := readFile(file.Path)
 		if err != nil {
-			diagnostics = addDiagnostic(diagnostics, "source %q skipped %q: %v", decisionsID, file.Relative, err)
+			diagnostics = addDiagnostic(diagnostics, "source %q skipped %q: %v", sourceID, file.Relative, err)
 			continue
 		}
 		d, err := contextshare.ParseDecision(data)
 		if err != nil || d.DecisionContext.Validate(d.Topic) != nil {
-			diagnostics = addDiagnostic(diagnostics, "source %q skipped %q: invalid decision Markdown", decisionsID, file.Relative)
+			diagnostics = addDiagnostic(diagnostics, "source %q skipped %q: invalid decision Markdown", sourceID, file.Relative)
 			continue
 		}
 		if previous := latest[d.Topic]; previous == nil || d.CreatedAt.After(previous.CreatedAt) {

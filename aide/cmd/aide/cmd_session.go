@@ -556,6 +556,8 @@ func memoryScopeBias(scope memory.DecisionScope) int {
 }
 
 type loomOrigin struct {
+	StoreID        string               `json:"store_id,omitempty"`
+	ProjectTags    []string             `json:"project_tags,omitempty"`
 	SourceID       string               `json:"source_id"`
 	Hash           string               `json:"hash"`
 	Scope          memory.DecisionScope `json:"scope"`
@@ -566,7 +568,16 @@ type loomOrigin struct {
 }
 
 func recordOrigin(record personalcontext.Record) loomOrigin {
+	var projectTags []string
+	if record.Kind == "decision" && record.Scope == memory.DecisionScopePersonal {
+		for _, tag := range record.Tags {
+			if strings.HasPrefix(tag, "project:") {
+				projectTags = append(projectTags, tag)
+			}
+		}
+	}
 	return loomOrigin{
+		StoreID: record.StoreID, ProjectTags: projectTags,
 		SourceID: record.SourceID, Hash: record.Hash, Scope: record.Scope, ScopeID: record.ScopeID,
 		CreatedAt: record.CreatedAt, WeightModifier: record.WeightModifier, Precedence: record.Precedence,
 	}

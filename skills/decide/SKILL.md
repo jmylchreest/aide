@@ -1,6 +1,6 @@
 ---
 name: decide
-description: Formal decision-making interview for architectural choices
+description: Record project decisions and durable personal preferences with the appropriate audience
 triggers:
   - decide
   - help me decide
@@ -10,7 +10,7 @@ triggers:
   - which option
   - trade-offs
   - pros and cons
-allowed-tools: Bash(./.aide/bin/aide decision set *)
+allowed-tools: Bash(./.aide/bin/aide decision set *) Bash(./.aide/bin/aide decision --layer=project *) Bash(./.aide/bin/aide decision --layer=personal *) Bash(./.aide/bin/aide anchor *)
 ---
 
 # Decision Mode
@@ -124,12 +124,26 @@ Wait for explicit user approval before recording:
 
 ### Phase 6: RECORD
 
-Store the decision using the `./.aide/bin/aide decision set` CLI command via Bash:
+Ask who should follow the decision. If another developer can choose differently and still follow the project's rules, use the personal layer. Use the project layer for shared obligations such as build standards, supported toolchains, API contracts, deployment policy, and product direction. Split a mixed request into two records. Ask who should follow the rule if the audience is unclear.
+
+| User's wording | Write destination and tags |
+| --- | --- |
+| “Put my worktrees in `~/worktrees`.” | Personal. Keep the preference available across projects. |
+| “For this project, put my worktrees in `~/worktrees/aide`.” | Personal. Add `project:<resolved-name>` for the active project. |
+| “For AIDE, use a terse tone in notes you write for me.” | Personal. Add `project:aide` after confirming the project identity. |
+| “Use `make check` before merging in this repo.” | Project. Store the shared build standard in the project's AIDE store. |
+| “Use my local formatter from `~/bin`.” | Personal. The tool location applies to the user. |
+
+Use explicit wording such as “for this project”, “in this repo only”, or “for AIDE” to limit a personal decision. Resolve “this project” using `aide anchor --json` and read `identity.projectName`. Ask if the named project is ambiguous. The current checkout alone supplies no project boundary. Add multiple `project:<name>` tags only when the user names multiple projects. AIDE reads a personal decision with any matching project tag, and keeps decisions without project tags available across projects.
 
 ```bash
-./.aide/bin/aide decision set "<topic-slug>" "<decision summary>" \
-  --rationale="<why this was chosen>" --by="<git-username>"
+./.aide/bin/aide decision --layer=project set build-standard "Run make check before merging."
+./.aide/bin/aide decision --layer=personal set worktree-location "Put my worktrees under ~/worktrees."
+./.aide/bin/aide decision --layer=personal set review-tone "Keep my AIDE review notes terse." \
+  --tags=project:aide,writing
 ```
+
+The user config selects the default personal store. Pass `--personal-store=ID` when the user names a different store. Verify with `decision --layer=personal get TOPIC --format=json` and check the stored tags and `store_id`. A failed personal write stays a personal write. Report the failure before choosing any other destination. To edit a personal decision, omit `--tags` to retain that store's existing tags. Supplying `--tags` replaces the tag list, so include any tags that should remain. Use `--tags=` to clear all tags.
 
 **Applicability is optional.** Leave it blank by default for user-created decisions.
 Blank adds no restriction and needs no label or classification question. Respect any
@@ -167,10 +181,10 @@ edited, only superseded by a new version whose sole change is the name.
 - Be specific: `user-auth-method` not just `auth`
 - Include scope if relevant: `payments-queue-strategy`
 
-**Verify** the decision was stored:
+**Verify** a project decision with the project-only view:
 
 ```bash
-./.aide/bin/aide decision get "<topic-slug>"
+./.aide/bin/aide decision --layer=project get "<topic-slug>"
 ```
 
 ## Example Session
@@ -238,7 +252,7 @@ Decision recorded. Future sessions will follow this architectural choice.
 
 ## Integration
 
-Decisions stored via `./.aide/bin/aide decision set` are:
+Project decisions stored via `./.aide/bin/aide decision set` are:
 1. Persisted in the aide memory database
 2. Injected into future session contexts at startup
 3. Visible to swarm agents (they won't contradict decisions)
@@ -259,7 +273,7 @@ Decisions stored via `./.aide/bin/aide decision set` are:
 - Minor implementation details
 - Obvious choices with no trade-offs
 - Temporary/experimental code
-- Personal preferences (use memories instead)
+- Personal facts or work logs that do not direct future behaviour
 
 ## Changing Decisions
 

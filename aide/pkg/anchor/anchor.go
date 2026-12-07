@@ -120,7 +120,7 @@ func ClassifyDir(dir string) (marker, gitdirShape string) {
 // of the origin remote URL when one exists (rename-stable), else the
 // directory basename. Mirrored by the TS layer's getProjectName.
 func ProjectIdentity(root string) (name, source string) {
-	if repo, err := git.PlainOpenWithOptions(root, &git.PlainOpenOptions{}); err == nil {
+	if repo, err := git.PlainOpenWithOptions(root, &git.PlainOpenOptions{EnableDotGitCommonDir: true}); err == nil {
 		if remote, err := repo.Remote("origin"); err == nil {
 			urls := remote.Config().URLs
 			if len(urls) > 0 {

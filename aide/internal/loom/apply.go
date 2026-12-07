@@ -36,9 +36,30 @@ func applyDecision(home string, input *personalcontext.ApplyInput) (personalcont
 		return result, err
 	}
 
-	personal := filepath.Join(home, ".aide", "personal")
+	cfg, err := loadSettings(home)
+	if err != nil {
+		return result, fmt.Errorf("load personal stores: %w", err)
+	}
+	if canonical, err := filepath.EvalSymlinks(home); err == nil {
+		home = canonical
+	}
+	storeID := input.StoreID
+	if storeID == "" {
+		storeID = cfg.DefaultStore
+	}
+	if storeID == "" {
+		storeID = defaultDecisionStore
+	}
+	personal, err := cfg.storePath(home, storeID)
+	if err != nil {
+		return result, err
+	}
+	result.StoreID = storeID
+	if err := validateStoreParents(personal); err != nil {
+		return result, err
+	}
 	if !input.Import {
-		latest, _ := latestPersonalDecisions(observeDecisionSources(personal))
+		latest, _ := latestPersonalDecisions(observeDecisionSources(personal), decisionSourceID(storeID))
 		decision.CreatedAt = time.Now()
 		decision.Scope = memory.DecisionScopePersonal
 		if current := latest[decision.Topic]; current != nil {
@@ -66,6 +87,9 @@ func applyDecision(home string, input *personalcontext.ApplyInput) (personalcont
 	if err := os.MkdirAll(personal, 0o700); err != nil {
 		return result, err
 	}
+	if err := checkSourcePath(personal); err != nil {
+		return result, err
+	}
 	root, err := os.OpenRoot(personal)
 	if err != nil {
 		return result, err
@@ -73,9 +97,28 @@ func applyDecision(home string, input *personalcontext.ApplyInput) (personalcont
 	defer root.Close()
 
 	path := contextshare.DecisionPath(".", decision)
+	if err := validateStoreParents(filepath.Join(personal, filepath.Dir(path))); err != nil {
+		return result, err
+	}
 	result.Topic = decision.Topic
 	result.Status, err = publishDecision(root, path, data)
 	return result, err
+}
+
+// Check the nearest existing ancestor before creating a new store. A
+// configured path may be new, but it must not route through a symbolic link.
+func validateStoreParents(path string) error {
+	for {
+		err := checkSourcePath(path)
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return err
+		}
+		path = parent
+	}
 }
 
 func publishDecision(root *os.Root, path string, data []byte) (string, error) {

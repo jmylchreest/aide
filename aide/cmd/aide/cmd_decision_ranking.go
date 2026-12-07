@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jmylchreest/aide/aide/internal/loom"
+	"github.com/jmylchreest/aide/aide/pkg/anchor"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 	"github.com/jmylchreest/aide/aide/pkg/personalcontext"
 	"github.com/jmylchreest/aide/aide/pkg/store"
@@ -64,6 +65,7 @@ func rankContext(project, topic string, rows []SessionDecision, read personalcon
 	}
 	now, cfg := time.Now(), memoryScoringConfig()
 	proxy := make([]rankedContext, 0, len(read.Records))
+	var projectName string
 	for _, record := range read.Records {
 		if record.SourceScope != "" {
 			record.Scope, record.ScopeID = record.SourceScope, record.SourceScopeID
@@ -74,7 +76,14 @@ func rankContext(project, topic string, rows []SessionDecision, read personalcon
 		rank := rankedContext{Record: record, Status: "included"}
 		switch record.Scope {
 		case memory.DecisionScopePersonal:
-			rank.ScopeTier, rank.Reason = 1, "personal default"
+			if projectName == "" && record.Kind == "decision" && len(record.Tags) > 0 {
+				projectName, _ = anchor.ProjectIdentity(project)
+			}
+			if record.Kind != "decision" || personalcontext.AppliesToProject(record.Tags, projectName) {
+				rank.ScopeTier, rank.Reason = 1, "personal default"
+			} else {
+				rank.Reason = "personal decision is tagged for another project"
+			}
 		case memory.DecisionScopeProject:
 			if record.ScopeID != "" && record.ScopeID == project {
 				rank.ScopeTier, rank.Reason = 3, "matches the active project"
@@ -85,7 +94,10 @@ func rankContext(project, topic string, rows []SessionDecision, read personalcon
 			}
 		}
 		if rank.ScopeTier == 0 {
-			rank.Status, rank.Reason = "excluded", "scope is not active in this lookup"
+			rank.Status = "excluded"
+			if rank.Reason == "" {
+				rank.Reason = "scope is not active in this lookup"
+			}
 		}
 		if record.Kind == "decision" && record.Precedence != nil {
 			rank.PrecedenceOrder = *record.Precedence

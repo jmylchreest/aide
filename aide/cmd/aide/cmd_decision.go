@@ -42,12 +42,12 @@ func printDecisionUsage() {
 	fmt.Println(`aide decision - Manage architectural decisions (append-only)
 
 Usage:
-  aide decision <subcommand> [arguments]
+  aide decision [--layer=project|personal] <subcommand> [arguments]
 
 Subcommands:
   set             Record a project decision (latest wins per topic)
-  set-personal    Record a personal decision through Loom (set options plus --tags=TAG,...)
-  import-personal Import one AIDE-exported Markdown decision revision
+  --layer=personal set     Record a personal decision through Loom (supports --tags=TAG,...)
+  --layer=personal import  Import an exact AIDE Markdown decision revision
   get        Get the current decision for a topic
   list       List this store's current decisions (--origin to widen)
   context    Show assessed decisions [TOPIC] and personal context
@@ -55,6 +55,8 @@ Subcommands:
   delete     Delete all decisions for a topic
   clear      Clear all decisions
   adopt      Copy a subscribed peer's decision into this store
+
+Personal decisions support --personal-store=ID, and personal get/list support --project=NAME.
 
 Options:
   set TOPIC DECISION:

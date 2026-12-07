@@ -334,6 +334,8 @@ interface LoomEvidence {
     source_id: string;
     scope: string;
     scope_id?: string;
+    store_id?: string;
+    project_tags?: string[];
     hash: string;
     created_at?: string;
     weight_modifier: number;
@@ -365,6 +367,9 @@ function readLoomProvenance(event: ObserveEventItem): LoomEvidence[] {
           "scope" in origin && typeof origin.scope === "string" &&
           "weight_modifier" in origin && typeof origin.weight_modifier === "number" &&
           "hash" in origin && typeof origin.hash === "string" &&
+          (!("store_id" in origin) || typeof origin.store_id === "string") &&
+          (!("project_tags" in origin) || (Array.isArray(origin.project_tags) &&
+            origin.project_tags.every((tag: unknown) => typeof tag === "string"))) &&
           (!("scope_id" in origin) || typeof origin.scope_id === "string") &&
           (!("created_at" in origin) || typeof origin.created_at === "string") &&
           (!("precedence" in origin) || typeof origin.precedence === "number")))) &&
@@ -408,6 +413,9 @@ function LoomProvenance({ records }: { records: LoomEvidence[] }) {
             {record.origins?.map((origin, index) => (
               <div key={`${origin.source_id}:${origin.hash}:${index}`} className="mt-1 text-aide-text-muted">
                 <p>{origin.source_id} · {origin.scope}{origin.scope_id && ` (${origin.scope_id})`} · modifier {origin.weight_modifier}{origin.precedence !== undefined && ` · precedence ${origin.precedence}`}</p>
+                {(origin.store_id || origin.project_tags?.length) ? (
+                  <p>{[origin.store_id && `Store ${origin.store_id}`, ...(origin.project_tags ?? [])].filter(Boolean).join(" · ")}</p>
+                ) : null}
                 {(origin.created_at || origin.hash) && <p className="font-mono">{[origin.created_at, origin.hash].filter(Boolean).join(" · ")}</p>}
               </div>
             ))}

@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -22,16 +24,16 @@ import (
 )
 
 const (
-	snapshotVersion = 5
+	snapshotVersion = 6
 	snapshotMaxAge  = 30 * time.Second
 	snapshotFile    = "snapshot-v1"
 )
 
 type sourceInputs struct {
+	Managed         []observedDecisionStore
 	Decisions       []observedFile
 	DecisionsFailed bool
 	Files           []observedSource
-	Enabled         bool
 	ConfigFailed    bool
 	Diagnostics     []string
 }
@@ -91,10 +93,58 @@ func observeDecisionSources(root string) sourceInputs {
 	return inputs
 }
 
+type observedDecisionStore struct {
+	ID     string
+	Inputs sourceInputs
+}
+
 type settings struct {
-	Enabled  bool         `json:"enabled"`
-	Includes []fileSource `json:"includes"`
-	Teams    []string     `json:"teams"`
+	DefaultStore string                   `json:"default_store"`
+	Stores       map[string]decisionStore `json:"stores"`
+	Enabled      bool                     `json:"enabled"`
+	Includes     []fileSource             `json:"includes"`
+	Teams        []string                 `json:"teams"`
+}
+
+const defaultDecisionStore = "personal"
+
+type decisionStore struct {
+	Path string `json:"path"`
+}
+
+func (cfg settings) storeIDs() []string {
+	ids := []string{defaultDecisionStore}
+	for _, id := range slices.Sorted(maps.Keys(cfg.Stores)) {
+		if id != defaultDecisionStore {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func decisionSourceID(id string) string {
+	if id == defaultDecisionStore {
+		return decisionsID
+	}
+	return decisionsID + ":" + id
+}
+
+func (cfg settings) storePath(home, id string) (string, error) {
+	if len(id) > 64 || id == "" || strings.Trim(id, "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" {
+		return "", fmt.Errorf("invalid personal store ID %q", id)
+	}
+	entry, exists := cfg.Stores[id]
+	if !exists {
+		if id == defaultDecisionStore {
+			return filepath.Join(home, ".aide", "personal"), nil
+		}
+		return "", fmt.Errorf("unknown personal store %q; available stores: %s", id, strings.Join(cfg.storeIDs(), ", "))
+	}
+	path, err := resolveSourceLocation(home, entry.Path)
+	if err != nil {
+		return "", fmt.Errorf("personal store %q: %w", id, err)
+	}
+	return path, nil
 }
 
 func loadSettings(home string) (settings, error) {
@@ -112,6 +162,9 @@ func loadSettings(home string) (settings, error) {
 	data, err := readFile(path)
 	if err == nil {
 		err = json.Unmarshal(data, &envelope)
+		if err == nil && len(envelope.Loom.Stores) > 32 {
+			err = errors.New("Loom supports at most 32 configured personal stores")
+		}
 	}
 	return envelope.Loom, err
 }
@@ -141,9 +194,17 @@ func observeSettings(home string, cfg settings) sourceInputs {
 	if canonical, err := filepath.EvalSymlinks(home); err == nil {
 		home = canonical
 	}
-	inputs := observeDecisionSources(filepath.Join(home, ".aide", "personal"))
-	inputs.Enabled = true
-	counts := map[string]int{decisionsID: 1, "loom-config": 1}
+	inputs := sourceInputs{}
+	counts := map[string]int{"loom-config": 1}
+	for _, id := range cfg.storeIDs() {
+		counts[decisionSourceID(id)] = 1
+		path, err := cfg.storePath(home, id)
+		if err != nil {
+			inputs.Diagnostics = addDiagnostic(inputs.Diagnostics, "%v", err)
+			continue
+		}
+		inputs.Managed = append(inputs.Managed, observedDecisionStore{ID: id, Inputs: observeDecisionSources(path)})
+	}
 	for _, source := range cfg.Includes {
 		counts[source.ID]++
 	}
