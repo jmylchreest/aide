@@ -48,6 +48,7 @@ import {
 import { enqueueObservation } from "../lib/background-observability.js";
 import { evaluateToolUse, isToolDenied } from "../core/tool-enforcement.js";
 import { checkPersistence, getActiveMode } from "../core/persistence-logic.js";
+import { dependencyAdvisory } from "../core/dependency-advisory.js";
 import { checkWriteGuard } from "../core/write-guard.js";
 import {
   checkContextGuard,
@@ -131,6 +132,7 @@ interface AideState {
   processedMessageParts: Set<string>;
   /** Matched skills pending injection via system transform */
   pendingSkillsContext: string | null;
+  dependencyAdvisories: Map<string,string[]>;
   /** Last user prompt text, used for skill matching in system transform */
   lastUserPrompt: string | null;
   /** Per-session metadata for agent-like tracking */
@@ -164,6 +166,7 @@ export async function createHooks(
     initializedSessions: new Set(),
     processedMessageParts: new Set(),
     pendingSkillsContext: null,
+    dependencyAdvisories: new Map(),
     lastUserPrompt: null,
     sessionInfoMap: new Map(),
     client,
@@ -649,6 +652,7 @@ async function handleSessionDeleted(
   event: OpenCodeEvent,
 ): Promise<void> {
   const sessionId = extractSessionId(event);
+  state.dependencyAdvisories.delete(sessionId);
 
   // Same teardown as the Claude Code SessionEnd hook — one implementation
   // in Go (`aide session end`) instead of a hand-synchronized TS copy.
@@ -819,6 +823,13 @@ function createToolBeforeHandler(
       }
     } catch (err) {
       debug(SOURCE, `Tool enforcement check failed (non-fatal): ${err}`);
+    }
+
+    const advisory = dependencyAdvisory(input.tool, _output.args, state.cwd, input.sessionID, state.binary);
+    if (advisory) {
+      const pending = state.dependencyAdvisories.get(input.sessionID) ?? [];
+      pending.push(advisory);
+      state.dependencyAdvisories.set(input.sessionID, pending);
     }
 
     // Track tool use
@@ -1200,6 +1211,10 @@ function createSystemTransformHandler(
 ) => Promise<void> {
   return async (_input, output) => {
     const previousLength = output.system.length;
+    if (_input.sessionID) {
+      output.system.push(...(state.dependencyAdvisories.get(_input.sessionID) ?? []));
+      state.dependencyAdvisories.delete(_input.sessionID);
+    }
     // Inject welcome context (memories, decisions, etc.) into system prompt
     if (state.welcomeContext) {
       output.system.push(state.welcomeContext);
