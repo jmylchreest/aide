@@ -20,9 +20,6 @@ import (
 	"github.com/jmylchreest/aide/aide/pkg/personalcontext"
 )
 
-// aide-context is the descriptive alternative to the Loom name.
-const CommandName = "aide-loom"
-
 const decisionsID = "personal-decisions"
 
 type fileSource struct {
@@ -74,7 +71,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		}
 		req.Diagnostics = len(args) == 2 && args[1] == "--diagnostics"
 		if req.Method == "" || (len(args) > 1 && !req.Diagnostics) {
-			return fmt.Errorf("usage: %s [watch | list [--diagnostics] | status [--diagnostics] | prompt [--diagnostics]]", CommandName)
+			return errors.New("usage: aide-loom [watch | list [--diagnostics] | status [--diagnostics] | prompt [--diagnostics]]")
 		}
 	}
 	encoder := json.NewEncoder(output)
