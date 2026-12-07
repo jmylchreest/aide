@@ -1158,6 +1158,7 @@ message ObserveListResponse {
 // =============================================================================
 
 service InstinctService {
+  rpc Accept(InstinctAcceptRequest) returns (InstinctAcceptResponse);
   rpc List(InstinctListRequest) returns (InstinctListResponse);
   rpc Get(InstinctGetRequest) returns (InstinctGetResponse);
   rpc Add(InstinctAddRequest) returns (InstinctAddResponse);
@@ -1504,4 +1505,14 @@ message FindingReplaceAnalyzerResponse {}
 
 message FindingAddBatchRequest {
   repeated FindingAddRequest findings = 1;
+}
+
+message InstinctAcceptRequest {
+  string id = 1;
+  string content = 2;
+  repeated string supersedes = 3;
+}
+
+message InstinctAcceptResponse {
+  Memory memory = 1;
 }

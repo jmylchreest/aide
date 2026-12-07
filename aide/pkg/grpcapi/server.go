@@ -3264,6 +3264,23 @@ func (s *instinctServiceImpl) Add(ctx context.Context, req *InstinctAddRequest) 
 	return &InstinctAddResponse{Proposal: instinctProposalToProto(p)}, nil
 }
 
+func (s *instinctServiceImpl) Accept(ctx context.Context, req *InstinctAcceptRequest) (*InstinctAcceptResponse, error) {
+	ps, err := s.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	m, err := ps.AcceptInstinctProposal(req.Id, req.Content, req.Supersedes)
+	if err != nil {
+		return nil, err
+	}
+	if bus := s.server.InstinctBus(); bus != nil {
+		if p, err := ps.GetInstinctProposal(req.Id); err == nil && p != nil {
+			bus.Publish(p)
+		}
+	}
+	return &InstinctAcceptResponse{Memory: memoryToProto(m)}, nil
+}
+
 func (s *instinctServiceImpl) UpdateStatus(ctx context.Context, req *InstinctUpdateStatusRequest) (*InstinctUpdateStatusResponse, error) {
 	ps, err := s.requireStore()
 	if err != nil {

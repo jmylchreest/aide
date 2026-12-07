@@ -101,6 +101,7 @@ var (
 // the gRPC StoreAdapter can stay free of instinct-only RPCs. Code that
 // needs proposal access takes this interface explicitly.
 type InstinctProposalStore interface {
+	AcceptInstinctProposal(id, content string, supersedes []string) (*memory.Memory, error)
 	AddInstinctProposal(p *instinct.Proposal) error
 	GetInstinctProposal(id string) (*instinct.Proposal, error)
 	ListInstinctProposals(f InstinctFilter) ([]*instinct.Proposal, error)

@@ -2,7 +2,12 @@ package store
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
 	"time"
+
+	"github.com/jmylchreest/aide/aide/pkg/memory"
 
 	"github.com/jmylchreest/aide/aide/pkg/instinct"
 	"github.com/oklog/ulid/v2"
@@ -32,6 +37,25 @@ func (s *BoltStore) AddInstinctProposal(p *instinct.Proposal) error {
 	}
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketInstinctProposals)
+		// Resolve against current records inside the write transaction. Two hosts
+		// can detect the same subject before either sees the other proposal.
+		if key := p.SubjectKey(); key != "" && p.Status == instinct.StatusOpen {
+			cursor := b.Cursor()
+			for _, v := cursor.Last(); v != nil; _, v = cursor.Prev() {
+				var prior instinct.Proposal
+				if err := json.Unmarshal(v, &prior); err != nil {
+					return err
+				}
+				if prior.Status == instinct.StatusExpired || prior.SubjectKey() != key {
+					continue
+				}
+				if prior.Status == instinct.StatusOpen {
+					prior.Reinforce(*p)
+				}
+				*p = prior
+				break
+			}
+		}
 		data, err := json.Marshal(p)
 		if err != nil {
 			return err
@@ -78,7 +102,7 @@ func (s *BoltStore) ListInstinctProposals(f InstinctFilter) ([]*instinct.Proposa
 			if f.Shape != "" && p.Shape != f.Shape {
 				continue
 			}
-			if f.SessionID != "" && p.SessionID != f.SessionID {
+			if f.SessionID != "" && p.SessionID != f.SessionID && !slices.Contains(p.Evidence.CrossSessionIDs, f.SessionID) {
 				continue
 			}
 			out = append(out, &p)
@@ -104,6 +128,13 @@ func (s *BoltStore) UpdateInstinctProposalStatus(id string, status instinct.Stat
 		var p instinct.Proposal
 		if err := json.Unmarshal(data, &p); err != nil {
 			return err
+		}
+		if p.Status == instinct.StatusAccepted {
+			if status == p.Status && acceptedMemoryID == p.AcceptedMemoryID {
+				updated = &p
+				return nil
+			}
+			return fmt.Errorf("proposal already accepted")
 		}
 		p.Status = status
 		switch status {
@@ -161,10 +192,15 @@ func (s *BoltStore) CleanupInstinctProposals(rejectedTTL time.Duration) (int, in
 	err = s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketInstinctProposals)
 		for _, o := range ops {
+			// Cleanup candidates were read before this write transaction.
+			var current instinct.Proposal
+			if err := json.Unmarshal(b.Get(o.key), &current); err != nil || current.Status != o.p.Status || !current.LastReproposalAt.Equal(o.p.LastReproposalAt) {
+				continue
+			}
 			switch o.action {
 			case "expire":
-				o.p.Status = instinct.StatusExpired
-				out, mErr := json.Marshal(&o.p)
+				current.Status = instinct.StatusExpired
+				out, mErr := json.Marshal(&current)
 				if mErr != nil {
 					continue
 				}
@@ -180,4 +216,108 @@ func (s *BoltStore) CleanupInstinctProposals(rejectedTTL time.Duration) (int, in
 		return nil
 	})
 	return expired, deleted, err
+}
+
+// AcceptInstinctProposal commits the reviewed text, predecessor links and
+// acceptance receipt together. A retry reads the original receipt.
+func (s *BoltStore) AcceptInstinctProposal(id, content string, manual []string) (*memory.Memory, error) {
+	var m memory.Memory
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		proposals := tx.Bucket(BucketInstinctProposals)
+		memories := tx.Bucket(BucketMemories)
+		raw := proposals.Get([]byte(id))
+		if raw == nil {
+			return ErrNotFound
+		}
+		var p instinct.Proposal
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return err
+		}
+		if p.Status == instinct.StatusAccepted {
+			m.ID = p.AcceptedMemoryID
+			if m.ID == "" {
+				return fmt.Errorf("accepted proposal %s has no memory ID", id)
+			}
+			if v := memories.Get([]byte(m.ID)); v != nil {
+				return json.Unmarshal(v, &m)
+			}
+			return nil // The user may have explicitly deleted the promoted memory.
+		}
+		if p.Status != instinct.StatusOpen {
+			return fmt.Errorf("proposal %s is %s", id, p.Status)
+		}
+		draft := p.ProposedInstinct
+		text := strings.TrimSpace(content)
+		if content == "" {
+			text = strings.TrimSpace(draft.Content)
+		}
+		if text == "" || strings.HasPrefix(text, "[DRAFT") || (memory.HasTag(draft.Tags, "draft") && text == strings.TrimSpace(draft.Content)) {
+			return fmt.Errorf("review and rewrite the proposed memory before accepting")
+		}
+		m = memory.Memory{ID: ulid.Make().String(), CreatedAt: time.Now(), Category: memory.Category(draft.Category), Content: text, Priority: draft.Priority, Tags: slices.DeleteFunc(slices.Clone(draft.Tags), func(tag string) bool { return tag == "draft" })}
+		prior := map[string]bool{}
+		for _, id := range manual {
+			if memories.Get([]byte(id)) != nil {
+				prior[id] = true
+			}
+		}
+		for _, tag := range m.Tags {
+			if !strings.HasPrefix(tag, "instinct_key:") {
+				continue
+			}
+			err := memories.ForEach(func(k, v []byte) error {
+				var old memory.Memory
+				if err := json.Unmarshal(v, &old); err != nil {
+					return err
+				}
+				if old.Category == memory.CategoryInstinct && memory.HasTag(old.Tags, tag) && !memory.HasTag(old.Tags, "superseded") {
+					prior[string(k)] = true
+				}
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+			break
+		}
+		ids := make([]string, 0, len(prior))
+		for id := range prior {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		for _, id := range ids {
+			var old memory.Memory
+			if err := json.Unmarshal(memories.Get([]byte(id)), &old); err != nil {
+				return err
+			}
+			if !memory.HasTag(old.Tags, "superseded") {
+				old.Tags = append(old.Tags, "superseded")
+			}
+			old.Tags = append(old.Tags, "superseded_by:"+m.ID)
+			if err := putPromotionRecord(memories, id, &old); err != nil {
+				return err
+			}
+		}
+		if len(ids) > 0 {
+			m.Tags = append(m.Tags, "supersedes:"+strings.Join(ids, ","))
+		}
+		if err := putPromotionRecord(memories, m.ID, &m); err != nil {
+			return err
+		}
+		p.Status = instinct.StatusAccepted
+		p.AcceptedMemoryID = m.ID
+		return putPromotionRecord(proposals, id, &p)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+func putPromotionRecord(bucket *bolt.Bucket, id string, value any) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	return bucket.Put([]byte(id), data)
 }
