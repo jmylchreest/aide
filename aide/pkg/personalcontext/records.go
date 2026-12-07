@@ -61,8 +61,8 @@ func HasProjectTag(tags []string, project string) bool {
 	return project != "" && slices.Contains(tags, "project:"+project)
 }
 
-// AppliesToProject keeps untagged personal records available everywhere and
-// admits any matching project tag when the user supplied a project boundary.
+// AppliesToProject admits a record with no project tag, or with any project tag that
+// matches. This checks project applicability after selecting the source or store.
 func AppliesToProject(tags []string, project string) bool {
 	for _, tag := range tags {
 		if strings.HasPrefix(tag, "project:") {

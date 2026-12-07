@@ -8,7 +8,7 @@ AIDE uses different ordering rules for stored memories, decisions, and text sear
 
 | Surface | What determines order |
 | --- | --- |
-| Session memory injection | Scope tags determine eligibility. AIDE sorts eligible memories within each bucket by computed priority and applies the injection budget. |
+| Session memory injection | AIDE checks explicit project tags and keeps untagged memories eligible. It then sorts eligible memories within each bucket by computed priority and applies the injection budget. |
 | Decisions at session start | AIDE selects one revision per topic through the project, ancestor, and peer layers. Authored precedence then orders the selected decisions. |
 | Recent session context | AIDE prefers the newest summary for each session when available and orders session groups by latest activity. |
 | Full-text memory search | Search relevance depends on the query. The direct CLI search can expose the relevance score. |

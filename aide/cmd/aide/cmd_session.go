@@ -411,6 +411,10 @@ func sessionFetchContext(backend *Backend, project string, sessionLimit int, res
 	now := time.Now()
 	cfg := memoryScoringConfig()
 
+	if project == "" {
+		project, _ = anchor.ProjectIdentity(store.ProjectRootFromDB(backend.dbPath))
+	}
+
 	// Shared token budget across global + project injected memories. Highest-
 	// scored first; once the budget is exhausted, remaining (lower-ranked)
 	// memories are dropped whole. 0 disables the budget. Global goes first
@@ -430,6 +434,9 @@ func sessionFetchContext(backend *Backend, project string, sessionLimit int, res
 		err := visitSessionMemories(backend, category, tag, func(page []*memory.Memory) {
 			var eligible []*memory.Memory
 			for _, m := range page {
+				if !personalcontext.AppliesToProject(m.Tags, project) {
+					continue
+				}
 				if category == "" && sessionLimit > 0 {
 					sessions.add(m)
 				}
@@ -470,7 +477,7 @@ func sessionFetchContext(backend *Backend, project string, sessionLimit int, res
 
 	var projectMems []*memory.Memory
 	if project != "" {
-		selected, overflow := selectRanked("", "project:"+project, DefaultProjectMemoryLimit)
+		selected, overflow := selectRanked("", "", DefaultProjectMemoryLimit)
 		result.ProjectMemoryOverflow = overflow
 		for _, item := range selected {
 			projectMems = append(projectMems, item.Memory)
@@ -973,7 +980,10 @@ func validateProjectRoot(dbPath string) bool {
 
 func visitSessionMemories(backend *Backend, category memory.Category, tag string, visit func([]*memory.Memory)) error {
 	const pageSize = 128
-	opts := memory.SearchOptions{Category: category, Tags: []string{tag}, Limit: pageSize}
+	opts := memory.SearchOptions{Category: category, Limit: pageSize}
+	if tag != "" {
+		opts.Tags = []string{tag}
+	}
 	for {
 		page, err := backend.Store().ListMemories(opts)
 		if err != nil {
