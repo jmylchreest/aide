@@ -451,6 +451,7 @@ func (s *memoryServiceImpl) List(ctx context.Context, req *MemoryListRequest) (*
 	}
 
 	opts := memory.SearchOptions{
+		AfterID: req.AfterId, Tags: req.Tags,
 		Category: memory.Category(req.Category),
 		Limit:    limit,
 	}

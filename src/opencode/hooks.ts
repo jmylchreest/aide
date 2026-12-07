@@ -84,10 +84,6 @@ import {
 import { isFalsy, reflectEnabled } from "../lib/hook-utils.js";
 import { saveStateSnapshot } from "../core/pre-compact-logic.js";
 import {
-  buildSessionSummaryFromState,
-  getSessionCommits,
-} from "../core/session-summary-logic.js";
-import {
   gatherPartials,
   buildSummaryFromPartials,
 } from "../core/partial-memory.js";
@@ -919,9 +915,10 @@ function createToolAfterHandler(state: AideState): (
         unknown
       >;
       enqueueObservation({ kind: "partial-memory", binary: state.binary, cwd: state.cwd, info: {
-        toolName: input.tool,
+        toolName: ({write:"Write",edit:"Edit",bash:"Bash"} as Record<string,string>)[input.tool] ?? input.tool,
+        success: !toolFailureText(undefined, _output),
         sessionId: input.sessionID,
-        filePath: toolArgs.file_path as string | undefined,
+        filePath: (toolArgs.filePath ?? toolArgs.file_path) as string | undefined,
         command: toolArgs.command as string | undefined,
         description: toolArgs.description as string | undefined,
       } });
@@ -1091,7 +1088,7 @@ function createCompactionHandler(
 
       // Persist a session summary as a memory before context is compacted.
       // This ensures the work-so-far is recoverable after compaction.
-      // Uses partials (if available) for a richer summary, falling back to git-only.
+      // Uses evidence captured for this session.
       try {
         const partials = gatherPartials(
           state.binary,
@@ -1101,22 +1098,10 @@ function createCompactionHandler(
         let summary: string | null = null;
 
         if (partials.length > 0) {
-          const commits = getSessionCommits(
-            state.cwd,
-            state.sessionState?.startedAt,
-          );
-          summary = buildSummaryFromPartials(partials, commits, []);
+          summary = buildSummaryFromPartials(partials);
           debug(
             SOURCE,
             `Built pre-compact summary from ${partials.length} partials`,
-          );
-        }
-
-        // Fall back to state-only summary if no partials
-        if (!summary) {
-          summary = buildSessionSummaryFromState(
-            state.cwd,
-            state.sessionState?.startedAt,
           );
         }
 
