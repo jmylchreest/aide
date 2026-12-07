@@ -4,7 +4,6 @@
 
 # Binary name
 BINARY=aide
-LOOM_BINARY=$(shell sed -n 's/^const CommandName = "\(.*\)"/\1/p' internal/loom/main.go)
 
 # Build directory
 BUILD_DIR=../bin
@@ -53,7 +52,7 @@ build: build-loom
 
 build-loom:
 	@mkdir -p $(BUILD_DIR)
-	$(GOBUILD) -ldflags "-s -w" -o "$(BUILD_DIR)/$(LOOM_BINARY)$(if $(filter Windows_NT,$(OS)),.exe)" ./cmd/$(LOOM_BINARY)
+	$(GOBUILD) -ldflags "-s -w" -o "$(BUILD_DIR)/aide-loom$(if $(filter Windows_NT,$(OS)),.exe)" ./cmd/aide-loom
 
 build-pprof:
 	@echo "Building $(BINARY) with pprof support..."
