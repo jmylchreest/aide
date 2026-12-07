@@ -16,11 +16,13 @@ const (
 	StatusMethod        = "context.status"
 	PromptMethod        = "context.prompt"
 	ApplyMethod         = "decision.apply"
+	MemoryAddMethod     = "memory.add"
 	ListVersion         = 1
 	StatusVersion       = 1
 	PromptVersion       = 1
 	ApplyVersion        = 1
 	ApplyStoreVersion   = 2
+	MemoryAddVersion    = 1
 	MaxDecisionMarkdown = 64 * 1024
 	MaxRequest          = 6*MaxDecisionMarkdown + 4096
 	MaxResponse         = 256 * 1024
@@ -29,11 +31,12 @@ const (
 // The unversioned discovery request is the bootstrap contract. Each operation
 // advertises its own versions so changes to writes cannot break older readers.
 type Request struct {
-	Method      string      `json:"method"`
-	Version     int         `json:"version,omitempty"`
-	Apply       *ApplyInput `json:"apply,omitempty"`
-	IfNoneMatch string      `json:"if_none_match,omitempty"`
-	Diagnostics bool        `json:"diagnostics,omitempty"`
+	Method      string          `json:"method"`
+	Version     int             `json:"version,omitempty"`
+	Apply       *ApplyInput     `json:"apply,omitempty"`
+	Memory      *MemoryAddInput `json:"memory,omitempty"`
+	IfNoneMatch string          `json:"if_none_match,omitempty"`
+	Diagnostics bool            `json:"diagnostics,omitempty"`
 }
 
 // ApplyInput carries one portable AIDE decision. Import preserves its exact
@@ -52,6 +55,22 @@ type ApplyResponse struct {
 	Version int    `json:"version"`
 	Status  string `json:"status"`
 	Topic   string `json:"topic,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+// MemoryAddInput creates a new memory in a managed personal store.
+type MemoryAddInput struct {
+	StoreID  string          `json:"store_id,omitempty"`
+	Content  string          `json:"content"`
+	Category memory.Category `json:"category,omitempty"`
+	Tags     []string        `json:"tags,omitempty"`
+}
+
+type MemoryAddResponse struct {
+	Version int    `json:"version"`
+	Status  string `json:"status"`
+	ID      string `json:"id,omitempty"`
+	StoreID string `json:"store_id,omitempty"`
 	Error   string `json:"error,omitempty"`
 }
 

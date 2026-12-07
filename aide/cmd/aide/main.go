@@ -102,6 +102,23 @@ func main() {
 		}
 	}
 
+	if cmd == "memory" {
+		layer, rest, err := extractMemoryLayer(args)
+		if err != nil {
+			fatal("%v", err)
+		}
+		args = rest
+		if layer == "personal" {
+			if hasStoreFlag {
+				fatal("--store selects a project store. Use --personal-store for personal memories.")
+			}
+			if err := personalMemoryCommand(args); err != nil {
+				fatal("%v", err)
+			}
+			return
+		}
+	}
+
 	// Determine database path from project root (walks up to .aide or .git).
 	// --store re-targets the whole invocation onto another member of the
 	// anchor chain (decision store-routing) — resolved here, at the single

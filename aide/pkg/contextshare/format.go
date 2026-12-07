@@ -39,6 +39,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -415,6 +416,9 @@ func ParseDecision(data []byte) (*memory.Decision, error) {
 	return d, nil
 }
 
+// Leave existing simple tags in block form and quote tags with YAML syntax.
+var plainMemoryTag = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./:+-]*[A-Za-z0-9_./+-]$|^[A-Za-z0-9_]$`)
+
 // MarshalMemory renders a memory record. The body is the content verbatim,
 // so the record is usable as plain LLM context without aide.
 func MarshalMemory(m *memory.Memory) []byte {
@@ -423,9 +427,14 @@ func MarshalMemory(m *memory.Memory) []byte {
 	fmt.Fprintf(&b, "id: %s\n", m.ID)
 	fmt.Fprintf(&b, "category: %s\n", m.Category)
 	if len(m.Tags) > 0 {
-		b.WriteString("tags:\n")
-		for _, tag := range m.Tags {
-			fmt.Fprintf(&b, "  - %s\n", tag)
+		if slices.ContainsFunc(m.Tags, func(tag string) bool { return !plainMemoryTag.MatchString(tag) }) {
+			tags, _ := json.Marshal(m.Tags)
+			fmt.Fprintf(&b, "tags: %s\n", tags)
+		} else {
+			b.WriteString("tags:\n")
+			for _, tag := range m.Tags {
+				fmt.Fprintf(&b, "  - %s\n", tag)
+			}
 		}
 	}
 	if m.Priority != 0 {
@@ -468,6 +477,12 @@ func ParseMemory(data []byte) (*memory.Memory, error) {
 			}
 		case strings.HasPrefix(line, "tags:"):
 			listKey = "tags"
+			if inline := strings.TrimSpace(strings.TrimPrefix(line, "tags:")); inline != "" {
+				if err := json.Unmarshal([]byte(inline), &m.Tags); err != nil {
+					return nil, fmt.Errorf("invalid memory tags: %w", err)
+				}
+				listKey = ""
+			}
 		case strings.HasPrefix(line, "id:"):
 			listKey = ""
 			m.ID = strings.TrimSpace(strings.TrimPrefix(line, "id:"))

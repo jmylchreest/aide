@@ -36,28 +36,11 @@ func applyDecision(home string, input *personalcontext.ApplyInput) (personalcont
 		return result, err
 	}
 
-	cfg, err := loadSettings(home)
-	if err != nil {
-		return result, fmt.Errorf("load personal stores: %w", err)
-	}
-	if canonical, err := filepath.EvalSymlinks(home); err == nil {
-		home = canonical
-	}
-	storeID := input.StoreID
-	if storeID == "" {
-		storeID = cfg.DefaultStore
-	}
-	if storeID == "" {
-		storeID = defaultDecisionStore
-	}
-	personal, err := cfg.storePath(home, storeID)
+	storeID, personal, err := personalStoreDestination(home, input.StoreID)
 	if err != nil {
 		return result, err
 	}
 	result.StoreID = storeID
-	if err := validateStoreParents(personal); err != nil {
-		return result, err
-	}
 	if !input.Import {
 		latest, _ := latestPersonalDecisions(observeDecisionSources(personal), decisionSourceID(storeID))
 		decision.CreatedAt = time.Now()
@@ -84,25 +67,45 @@ func applyDecision(home string, input *personalcontext.ApplyInput) (personalcont
 	if len(data) > personalcontext.MaxDecisionMarkdown {
 		return result, errors.New("personal decision Markdown exceeds the size limit")
 	}
-	if err := os.MkdirAll(personal, 0o700); err != nil {
-		return result, err
-	}
-	if err := checkSourcePath(personal); err != nil {
-		return result, err
-	}
-	root, err := os.OpenRoot(personal)
+	result.Topic = decision.Topic
+	result.Status, err = publishStoreMarkdown(personal, contextshare.DecisionPath(".", decision), data)
+	return result, err
+}
+
+func personalStoreDestination(home, id string) (string, string, error) {
+	cfg, err := loadSettings(home)
 	if err != nil {
-		return result, err
+		return "", "", fmt.Errorf("load personal stores: %w", err)
+	}
+	if canonical, err := filepath.EvalSymlinks(home); err == nil {
+		home = canonical
+	}
+	if id == "" {
+		id = cfg.DefaultStore
+	}
+	if id == "" {
+		id = defaultDecisionStore
+	}
+	path, err := cfg.storePath(home, id)
+	return id, path, err
+}
+
+func publishStoreMarkdown(storePath, path string, data []byte) (string, error) {
+	if err := validateStoreParents(filepath.Join(storePath, filepath.Dir(path))); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(storePath, 0o700); err != nil {
+		return "", err
+	}
+	if err := checkSourcePath(storePath); err != nil {
+		return "", err
+	}
+	root, err := os.OpenRoot(storePath)
+	if err != nil {
+		return "", err
 	}
 	defer root.Close()
-
-	path := contextshare.DecisionPath(".", decision)
-	if err := validateStoreParents(filepath.Join(personal, filepath.Dir(path))); err != nil {
-		return result, err
-	}
-	result.Topic = decision.Topic
-	result.Status, err = publishDecision(root, path, data)
-	return result, err
+	return publishMarkdown(root, path, data)
 }
 
 // Check the nearest existing ancestor before creating a new store. A
@@ -121,14 +124,14 @@ func validateStoreParents(path string) error {
 	}
 }
 
-func publishDecision(root *os.Root, path string, data []byte) (string, error) {
+func publishMarkdown(root *os.Root, path string, data []byte) (string, error) {
 	dir := filepath.Dir(path)
 	if err := root.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	var suffix [16]byte
 	rand.Read(suffix[:])
-	tmp := filepath.Join(dir, ".revision-"+hex.EncodeToString(suffix[:]))
+	tmp := filepath.Join(dir, ".record-"+hex.EncodeToString(suffix[:]))
 	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return "", err
@@ -150,7 +153,7 @@ func publishDecision(root *os.Root, path string, data []byte) (string, error) {
 			return "", err
 		}
 		if !info.Mode().IsRegular() {
-			return "", errors.New("existing decision revision is not a regular file")
+			return "", errors.New("existing Markdown record is not a regular file")
 		}
 		existing, err := root.Open(path)
 		if err != nil {
@@ -164,7 +167,7 @@ func publishDecision(root *os.Root, path string, data []byte) (string, error) {
 		if bytes.Equal(actual, data) {
 			return "exists", nil
 		}
-		return "", errors.New("a different personal decision revision already uses this topic and timestamp")
+		return "", errors.New("a different Markdown record already exists at this destination")
 	}
 	return "created", nil
 }

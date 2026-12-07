@@ -39,6 +39,9 @@ Search stored memories and decisions to answer questions about past learnings, a
 
 For questions about the user's durable preferences, use `aide decision --layer=personal get TOPIC --format=json` or `aide decision --layer=personal list --format=json`. Inspect `store_id` and `tags` to identify where the preference lives and where it applies. Add `--project=NAME` to list decisions explicitly tagged for that project. For the decisions that apply in the current checkout, use `aide decision get TOPIC` to see the effective view.
 
+
+For a user-specific fact or observation, use `aide memory --layer=personal list --format=json`. Add `--personal-store=ID` to inspect a named store or `--project=NAME` to find explicitly project-tagged memories.
+
 ## Workflow
 
 1. **Parse the question** - Extract key terms

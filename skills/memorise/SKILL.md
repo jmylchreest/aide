@@ -1,6 +1,6 @@
 ---
 name: memorise
-description: Capture factual learnings and route durable preferences or rules to the appropriate decision store
+description: Capture key learnings, patterns, gotchas, or context as persistent memories
 triggers:
   - remember this
   - remember that
@@ -12,14 +12,14 @@ triggers:
   - store this
   - for future
   - keep in mind
-allowed-tools: Bash(./.aide/bin/aide memory add *) Bash(./.aide/bin/aide decision --layer=personal *) Bash(./.aide/bin/aide decision --layer=project *) Bash(./.aide/bin/aide anchor *)
+allowed-tools: Bash(./.aide/bin/aide memory add *) Bash(./.aide/bin/aide memory --layer=personal *) Bash(./.aide/bin/aide anchor *)
 ---
 
 # Memorise
 
 **Recommended model tier:** balanced (sonnet) - this skill performs straightforward operations
 
-Capture factual learnings, gotchas, and session summaries in the project memory store. Route durable preferences and shared project rules through the decision commands.
+Capture facts, observations, and events for future sessions. Use the `decide` skill for a rule or preference the user wants future sessions to follow.
 
 ## How to Store
 
@@ -34,7 +34,7 @@ Use the `./.aide/bin/aide memory add` CLI command via Bash:
 ## Categories
 
 - `learning` - Something discovered about the codebase or tools
-- `decision` - A historical note about a decision. Use the decision commands for an active rule.
+- `decision` - A historical note about a decision
 - `session` - Summary of a work session
 - `pattern` - A reusable approach or pattern identified
 - `gotcha` - A pitfall or issue to avoid in future
@@ -50,21 +50,11 @@ Use the `./.aide/bin/aide memory add` CLI command via Bash:
 
 ## Examples
 
-### Durable personal preference
-
-“Remember to put my worktrees under `~/worktrees`” applies across the user's projects:
+### Personal observation
 
 ```bash
-./.aide/bin/aide decision --layer=personal set worktree-location "Put my worktrees under ~/worktrees."
+./.aide/bin/aide memory --layer=personal add --category=learning --tags=source:user "My local debugger is installed in ~/bin."
 ```
-
-“For AIDE only, put my worktrees under `~/worktrees/aide`” adds a project tag:
-
-```bash
-./.aide/bin/aide decision --layer=personal set aide-worktree-location "Put my AIDE worktrees under ~/worktrees/aide." --tags=project:aide
-```
-
-Use a shared project decision for obligations such as “for this repo, everyone runs `make check` before merging”.
 
 ### Technical learning (project-specific, verified)
 
@@ -96,11 +86,17 @@ When the user invokes `/aide:memorise <something>`:
 
 1. Parse what they want to remember
 2. **Verify factual claims before storing** (see [Verification Before Storage](#verification-before-storage-anti-poison) below)
-3. Identify whether the request gives a durable instruction or records a fact or event.
-   - A user preference goes to `decision --layer=personal set`. Use the default personal store unless the user selects a named store with `--personal-store=ID`. Add `project:<name>` for an explicit boundary such as “for this project” or “for AIDE only”. Leave it off for general wording even during a session in that repo. Resolve “this project” with `aide anchor --json` and use `identity.projectName`. Ask when the audience or named project is ambiguous. Verify with `decision --layer=personal get TOPIC --format=json`.
-   - A requirement shared by developers goes to `decision --layer=project set`. Use it for build standards, operating policies, and product choices.
-   - Project learnings, gotchas, and session summaries go to `memory add`. Apply the appropriate category, project and session tags, and verified provenance. Verify the command returned a memory ID.
-4. Report the recorded content and destination. For personal and project decision examples and tag replacement semantics, see the `decide` skill.
+3. Determine the layer and scope:
+   - **Personal fact or observation** → use `memory --layer=personal add`. Add `project:<name>` for an explicitly project-specific observation, such as “for this project” or “for AIDE only”. Leave the tag off for a general observation made while working in a checkout. Resolve the active name with `aide anchor --json` and use `identity.projectName`.
+   - **Durable preference or shared rule** → follow the `decide` skill. “My debugger is in `~/bin`” describes a fact. “Use my debugger from `~/bin`” sets a rule for future work.
+   - **Project-specific learning** → add `project:<project-name>,session:${AIDE_SESSION_ID}`
+   - **Session summary** → add `project:<project-name>,session:${AIDE_SESSION_ID}`
+4. Choose appropriate category and descriptive tags
+5. **Add provenance tags** (see [Provenance Tags](#provenance-tags) below)
+6. Format the content concisely but completely
+7. Call `./.aide/bin/aide memory add` via Bash for project memories or `./.aide/bin/aide memory --layer=personal add` for personal memories. Pass `--personal-store=ID` when the user names a store.
+8. **Verify success** - check exit code is 0 and output contains the memory ID
+9. Confirm what was stored and where. Verify personal memories with `aide memory --layer=personal list --format=json`.
 
 Keep content concise - aim for 1-3 sentences unless it's a complex session summary.
 
@@ -211,13 +207,13 @@ Use scope tags to control when memories are injected:
 
 | Tag              | When to Use                           | Injection                |
 | ---------------- | ------------------------------------- | ------------------------ |
-| `scope:global`   | Learnings relevant to any session using this store | Every eligible session using this store |
+| `scope:global`   | Learnings relevant across sessions in the project store | Every eligible session using that store |
 | `project:<name>` | Project-specific learnings            | Sessions in that project |
 | `session:<id>`   | Context for this work session         | Recent session injection |
 
 ### Tagging Rules
 
-- **Personal preferences** use the personal decision layer. A memory’s `scope:global` tag controls injection and leaves the record in its project store.
+- **Personal memories** use the personal layer. A `project:<name>` tag limits where they are injected. General personal memories need no project tag.
 - **Project learnings** (API patterns, testing approach): Add `project:<name>,session:<id>`
 - **Session summaries**: Add `project:<name>,session:<id>` with `category=session`
 

@@ -56,12 +56,12 @@ func DecodeRecords(response ListResponse) ([]Record, []string) {
 	return records, diagnostics
 }
 
-// HasProjectTag matches a decision explicitly associated with the given project.
+// HasProjectTag matches a record explicitly associated with the given project.
 func HasProjectTag(tags []string, project string) bool {
 	return project != "" && slices.Contains(tags, "project:"+project)
 }
 
-// AppliesToProject keeps untagged personal decisions available everywhere and
+// AppliesToProject keeps untagged personal records available everywhere and
 // admits any matching project tag when the user supplied a project boundary.
 func AppliesToProject(tags []string, project string) bool {
 	for _, tag := range tags {

@@ -569,7 +569,7 @@ type loomOrigin struct {
 
 func recordOrigin(record personalcontext.Record) loomOrigin {
 	var projectTags []string
-	if record.Kind == "decision" && record.Scope == memory.DecisionScopePersonal {
+	if record.Scope == memory.DecisionScopePersonal {
 		for _, tag := range record.Tags {
 			if strings.HasPrefix(tag, "project:") {
 				projectTags = append(projectTags, tag)

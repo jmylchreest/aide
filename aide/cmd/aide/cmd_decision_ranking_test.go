@@ -111,3 +111,26 @@ func TestExtractDecisionLayerPreservesPositionals(t *testing.T) {
 		t.Fatal("unimplemented team write layer was accepted")
 	}
 }
+
+func TestLoomPersonalMemoryProjectAdmission(t *testing.T) {
+	m := &memory.Memory{
+		ID: "work-note", Category: memory.CategoryLearning, Content: "Local note.",
+		CreatedAt: time.Now(), Tags: []string{"project:aide", "source:user"},
+	}
+	record := personalcontext.Record{
+		Kind: "memory", SourceID: "personal-memories:work", StoreID: "work", Memory: m, Content: m.Content,
+		DecisionMetadata: memory.DecisionMetadata{Tags: m.Tags, Scope: memory.DecisionScopePersonal},
+	}
+	input := personalcontext.ReadResult{Records: []personalcontext.Record{record}}
+	_, admitted := rankContext("aide", "", nil, input, nil)
+	scored := sessionProjectMemories(nil, nil, admitted, time.Now(), memory.DefaultScoringConfig())
+	if len(scored) != 1 || scored[0].Ranking == nil || scored[0].LoomOrigin.StoreID != "work" ||
+		!slices.Equal(scored[0].LoomOrigin.ProjectTags, []string{"project:aide"}) {
+		t.Fatalf("memory scoring or provenance was lost: %+v", scored)
+	}
+	ranked, excluded := rankContext("other", "", nil, input, nil)
+	if len(excluded) != 0 || len(ranked.Ranked) != 1 || ranked.Ranked[0].Content != "" ||
+		ranked.Ranked[0].Status != "excluded" {
+		t.Fatalf("another project's personal memory survived admission: %+v %+v", ranked.Ranked, excluded)
+	}
+}

@@ -24,13 +24,13 @@ import (
 )
 
 const (
-	snapshotVersion = 6
+	snapshotVersion = 7
 	snapshotMaxAge  = 30 * time.Second
 	snapshotFile    = "snapshot-v1"
 )
 
 type sourceInputs struct {
-	Managed         []observedDecisionStore
+	Managed         []observedStore
 	Decisions       []observedFile
 	DecisionsFailed bool
 	Files           []observedSource
@@ -63,39 +63,39 @@ func (f observedFile) withInfo(info fs.FileInfo, err error) observedFile {
 }
 
 func observeDecisionSources(root string) sourceInputs {
-	var inputs sourceInputs
-	decisions := filepath.Join(root, "decisions")
-	err := checkSourcePath(decisions)
-	switch {
-	case err == nil:
-		err = filepath.WalkDir(decisions, func(path string, entry fs.DirEntry, err error) error {
-			if err != nil {
-				inputs.DecisionsFailed = true
-				return nil
-			}
-			if path == decisions && !entry.IsDir() {
-				inputs.DecisionsFailed = true
-			}
-			if !entry.IsDir() && filepath.Ext(path) == ".md" {
-				inputs.Decisions = append(inputs.Decisions, observedFile{Path: path, Relative: filepath.ToSlash(strings.TrimPrefix(path, decisions+string(filepath.Separator)))}.withInfo(entry.Info()))
-				if len(inputs.Decisions) >= 4096 {
-					inputs.DecisionsFailed = true
-					return fs.SkipAll
-				}
-			}
-			return nil
-		})
-		inputs.DecisionsFailed = inputs.DecisionsFailed || err != nil
-	case !errors.Is(err, fs.ErrNotExist):
-		inputs.DecisionsFailed = true
-	}
-
-	return inputs
+	files, failed := observeMarkdownDirectory(filepath.Join(root, "decisions"))
+	return sourceInputs{Decisions: files, DecisionsFailed: failed}
 }
 
-type observedDecisionStore struct {
-	ID     string
-	Inputs sourceInputs
+func observeMarkdownDirectory(directory string) ([]observedFile, bool) {
+	if err := checkSourcePath(directory); err != nil {
+		return nil, !errors.Is(err, fs.ErrNotExist)
+	}
+	var files []observedFile
+	failed := false
+	err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || (path == directory && !entry.IsDir()) {
+			failed = true
+			return nil
+		}
+		if !entry.IsDir() && filepath.Ext(path) == ".md" {
+			relative, _ := filepath.Rel(directory, path)
+			files = append(files, observedFile{Path: path, Relative: filepath.ToSlash(relative)}.withInfo(entry.Info()))
+			if len(files) >= 4096 {
+				failed = true
+				return fs.SkipAll
+			}
+		}
+		return nil
+	})
+	return files, failed || err != nil
+}
+
+type observedStore struct {
+	ID             string
+	DecisionInputs sourceInputs
+	Memories       []observedFile
+	MemoriesFailed bool
 }
 
 type settings struct {
@@ -198,12 +198,14 @@ func observeSettings(home string, cfg settings) sourceInputs {
 	counts := map[string]int{"loom-config": 1}
 	for _, id := range cfg.storeIDs() {
 		counts[decisionSourceID(id)] = 1
+		counts[memorySourceID(id)] = 1
 		path, err := cfg.storePath(home, id)
 		if err != nil {
 			inputs.Diagnostics = addDiagnostic(inputs.Diagnostics, "%v", err)
 			continue
 		}
-		inputs.Managed = append(inputs.Managed, observedDecisionStore{ID: id, Inputs: observeDecisionSources(path)})
+		memories, failed := observeMarkdownDirectory(filepath.Join(path, "memories"))
+		inputs.Managed = append(inputs.Managed, observedStore{ID: id, DecisionInputs: observeDecisionSources(path), Memories: memories, MemoriesFailed: failed})
 	}
 	for _, source := range cfg.Includes {
 		counts[source.ID]++
