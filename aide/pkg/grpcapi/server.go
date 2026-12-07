@@ -429,6 +429,22 @@ func (s *memoryServiceImpl) Search(ctx context.Context, req *MemorySearchRequest
 		limit = 10
 	}
 
+	if scored, ok := s.store.(store.ScoredMemorySearcher); ok {
+		exclude := req.ExcludeTags
+		if req.IncludeAll {
+			exclude = []string{}
+		}
+		hits, err := scored.SearchMemoriesWithScore(req.Query, limit, exclude)
+		if err != nil {
+			return nil, err
+		}
+		response := &MemorySearchResponse{SupportsSearchOptions: true}
+		for _, hit := range hits {
+			response.Memories = append(response.Memories, memoryToProto(hit.Memory))
+			response.Scores = append(response.Scores, hit.Score)
+		}
+		return response, nil
+	}
 	memories, err := s.store.SearchMemories(req.Query, limit)
 	if err != nil {
 		return nil, err

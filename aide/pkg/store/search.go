@@ -204,6 +204,10 @@ func (s *SearchStore) DeleteMemory(id string) error {
 
 // Search performs a flexible search across all analyzers with fuzzy matching.
 func (s *SearchStore) Search(queryStr string, limit int) ([]SearchResult, error) {
+	return s.searchPage(queryStr, limit, 0)
+}
+
+func (s *SearchStore) searchPage(queryStr string, limit, offset int) ([]SearchResult, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -246,6 +250,8 @@ func (s *SearchStore) Search(queryStr string, limit int) ([]SearchResult, error)
 
 	searchRequest := bleve.NewSearchRequest(disjunction)
 	searchRequest.Size = limit
+	searchRequest.From = offset
+	searchRequest.SortBy([]string{"-_score", "_id"})
 	searchRequest.Fields = []string{"content", "category", "tags", "plan"}
 
 	searchResults, err := s.index.Search(searchRequest)

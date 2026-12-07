@@ -65,10 +65,14 @@ message MemorySearchRequest {
   string query = 1;
   int32 limit = 2;
   string category = 3;
+  repeated string exclude_tags = 4;
+  bool include_all = 5;
 }
 
 message MemorySearchResponse {
   repeated Memory memories = 1;
+  repeated double scores = 2;
+  bool supports_search_options = 3;
 }
 
 message MemoryListRequest {

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -335,4 +336,24 @@ func TestCombinedStoreTouchMemory(t *testing.T) {
 			t.Errorf("expected 0 touched, got %d", n)
 		}
 	})
+}
+
+func TestSearchFillsLimitAfterExclusions(t *testing.T) {
+	cs, _, closeStore := setupTestCombinedStore(t)
+	defer closeStore()
+	for i := 0; i < 20; i++ {
+		m := &memory.Memory{ID: fmt.Sprintf("%02d", i), Content: "kestrel"}
+		if i < 19 {
+			m.Tags = []string{"forget"}
+		}
+		if err := cs.AddMemory(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, searcher := range []ScoredMemorySearcher{cs, cs.bolt} {
+		hits, err := searcher.SearchMemoriesWithScore("kestrel", 1, nil)
+		if err != nil || len(hits) != 1 || hits[0].ID != "19" {
+			t.Fatalf("%T: got %v, %v", searcher, hits, err)
+		}
+	}
 }

@@ -67,62 +67,44 @@ type SearchResult struct {
 }
 
 // SearchMemoriesWithScore returns search results with relevance scores.
-// When using gRPC, scores are unavailable (returned as 0).
+// The daemon returns the scores computed by its underlying store.
 // When using direct DB, it uses CombinedStore's bleve-backed scored search.
 // excludeTags filters out memories with any of the given tags (nil = DefaultExcludeTags).
 func (b *Backend) SearchMemoriesWithScore(query string, limit int, minScore float64, excludeTags []string) ([]SearchResult, error) {
 	ctx, cancel := b.rpcCtx()
 	defer cancel()
 
+	var results []SearchResult
 	if b.useGRPC {
-		resp, err := b.grpcClient.Memory.Search(ctx, &grpcapi.MemorySearchRequest{
-			Query: query,
-			Limit: int32(limit),
-		})
+		resp, err := b.grpcClient.Memory.Search(ctx, &grpcapi.MemorySearchRequest{Query: query, Limit: int32(limit), ExcludeTags: excludeTags, IncludeAll: excludeTags != nil && len(excludeTags) == 0})
 		if err != nil {
 			return nil, err
 		}
-		memories := make([]*memory.Memory, len(resp.Memories))
+		if !resp.SupportsSearchOptions && (minScore > 0 || excludeTags != nil) {
+			return nil, fmt.Errorf("daemon does not support scored or filtered search; restart it with the current aide binary")
+		}
 		for i, m := range resp.Memories {
-			memories[i] = adapter.ProtoToMemory(m)
-		}
-		memories = memory.FilterMemories(memories, excludeTags)
-		results := make([]SearchResult, len(memories))
-		for i, m := range memories {
-			results[i] = SearchResult{Memory: m, Score: 0}
-		}
-		return results, nil
-	}
-
-	// Use the backend's combined store directly (no double-open)
-	if b.combined == nil {
-		// Fallback: bolt-only store, no scores available
-		memories, err := b.store.SearchMemories(query, limit)
-		if err != nil {
-			return nil, err
-		}
-		if excludeTags != nil {
-			memories = memory.FilterMemories(memories, excludeTags)
-		}
-		results := make([]SearchResult, len(memories))
-		for i, m := range memories {
-			results[i] = SearchResult{Memory: m, Score: 0}
+			var score float64
+			if i < len(resp.Scores) {
+				score = resp.Scores[i]
+			}
+			if score >= minScore {
+				results = append(results, SearchResult{Memory: adapter.ProtoToMemory(m), Score: score})
+			}
 		}
 		return results, nil
 	}
-
-	storeResults, err := b.combined.SearchMemoriesWithScore(query, limit, excludeTags)
+	searcher, ok := b.store.(store.ScoredMemorySearcher)
+	if !ok {
+		return nil, fmt.Errorf("backend does not support scored memory search")
+	}
+	hits, err := searcher.SearchMemoriesWithScore(query, limit, excludeTags)
 	if err != nil {
 		return nil, err
 	}
-
-	var results []SearchResult
-	for _, r := range storeResults {
-		if r.Score >= minScore {
-			results = append(results, SearchResult{
-				Memory: r.Memory,
-				Score:  r.Score,
-			})
+	for _, hit := range hits {
+		if hit.Score >= minScore {
+			results = append(results, SearchResult{Memory: hit.Memory, Score: hit.Score})
 		}
 	}
 	return results, nil
