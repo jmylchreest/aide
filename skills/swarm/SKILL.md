@@ -210,7 +210,7 @@ Use native Claude Code task tools to track your progress:
 
 **Shared state (MCP + CLI):**
 - Check decisions: \`mcp__plugin_aide_aide__decision_get\` (MCP read)
-- Record decisions: \`./.aide/bin/aide decision set <topic> "<decision>"\` (CLI write)
+- Record shared project decisions with \`./.aide/bin/aide decision --layer=project set <topic> "<decision>"\`. Route durable user preferences to \`--layer=personal\`. Add \`project:<name>\` only for an explicit project boundary.
 - Share discoveries: \`./.aide/bin/aide memory add --category=discovery --tags=project:<name>,session:\${AIDE_SESSION_ID},source:discovered "<finding>"\` (CLI write)
 
 **Binary location:** The aide binary is at \`.aide/bin/aide\`. If it's on your \`$PATH\`, you can use \`aide\` directly.
@@ -390,7 +390,7 @@ activeForm: "Documenting [feature]"
 **Shared state:**
 
 - Check existing decisions: `mcp__plugin_aide_aide__decision_get` (MCP read)
-- Record new decisions: `./.aide/bin/aide decision set <topic> "<decision>"` (CLI write)
+- Record shared project rules with `./.aide/bin/aide decision --layer=project set <topic> "<decision>"`. For a durable preference that applies only to the user, follow the `decide` skill’s personal-layer workflow.
 - Share discoveries: `./.aide/bin/aide memory add --category=discovery --tags=project:<name>,session:${AIDE_SESSION_ID},source:discovered "<finding>"` (CLI write)
 
 ## VERIFY Failure Handling

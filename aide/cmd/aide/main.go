@@ -71,14 +71,35 @@ func main() {
 		return
 	}
 
-	if cmd == "decision" && len(args) > 0 && (args[0] == "set-personal" || args[0] == "import-personal") {
-		if hasStoreFlag {
-			fatal("--store selects a project store. Personal writes use Loom.")
-		}
-		if err := personalDecisionWrite(args[0], args[1:]); err != nil {
+	if cmd == "decision" {
+		layer, rest, err := extractDecisionLayer(args)
+		if err != nil {
 			fatal("%v", err)
 		}
-		return
+		args = rest
+		if layer == "personal" {
+			if hasStoreFlag {
+				fatal("--store selects a project store. Use --personal-store for personal decisions.")
+			}
+			if err := personalDecisionCommand(args); err != nil {
+				fatal("%v", err)
+			}
+			return
+		}
+		for _, arg := range decisionOptions(args) {
+			if arg == "--personal-store" || strings.HasPrefix(arg, "--personal-store=") {
+				fatal("--personal-store requires --layer=personal")
+			}
+		}
+		if layer == "project" && len(args) > 0 && args[0] == "get" {
+			if hasFlag(args, "--effective") {
+				fatal("--layer=project and --effective select different views")
+			}
+			args = append(args, "--local")
+		}
+		if layer == "project" && len(args) > 0 && (args[0] == "context" || hasFlag(args, "--effective")) {
+			fatal("--layer=project selects the project view. Omit it to show effective context.")
+		}
 	}
 
 	// Determine database path from project root (walks up to .aide or .git).

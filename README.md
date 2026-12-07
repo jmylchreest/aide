@@ -77,6 +77,17 @@ Help me decide on the auth strategy and database schema for this project.
 
 Blueprints cover language idioms, tooling, CI/CD, and common pitfalls. The decide skill handles project-specific architectural choices. Both persist across every future session. [Full guide](docs/docs/getting-started/new-project.md)
 
+### Record a personal preference
+
+Enable Loom in your user AIDE config, then write and check a personal decision:
+
+```bash
+aide decision --layer=personal set worktree-location "Put my worktrees under ~/worktrees."
+aide decision --layer=personal get worktree-location --format=json
+```
+
+Use `aide decision set` for rules the project expects other developers to follow. See the [Loom guide](docs/docs/features/loom.md) for named stores, project-specific personal preferences, and injection provenance.
+
 ### Share decisions with your team:
 
 Export decisions and memories to git-friendly markdown, then commit them:

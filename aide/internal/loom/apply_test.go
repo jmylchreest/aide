@@ -78,7 +78,7 @@ func TestApplyPersonalDecisionImportAndEdit(t *testing.T) {
 	if _, err := applyDecision(home, &personalcontext.ApplyInput{Markdown: edited, InheritContext: true, InheritPrecedence: true, InheritTags: true}); err != nil {
 		t.Fatal(err)
 	}
-	latest, diagnostics := latestPersonalDecisions(observeDecisionSources(personal))
+	latest, diagnostics := latestPersonalDecisions(observeDecisionSources(personal), decisionsID)
 	d := latest[decision.Topic]
 	if len(diagnostics) != 0 || d == nil || !d.CreatedAt.After(decision.CreatedAt) || d.Decision != decision.Decision ||
 		d.Applicability.Label() != applicability || d.Precedence != 17 || d.Scope != memory.DecisionScopePersonal || !reflect.DeepEqual(d.Tags, []string{"writing", "review"}) {
@@ -90,5 +90,38 @@ func TestApplyPersonalDecisionImportAndEdit(t *testing.T) {
 	}
 	if _, err := applyDecision(home, &personalcontext.ApplyInput{Markdown: "not a decision", Import: true}); err == nil {
 		t.Fatal("malformed decision should fail")
+	}
+}
+
+func TestNamedPersonalStores(t *testing.T) {
+	home := t.TempDir()
+	config := filepath.Join(home, ".aide", "config", "aide.json")
+	if err := os.MkdirAll(filepath.Dir(config), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, []byte(`{"loom":{"enabled":true,"default_store":"work","stores":{"work":{"path":"~/notes/work"}}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	input := personalcontext.ApplyInput{
+		Markdown: "---\ntopic: worktrees\ndecision: Use a local worktree root.\ncreated_at: 2026-12-01T00:00:00Z\n---\n",
+		Import:   true,
+	}
+	written, err := applyDecision(home, &input)
+	if err != nil || written.StoreID != "work" || written.Status != "created" {
+		t.Fatalf("write to configured default: %+v %v", written, err)
+	}
+	input.StoreID = "personal"
+	written, err = applyDecision(home, &input)
+	if err != nil || written.StoreID != "personal" || written.Status != "created" {
+		t.Fatalf("write to explicit built-in store: %+v %v", written, err)
+	}
+	input.StoreID = "unknown"
+	if _, err := applyDecision(home, &input); err == nil {
+		t.Fatal("unknown store was accepted")
+	}
+	records, _ := personalcontext.DecodeRecords(listContext(observeSources(home)))
+	if len(records) != 2 || records[0].StoreID != "personal" || records[1].StoreID != "work" ||
+		records[0].SourceID == records[1].SourceID {
+		t.Fatalf("two stores did not retain independent revisions: %+v", records)
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -56,5 +57,57 @@ func TestLoomMemoryUsesNativeDecayAndAdditiveSourcePoints(t *testing.T) {
 	cfg.ScoringEnabled = false
 	if got := score(); got[0].ID != native.ID || got[0].Ranking.ScoringEnabled {
 		t.Fatalf("unexpected ranking with the scorer disabled: %+v", got)
+	}
+}
+
+func TestLoomPersonalProjectTags(t *testing.T) {
+	records := []personalcontext.Record{}
+	for _, item := range []struct {
+		topic string
+		tags  []string
+	}{
+		{"general-worktree-policy", []string{"writing"}},
+		{"named-project", []string{"project:other", "project:aide"}},
+		{"different-project", []string{"project:other"}},
+	} {
+		records = append(records, personalcontext.Record{
+			Kind: "decision", SourceID: "personal-decisions:work", StoreID: "work",
+			Topic: item.topic, Content: "Decision for " + item.topic,
+			DecisionMetadata: memory.DecisionMetadata{Scope: memory.DecisionScopePersonal, Tags: item.tags},
+		})
+	}
+	got, _ := rankContext("aide", "", nil, personalcontext.ReadResult{Records: records}, nil)
+	if len(got.Decisions) != 2 {
+		t.Fatalf("expected only the general and matching decisions, got %+v", got.Decisions)
+	}
+	i := slices.IndexFunc(got.Ranked, func(row rankedContext) bool { return row.Status == "excluded" })
+	if i < 0 || got.Ranked[i].Content != "" || got.Ranked[i].Reason != "personal decision is tagged for another project" {
+		t.Fatalf("expected the other project's decision to be withheld: %+v", got.Ranked)
+	}
+	origin := got.Decisions[1].LoomOrigins[0]
+	if origin.StoreID != "work" || !slices.Equal(origin.ProjectTags, []string{"project:other", "project:aide"}) {
+		t.Fatalf("origin lost the managed store and project tags: %+v", origin)
+	}
+}
+
+func TestExtractDecisionLayerPreservesPositionals(t *testing.T) {
+	for _, tt := range []struct {
+		args      []string
+		layer     string
+		remaining []string
+	}{
+		{[]string{"--layer=personal", "set", "topic", "value"}, "personal", []string{"set", "topic", "value"}},
+		{[]string{"set", "topic", "value", "--layer=personal"}, "personal", []string{"set", "topic", "value"}},
+		{[]string{"set", "topic", "--layer=personal"}, "", []string{"set", "topic", "--layer=personal"}},
+		{[]string{"set-personal", "topic", "value"}, "personal", []string{"set", "topic", "value"}},
+		{[]string{"import-personal", "-"}, "personal", []string{"import", "-"}},
+	} {
+		layer, remaining, err := extractDecisionLayer(tt.args)
+		if err != nil || layer != tt.layer || !slices.Equal(remaining, tt.remaining) {
+			t.Errorf("%v returned %q %v %v", tt.args, layer, remaining, err)
+		}
+	}
+	if _, _, err := extractDecisionLayer([]string{"--layer=team", "set", "a", "b"}); err == nil {
+		t.Fatal("unimplemented team write layer was accepted")
 	}
 }

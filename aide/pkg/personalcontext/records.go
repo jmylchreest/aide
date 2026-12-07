@@ -3,6 +3,8 @@ package personalcontext
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 )
 
 type ReadResult struct {
@@ -52,4 +54,20 @@ func DecodeRecords(response ListResponse) ([]Record, []string) {
 		diagnostics = append(diagnostics, fmt.Sprintf("%d additional personal context diagnostics omitted", omitted))
 	}
 	return records, diagnostics
+}
+
+// HasProjectTag matches a decision explicitly associated with the given project.
+func HasProjectTag(tags []string, project string) bool {
+	return project != "" && slices.Contains(tags, "project:"+project)
+}
+
+// AppliesToProject keeps untagged personal decisions available everywhere and
+// admits any matching project tag when the user supplied a project boundary.
+func AppliesToProject(tags []string, project string) bool {
+	for _, tag := range tags {
+		if strings.HasPrefix(tag, "project:") {
+			return HasProjectTag(tags, project)
+		}
+	}
+	return true
 }

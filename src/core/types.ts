@@ -71,6 +71,8 @@ export interface SessionState {
 export const DECISION_PRECEDENCE_OVERRIDE = 100;
 
 export interface LoomOrigin {
+  store_id?: string;
+  project_tags?: string[];
   source_id: string;
   hash: string;
   scope: string;

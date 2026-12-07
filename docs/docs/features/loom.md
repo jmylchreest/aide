@@ -45,20 +45,49 @@ A file include accepts one `path` or a recursive `glob`. Relative locations and 
 
 Scope defaults to `personal`. A team source uses a `scope_id` listed in `loom.teams`. A project source uses the active project's canonical absolute root as its `scope_id`. The source scope controls admission. Authored scope is preserved in the standalone wire records. Set project scope when a source contains records intended for a single checkout. AIDE reads Loom settings from the user file. Edit the JSON directly. Project configuration continues to control other project settings through the normal config hierarchy.
 
-### Write and read personal decisions
+### Personal stores and decisions
 
-Loom automatically reads `~/.aide/personal/decisions/` when enabled. The source ID `personal-decisions` is reserved. The following command appends a versioned Markdown revision under that directory. The next two commands show the structured record produced from that Markdown and the effective decision for the active project.
+Loom automatically reads the built-in `personal` store at `~/.aide/personal/` when enabled. A managed store keeps a versioned Markdown history under its `decisions/` subdirectory. Define additional stores under `loom.stores` and choose the default write destination with `loom.default_store`.
 
-```sh
-aide decision set-personal change-notes "Write change notes in complete sentences." \
-  --rationale="Help future readers understand what changed." --tags=writing
-aide-loom list | jq '.records[] | select(.topic == "change-notes")'
-aide decision get change-notes --format=json
+```json
+{
+  "loom": {
+    "enabled": true,
+    "default_store": "personal",
+    "stores": {
+      "work": { "path": "~/notes/work-aide" },
+      "oss": { "path": "~/notes/oss-aide" }
+    },
+    "includes": [
+      {
+        "id": "agent-notes",
+        "provider": "file",
+        "glob": "~/agents.d/**/*.md",
+        "kind": "guidance"
+      }
+    ]
+  }
+}
 ```
 
-Use `aide decision import-personal FILE` if you already have an AIDE-formatted decision. This imports the exact Markdown revision, and retrying the same import returns the existing revision. To read an existing directory in place, declare a separate file source with a glob such as `"glob": "~/notes/decisions/**/*.md"`. Loom detects the decision frontmatter automatically. To migrate from the spike, move entries from `~/.aide/personal/sources.json` into `loom.includes` and give each `"provider": "file"`.
+A source include reads existing files. A managed store can also receive personal decision writes. Each write uses one named store, and changing the default redirects future writes. An unknown store ID fails explicitly. Loom reads the latest revision per topic in each store and preserves the store ID in provenance. The built-in source ID is `personal-decisions`. Named managed stores use `personal-decisions:<id>`.
 
-Loom detects AIDE decision and memory Markdown and reads their structured metadata. Ordinary text defaults to reference material. Set `kind` to `guidance` to opt into instruction text. The `claude-rules` reader preserves validated `paths` as conditional applicability. Skipped or unreadable files, invalid records, and unsafe file types such as executables and pipes appear in diagnostics. A usable source can still supply records when another file fails.
+Use a personal decision for a durable choice that applies to the user, such as a worktree location, preferred tone, or location of local tooling. Use the project layer for shared build, product, and operational rules. A project tag narrows where a personal decision applies without changing its audience. Add it when the user says “for this project” or “for AIDE only”. Use `identity.projectName` from `aide anchor --json` for the active project. A preference stated in general terms remains available across projects. A matching project tag admits the decision before ranking.
+
+```sh
+aide decision --layer=personal set worktree-location "Put my worktrees under ~/worktrees."
+aide decision --layer=personal set review-tone "Keep my AIDE review notes terse." \
+  --personal-store=work --tags=project:aide,writing
+aide decision --layer=personal get review-tone --personal-store=work --format=json
+aide decision --layer=personal list --project=aide --format=json
+aide decision get review-tone --format=json
+```
+
+The explicit personal view lets you inspect records from any project. Its optional `--project=NAME` filter selects records explicitly tagged for that project. The effective view includes general preferences and matching project-tagged preferences alongside project decisions. An edit that omits `--tags` preserves the latest revision's tags in the selected store. Supplying the flag replaces the list.
+
+Use `aide decision --layer=personal import FILE` to preserve an existing AIDE Markdown revision. Retrying the same import returns the existing revision. `set-personal` and `import-personal` remain aliases. To read AIDE-formatted decisions in place, configure a file include such as `"glob": "~/notes/decisions/**/*.md"`. To migrate from the spike, move entries from `~/.aide/personal/sources.json` into `loom.includes` and give each `"provider": "file"`.
+
+Loom detects AIDE decision and memory Markdown and reads their structured metadata. Ordinary text defaults to reference material. Set `kind` to `guidance` to opt into instruction text. The `claude-rules` reader preserves validated `paths` as conditional applicability. Skipped or unreadable files, invalid records, and unsafe file types such as executables and pipes appear in diagnostics. A usable source can still supply records when another file fails. Loom can read personal memory Markdown from includes and AIDE scores it at injection. Managed personal writes currently cover decisions. Project memory commands continue to write memories and session summaries to the project store.
 
 ## Source adjustments
 
@@ -109,7 +138,7 @@ Loading the same file through a harness and Loom duplicates its content. Loom ca
 
 ## Inspect what was injected
 
-Use `aide decision get TOPIC --format=json` or `aide decision list --effective --format=json` to see admitted, excluded, and shadowed candidates. Use `aide session init --project=NAME --session-limit=0` for the budgeted order. In the aide-web Injections page, open an event to see the configured source ID, record ID or topic, revision, scope, emitted position, and score or precedence. One entry may have multiple origins. Events that include personal Loom content keep metadata and accounting while hiding the preview.
+Use `aide decision get TOPIC --format=json` or `aide decision list --effective --format=json` to see admitted, excluded, and shadowed candidates. Use `aide session init --project=NAME --session-limit=0` for the budgeted order. In the aide-web Injections page, open an event to see the configured source ID, managed store ID when present, record ID or topic, revision, scope, project tags on personal decisions, emitted position, and score or precedence. One entry may have multiple origins. Events that include personal Loom content keep metadata and accounting while hiding the preview.
 
 The standalone commands read the configured inventory for inspection and prompt assembly. This inventory can contain multiple audiences. AIDE applies active-project and team admission when it builds effective context.
 
@@ -131,7 +160,7 @@ Run `aide-loom` with one JSON request on stdin and read one JSON response on std
 | `context.status` | 1 | Collection and source hashes |
 | `context.list` | 1 | Ordered records, metadata, and hashes |
 | `context.prompt` | 1 | A JSON object containing Markdown |
-| `decision.apply` | 1 | A created, existing, or rejected personal decision revision |
+| `decision.apply` | 1, 2 | A created, existing, or rejected personal decision revision. Version 2 accepts `apply.store_id` for an explicit named destination. |
 
 A caller can reuse its last list if the status hash matches, or send `if_none_match` with `context.list` to receive `not_modified: true` and an empty record list when unchanged. Set `diagnostics: true` to request source diagnostics in JSON. Each operation checks its own version. Automatic AIDE lookups use the embedded provider.
 

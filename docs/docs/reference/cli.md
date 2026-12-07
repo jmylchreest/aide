@@ -48,6 +48,8 @@ aide decision delete auth-strategy
 | `decision delete`  | Delete a decision topic                            |
 | `decision adopt`   | Promote a subscribed peer's decision into this store (see Sync & Subscriptions) |
 
+Use `aide decision --layer=personal set TOPIC DECISION` to write a personal preference, or `aide decision --layer=personal import FILE` to import an exact decision revision. Pass `--personal-store=ID` to select a named destination. Personal `get` and `list` also accept `--personal-store=ID` and `--project=NAME` for explicit project-tag matches. See [Loom personal stores and decisions](../features/loom.md#personal-stores-and-decisions).
+
 `decision set` accepts optional `--context=JSON` with `applicability` and `supersedes`.
 Applicability can be freeform text or a structured `project`/`context` object, including
 repository-relative `paths` guidance. New decisions default to no restriction and no

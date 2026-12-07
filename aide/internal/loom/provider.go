@@ -44,3 +44,17 @@ func Apply(input personalcontext.ApplyInput) (personalcontext.ApplyResponse, err
 	}
 	return applyDecision(home, &input)
 }
+
+// CheckStore verifies a selector without opening a project database.
+func CheckStore(id string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	cfg, err := loadSettings(home)
+	if err != nil {
+		return err
+	}
+	_, err = cfg.storePath(home, id)
+	return err
+}

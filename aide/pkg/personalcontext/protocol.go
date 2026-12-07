@@ -20,6 +20,7 @@ const (
 	StatusVersion       = 1
 	PromptVersion       = 1
 	ApplyVersion        = 1
+	ApplyStoreVersion   = 2
 	MaxDecisionMarkdown = 64 * 1024
 	MaxRequest          = 6*MaxDecisionMarkdown + 4096
 	MaxResponse         = 256 * 1024
@@ -38,6 +39,7 @@ type Request struct {
 // ApplyInput carries one portable AIDE decision. Import preserves its exact
 // revision. Set gives it a new timestamp and can inherit omitted context.
 type ApplyInput struct {
+	StoreID           string `json:"store_id,omitempty"`
 	Markdown          string `json:"markdown"`
 	Import            bool   `json:"import,omitempty"`
 	InheritContext    bool   `json:"inherit_context,omitempty"`
@@ -46,6 +48,7 @@ type ApplyInput struct {
 }
 
 type ApplyResponse struct {
+	StoreID string `json:"store_id,omitempty"`
 	Version int    `json:"version"`
 	Status  string `json:"status"`
 	Topic   string `json:"topic,omitempty"`
@@ -79,6 +82,7 @@ type Source struct {
 }
 
 type Record struct {
+	StoreID        string                     `json:"store_id,omitempty"`
 	Memory         *memory.Memory             `json:"memory,omitempty"`
 	Kind           string                     `json:"kind"`
 	Hash           string                     `json:"hash,omitempty"`
