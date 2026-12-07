@@ -3,8 +3,9 @@ package store
 import (
 	"context"
 	"errors"
-	bolt "go.etcd.io/bbolt"
 	"io"
+
+	bolt "go.etcd.io/bbolt"
 )
 
 // Compare only record keys. Decoding memory content or fetching stored search
