@@ -23,6 +23,7 @@ export interface MemoryEntry {
 }
 
 export interface ListMemoriesOptions {
+  category?: string;
   /** Comma-separated tag filter passed to `--tags=`. */
   tags?: string;
   /** Include memories tagged `forget` / `partial` (passes `--all`). */
@@ -42,6 +43,7 @@ export function listMemoriesJson(
 ): MemoryEntry[] {
   try {
     const args = ["memory", "list", "--format=json"];
+    if (opts.category) args.push(`--category=${opts.category}`);
     if (opts.tags) args.push(`--tags=${opts.tags}`);
     if (opts.all) args.push("--all");
     if (opts.limit !== undefined) args.push(`--limit=${opts.limit}`);
