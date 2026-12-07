@@ -4,7 +4,7 @@ sidebar_position: 6
 
 # Configuration
 
-AIDE is configured through environment variables. All variables are optional.
+AIDE reads optional settings from `~/.aide/config/aide.json` and the project’s `.aide/config/aide.json`. Environment variables override supported file settings. The [Loom inventory](../features/loom.md) and its source policies are user-owned. Define them in the user file.
 
 ## Environment Variables
 
@@ -43,7 +43,7 @@ var to where it actually needs to live:
 | `AIDE_MCP_SYNC`        | session-start hook   | shell that launches the harness                     |
 | `AIDE_MEMORY_INJECT`   | hooks                | shell that launches the harness                     |
 | `AIDE_MEMORY_SCORING_DISABLED` | daemon       | MCP env block                                       |
-| `AIDE_MEMORY_DECAY_DISABLED`   | daemon       | MCP env block                                       |
+| `AIDE_MEMORY_DECAY_DISABLED`   | CLI scoring and session startup | CLI environment or the shell that launches the harness. See [Disable recency decay](../features/memory-scoring.md#disable-recency-decay). |
 | `AIDE_PROJECT_ROOT`    | CLI                  | shell at CLI invocation                             |
 | `AIDE_REFLECT`         | hooks + CLI          | **either** shell **or** `reflect.enabled` in `.aide/config/aide.json` |
 | `AIDE_SHARE_AUTO_IMPORT` | session-start hook | shell that launches the harness                     |

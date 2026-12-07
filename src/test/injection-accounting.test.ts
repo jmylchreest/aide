@@ -5,13 +5,38 @@ vi.mock("../lib/background-observability.js", () => ({ enqueueObservation: vi.fn
 import { enqueueObservation } from "../lib/background-observability.js";
 import {
   injectionBatchEvent,
+  loomProvenance,
+  loomPreviewPrivate,
   emitInjectionEvent,
   recordObserveEventsBatch,
 } from "../core/read-tracking.js";
 
 describe("prepared context accounting", () => {
   for (const host of ["claude-code", "codex", "opencode"]) {
-    it(`measures exact UTF-8 source content for ${host}, not its preview`, () => {
+    it("records Loom provenance and accounting while omitting personal text", () => {
+    const source = {
+      id: "decision-topic", kind: "decision" as const, scope: "project" as const,
+      name: "decision-topic", content: "Private guidance.",
+      loomOrigins: [
+        { source_id: "team-guide", scope: "team", weight_modifier: 3, hash: "hash-1" },
+        { source_id: "personal-decisions", scope: "personal", weight_modifier: 0, hash: "hash-2" },
+      ],
+    };
+    const provenance = loomProvenance(source, 2);
+    const event = injectionBatchEvent({
+      source: "session-start", subtype: source.kind, content: source.content,
+      redactPreview: loomPreviewPrivate(source),
+      attrs: { content_preview: source.content, loom_provenance: JSON.stringify([provenance]) },
+    });
+    expect(event.attrs?.content_preview).toBeUndefined();
+    expect(event.attrs?.content_preview_redacted).toBe("true");
+    expect(event.attrs?.payload_bytes).toBe("17");
+    expect(JSON.parse(event.attrs?.loom_provenance ?? "[]")[0]).toMatchObject({
+      position: 3, record_id: "decision-topic", origins: source.loomOrigins,
+    });
+  });
+
+  it(`measures exact UTF-8 source content for ${host}, not its preview`, () => {
       const content = "é🦊".repeat(1000);
       const event = injectionBatchEvent({
         source: "test",

@@ -1,6 +1,7 @@
 import {
   renderContextualDecision,
   DECISION_APPLICABILITY_GUIDANCE,
+  applicabilityLabel,
 } from "./decision-context.js";
 /**
  * Session initialization logic — platform-agnostic.
@@ -406,7 +407,13 @@ export function runSessionInit(
     // fixed by the CLI (precedence desc, then ring, then topic), so the
     // rendered block is byte-identical across runs for an unchanged store.
     const renderDecision = (d: SessionInitResult["decisions"][number]) =>
+      d.assessment ??
       `${renderContextualDecision(d)}${decisionOriginSuffix(d)}`;
+    result.assessedDecisions = data.decisions.some((d) =>
+      Boolean(d.assessment),
+    );
+    result.personalContext = data.personal_context;
+    result.personalContextDiagnostics = data.personal_context_diagnostics;
     result.static.overridingDecisions = data.decisions
       .filter((d) => (d.precedence ?? 0) >= DECISION_PRECEDENCE_OVERRIDE)
       .map(renderDecision);
@@ -437,6 +444,18 @@ export function runSessionInit(
     }
 
     const sources: InjectedSource[] = [];
+    for (const d of [...data.decisions.filter((d) => (d.precedence ?? 0) >= DECISION_PRECEDENCE_OVERRIDE),
+      ...data.decisions.filter((d) => (d.precedence ?? 0) < DECISION_PRECEDENCE_OVERRIDE)]) {
+      sources.push({
+        kind: "decision",
+        scope: d.origin_kind === "personal" ? "global" : "project",
+        id: d.topic,
+        name: d.topic,
+        loomOrigins: d.loom_origins,
+        content:
+          renderDecision(d),
+      });
+    }
     for (const m of data.global_memories) {
       sources.push({
         kind: "memory",
@@ -459,15 +478,25 @@ export function runSessionInit(
         category: m.category,
         tags: m.tags,
         score: m.score,
+        loomOrigins: m.loom_origin ? [m.loom_origin] : undefined,
+        ranking: m.ranking,
       });
     }
-    for (const d of data.decisions) {
+    for (const record of result.personalContext ?? []) {
+      if (record.kind === "memory") continue;
       sources.push({
-        kind: "decision",
-        scope: "project",
-        id: d.topic,
-        name: d.topic,
-        content: `${d.value}${d.rationale ? ` (${d.rationale})` : ""}`,
+        kind: record.kind,
+        scope: record.scope === "project" ? "project" : "global",
+        id: record.hash ?? record.source_id,
+        name: record.source_id,
+        content: record.content,
+        loomOrigins: [{
+          source_id: record.source_id,
+          hash: record.hash ?? "",
+          scope: record.scope ?? "personal",
+          scope_id: record.scope_id,
+          weight_modifier: record.weight_modifier ?? 0,
+        }],
       });
     }
     for (const sess of data.recent_sessions) {
@@ -595,6 +624,45 @@ export function buildWelcomeContext(
   );
   lines.push("");
 
+  if (
+    memories.static.decisions.length ||
+    memories.static.overridingDecisions?.length
+  ) {
+    lines.push(DECISION_APPLICABILITY_GUIDANCE, "");
+  }
+  const overriding = memories.static.overridingDecisions ?? [];
+  if (overriding.length > 0) {
+    lines.push("## Overriding Decisions");
+    lines.push("");
+    lines.push(
+      memories.assessedDecisions
+        ? "Project rules in this section take precedence within their stated applicability. Personal defaults retain the scope stated for each default."
+        : "Within their stated applicability, these decisions take precedence over ordinary decisions and general best practice:",
+    );
+    lines.push("");
+    for (const decision of overriding) {
+      lines.push(`- ${decision}`);
+    }
+    lines.push("");
+  }
+
+  if (memories.static.decisions.length > 0) {
+    lines.push(
+      memories.assessedDecisions ? "## Decisions" : "## Project Decisions",
+    );
+    lines.push("");
+    lines.push(
+      memories.assessedDecisions
+        ? "Apply each decision within its stated scope and precedence."
+        : "Architectural decisions for this project. Follow these:",
+    );
+    lines.push("");
+    for (const decision of memories.static.decisions) {
+      lines.push(`- ${decision}`);
+    }
+    lines.push("");
+  }
+
   if (memories.static.global.length > 0) {
     lines.push("## Preferences (Global)");
     lines.push("");
@@ -609,7 +677,7 @@ export function buildWelcomeContext(
   if (memories.static.project.length > 0) {
     lines.push("## Project Context");
     lines.push("");
-    lines.push("Memories specific to this project:");
+    lines.push("Memories relevant to this project:");
     lines.push("");
     for (const mem of memories.static.project) {
       lines.push(`- ${mem}`);
@@ -623,35 +691,16 @@ export function buildWelcomeContext(
     lines.push("");
   }
 
-  if (
-    memories.static.decisions.length ||
-    memories.static.overridingDecisions?.length
-  ) {
-    lines.push(DECISION_APPLICABILITY_GUIDANCE, "");
-  }
-  const overriding = memories.static.overridingDecisions ?? [];
-  if (overriding.length > 0) {
-    lines.push("## Overriding Decisions");
-    lines.push("");
-    lines.push(
-      "Within their stated applicability, these decisions take precedence over ordinary decisions and general best practice:",
-    );
-    lines.push("");
-    for (const decision of overriding) {
-      lines.push(`- ${decision}`);
+  if (memories.personalContext?.length) {
+    lines.push("## Guidance and References", "");
+    for (const record of memories.personalContext) {
+      lines.push(
+        `### ${record.kind} (${[record.source_id, record.scope, record.scope_id, applicabilityLabel(record.applicability)].filter(Boolean).join(", ")})`,
+        "",
+        record.content,
+        "",
+      );
     }
-    lines.push("");
-  }
-
-  if (memories.static.decisions.length > 0) {
-    lines.push("## Project Decisions");
-    lines.push("");
-    lines.push("Architectural decisions for this project. Follow these:");
-    lines.push("");
-    for (const decision of memories.static.decisions) {
-      lines.push(`- ${decision}`);
-    }
-    lines.push("");
   }
 
   if (memories.dynamic.sessions.length > 0) {

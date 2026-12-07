@@ -1,0 +1,409 @@
+package loom
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/bmatcuk/doublestar/v4"
+	"github.com/jmylchreest/aide/aide/pkg/config"
+	"github.com/jmylchreest/aide/aide/pkg/memory"
+	"github.com/jmylchreest/aide/aide/pkg/personalcontext"
+	"golang.org/x/text/collate"
+	"golang.org/x/text/language"
+)
+
+const (
+	snapshotVersion = 5
+	snapshotMaxAge  = 30 * time.Second
+	snapshotFile    = "snapshot-v1"
+)
+
+type sourceInputs struct {
+	Decisions       []observedFile
+	DecisionsFailed bool
+	Files           []observedSource
+	Enabled         bool
+	ConfigFailed    bool
+	Diagnostics     []string
+}
+
+type observedSource struct {
+	fileSource
+	Matches []observedFile
+	Failed  bool
+}
+
+type observedFile struct {
+	Path     string
+	Relative string
+	Size     int64
+	Mode     fs.FileMode
+	Modified int64
+	Error    string
+}
+
+func (f observedFile) withInfo(info fs.FileInfo, err error) observedFile {
+	if err != nil {
+		f.Error = err.Error()
+	} else {
+		f.Size, f.Mode, f.Modified = info.Size(), info.Mode(), info.ModTime().UnixNano()
+	}
+	return f
+}
+
+func observeDecisionSources(root string) sourceInputs {
+	var inputs sourceInputs
+	decisions := filepath.Join(root, "decisions")
+	err := checkSourcePath(decisions)
+	switch {
+	case err == nil:
+		err = filepath.WalkDir(decisions, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				inputs.DecisionsFailed = true
+				return nil
+			}
+			if path == decisions && !entry.IsDir() {
+				inputs.DecisionsFailed = true
+			}
+			if !entry.IsDir() && filepath.Ext(path) == ".md" {
+				inputs.Decisions = append(inputs.Decisions, observedFile{Path: path, Relative: filepath.ToSlash(strings.TrimPrefix(path, decisions+string(filepath.Separator)))}.withInfo(entry.Info()))
+				if len(inputs.Decisions) >= 4096 {
+					inputs.DecisionsFailed = true
+					return fs.SkipAll
+				}
+			}
+			return nil
+		})
+		inputs.DecisionsFailed = inputs.DecisionsFailed || err != nil
+	case !errors.Is(err, fs.ErrNotExist):
+		inputs.DecisionsFailed = true
+	}
+
+	return inputs
+}
+
+type settings struct {
+	Enabled  bool         `json:"enabled"`
+	Includes []fileSource `json:"includes"`
+	Teams    []string     `json:"teams"`
+}
+
+func loadSettings(home string) (settings, error) {
+	// The user config may be managed by a dotfile tool through a symlink.
+	var envelope struct {
+		Loom settings `json:"loom"`
+	}
+	path, err := filepath.EvalSymlinks(filepath.Join(home, filepath.FromSlash(config.ConfigFileName)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return envelope.Loom, nil
+	}
+	if err != nil {
+		return envelope.Loom, err
+	}
+	data, err := readFile(path)
+	if err == nil {
+		err = json.Unmarshal(data, &envelope)
+	}
+	return envelope.Loom, err
+}
+
+func observeSources(home string) sourceInputs {
+	cfg, err := loadSettings(home)
+	if err != nil {
+		return sourceInputs{ConfigFailed: true, Diagnostics: addDiagnostic(nil, "invalid user Loom config: %v", err)}
+	}
+	return observeSettings(home, cfg)
+}
+
+func addDiagnostic(entries []string, format string, args ...any) []string {
+	if len(entries) < 63 {
+		return append(entries, fmt.Sprintf(format, args...))
+	}
+	if len(entries) == 63 {
+		return append(entries, "additional Loom diagnostics omitted")
+	}
+	return entries
+}
+
+func observeSettings(home string, cfg settings) sourceInputs {
+	if !cfg.Enabled {
+		return sourceInputs{}
+	}
+	if canonical, err := filepath.EvalSymlinks(home); err == nil {
+		home = canonical
+	}
+	inputs := observeDecisionSources(filepath.Join(home, ".aide", "personal"))
+	inputs.Enabled = true
+	counts := map[string]int{decisionsID: 1, "loom-config": 1}
+	for _, source := range cfg.Includes {
+		counts[source.ID]++
+	}
+	if len(cfg.Includes) > 32 {
+		inputs.ConfigFailed = true
+		inputs.Diagnostics = addDiagnostic(inputs.Diagnostics, "Loom supports at most 32 configured includes")
+		return inputs
+	}
+	reported := make(map[string]bool)
+	for _, source := range cfg.Includes {
+		if counts[source.ID] > 1 {
+			if !reported[source.ID] {
+				inputs.Diagnostics = addDiagnostic(inputs.Diagnostics, "Loom source %q ignored: duplicate or reserved ID", source.ID)
+				reported[source.ID] = true
+			}
+			continue
+		}
+		if source.ID == "" || len(source.ID) > 128 || strings.TrimSpace(source.ID) != source.ID || strings.ContainsAny(source.ID, "\r\n\t") {
+			inputs.Diagnostics = addDiagnostic(inputs.Diagnostics, "Loom include ignored: invalid source ID")
+			continue
+		}
+		applied := min(20, max(-20, source.WeightModifier))
+		if applied != source.WeightModifier {
+			inputs.Diagnostics = addDiagnostic(inputs.Diagnostics, "info: Loom source %q weight_modifier capped from %d to %d", source.ID, source.WeightModifier, applied)
+			source.WeightModifier = applied
+		}
+		observed, err := observeConfiguredSource(home, source)
+		if err != nil {
+			inputs.Diagnostics = addDiagnostic(inputs.Diagnostics, "Loom source %q: %v", source.ID, err)
+		}
+		inputs.Files = append(inputs.Files, observed)
+	}
+	return inputs
+}
+
+func observeConfiguredSource(home string, source fileSource) (observedSource, error) {
+	observed := observedSource{fileSource: source}
+	fail := func(err error) (observedSource, error) {
+		observed.Failed = true
+		return observed, err
+	}
+	if err := (memory.DecisionMetadata{Scope: source.Scope, ScopeID: source.ScopeID, Tags: source.Tags}).ValidateMetadata(); err != nil {
+		return fail(err)
+	}
+	if source.Scope != "" && source.Scope != memory.DecisionScopePersonal && source.ScopeID == "" {
+		return fail(errors.New("non-personal scope requires scope_id"))
+	}
+	if source.Provider != "file" || (source.Path == "") == (source.Glob == "") {
+		return fail(errors.New("expected the file provider and exactly one of path or glob"))
+	}
+	switch source.Kind {
+	case "", "decision", "guidance", "reference", "memory":
+	default:
+		return fail(errors.New("unknown kind"))
+	}
+	if source.Format != "" && source.Format != "claude-rules" {
+		return fail(errors.New("unknown file format"))
+	}
+	if err := source.Context.Validate(""); err != nil {
+		return fail(err)
+	}
+	name := source.Path
+	if source.Glob != "" {
+		name = filepath.FromSlash(source.Glob)
+	}
+	if !filepath.IsAbs(name) {
+		name = filepath.Join(home, name)
+	}
+	name = filepath.Clean(name)
+	paths := []string{name}
+	root := filepath.Dir(name)
+	if source.Glob != "" {
+		base, pattern := doublestar.SplitPattern(filepath.ToSlash(name))
+		root = filepath.FromSlash(base)
+		if err := checkSourcePath(root); err != nil {
+			return fail(err)
+		}
+		var err error
+		paths = nil
+		err = doublestar.GlobWalk(os.DirFS(root), pattern, func(path string, entry fs.DirEntry) error {
+			if entry.IsDir() {
+				return nil
+			}
+			if len(paths) == 4096 {
+				return errors.New("glob match limit reached")
+			}
+			paths = append(paths, filepath.Join(root, filepath.FromSlash(path)))
+			return nil
+		}, doublestar.WithNoFollow(), doublestar.WithFailOnIOErrors())
+		if err != nil && len(paths) == 0 {
+			return fail(err)
+		}
+		observed.Failed = err != nil
+	}
+	relative := func(path string) string {
+		rel, _ := filepath.Rel(root, path)
+		return filepath.ToSlash(rel)
+	}
+	order, err := pathOrder(source, relative)
+	if err != nil {
+		return fail(err)
+	}
+	sort.SliceStable(paths, func(i, j int) bool { return order(paths[i], paths[j]) })
+	for _, path := range paths {
+		// DECISIONS.md is the share export's generated documentation.
+		if source.Glob != "" && source.Kind == "decision" && filepath.Base(path) == "DECISIONS.md" {
+			continue
+		}
+		file := observedFile{Path: path, Relative: relative(path)}
+		if err := checkSourcePath(path); err != nil {
+			observed.Matches = append(observed.Matches, file.withInfo(nil, err))
+		} else {
+			observed.Matches = append(observed.Matches, file.withInfo(os.Lstat(path)))
+		}
+	}
+	if observed.Failed {
+		return observed, errors.New("glob scan incomplete")
+	}
+	if len(observed.Matches) == 0 {
+		return observed, errors.New("no files matched")
+	}
+	return observed, nil
+}
+
+func checkSourcePath(path string) error {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fs.ErrNotExist
+		}
+		return errors.New("cannot resolve path")
+	}
+	if filepath.Clean(resolved) != filepath.Clean(path) {
+		return errors.New("symbolic links are not followed")
+	}
+	return nil
+}
+
+func pathOrder(source fileSource, relative func(string) string) (func(string, string) bool, error) {
+	var compare func(string, string) int
+	switch source.Sort {
+	case "", "path-asc", "path-desc":
+	case "locale-asc", "locale-desc":
+		locale := source.Locale
+		if locale == "" || locale == "process" {
+			for _, key := range []string{"LC_ALL", "LC_COLLATE", "LANG"} {
+				if locale = os.Getenv(key); locale != "" {
+					break
+				}
+			}
+		}
+		locale, _, _ = strings.Cut(locale, ".")
+		locale, _, _ = strings.Cut(locale, "@")
+		if locale != "" && locale != "C" && locale != "POSIX" {
+			tag, err := language.Parse(strings.ReplaceAll(locale, "_", "-"))
+			if err != nil {
+				return nil, errors.New("invalid collation locale")
+			}
+			compare = collate.New(tag).CompareString
+		}
+	default:
+		return nil, errors.New("unknown source sort order")
+	}
+	return func(a, b string) bool {
+		a, b = relative(a), relative(b)
+		if strings.HasSuffix(source.Sort, "-desc") {
+			a, b = b, a
+		}
+		if compare != nil {
+			if n := compare(a, b); n != 0 {
+				return n < 0
+			}
+		}
+		return a < b
+	}, nil
+}
+
+type snapshotCache struct {
+	State      string `json:"-"`
+	Version    int
+	InputsHash string
+	ReadAt     time.Time
+	Response   personalcontext.ListResponse
+}
+
+func (cache *snapshotCache) refresh(home string) personalcontext.ListResponse {
+	return cache.refreshInputs(home, observeSources(home))
+}
+
+func (cache *snapshotCache) refreshInputs(home string, inputs sourceInputs) personalcontext.ListResponse {
+	dir := openCache(home)
+	if dir != nil {
+		defer dir.Close()
+		if cache.Version == 0 {
+			cache.load(dir)
+		}
+	}
+
+	hash := personalcontext.HashJSON(inputs)
+	age := time.Since(cache.ReadAt)
+	if cache.Version == snapshotVersion && cache.InputsHash == hash && age >= 0 && age < snapshotMaxAge {
+		cache.State = "hit"
+		return cache.Response
+	}
+
+	response := listContext(inputs)
+	if personalcontext.HashJSON(observeSources(home)) != hash {
+		// An edit overlapped the read. Return a fresh read and let the next
+		// lookup retry publication instead of caching a moving snapshot.
+		return listContext(observeSources(home))
+	}
+	*cache = snapshotCache{Version: snapshotVersion, State: "miss", InputsHash: hash, ReadAt: time.Now(), Response: response}
+	if dir != nil {
+		cache.save(dir)
+	}
+	return response
+}
+
+func (cache *snapshotCache) load(dir *os.Root) {
+	data, err := personalcontext.ReadCache(dir, snapshotFile)
+	if err != nil {
+		return
+	}
+	var saved snapshotCache
+	if json.Unmarshal(data, &saved) == nil && saved.Version == snapshotVersion &&
+		saved.Response.Version == personalcontext.ListVersion && saved.Response.Hash != "" &&
+		saved.Response.Records != nil && saved.Response.Sources != nil {
+		*cache = saved
+	}
+}
+
+func (cache *snapshotCache) save(dir *os.Root) {
+	data, err := json.Marshal(cache)
+	if err != nil {
+		return
+	}
+	personalcontext.WriteCache(dir, snapshotFile, data)
+}
+
+func openCache(home string) *os.Root {
+	return personalcontext.OpenCache(home, ".aide-loom-cache")
+}
+
+func watch(home string) error {
+	dir := openCache(home)
+	if dir == nil {
+		return errors.New("watch requires a private personal context cache directory")
+	}
+	dir.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	cache := new(snapshotCache)
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		cache.refresh(home)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
+}

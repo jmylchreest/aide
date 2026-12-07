@@ -35,6 +35,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -249,6 +250,17 @@ func MarshalDecision(d *memory.Decision) []byte {
 	var b strings.Builder
 	b.WriteString("---\n")
 	fmt.Fprintf(&b, "topic: %s\n", d.Topic)
+	if d.Scope != "" {
+		fmt.Fprintf(&b, "scope: %s\n", d.Scope)
+	}
+	if d.ScopeID != "" {
+		id, _ := json.Marshal(d.ScopeID)
+		fmt.Fprintf(&b, "scope_id: %s\n", id)
+	}
+	if len(d.Tags) > 0 {
+		tags, _ := json.Marshal(d.Tags)
+		fmt.Fprintf(&b, "tags: %s\n", tags)
+	}
 	if d.Applicability != nil || len(d.Supersedes) > 0 {
 		data, _ := json.Marshal(d.DecisionContext)
 		fmt.Fprintf(&b, "context: %s\n", data)
@@ -301,8 +313,32 @@ func ParseDecision(data []byte) (*memory.Decision, error) {
 			if listKey == "references" {
 				d.References = append(d.References, strings.TrimPrefix(line, "  - "))
 			}
+			if listKey == "tags" {
+				d.Tags = append(d.Tags, YAMLUnescape(strings.TrimSpace(strings.TrimPrefix(line, "  - "))))
+			}
 		case strings.HasPrefix(line, "references:"):
 			listKey = "references"
+		case strings.HasPrefix(line, "scope:"):
+			listKey = ""
+			d.Scope = memory.DecisionScope(YAMLUnescape(strings.TrimSpace(strings.TrimPrefix(line, "scope:"))))
+		case strings.HasPrefix(line, "scope_id:"):
+			listKey = ""
+			raw := strings.TrimSpace(strings.TrimPrefix(line, "scope_id:"))
+			if strings.HasPrefix(raw, "\"") {
+				if err := json.Unmarshal([]byte(raw), &d.ScopeID); err != nil {
+					return nil, fmt.Errorf("invalid decision scope ID: %w", err)
+				}
+			} else {
+				d.ScopeID = raw
+			}
+		case strings.HasPrefix(line, "tags:"):
+			listKey = "tags"
+			if inline := strings.TrimSpace(strings.TrimPrefix(line, "tags:")); inline != "" {
+				if err := json.Unmarshal([]byte(inline), &d.Tags); err != nil {
+					return nil, fmt.Errorf("invalid decision tags: %w", err)
+				}
+				listKey = ""
+			}
 		case strings.HasPrefix(line, "topic:"):
 			listKey = ""
 			d.Topic = strings.TrimSpace(strings.TrimPrefix(line, "topic:"))
@@ -352,17 +388,19 @@ func ParseDecision(data []byte) (*memory.Decision, error) {
 		return nil, errors.New("missing created_at in frontmatter")
 	}
 
+	if err := d.ValidateMetadata(); err != nil {
+		return nil, err
+	}
+
 	// Body: rationale/details live under their section headings.
 	var section string
 	var rationale, details []string
 	for _, line := range strings.Split(string(body), "\n") {
 		switch {
-		case strings.HasPrefix(line, "## Rationale"):
+		case line == "## Rationale" && section == "":
 			section = "rationale"
-		case strings.HasPrefix(line, "## Details"):
+		case line == "## Details" && section != "details":
 			section = "details"
-		case strings.HasPrefix(line, "# ") || strings.HasPrefix(line, "**Decision:**"):
-			// Topic heading and decision summary are already in frontmatter.
 		default:
 			switch section {
 			case "rationale":
@@ -388,6 +426,15 @@ func MarshalMemory(m *memory.Memory) []byte {
 		b.WriteString("tags:\n")
 		for _, tag := range m.Tags {
 			fmt.Fprintf(&b, "  - %s\n", tag)
+		}
+	}
+	if m.Priority != 0 {
+		fmt.Fprintf(&b, "priority: %s\n", strconv.FormatFloat(float64(m.Priority), 'g', -1, 32))
+	}
+	for _, field := range []struct{ key, value string }{{"plan", m.Plan}, {"agent", m.Agent}} {
+		if field.value != "" {
+			value, _ := json.Marshal(field.value)
+			fmt.Fprintf(&b, "%s: %s\n", field.key, value)
 		}
 	}
 	fmt.Fprintf(&b, "created_at: %s\n", m.CreatedAt.UTC().Format(time.RFC3339Nano))
@@ -427,6 +474,29 @@ func ParseMemory(data []byte) (*memory.Memory, error) {
 		case strings.HasPrefix(line, "category:"):
 			listKey = ""
 			m.Category = memory.Category(strings.TrimSpace(strings.TrimPrefix(line, "category:")))
+		case strings.HasPrefix(line, "priority:"):
+			listKey = ""
+			n, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimPrefix(line, "priority:")), 32)
+			if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+				return nil, errors.New("invalid memory priority")
+			}
+			m.Priority = float32(n)
+		case strings.HasPrefix(line, "plan:"), strings.HasPrefix(line, "agent:"):
+			listKey = ""
+			key, value, _ := strings.Cut(line, ":")
+			value = strings.TrimSpace(value)
+			if strings.HasPrefix(value, "\"") {
+				var decoded string
+				if err := json.Unmarshal([]byte(value), &decoded); err != nil {
+					return nil, fmt.Errorf("invalid memory %s: %w", key, err)
+				}
+				value = decoded
+			}
+			if key == "plan" {
+				m.Plan = value
+			} else {
+				m.Agent = value
+			}
 		case strings.HasPrefix(line, "created_at:"):
 			listKey = ""
 			t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(strings.TrimPrefix(line, "created_at:")))

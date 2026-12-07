@@ -68,6 +68,8 @@ import {
   recordObserveEvent,
   previewContent,
   injectionBatchEvent,
+  loomProvenance,
+  loomPreviewPrivate,
   recordObserveEventsBatch,
 } from "../core/read-tracking.js";
 import {
@@ -388,6 +390,7 @@ function initializeAide(state: AideState): void {
         2,
         config,
       );
+      for (const diagnostic of state.memories.personalContextDiagnostics ?? []) debug(SOURCE, diagnostic);
     }
 
     state.initialized = true;
@@ -1153,6 +1156,7 @@ function createCompactionHandler(
           projectName,
           2,
         );
+        for (const diagnostic of freshMemories.personalContextDiagnostics ?? []) debug(SOURCE, diagnostic);
         state.memories = freshMemories;
         state.welcomeContext = buildWelcomeContext(
           state.sessionState,
@@ -1196,14 +1200,24 @@ function recordPreparedContext(
   recordObserveEventsBatch(
     state.binary,
     state.cwd,
-    contents.map((content) => injectionBatchEvent({
-      source: `opencode-${source}`,
-      subtype: "context",
-      sessionId,
-      content,
-      contentBoundary: "appended_text",
-      attrs: { host: "opencode" },
-    })),
+    contents.map((content, index) => {
+      const sources = source !== "command" && index === 0 && content === state.welcomeContext
+        ? (state.memories?.sources ?? [])
+        : [];
+      const provenance = sources.map(loomProvenance).filter((item) => item !== undefined);
+      return injectionBatchEvent({
+        source: `opencode-${source}`,
+        subtype: "context",
+        sessionId,
+        content,
+        contentBoundary: "appended_text",
+        redactPreview: sources.some(loomPreviewPrivate),
+        attrs: {
+          host: "opencode",
+          ...(provenance.length ? { loom_provenance: JSON.stringify(provenance) } : {}),
+        },
+      });
+    }),
   );
 }
 

@@ -47,6 +47,8 @@ import {
 } from "../lib/anchor.js";
 import {
   injectionBatchEvent,
+  loomProvenance,
+  loomPreviewPrivate,
   recordObserveEventsBatch,
   type ObserveBatchEvent,
 } from "../core/read-tracking.js";
@@ -328,6 +330,7 @@ function runSessionInit(
     config,
   );
 
+  for (const diagnostic of result.personalContextDiagnostics ?? []) debugLog(diagnostic);
   log.end("sessionInit", {
     globalCount: result.static.global.length,
     projectCount: result.static.project.length,
@@ -600,10 +603,12 @@ function observeSessionStart(
       });
     }
     if (binary && context && memories.sources) {
-      for (const src of memories.sources) {
+      for (const [index, src] of memories.sources.entries()) {
+        const provenance = loomProvenance(src, index);
+        const redactPreview = loomPreviewPrivate(src);
         const attrs: Record<string, string> = { scope: src.scope };
         if (src.category) attrs.category = src.category;
-        if (src.tags && src.tags.length > 0) attrs.tags = src.tags.join(",");
+        if (!redactPreview && src.tags && src.tags.length > 0) attrs.tags = src.tags.join(",");
         if (src.sessionId) attrs.source_session_id = src.sessionId;
         if (typeof src.score === "number") {
           attrs.score_at_injection = src.score.toFixed(2);
@@ -613,10 +618,11 @@ function observeSessionStart(
           injectionBatchEvent({
             source: SOURCE,
             subtype: src.kind,
-            name: src.name,
+            name: redactPreview ? src.id : src.name,
+            redactPreview,
             content: src.content,
             sessionId,
-            attrs: { ...attrs, source_id: src.id },
+            attrs: { ...attrs, source_id: src.id, ...(provenance ? { loom_provenance: JSON.stringify([provenance]) } : {}) },
           }),
         );
       }

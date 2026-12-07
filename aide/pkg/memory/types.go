@@ -151,6 +151,7 @@ const (
 // Decisions are append-only (latest wins) and can contain rich details.
 type Decision struct {
 	DecisionContext
+	DecisionMetadata
 	Checkout   *CheckoutProvenance `json:"checkout,omitempty"`
 	Topic      string              `json:"topic"`                // Unique key (e.g., "auth-strategy", "db-schema")
 	Decision   string              `json:"decision"`             // Short summary of the decision
@@ -160,6 +161,34 @@ type Decision struct {
 	DecidedBy  string              `json:"decidedBy,omitempty"`  // Who made the decision (agent/user)
 	Precedence int                 `json:"precedence,omitempty"` // Injection weight; >= PrecedenceOverride overrides
 	CreatedAt  time.Time           `json:"createdAt"`
+}
+
+// DecisionMetadata carries the intended audience and authored classification of a revision.
+type DecisionMetadata struct {
+	ScopeID string        `json:"scope_id,omitempty"`
+	Scope   DecisionScope `json:"scope,omitempty"`
+	Tags    []string      `json:"tags,omitempty"`
+}
+
+type DecisionScope string
+
+const (
+	DecisionScopePersonal DecisionScope = "personal"
+	DecisionScopeProject  DecisionScope = "project"
+	DecisionScopeTeam     DecisionScope = "team"
+)
+
+func (m DecisionMetadata) ValidateMetadata() error {
+	if strings.Trim(string(m.Scope), "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" ||
+		strings.ContainsAny(m.ScopeID, "\r\n\t") || strings.TrimSpace(m.ScopeID) != m.ScopeID {
+		return fmt.Errorf("invalid scope %q with ID %q", m.Scope, m.ScopeID)
+	}
+	for _, tag := range m.Tags {
+		if tag == "" || strings.TrimSpace(tag) != tag || strings.ContainsAny(tag, "\r\n\t") {
+			return fmt.Errorf("invalid decision tag %q", tag)
+		}
+	}
+	return nil
 }
 
 // CheckoutProvenance records where a revision was made, not where it applies.

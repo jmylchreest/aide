@@ -7,13 +7,12 @@
 package grpcapi
 
 import (
-	reflect "reflect"
-	sync "sync"
-	unsafe "unsafe"
-
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
+	reflect "reflect"
+	sync "sync"
+	unsafe "unsafe"
 )
 
 const (
@@ -1677,6 +1676,9 @@ func (x *DecisionContext) GetSupersedes() []string {
 
 type Decision struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
+	Scope      string                 `protobuf:"bytes,11,opt,name=scope,proto3" json:"scope,omitempty"`
+	Tags       []string               `protobuf:"bytes,12,rep,name=tags,proto3" json:"tags,omitempty"`
+	ScopeId    string                 `protobuf:"bytes,13,opt,name=scope_id,json=scopeId,proto3" json:"scope_id,omitempty"`
 	Context    *DecisionContext       `protobuf:"bytes,10,opt,name=context,proto3" json:"context,omitempty"`
 	Checkout   *CheckoutProvenance    `protobuf:"bytes,9,opt,name=checkout,proto3" json:"checkout,omitempty"`
 	Topic      string                 `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
@@ -1721,6 +1723,27 @@ func (x *Decision) ProtoReflect() protoreflect.Message {
 // Deprecated: Use Decision.ProtoReflect.Descriptor instead.
 func (*Decision) Descriptor() ([]byte, []int) {
 	return file_aidememory_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *Decision) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
+}
+
+func (x *Decision) GetTags() []string {
+	if x != nil {
+		return x.Tags
+	}
+	return nil
+}
+
+func (x *Decision) GetScopeId() string {
+	if x != nil {
+		return x.ScopeId
+	}
+	return ""
 }
 
 func (x *Decision) GetContext() *DecisionContext {
@@ -1795,6 +1818,9 @@ func (x *Decision) GetPrecedence() int32 {
 
 type DecisionSetRequest struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
+	Scope      string                 `protobuf:"bytes,11,opt,name=scope,proto3" json:"scope,omitempty"`
+	Tags       []string               `protobuf:"bytes,12,rep,name=tags,proto3" json:"tags,omitempty"`
+	ScopeId    string                 `protobuf:"bytes,13,opt,name=scope_id,json=scopeId,proto3" json:"scope_id,omitempty"`
 	Context    *DecisionContext       `protobuf:"bytes,10,opt,name=context,proto3" json:"context,omitempty"`
 	Checkout   *CheckoutProvenance    `protobuf:"bytes,9,opt,name=checkout,proto3" json:"checkout,omitempty"`
 	Topic      string                 `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
@@ -1841,6 +1867,27 @@ func (x *DecisionSetRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use DecisionSetRequest.ProtoReflect.Descriptor instead.
 func (*DecisionSetRequest) Descriptor() ([]byte, []int) {
 	return file_aidememory_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *DecisionSetRequest) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
+}
+
+func (x *DecisionSetRequest) GetTags() []string {
+	if x != nil {
+		return x.Tags
+	}
+	return nil
+}
+
+func (x *DecisionSetRequest) GetScopeId() string {
+	if x != nil {
+		return x.ScopeId
+	}
+	return ""
 }
 
 func (x *DecisionSetRequest) GetContext() *DecisionContext {
@@ -12908,8 +12955,11 @@ const file_aidememory_proto_rawDesc = "" +
 	"\rapplicability\x18\x01 \x01(\v2\x19.aidememory.ApplicabilityR\rapplicability\x12\x1e\n" +
 	"\n" +
 	"supersedes\x18\x02 \x03(\tR\n" +
-	"supersedes\"\x81\x03\n" +
-	"\bDecision\x125\n" +
+	"supersedes\"\xc6\x03\n" +
+	"\bDecision\x12\x14\n" +
+	"\x05scope\x18\v \x01(\tR\x05scope\x12\x12\n" +
+	"\x04tags\x18\f \x03(\tR\x04tags\x12\x19\n" +
+	"\bscope_id\x18\r \x01(\tR\ascopeId\x125\n" +
 	"\acontext\x18\n" +
 	" \x01(\v2\x1b.aidememory.DecisionContextR\acontext\x12:\n" +
 	"\bcheckout\x18\t \x01(\v2\x1e.aidememory.CheckoutProvenanceR\bcheckout\x12\x14\n" +
@@ -12926,8 +12976,11 @@ const file_aidememory_proto_rawDesc = "" +
 	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x1e\n" +
 	"\n" +
 	"precedence\x18\b \x01(\x05R\n" +
-	"precedence\"\x9f\x03\n" +
-	"\x12DecisionSetRequest\x125\n" +
+	"precedence\"\xe4\x03\n" +
+	"\x12DecisionSetRequest\x12\x14\n" +
+	"\x05scope\x18\v \x01(\tR\x05scope\x12\x12\n" +
+	"\x04tags\x18\f \x03(\tR\x04tags\x12\x19\n" +
+	"\bscope_id\x18\r \x01(\tR\ascopeId\x125\n" +
 	"\acontext\x18\n" +
 	" \x01(\v2\x1b.aidememory.DecisionContextR\acontext\x12:\n" +
 	"\bcheckout\x18\t \x01(\v2\x1e.aidememory.CheckoutProvenanceR\bcheckout\x12\x14\n" +

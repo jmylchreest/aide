@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmylchreest/aide/aide/internal/loom"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 	"github.com/jmylchreest/aide/aide/pkg/store"
 )
@@ -28,6 +29,7 @@ func cmdDecision(dbPath string, args []string) error {
 	return dispatchSubcmd("decision", args, printDecisionUsage, []subcmd{
 		{name: "set", handler: func(a []string) error { return decisionSet(backend, a) }},
 		{name: "get", handler: func(a []string) error { return decisionGet(backend, a) }},
+		{name: "context", handler: func(a []string) error { return decisionContext(backend, a) }},
 		{name: "list", handler: func(a []string) error { return decisionList(backend, a) }},
 		{name: "history", handler: func(a []string) error { return decisionHistory(backend, a) }},
 		{name: "delete", handler: func(a []string) error { return decisionDelete(backend, a) }},
@@ -43,9 +45,12 @@ Usage:
   aide decision <subcommand> [arguments]
 
 Subcommands:
-  set        Record a decision (latest wins per topic)
+  set             Record a project decision (latest wins per topic)
+  set-personal    Record a personal decision through Loom (set options plus --tags=TAG,...)
+  import-personal Import one AIDE-exported Markdown decision revision
   get        Get the current decision for a topic
   list       List this store's current decisions (--origin to widen)
+  context    Show assessed decisions [TOPIC] and personal context
   history    Show decision history for a topic
   delete     Delete all decisions for a topic
   clear      Clear all decisions
@@ -73,6 +78,13 @@ Options:
                        only. A topic decided nearer always wins, so these
                        are additive — local > parent > peer.
 
+  get TOPIC:
+    --local             Only read the active project store
+    --format=json       Output the effective ranked view when a proxy is configured
+
+  list --effective:
+    --format=json       Output ranked decisions and guidance as JSON
+
   history TOPIC:
     --full             Show details in history output
 
@@ -97,11 +109,17 @@ Examples:
   aide decision adopt api-style --from=platform-team`)
 }
 
-func decisionSet(b *Backend, args []string) error {
-	if len(args) < 2 {
-		return fmt.Errorf("usage: aide decision set TOPIC DECISION [--rationale=TEXT] [--details=TEXT] [--ref=URL...] [--by=AGENT] [--precedence=N] [--context=JSON]")
-	}
+type decisionSetInput struct {
+	Decision   memory.Decision
+	Precedence *int
+	Context    *memory.DecisionContext
+}
 
+func parseDecisionSet(args []string, command string) (decisionSetInput, error) {
+	var input decisionSetInput
+	if len(args) < 2 {
+		return input, fmt.Errorf("usage: aide decision %s TOPIC DECISION [--rationale=TEXT] [--details=TEXT] [--ref=URL...] [--by=AGENT] [--precedence=N] [--context=JSON]", command)
+	}
 	topic := args[0]
 	decision := args[1]
 	rationale := parseFlag(args[2:], "--rationale=")
@@ -122,7 +140,7 @@ func decisionSet(b *Backend, args []string) error {
 	if raw := parseFlag(args[2:], "--precedence="); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil {
-			return fmt.Errorf("invalid --precedence=%s: must be an integer", raw)
+			return input, fmt.Errorf("invalid --precedence=%s: must be an integer", raw)
 		}
 		precedence = &n
 	}
@@ -131,10 +149,22 @@ func decisionSet(b *Backend, args []string) error {
 	if raw := parseFlag(args[2:], "--context="); raw != "" {
 		context = &memory.DecisionContext{}
 		if err := json.Unmarshal([]byte(raw), context); err != nil {
-			return fmt.Errorf("invalid --context JSON: %w", err)
+			return input, fmt.Errorf("invalid --context JSON: %w", err)
 		}
 	}
-	d, err := b.SetDecision(topic, decision, rationale, details, decidedBy, references, precedence, context)
+	input.Decision = memory.Decision{Topic: topic, Decision: decision, Rationale: rationale, Details: details, DecidedBy: decidedBy, References: references}
+	input.Precedence = precedence
+	input.Context = context
+	return input, nil
+}
+
+func decisionSet(b *Backend, args []string) error {
+	input, err := parseDecisionSet(args, "set")
+	if err != nil {
+		return err
+	}
+	decision := input.Decision
+	d, err := b.SetDecision(decision.Topic, decision.Decision, decision.Rationale, decision.Details, decision.DecidedBy, decision.References, input.Precedence, input.Context)
 	if err != nil {
 		return fmt.Errorf("failed to set decision: %w", err)
 	}
@@ -154,6 +184,9 @@ func decisionGet(b *Backend, args []string) error {
 	}
 
 	topic := args[0]
+	if (loom.Enabled() && !hasFlag(args[1:], "--local")) || hasFlag(args[1:], "--effective") {
+		return decisionContext(b, args)
+	}
 
 	d, err := b.GetDecision(topic)
 	if err != nil {
@@ -219,6 +252,9 @@ func parseOriginFlag(args []string) (string, error) {
 }
 
 func decisionList(b *Backend, args []string) error {
+	if hasFlag(args, "--effective") {
+		return decisionContext(b, args)
+	}
 	origin, err := parseOriginFlag(args)
 	if err != nil {
 		return err

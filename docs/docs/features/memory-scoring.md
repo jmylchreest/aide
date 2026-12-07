@@ -6,6 +6,8 @@ sidebar_position: 2
 
 Memory scoring controls which memories are injected into session context. When more memories exist than the injection limit allows, scoring ensures the most relevant ones are included.
 
+See [Scoring and ranking](./scoring-and-ranking.md) for how memory priority relates to session injection, decision precedence, and text-search relevance.
+
 ## How It Works
 
 Each memory receives a deterministic score in the range [0.0, 1.0] computed from four weighted components:
@@ -66,6 +68,20 @@ access = log10(1 + access_count) / log10(10)
 ## Manual Override
 
 If a memory's `Priority` field is set to a non-zero value, it replaces the computed score entirely. This allows manual pinning of important memories.
+
+## Disable recency decay
+
+Set `memory.decay_enabled` to `false` in `.aide/config/aide.json` for one project or in `~/.aide/config/aide.json` for your user default.
+
+```json
+{
+  "memory": {
+    "decay_enabled": false
+  }
+}
+```
+
+For a one-command comparison, use `AIDE_MEMORY_DECAY_DISABLED=1 aide memory list --scored`. For session injection, set it in the environment that launches the harness so the `aide session init` subprocess receives it. The environment setting takes precedence over the file. Disabling decay gives every memory the same recency factor of 1 and keeps category, provenance, and access scoring active. To switch to chronological order, use `memory.scoring_enabled: false` or `AIDE_MEMORY_SCORING_DISABLED=1`.
 
 ## Environment Variables
 

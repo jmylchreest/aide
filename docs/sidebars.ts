@@ -23,6 +23,8 @@ const sidebars: SidebarsConfig = {
       label: "Features",
       items: [
         "features/memory",
+        "features/scoring-and-ranking",
+        "features/loom",
         "features/decisions",
         "features/blueprints",
         "features/code-indexing",
