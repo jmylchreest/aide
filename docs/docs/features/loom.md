@@ -1,0 +1,125 @@
+---
+sidebar_label: Loom
+---
+
+# AIDE Loom
+
+Loom brings personal decisions, memories, and guidance into AIDE from configured sources. The standalone `aide-loom prompt` command prints Markdown for direct use in a prompt. AIDE uses the shared provider internally and resolves those records alongside the active project.
+
+## Configure sources
+
+The user config lives in `~/.aide/config/aide.json`.
+
+```json
+{
+  "loom": {
+    "enabled": true,
+    "teams": ["maintainers"],
+    "includes": [
+      {
+        "id": "maintainer-notes",
+        "provider": "file",
+        "glob": ".aide/maintainers/**/*.md",
+        "kind": "guidance",
+        "scope": "team",
+        "scope_id": "maintainers",
+        "weight_modifier": 3
+      },
+      {
+        "id": "my-claude-rules",
+        "provider": "file",
+        "glob": ".claude/rules/**/*.md",
+        "format": "claude-rules",
+        "kind": "guidance",
+        "sort": "locale-asc",
+        "locale": "en-GB"
+      }
+    ]
+  }
+}
+```
+
+An include's `id` identifies the source. A decision carries its own `topic`, and a memory carries its own record ID. One include can produce many records. When two includes use the same ID, Loom ignores both until the collision is fixed and reports the conflicting entries. AIDE and unrelated sources continue to work.
+
+A file include accepts one `path` or a recursive `glob`. Relative locations resolve from the user's home. Scope defaults to `personal`. A team source uses a `scope_id` listed in `loom.teams`. A project source uses the active project's canonical absolute root as its `scope_id`. The source scope controls admission. Authored scope is preserved in the standalone wire records. Set project scope when a source contains records intended for a single checkout. AIDE reads Loom settings from the user file. Edit the JSON directly. Project configuration continues to control other project settings through the normal config hierarchy.
+
+The built-in `personal-decisions` source reads `~/.aide/personal/decisions/` when Loom is enabled. That ID is reserved. Use `aide decision set-personal TOPIC "Decision text"` to append a revision, and `aide decision import-personal FILE` to import an exact portable Markdown revision. Reimporting the same revision is safe. To migrate from the spike, move entries from `~/.aide/personal/sources.json` into `loom.includes` and give each `"provider": "file"`. The managed decision directory stays in place.
+
+Loom detects AIDE decision and memory Markdown and reads their structured metadata. Ordinary text defaults to reference material. Set `kind` to `guidance` to opt into instruction text. The `claude-rules` reader preserves validated `paths` as conditional applicability. Skipped or unreadable files, invalid records, and unsafe file types such as executables and pipes appear in diagnostics. A usable source can still supply records when another file fails.
+
+## Source adjustments
+
+See [Scoring and ranking](./scoring-and-ranking.md) for the behavior AIDE uses today. Loom adds source metadata and the following adjustments to that model:
+
+| Record | Source adjustment |
+| --- | --- |
+| Decision | Admit project, team, and personal records within their scope and applicability. Project decisions lead overlapping team and personal decisions. Within the same scope and authored precedence, use the modifier to break ordering ties. The modifier leaves authored precedence and overriding status unchanged. |
+| Memory | Feed Loom memories through the existing memory scorer and injection budget. Express the base score as 0–100 points and add the scope bias and source modifier. Scope biases are +10 for project, +5 for team, and 0 for personal. Native global preferences keep their own bucket ahead of the blended project-memory bucket. |
+| Guidance and reference | Order source blocks by scope and source modifier, with config order breaking ties. Preserve the include's file order within a block. |
+
+`weight_modifier` defaults to `0` and is measured in additive points. A memory at 62 with zero scope bias and a modifier of +3 has an effective ranking value of 65. The modifier is clamped to **–20 through +20**. An info diagnostic records the source ID, requested value, and applied cap. For example, a configured value of 45 applies +20 and the source stays available. The base stays on the 0–100 scale, and the effective ranking value can extend beyond it after adjustments. The effective decision view shows the score breakdown for admitted Loom memories. Session output and aide-web show the breakdown for records selected for injection.
+
+### Recency for Loom memories
+
+Supply the original `created_at` in an AIDE memory Markdown record. Loom preserves it as the memory's creation timestamp. AIDE computes the age contribution using its clock and [memory decay setting](./memory-scoring.md#disable-recency-decay).
+
+```markdown
+---
+id: 01M8WGCV7HCH2MZ3230XG0K8QG
+category: learning
+created_at: 2026-12-02T23:10:52Z
+tags:
+  - source:user
+---
+
+Prefer targeted tests before running the complete suite.
+```
+
+Keep this timestamp across imports, copies, and cache refreshes. An `updated_at` timestamp can record an edit independently of creation time. AIDE recomputes age when it ranks the records, including on a Loom cache hit. A positive Markdown `priority` replaces the computed base score, including its recency contribution. Use a zero or omitted priority for age to influence that memory. Retrieval counts belong to the store that observed the retrievals. Loom Markdown has no local retrieval history. Plain guidance uses the configured source ordering. To make a note participate in age-based memory ranking, give it AIDE memory frontmatter with its original creation time.
+
+### File order within a source
+
+`sort` defaults to `path-asc`, a bytewise comparison of normalized paths relative to the glob root. `locale` defaults to `process` and affects only locale-aware sorting. Use `path-desc` to reverse path order. With `locale-asc` or `locale-desc`, use `LC_ALL`, then `LC_COLLATE`, then `LANG`, or pin a locale such as `en-GB`. Loom uses Go locale collation tables with the normalized path as a tie-breaker. The `C` and `POSIX` locales use bytewise ordering. The process locale leaves `path-asc` ordering unchanged.
+
+Filtering and budget trimming preserve the order of included files within a guidance source. Prefix names such as `00-intro.md` and `10-testing.md` give predictable path order. The collection hash includes the resulting sequence.
+
+## Source policies for agent instructions
+
+| Source | Suggested policy |
+| --- | --- |
+| `AGENTS.md` | Let a harness that loads it natively manage its directory scope. Use an explicit Loom source for shared supplemental notes or when the target harness does not load them. Avoid a checkout-wide recursive glob of nested `AGENTS.md` files, since each file may govern a different subtree. |
+| `CLAUDE.md` | Let Claude Code load its own project and user instructions. Use Loom to share selected guidance with another harness or to prepare a standalone prompt. |
+| `.claude/rules/**/*.md` | Claude Code discovers this directory natively. Opt in for another harness with `kind: guidance` and `format: claude-rules`. Loom preserves validated YAML `paths` as applicability in the prompt so the agent can apply the rule when working on matching files. |
+| `.claude/rules.d/**/*.md` | Use an explicit include if this is your own directory convention. Give the files sortable names when their ordering matters. |
+
+Loading the same file through a harness and Loom duplicates its content. Loom cannot see the harness's native instruction inventory. Use a supplemental directory for shared automatic injection, or keep a native-file include in a dedicated standalone workflow. Loom path order applies to Loom's output independently of the harness's order. See [Claude Code rule discovery](https://code.claude.com/docs/en/memory#organize-rules-with-clauderules).
+
+## Inspect what was injected
+
+Use `aide decision get TOPIC --format=json` or `aide decision list --effective --format=json` to see admitted, excluded, and shadowed candidates. Use `aide session init --project=NAME --session-limit=0` for the budgeted order. In the aide-web Injections page, open an event to see the configured source ID, record ID or topic, revision, scope, emitted position, and score or precedence. One entry may have multiple origins. Events that include personal Loom content keep metadata and accounting while hiding the preview.
+
+The standalone commands read the configured inventory for inspection and prompt assembly. This inventory can contain multiple audiences. AIDE applies active-project and team admission when it builds effective context.
+
+```sh
+make -C aide build-loom
+./bin/aide-loom list | jq .
+./bin/aide-loom status
+./bin/aide-loom prompt
+```
+
+Status returns collection and source hashes without returning the text. List also returns per-record hashes. Ordinary responses omit empty and failed sources. Use `--diagnostics` for those sources and diagnostic details. The prompt command writes Markdown to stdout and diagnostics to stderr.
+
+### Wire protocol
+
+Run `aide-loom` with one JSON request on stdin and read one JSON response on stdout. Probe with `{"method":"capabilities"}` to learn the supported operation versions and optional features.
+
+| Method | Version | Response |
+| --- | --- | --- |
+| `context.status` | 1 | Collection and source hashes |
+| `context.list` | 1 | Ordered records, metadata, and hashes |
+| `context.prompt` | 1 | A JSON object containing Markdown |
+| `decision.apply` | 1 | A created, existing, or rejected personal decision revision |
+
+A caller can reuse its last list if the status hash matches, or send `if_none_match` with `context.list` to receive `not_modified: true` and an empty record list when unchanged. Set `diagnostics: true` to request source diagnostics in JSON. Each operation checks its own version. Automatic AIDE lookups use the embedded provider.
+
+Loom scans the configured paths on demand, reuses private decoded snapshots when the inventory matches, and periodically revalidates file content. The optional `watch` command polls to warm that cache. AIDE sees edits on its next lookup. The watch process warms the cache without pushing changes into an already-rendered session prompt. A persistent protocol service with incremental updates remains a design goal. A future project backend could name an approved provider and namespace, with approval and credentials owned by the user.

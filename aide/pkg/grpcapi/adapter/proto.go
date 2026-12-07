@@ -75,16 +75,17 @@ func ProtoToDecision(p *grpcapi.Decision) *memory.Decision {
 		return nil
 	}
 	return &memory.Decision{
-		DecisionContext: grpcapi.DecisionContextFromProto(p.Context),
-		Checkout:        grpcapi.ProvenanceFromProto(p.Checkout),
-		Topic:           p.Topic,
-		Decision:        p.Decision,
-		Rationale:       p.Rationale,
-		Details:         p.Details,
-		References:      p.References,
-		DecidedBy:       p.DecidedBy,
-		Precedence:      int(p.Precedence),
-		CreatedAt:       p.CreatedAt.AsTime(),
+		DecisionContext:  grpcapi.DecisionContextFromProto(p.Context),
+		DecisionMetadata: memory.DecisionMetadata{Scope: memory.DecisionScope(p.Scope), Tags: p.Tags, ScopeID: p.ScopeId},
+		Checkout:         grpcapi.ProvenanceFromProto(p.Checkout),
+		Topic:            p.Topic,
+		Decision:         p.Decision,
+		Rationale:        p.Rationale,
+		Details:          p.Details,
+		References:       p.References,
+		DecidedBy:        p.DecidedBy,
+		Precedence:       int(p.Precedence),
+		CreatedAt:        p.CreatedAt.AsTime(),
 	}
 }
 

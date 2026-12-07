@@ -1,0 +1,121 @@
+package loom
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/jmylchreest/aide/aide/pkg/personalcontext"
+)
+
+func TestLoomSourcePoliciesAndConditionalList(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	write := func(name, contents string, mode os.FileMode) {
+		t.Helper()
+		path := filepath.Join(home, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".aide/config/aide.json", `{
+        "loom": {"enabled": true, "includes": [
+            {"id":"duplicate","provider":"file","path":"never-read.md","kind":"guidance"},
+            {"id":"duplicate","provider":"file","path":"never-read-either.md"},
+            {"id":"rules","provider":"file","glob":"rules/**/*.md","kind":"guidance","format":"claude-rules","sort":"path-desc","weight_modifier":45},
+            {"id":"note","provider":"file","path":"note.md"},
+            {"id":"missing","provider":"file","path":"missing.md"}
+        ]}
+    }`, 0o600)
+	write("rules/00-general.md", "General rule.", 0o600)
+	write("rules/10-go.md", "---\npaths: [src/**/*.go]\n---\nGo-specific rule.", 0o600)
+	write("rules/20-invalid.md", "---\npaths: [../other/**/*.go]\n---\nInvalid rule.", 0o600)
+	write("rules/25-binary.md", "\x00binary", 0o600)
+	write("note.md", "# Background", 0o600)
+	if runtime.GOOS != "windows" {
+		write("rules/30-executable.md", "Executable.", 0o700)
+	}
+	var out bytes.Buffer
+	wire := func(req personalcontext.Request, destination any) {
+		t.Helper()
+		data, err := json.Marshal(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out.Reset()
+		if err := run(nil, bytes.NewReader(data), &out); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(out.Bytes(), destination); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var caps personalcontext.Capabilities
+	wire(personalcontext.Request{Method: personalcontext.CapabilitiesMethod}, &caps)
+	if !reflect.DeepEqual(caps.Methods[personalcontext.ListMethod], []int{1}) {
+		t.Fatal(caps)
+	}
+	var list personalcontext.ListResponse
+	wire(personalcontext.Request{Method: personalcontext.ListMethod, Version: 1}, &list)
+	records, diagnostics := personalcontext.DecodeRecords(list)
+	if len(records) != 3 || len(list.Sources) != 2 || len(diagnostics) != 0 ||
+		records[0].SourcePath != "10-go.md" || records[0].WeightModifier != 20 ||
+		records[0].Applicability.Label() != "paths: src/**/*.go" || records[1].SourcePath != "00-general.md" ||
+		records[2].Kind != "reference" || records[2].Hash == records[1].Hash {
+		t.Fatalf("unexpected records: %+v, diagnostics %v", records, diagnostics)
+	}
+	var status personalcontext.Status
+	wire(personalcontext.Request{Method: personalcontext.StatusMethod, Version: 1}, &status)
+	if status.Hash != list.Hash {
+		t.Fatal("status and list hashes differ")
+	}
+	var conditional personalcontext.ListResponse
+	wire(personalcontext.Request{Method: personalcontext.ListMethod, Version: 1, IfNoneMatch: status.Hash}, &conditional)
+	if !conditional.NotModified || len(conditional.Records) != 0 || conditional.Hash != list.Hash {
+		t.Fatal("conditional list returned an unexpected response", conditional)
+	}
+	var prompt personalcontext.PromptResponse
+	wire(personalcontext.Request{Method: personalcontext.PromptMethod, Version: 1, Diagnostics: true}, &prompt)
+	if !strings.Contains(prompt.Markdown, "[paths: src/**/*.go] Go-specific rule.") ||
+		strings.Contains(prompt.Markdown, "Invalid rule.") || strings.Contains(prompt.Markdown, "missing.md") {
+		t.Fatal(prompt.Markdown)
+	}
+	text := strings.Join(prompt.Diagnostics, "\n")
+	if strings.Contains(text, "never-read") {
+		t.Fatal("duplicate source attempted file discovery")
+	}
+	for _, expected := range []string{"duplicate", "capped from 45 to 20", "20-invalid.md", "25-binary.md", "missing.md"} {
+		if !strings.Contains(text, expected) {
+			t.Errorf("missing %q in diagnostics: %s", expected, text)
+		}
+	}
+}
+
+func TestLoomLocaleSort(t *testing.T) {
+	t.Setenv("LC_ALL", "")
+	t.Setenv("LC_COLLATE", "sv_SE.UTF-8")
+	t.Setenv("LANG", "en_GB.UTF-8")
+	relative := func(path string) string { return path }
+	for _, test := range []struct {
+		sort, locale string
+		umlautFirst  bool
+	}{
+		{"path-asc", "en-GB", false},
+		{"locale-asc", "en-GB", true},
+		{"locale-asc", "process", false},
+	} {
+		less, err := pathOrder(fileSource{Sort: test.sort, Locale: test.locale}, relative)
+		if err != nil || less("ä.md", "z.md") != test.umlautFirst {
+			t.Errorf("unexpected sort for %v: %v", test, err)
+		}
+	}
+}

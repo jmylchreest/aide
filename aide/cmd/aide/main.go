@@ -71,6 +71,16 @@ func main() {
 		return
 	}
 
+	if cmd == "decision" && len(args) > 0 && (args[0] == "set-personal" || args[0] == "import-personal") {
+		if hasStoreFlag {
+			fatal("--store selects a project store. Personal writes use Loom.")
+		}
+		if err := personalDecisionWrite(args[0], args[1:]); err != nil {
+			fatal("%v", err)
+		}
+		return
+	}
+
 	// Determine database path from project root (walks up to .aide or .git).
 	// --store re-targets the whole invocation onto another member of the
 	// anchor chain (decision store-routing) — resolved here, at the single

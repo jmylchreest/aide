@@ -6,6 +6,8 @@ sidebar_position: 2
 
 Decisions are a specialized memory type for architectural choices that need to be enforced. They are append-only: when a new decision is set for an existing topic, it supersedes the old one. The history is preserved, but only the latest decision is injected into context.
 
+See [Scoring and ranking](./scoring-and-ranking.md#decision-precedence) for how AIDE selects decision revisions and orders them for injection.
+
 ## Usage
 
 ```bash
