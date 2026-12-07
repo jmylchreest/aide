@@ -213,7 +213,7 @@ You can verify by searching for the memory:
 
 ## Scope Tags
 
-Use scope tags to control when memories are injected:
+A memory without a `project:` tag stays eligible in its store or source. When a memory has project tags, any matching tag makes it eligible for that project. Other injection rules such as `forget`, partial-record handling, and the token budget still apply.
 
 | Tag              | When to Use                           | Injection                |
 | ---------------- | ------------------------------------- | ------------------------ |

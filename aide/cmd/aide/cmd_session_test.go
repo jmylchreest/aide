@@ -44,3 +44,56 @@ func TestBudgetStateAlwaysKeepsTopItem(t *testing.T) {
 		t.Fatal("subsequent item should be dropped after budget consumed")
 	}
 }
+
+func TestSessionMemoryProjectTags(t *testing.T) {
+	_, childRoot := cascadeFixture(t)
+	t.Setenv("AIDE_CASCADE_DISABLED", "1")
+	t.Setenv("AIDE_MEMORY_INJECT", "off")
+
+	backend, err := NewBackend(computeDBPath(childRoot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+
+	for _, item := range []struct {
+		content string
+		tags    []string
+	}{
+		{"tagless", nil},
+		{"general discovery", []string{"source:discovered", "session:general"}},
+		{"matching project", []string{"project:child", "session:matching"}},
+		{"multiple projects", []string{"project:other", "project:child"}},
+		{"different project", []string{"project:other", "session:other"}},
+		{"forgotten", []string{"forget"}},
+		{"partial", []string{"partial"}},
+	} {
+		if _, err := backend.AddMemory(item.content, "learning", item.tags); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var result SessionInitResult
+	sessionFetchContext(backend, "child", 10, &result)
+
+	got := make(map[string]bool)
+	for _, m := range result.ProjectMemories {
+		got[m.Content] = true
+	}
+	for _, want := range []string{"tagless", "general discovery", "matching project", "multiple projects"} {
+		if !got[want] {
+			t.Errorf("eligible memory %q was not injected", want)
+		}
+		delete(got, want)
+	}
+	if len(got) != 0 {
+		t.Errorf("unexpected injected memories: %v", got)
+	}
+	sessions := make(map[string]bool)
+	for _, session := range result.RecentSessions {
+		sessions[session.SessionID] = true
+	}
+	if len(sessions) != 2 || !sessions["general"] || !sessions["matching"] {
+		t.Errorf("unexpected recent session groups: %v", sessions)
+	}
+}

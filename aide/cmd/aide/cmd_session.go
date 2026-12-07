@@ -411,6 +411,10 @@ func sessionFetchContext(backend *Backend, project string, sessionLimit int, res
 	now := time.Now()
 	cfg := memoryScoringConfig()
 
+	if project == "" {
+		project, _ = anchor.ProjectIdentity(store.ProjectRootFromDB(backend.dbPath))
+	}
+
 	// Shared token budget across global + project injected memories. Highest-
 	// scored first; once the budget is exhausted, remaining (lower-ranked)
 	// memories are dropped whole. 0 disables the budget. Global goes first
@@ -421,11 +425,13 @@ func sessionFetchContext(backend *Backend, project string, sessionLimit int, res
 	bs.remaining = bs.budget
 
 	// Global memories (scope:global tag) — exclude forgotten and partials
+	globalIDs := make(map[string]bool)
 	globalMems, err := backend.ListMemories("global", 100, nil)
 	if err == nil {
 		var filtered []*memory.Memory
 		for _, m := range globalMems {
-			if hasAllTags(m.Tags, []string{"scope:global"}) && !memory.HasAnyTag(m.Tags, []string{"partial"}) {
+			if memory.HasTag(m.Tags, "scope:global") && personalcontext.AppliesToProject(m.Tags, project) &&
+				!memory.HasTag(m.Tags, "partial") {
 				filtered = append(filtered, m)
 			}
 		}
@@ -435,6 +441,7 @@ func sessionFetchContext(backend *Backend, project string, sessionLimit int, res
 				break // budget exhausted — drop this and all lower-ranked
 			}
 			result.GlobalMemories = append(result.GlobalMemories, memoryToSession(sm.Memory, sm.Score))
+			globalIDs[sm.Memory.ID] = true
 		}
 	}
 
@@ -447,14 +454,11 @@ func sessionFetchContext(backend *Backend, project string, sessionLimit int, res
 	}
 
 	var projectMems []*memory.Memory
-	if project != "" {
-		stored, err := backend.ListMemories("", 1000, nil)
-		if err == nil {
-			projectTag := "project:" + project
-			for _, m := range stored {
-				if hasAllTags(m.Tags, []string{projectTag}) && !memory.HasAnyTag(m.Tags, []string{"partial"}) {
-					projectMems = append(projectMems, m)
-				}
+	stored, err := backend.ListMemories("", 1000, nil)
+	if err == nil {
+		for _, m := range stored {
+			if !globalIDs[m.ID] && personalcontext.AppliesToProject(m.Tags, project) && !memory.HasTag(m.Tags, "partial") {
+				projectMems = append(projectMems, m)
 			}
 		}
 	}
@@ -945,8 +949,6 @@ func fetchRecentSessions(backend *Backend, project string, limit int) []*Session
 		return nil
 	}
 
-	projectTag := "project:" + project
-
 	// Track per-session: summaries, non-partial memories, and latest timestamp
 	type sessionData struct {
 		summaries  []*memory.Memory
@@ -956,19 +958,15 @@ func fetchRecentSessions(backend *Backend, project string, limit int) []*Session
 	sessionMap := make(map[string]*sessionData)
 
 	for _, m := range allMems {
-		hasProject := false
 		var sessionID string
 
 		for _, tag := range m.Tags {
-			if tag == projectTag {
-				hasProject = true
-			}
 			if strings.HasPrefix(tag, "session:") {
 				sessionID = strings.TrimPrefix(tag, "session:")
 			}
 		}
 
-		if !hasProject || sessionID == "" {
+		if sessionID == "" || !personalcontext.AppliesToProject(m.Tags, project) {
 			continue
 		}
 
