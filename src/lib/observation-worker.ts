@@ -7,11 +7,7 @@ import {
   buildSummaryFromPartials,
   cleanupPartials,
 } from "../core/partial-memory.js";
-import {
-  buildSessionSummaryFromState,
-  getSessionCommits,
-  storeSessionSummary,
-} from "../core/session-summary-logic.js";
+import { storeSessionSummary } from "../core/session-summary-logic.js";
 import { startHookBudget, hookCommandTimeout } from "./hook-budget.js";
 import { setSessionContext } from "./anchor.js";
 import { debug, setDebugCwd } from "./logger.js";
@@ -75,14 +71,7 @@ for (const line of Buffer.concat(chunks).toString("utf8").trim().split("\n")) {
       storePartialMemory(task.binary, task.cwd, task.info);
     } else if (task.kind === "session-summary") {
       const partials = gatherPartials(task.binary, task.cwd, task.session);
-      const summary =
-        (partials.length
-          ? buildSummaryFromPartials(
-              partials,
-              getSessionCommits(task.cwd, task.startedAt),
-              [],
-            )
-          : null) || buildSessionSummaryFromState(task.cwd, task.startedAt);
+      const summary = buildSummaryFromPartials(partials);
       // A timeout can leave the summary unwritten. Keep its source partials
       // until a later attempt acknowledges that the summary was saved.
       if (summary && storeSessionSummary(task.binary, task.cwd, task.session, summary))

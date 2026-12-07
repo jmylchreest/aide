@@ -74,6 +74,8 @@ message MemorySearchResponse {
 message MemoryListRequest {
   string category = 1;
   int32 limit = 2;
+  string after_id = 3;
+  repeated string tags = 4;
 }
 
 message MemoryListResponse {

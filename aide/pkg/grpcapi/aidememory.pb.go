@@ -7,13 +7,12 @@
 package grpcapi
 
 import (
-	reflect "reflect"
-	sync "sync"
-	unsafe "unsafe"
-
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
+	reflect "reflect"
+	sync "sync"
+	unsafe "unsafe"
 )
 
 const (
@@ -484,6 +483,8 @@ type MemoryListRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Category      string                 `protobuf:"bytes,1,opt,name=category,proto3" json:"category,omitempty"`
 	Limit         int32                  `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
+	AfterId       string                 `protobuf:"bytes,3,opt,name=after_id,json=afterId,proto3" json:"after_id,omitempty"`
+	Tags          []string               `protobuf:"bytes,4,rep,name=tags,proto3" json:"tags,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -530,6 +531,20 @@ func (x *MemoryListRequest) GetLimit() int32 {
 		return x.Limit
 	}
 	return 0
+}
+
+func (x *MemoryListRequest) GetAfterId() string {
+	if x != nil {
+		return x.AfterId
+	}
+	return ""
+}
+
+func (x *MemoryListRequest) GetTags() []string {
+	if x != nil {
+		return x.Tags
+	}
+	return nil
 }
 
 type MemoryListResponse struct {
@@ -12838,10 +12853,12 @@ const file_aidememory_proto_rawDesc = "" +
 	"\x05limit\x18\x02 \x01(\x05R\x05limit\x12\x1a\n" +
 	"\bcategory\x18\x03 \x01(\tR\bcategory\"F\n" +
 	"\x14MemorySearchResponse\x12.\n" +
-	"\bmemories\x18\x01 \x03(\v2\x12.aidememory.MemoryR\bmemories\"E\n" +
+	"\bmemories\x18\x01 \x03(\v2\x12.aidememory.MemoryR\bmemories\"t\n" +
 	"\x11MemoryListRequest\x12\x1a\n" +
 	"\bcategory\x18\x01 \x01(\tR\bcategory\x12\x14\n" +
-	"\x05limit\x18\x02 \x01(\x05R\x05limit\"D\n" +
+	"\x05limit\x18\x02 \x01(\x05R\x05limit\x12\x19\n" +
+	"\bafter_id\x18\x03 \x01(\tR\aafterId\x12\x12\n" +
+	"\x04tags\x18\x04 \x03(\tR\x04tags\"D\n" +
 	"\x12MemoryListResponse\x12.\n" +
 	"\bmemories\x18\x01 \x03(\v2\x12.aidememory.MemoryR\bmemories\"%\n" +
 	"\x13MemoryDeleteRequest\x12\x0e\n" +

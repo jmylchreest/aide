@@ -98,8 +98,17 @@ func (s *BoltStore) ListMemories(opts memory.SearchOptions) ([]*memory.Memory, e
 	err := s.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketMemories)
 		cursor := b.Cursor()
+		var k, v []byte
+		if opts.AfterID == "" {
+			k, v = cursor.First()
+		} else {
+			k, v = cursor.Seek([]byte(opts.AfterID))
+			if string(k) == opts.AfterID {
+				k, v = cursor.Next()
+			}
+		}
 	memoryLoop:
-		for k, v := cursor.First(); k != nil; k, v = cursor.Next() {
+		for ; k != nil; k, v = cursor.Next() {
 			var m memory.Memory
 			if err := json.Unmarshal(v, &m); err != nil {
 				log.Printf("store: skipping malformed memory entry: %v", err)

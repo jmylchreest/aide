@@ -114,7 +114,7 @@ Claude Code provides `SubagentStart` and `SubagentStop` hooks that aide uses for
 
 Claude Code provides `transcript_path` in Stop hook data, allowing aide to parse the full conversation JSONL for detailed summaries. OpenCode does not expose transcripts to plugins.
 
-**Workaround**: The plugin uses `buildSessionSummaryFromState()` which creates summaries from git history and tracked state instead of transcript parsing. Summaries include commits and modified files but miss user prompts and tool details.
+The plugin builds summaries from tool completions recorded for the session. A session without usable evidence produces no summary.
 
 ### 4. No HUD Display
 
