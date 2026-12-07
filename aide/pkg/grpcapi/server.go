@@ -497,6 +497,20 @@ func (s *memoryServiceImpl) Delete(ctx context.Context, req *MemoryDeleteRequest
 	}, nil
 }
 
+func (s *memoryServiceImpl) Reindex(ctx context.Context, req *MemoryReindexRequest) (*MemoryReindexResponse, error) {
+	r, ok := s.store.(interface {
+		ReindexMemories(context.Context) (uint64, error)
+	})
+	if !ok {
+		return nil, status.Error(codes.FailedPrecondition, "memory store has no search index")
+	}
+	count, err := r.ReindexMemories(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &MemoryReindexResponse{Count: count}, nil
+}
+
 func (s *memoryServiceImpl) Clear(ctx context.Context, req *MemoryClearRequest) (*MemoryClearResponse, error) {
 	count, err := s.store.ClearMemories()
 	if err != nil {
