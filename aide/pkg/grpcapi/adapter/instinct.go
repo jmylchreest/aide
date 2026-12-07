@@ -3,8 +3,9 @@ package adapter
 import (
 	"context"
 	"fmt"
-	"github.com/jmylchreest/aide/aide/pkg/memory"
 	"time"
+
+	"github.com/jmylchreest/aide/aide/pkg/memory"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 

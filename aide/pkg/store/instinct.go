@@ -3,10 +3,11 @@ package store
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/jmylchreest/aide/aide/pkg/memory"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/jmylchreest/aide/aide/pkg/memory"
 
 	"github.com/jmylchreest/aide/aide/pkg/instinct"
 	"github.com/oklog/ulid/v2"
@@ -36,6 +37,25 @@ func (s *BoltStore) AddInstinctProposal(p *instinct.Proposal) error {
 	}
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketInstinctProposals)
+		// Resolve against current records inside the write transaction. Two hosts
+		// can detect the same subject before either sees the other proposal.
+		if key := p.SubjectKey(); key != "" && p.Status == instinct.StatusOpen {
+			cursor := b.Cursor()
+			for _, v := cursor.Last(); v != nil; _, v = cursor.Prev() {
+				var prior instinct.Proposal
+				if err := json.Unmarshal(v, &prior); err != nil {
+					return err
+				}
+				if prior.Status == instinct.StatusExpired || prior.SubjectKey() != key {
+					continue
+				}
+				if prior.Status == instinct.StatusOpen {
+					prior.Reinforce(*p)
+				}
+				*p = prior
+				break
+			}
+		}
 		data, err := json.Marshal(p)
 		if err != nil {
 			return err
@@ -82,7 +102,7 @@ func (s *BoltStore) ListInstinctProposals(f InstinctFilter) ([]*instinct.Proposa
 			if f.Shape != "" && p.Shape != f.Shape {
 				continue
 			}
-			if f.SessionID != "" && p.SessionID != f.SessionID {
+			if f.SessionID != "" && p.SessionID != f.SessionID && !slices.Contains(p.Evidence.CrossSessionIDs, f.SessionID) {
 				continue
 			}
 			out = append(out, &p)
@@ -179,8 +199,8 @@ func (s *BoltStore) CleanupInstinctProposals(rejectedTTL time.Duration) (int, in
 			}
 			switch o.action {
 			case "expire":
-				o.p.Status = instinct.StatusExpired
-				out, mErr := json.Marshal(&o.p)
+				current.Status = instinct.StatusExpired
+				out, mErr := json.Marshal(&current)
 				if mErr != nil {
 					continue
 				}

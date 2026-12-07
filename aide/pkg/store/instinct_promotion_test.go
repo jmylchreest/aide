@@ -1,11 +1,12 @@
 package store
 
 import (
-	"github.com/jmylchreest/aide/aide/pkg/instinct"
-	"github.com/jmylchreest/aide/aide/pkg/memory"
 	"path/filepath"
 	"sync"
 	"testing"
+
+	"github.com/jmylchreest/aide/aide/pkg/instinct"
+	"github.com/jmylchreest/aide/aide/pkg/memory"
 )
 
 func TestPromotionRetryAndDraft(t *testing.T) {

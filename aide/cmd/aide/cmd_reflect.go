@@ -97,7 +97,7 @@ Usage:
 Subcommands:
   run              Run the parser catalogue against a session's events and write
                    new proposals. Idempotent: existing proposals (open or
-                   rejected) are deduped by (shape + content_hash).
+                   rejected) match by detector subject, or by content for unkeyed proposals.
   list             List existing proposals (filter by status with --status=).
   candidates       Emit raw candidate data (e.g. user-prompt events with nearby
                    edit context) suitable for LLM judgement in a skill body.
@@ -208,7 +208,7 @@ func reflectRun(dbPath string, args []string) error {
 	}
 	relevant := make([]instinct.Proposal, 0, len(existing))
 	for _, p := range existing {
-		if p.Status == instinct.StatusOpen || p.Status == instinct.StatusRejected {
+		if p.Status == instinct.StatusOpen || p.Status == instinct.StatusRejected || (p.Status == instinct.StatusAccepted && p.SubjectKey() != "") {
 			relevant = append(relevant, *p)
 		}
 	}

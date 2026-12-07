@@ -298,6 +298,12 @@ function ProposalRow({ proposal, tab, expanded, onToggle, onChange, project }: P
             </div>
           </section>
 
+          {!!proposal.evidence.cross_session_ids?.length && (
+            <p className="text-xs text-aide-text-muted">
+              Observed across {1 + proposal.evidence.cross_session_ids.length} sessions
+            </p>
+          )}
+
           {proposal.evidence.snapshot && proposal.evidence.snapshot.length > 0 && (
             <section>
               <h3 className="text-[0.65rem] uppercase tracking-wide text-aide-text-dim mb-1">
