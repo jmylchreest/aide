@@ -19,22 +19,24 @@ allowed-tools: Bash(./.aide/bin/aide memory add *) Bash(./.aide/bin/aide memory 
 
 **Recommended model tier:** balanced (sonnet) - this skill performs straightforward operations
 
-Capture facts, observations, and events for future sessions. Use the `decide` skill for a rule or preference the user wants future sessions to follow.
+Capture what we learn while developing, debugging, testing, reviewing, and using the project. Memories preserve experiences and feedback that can inform future decisions. Use `decide` for deliberate project choices about features or processes, and for personal instructions the user wants future sessions to follow.
 
 ## How to Store
 
-Use the `./.aide/bin/aide memory add` CLI command via Bash:
+Use the `./.aide/bin/aide memory add` CLI command via Bash. This uses the project layer by default:
 
 ```bash
 ./.aide/bin/aide memory add --category=<category> --tags=<comma,separated,tags> "<content>"
 ```
+
+Use `--layer=personal` for user-owned facts and experiences. Select a named personal store with `--personal-store=ID`. The current write layers are `project` and `personal`.
 
 **Binary location:** The aide binary is at `.aide/bin/aide`. If it's on your `$PATH`, you can use `aide` directly.
 
 ## Categories
 
 - `learning` - Something discovered about the codebase or tools
-- `decision` - A historical note about a decision
+- `decision` - Historical context about a decision, such as what happened after it was adopted
 - `session` - Summary of a work session
 - `pattern` - A reusable approach or pattern identified
 - `gotcha` - A pitfall or issue to avoid in future
@@ -44,9 +46,9 @@ Use the `./.aide/bin/aide memory add` CLI command via Bash:
 
 - End of a significant task or session
 - After discovering something important about the codebase
-- When a decision is made that should persist
+- When tests, code review, or user feedback reveal something that will help future work
 - After solving a tricky problem (capture the solution)
-- When user shares a preference or important information
+- When the user shares relevant factual information or reports an experience
 
 ## Examples
 
@@ -61,6 +63,14 @@ Use the `./.aide/bin/aide memory add` CLI command via Bash:
 ```bash
 ./.aide/bin/aide memory add --category=learning --tags=testing,vitest,project:myapp,session:abc12345,source:discovered,verified:true "Vitest requires .js extensions for ESM imports even for .ts files. Configure moduleResolution: NodeNext in tsconfig."
 ```
+
+### Project feedback
+
+```bash
+./.aide/bin/aide memory add --category=learning --tags=webhooks,project:myapp,session:abc12345,source:user "During the pilot, customers reported duplicate webhook notifications after retries."
+```
+
+If the team then agrees on how webhook deliveries should be deduplicated, record the policy through `decide`. Keep the pilot feedback as a memory.
 
 ### Session summary
 
@@ -88,8 +98,8 @@ When the user invokes `/aide:memorise <something>`:
 2. **Verify factual claims before storing** (see [Verification Before Storage](#verification-before-storage-anti-poison) below)
 3. Determine the layer and scope:
    - **Personal fact or observation** → use `memory --layer=personal add`. Add `project:<name>` for an explicitly project-specific observation, such as “for this project” or “for AIDE only”. Leave the tag off for a general observation made while working in a checkout. Resolve the active name with `aide anchor --json` and use `identity.projectName`.
-   - **Durable preference or shared rule** → follow the `decide` skill. “My debugger is in `~/bin`” describes a fact. “Use my debugger from `~/bin`” sets a rule for future work.
-   - **Project-specific learning** → add `project:<project-name>,session:${AIDE_SESSION_ID}`
+   - **Deliberate choice about project features or processes, or a durable personal instruction** → follow the `decide` skill. In a mixed request, capture the observation as a memory and record the agreed choice as a separate decision.
+   - **Project-specific learning, including experiments and feedback** → use the project store and add `project:<project-name>,session:${AIDE_SESSION_ID}`
    - **Session summary** → add `project:<project-name>,session:${AIDE_SESSION_ID}`
 4. Choose appropriate category and descriptive tags
 5. **Add provenance tags** (see [Provenance Tags](#provenance-tags) below)
@@ -261,7 +271,7 @@ CONTEXT: <any useful context for future reference>
 
 ### Decision Interaction
 
-If an abandoned approach contradicts or supersedes an existing Decision (check with `mcp__plugin_aide_aide__decision_list`), also update the decision to reflect the change. For example, if a decision said "use SQLite FTS" and you abandoned that approach, update the decision with the new direction.
+If an abandoned approach challenges an existing decision, record what failed and link the decision topic. Use the `decide` skill when the user or team agrees to change direction. An experiment that failed is evidence for revisiting the decision.
 
 When updating a formal decision, omit `--context` to retain its existing applicability
 and supersession. New user decisions need no applicability metadata by default. Add

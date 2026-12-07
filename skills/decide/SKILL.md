@@ -1,6 +1,6 @@
 ---
 name: decide
-description: Formal decision-making interview for shared rules and durable personal preferences
+description: Formal decision-making interview for architectural choices
 triggers:
   - decide
   - help me decide
@@ -21,7 +21,7 @@ Formal decision-making workflow for architectural and technical choices.
 
 ## Purpose
 
-When facing a significant technical decision, this workflow guides you through structured analysis to make an informed choice that will be recorded and respected by all future sessions and agents.
+When facing a significant technical decision, this workflow guides you through structured analysis to make an informed choice that will be recorded and respected in future sessions where it applies.
 
 ## Workflow
 
@@ -124,7 +124,9 @@ Wait for explicit user approval before recording:
 
 ### Phase 6: RECORD
 
-Choose the layer according to who should follow the decision. Build standards, product choices, and operating rules belong in the project store. If other developers can choose differently and still follow the project rules, use the personal layer. For facts or observations that do not set a future rule, see `memorise`.
+Record a decision when the user or team has deliberately chosen how something should work. Use the project layer for choices about the project’s features, design, or processes. Use the personal layer for defaults an individual wants their agent to follow and other developers can choose differently. Use `memorise` for experiences, findings, and feedback that inform future work.
+
+The current write layers are `project` and `personal`. Omitting `--layer` on `decision set` writes to the project store. A name such as `work` selects a personal store through `--personal-store=work`.
 
 | Wording | Layer and tags |
 | --- | --- |
@@ -132,6 +134,9 @@ Choose the layer according to who should follow the decision. Build standards, p
 | “For this project, put my worktrees under `~/worktrees/aide`.” | Personal. Add `project:<resolved-name>`. |
 | “For AIDE, use terse review notes when writing for me.” | Personal. Add `project:aide` after confirming the name. |
 | “Everyone runs `make check` before merging.” | Project. Save the shared build rule in the project store. |
+| “Retry webhook deliveries for 24 hours.” | Project. Record the chosen product behaviour. |
+| “Keep the v1 API response shape until the next major release.” | Project. Record the agreed compatibility policy. |
+| “Deploy to staging and run smoke tests before promoting to production.” | Project. Record the release process. |
 
 Add a project tag when the wording explicitly limits a personal choice, such as “for this project”, “for AIDE”, or “in this repo only”. The current checkout does not imply a project boundary. Resolve “this project” with `aide anchor --json` and read `identity.projectName`. Ask if the user’s intended audience or project is unclear.
 
@@ -140,6 +145,12 @@ Store a project decision with the usual command, or make the layer explicit with
 ```bash
 ./.aide/bin/aide decision set "<topic-slug>" "<decision summary>" \
   --rationale="<why this was chosen>" --by="<git-username>"
+
+./.aide/bin/aide decision --layer=project set webhook-retry-window "Retry webhook deliveries for 24 hours." \
+  --rationale="Allow temporary receiver outages without retaining deliveries indefinitely."
+
+./.aide/bin/aide decision set release-smoke-tests "Pass staging smoke tests before promoting to production." \
+  --rationale="Check migrations and service startup before exposing the release to users."
 ```
 
 Store a personal decision with `--layer=personal`:
@@ -163,8 +174,8 @@ only part of the work, record that boundary as freeform text or structured selec
   --context='{"applicability":{"kind":"context","any_of":[{"language":"go","paths":["services/billing/**"]}]}}'
 ```
 
-All decisions remain visible. Text, labels and repository-relative path patterns are
-guidance for the agent, not automatic file filters. Each `any_of` entry is an alternative;
+For decisions selected into the current context, applicability text, labels and
+repository-relative path patterns guide the agent. Each `any_of` entry is an alternative;
 fields within an entry apply together, every listed tool is required, and paths within
 an entry are alternatives. Use forward slashes for paths on every platform.
 
