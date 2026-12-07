@@ -380,6 +380,8 @@ type MemorySearchRequest struct {
 	Query         string                 `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
 	Limit         int32                  `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
 	Category      string                 `protobuf:"bytes,3,opt,name=category,proto3" json:"category,omitempty"`
+	ExcludeTags   []string               `protobuf:"bytes,4,rep,name=exclude_tags,json=excludeTags,proto3" json:"exclude_tags,omitempty"`
+	IncludeAll    bool                   `protobuf:"varint,5,opt,name=include_all,json=includeAll,proto3" json:"include_all,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -435,11 +437,27 @@ func (x *MemorySearchRequest) GetCategory() string {
 	return ""
 }
 
+func (x *MemorySearchRequest) GetExcludeTags() []string {
+	if x != nil {
+		return x.ExcludeTags
+	}
+	return nil
+}
+
+func (x *MemorySearchRequest) GetIncludeAll() bool {
+	if x != nil {
+		return x.IncludeAll
+	}
+	return false
+}
+
 type MemorySearchResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Memories      []*Memory              `protobuf:"bytes,1,rep,name=memories,proto3" json:"memories,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	Memories              []*Memory              `protobuf:"bytes,1,rep,name=memories,proto3" json:"memories,omitempty"`
+	Scores                []float64              `protobuf:"fixed64,2,rep,packed,name=scores,proto3" json:"scores,omitempty"`
+	SupportsSearchOptions bool                   `protobuf:"varint,3,opt,name=supports_search_options,json=supportsSearchOptions,proto3" json:"supports_search_options,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *MemorySearchResponse) Reset() {
@@ -477,6 +495,20 @@ func (x *MemorySearchResponse) GetMemories() []*Memory {
 		return x.Memories
 	}
 	return nil
+}
+
+func (x *MemorySearchResponse) GetScores() []float64 {
+	if x != nil {
+		return x.Scores
+	}
+	return nil
+}
+
+func (x *MemorySearchResponse) GetSupportsSearchOptions() bool {
+	if x != nil {
+		return x.SupportsSearchOptions
+	}
+	return false
 }
 
 type MemoryListRequest struct {
@@ -12847,13 +12879,18 @@ const file_aidememory_proto_rawDesc = "" +
 	"\x10MemoryGetRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"?\n" +
 	"\x11MemoryGetResponse\x12*\n" +
-	"\x06memory\x18\x01 \x01(\v2\x12.aidememory.MemoryR\x06memory\"]\n" +
+	"\x06memory\x18\x01 \x01(\v2\x12.aidememory.MemoryR\x06memory\"\xa1\x01\n" +
 	"\x13MemorySearchRequest\x12\x14\n" +
 	"\x05query\x18\x01 \x01(\tR\x05query\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\x05R\x05limit\x12\x1a\n" +
-	"\bcategory\x18\x03 \x01(\tR\bcategory\"F\n" +
+	"\bcategory\x18\x03 \x01(\tR\bcategory\x12!\n" +
+	"\fexclude_tags\x18\x04 \x03(\tR\vexcludeTags\x12\x1f\n" +
+	"\vinclude_all\x18\x05 \x01(\bR\n" +
+	"includeAll\"\x96\x01\n" +
 	"\x14MemorySearchResponse\x12.\n" +
-	"\bmemories\x18\x01 \x03(\v2\x12.aidememory.MemoryR\bmemories\"t\n" +
+	"\bmemories\x18\x01 \x03(\v2\x12.aidememory.MemoryR\bmemories\x12\x16\n" +
+	"\x06scores\x18\x02 \x03(\x01R\x06scores\x126\n" +
+	"\x17supports_search_options\x18\x03 \x01(\bR\x15supportsSearchOptions\"t\n" +
 	"\x11MemoryListRequest\x12\x1a\n" +
 	"\bcategory\x18\x01 \x01(\tR\bcategory\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\x05R\x05limit\x12\x19\n" +

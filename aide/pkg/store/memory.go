@@ -146,17 +146,17 @@ func (s *BoltStore) ListMemories(opts memory.SearchOptions) ([]*memory.Memory, e
 }
 
 // SearchMemories performs a simple text search across memories.
-// Results are post-filtered by DefaultExcludeTags. Use SearchMemoriesAll to bypass.
+// Use SearchMemoriesAll to include normally excluded records.
 func (s *BoltStore) SearchMemories(query string, limit int) ([]*memory.Memory, error) {
-	memories, err := s.SearchMemoriesAll(query, limit)
-	if err != nil {
-		return nil, err
-	}
-	return memory.FilterMemories(memories, memory.DefaultExcludeTags), nil
+	return s.searchSubstring(query, limit, memory.DefaultExcludeTags)
 }
 
 // SearchMemoriesAll performs a simple text search without exclude-tag filtering.
 func (s *BoltStore) SearchMemoriesAll(query string, limit int) ([]*memory.Memory, error) {
+	return s.searchSubstring(query, limit, nil)
+}
+
+func (s *BoltStore) searchSubstring(query string, limit int, exclude []string) ([]*memory.Memory, error) {
 	var memories []*memory.Memory
 	queryLower := strings.ToLower(query)
 
@@ -174,7 +174,7 @@ func (s *BoltStore) SearchMemoriesAll(query string, limit int) ([]*memory.Memory
 			}
 
 			// Simple substring search in content.
-			if strings.Contains(strings.ToLower(m.Content), queryLower) {
+			if !memory.HasAnyTag(m.Tags, exclude) && strings.Contains(strings.ToLower(m.Content), queryLower) {
 				memories = append(memories, &m)
 			}
 			return nil
@@ -251,4 +251,20 @@ func (s *BoltStore) TouchMemory(ids []string) (int, error) {
 		return nil
 	})
 	return touched, err
+}
+
+// SearchMemoriesWithScore gives substring matches a zero relevance score.
+func (s *BoltStore) SearchMemoriesWithScore(query string, limit int, exclude []string) ([]SearchResult, error) {
+	if exclude == nil {
+		exclude = memory.DefaultExcludeTags
+	}
+	matches, err := s.searchSubstring(query, limit, exclude)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SearchResult, 0, len(matches))
+	for _, m := range matches {
+		out = append(out, SearchResult{ID: m.ID, Content: m.Content, Category: string(m.Category), Memory: m})
+	}
+	return out, nil
 }
