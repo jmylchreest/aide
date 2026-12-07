@@ -5,9 +5,27 @@ title: Adding or Upgrading a Harness
 
 # Adding or Upgrading a Harness
 
-AIDE translates host events at the adapter boundary. This register maps the events AIDE actually wires to its handlers, the data those handlers consume, and the points where a host can report native instruction files. The installed host and the AIDE adapter have separate versions. Check both when changing an integration.
+AIDE translates host events at the adapter boundary. This register covers the host hook surfaces, maps the events AIDE wires to its handlers, and records the available payloads and instruction-file evidence. The installed host and the AIDE adapter have separate versions. Check both when changing an integration.
 
 The current register is based on [AIDE main at `4d152f5`](https://github.com/jmylchreest/aide/tree/4d152f5). OpenCode V2 and the Loom refresh contract are identified separately because they are developed on other branches.
+
+## How events flow
+
+```mermaid
+flowchart LR
+    C["Claude Code hooks"] --> A["Command hook adapter"]
+    X["Codex hooks"] --> A
+    O["OpenCode hooks"] --> B["Plugin adapter"]
+    A --> H["Shared AIDE handlers"]
+    B --> H
+    A --> E["Request-scoped loaded paths"]
+    B --> E
+    F["Loom config and files"] --> W["Daemon watch set"]
+    W --> S["Loom snapshot"]
+    S --> R["Session context"]
+    E --> R
+    R --> P["Guidance for this request"]
+```
 
 ## Hook and listener register
 
@@ -21,7 +39,7 @@ Claude Code runs the commands in [the Claude plugin manifest](https://github.com
 | `UserPromptSubmit` | `skill-injector`, `usage-catchup` | Same | Use `prompt`, `session_id`, and `cwd`. Match and emit skills for the current prompt. The prompt text gives no native file inventory. |
 | `PreToolUse` | `tool-tracker`, `write-guard`, `pre-tool-enforcer`, `context-guard`, `search-enrichment`, `agent-signals` | Same except `agent-signals` | Use `tool_name`, `tool_input`, caller identity, and the host's correlation IDs when present. Track calls, enforce write and role policy, and supply applicable context. Return guard decisions in the host's format. |
 | `PostToolUse` | `tool-observe`, `hud-updater`, `comment-checker`, `context-pruning` | Same | Use tool identity, input, and result where available. Observe success, update HUD state, and inspect eligible output. The adapter must check which output changes the host can apply. |
-| `PostToolUseFailure` | `tool-observe` | Same | Keep the tool call and its error linked. A failure has no success result to synthesize. |
+| `PostToolUseFailure` | `tool-observe` | Generated `tool-observe` registration. The current public Codex hook reference does not list this event. | Keep tool failures linked to the original call when the host emits a failure event. Check delivery against the target Codex version. |
 | `SubagentStart` | `subagent-tracker` | Same | Use the parent session and `agent_id` or role from the host. Track the child and supply its context when supported. |
 | `SubagentStop` | `subagent-tracker` | Unregistered | Claude Code closes child tracking using the child identifier. Codex supports this host event and the current AIDE generator leaves it unregistered. |
 | `PreCompact` | `pre-compact` | Same | Use the session or actor and compaction trigger when supplied. Save state and suspend context comparisons while compaction is pending. |
@@ -32,6 +50,38 @@ Claude Code runs the commands in [the Claude plugin manifest](https://github.com
 Common command-hook fields are `hook_event_name`, `session_id`, `cwd`, and, where available, `transcript_path`, `agent_id`, `agent_name`, `permission_mode`, and `tool_use_id`. The [normalizer](https://github.com/jmylchreest/aide/blob/4d152f5/src/lib/hook-utils.ts) accepts known camel-case aliases such as `sessionId`, `toolInput`, and `workingDirectory`. Preserve the distinction between the session and a child actor. Use the launch checkout for file and project attribution. Treat missing correlation fields as unknown.
 
 Keep stdout reserved for the host output protocol. Send diagnostics to the AIDE debug log. AIDE's [hook policy](https://github.com/jmylchreest/aide/blob/4d152f5/src/lib/hook-policy.ts) identifies observational handlers that can run in the background. Guard and context handlers need the host's synchronous response boundary. Consult the host's schemas for allowed outputs and differences between the CLI, managed app server, and IDE. [Claude Code hooks](https://code.claude.com/docs/en/hooks) · [Codex hooks](https://learn.chatgpt.com/docs/hooks)
+
+#### Additional Claude Code command hooks
+
+The following public command-hook events have no AIDE registration on main. The payload descriptions identify what an adapter could consume. The [Claude Code event reference](https://code.claude.com/docs/en/hooks#hook-events) defines their full schemas and response rules.
+
+| Host events | Information available |
+| --- | --- |
+| `Setup` | Initialization or maintenance trigger for an explicitly requested setup run. |
+| `InstructionsLoaded` | The loaded instruction file, its scope, and the load reason. See [Loaded instruction evidence](#loaded-instruction-evidence). |
+| `UserPromptExpansion`, `PreSkillShellCommand` | Expansion of a typed command or a skill's embedded shell invocation before execution. |
+| `PermissionRequest`, `PermissionDenied` | Permission request details or an auto-mode denial. Use the distinct host policies and response schemas. |
+| `PostToolBatch` | Correlation and outcomes for a resolved batch of tool calls. |
+| `Notification`, `MessageDisplay` | A host notification or streamed display text. Display transformations do not establish model-visible instructions. |
+| `TaskCreated`, `TaskCompleted`, `TeammateIdle` | Host task and teammate lifecycle information. |
+| `StopFailure` | A turn that ended after a host or API failure. |
+| `ConfigChange`, `CwdChanged`, `DirectoryAdded`, `FileChanged` | Configuration, working directory, added directory, or watched file changes. These can invalidate earlier evidence. |
+| `WorktreeCreate`, `WorktreeRemove` | Host worktree creation and removal. Creation can be delegated to a hook using the host worktree response. |
+| `PostCompact` | Completion of context compaction. |
+| `PreModelSwitch`, `PostModelSwitch` | A requested model change or the new selected model. |
+| `Elicitation`, `ElicitationResult` | An MCP request for user input or the corresponding result. |
+
+Claude Code also exposes [in-process mod events](https://code.claude.com/docs/en/plugins/mods/events) with a separate runtime API. AIDE currently uses the command-hook manifest.
+
+#### Additional Codex hooks
+
+The public Codex hook reference also documents these events with no current AIDE registration. `SubagentStop` and `SessionEnd` are in the main matrix. Host availability can vary by installed version. [Codex hook reference](https://learn.chatgpt.com/docs/hooks)
+
+| Host events | Information available |
+| --- | --- |
+| `PermissionRequest` | Tool identity, arguments, and permission request context. |
+| `Interrupt` | An active main-thread interruption with its turn identity. |
+| `PreModelRequest`, `PostModelRequest` | Diagnostic events per request attempt. They expose request identity and model information. The post event adds outcome and any reported usage. Their output cannot amend the model request, and the payload gives no instruction-file paths. |
 
 ### OpenCode V1
 
@@ -53,6 +103,29 @@ The [OpenCode V1 adapter](https://github.com/jmylchreest/aide/blob/4d152f5/src/o
 | `experimental.session.compacting` | `createCompactionHandler` | Preserve context and prepare a partial summary before compaction. |
 | `experimental.chat.system.transform` | `createSystemTransformHandler` | Receives system text blocks, session context, and model identity. Appends AIDE's welcome, skill, and session context. The registered interface supplies no typed loaded-file paths. |
 
+#### Additional OpenCode V1 hooks and events
+
+The rest of the [OpenCode 1.19.6 plugin callback interface](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts) is unwired in AIDE's V1 adapter.
+
+| Unwired SDK callbacks | Information or control |
+| --- | --- |
+| `dispose` | Plugin unload. AIDE tracks session deletion through the event listener. |
+| `tool`, `auth`, `provider`, `tool.definition` | Tool definitions, authentication, provider behavior, and tool schema transforms. |
+| `chat.message`, `chat.params`, `chat.headers` | Prompt admission, model parameters, and request headers. |
+| `experimental.chat.messages.transform`, `experimental.text.complete` | Transform conversation messages or completed text. |
+| `experimental.provider.small_model` | Small-model selection. |
+| `experimental.compaction.autocontinue` | Automatic continuation after compaction. |
+
+The generic `event` callback can receive the following additional V1 SDK events. AIDE main falls through without handling them. Some 1.x releases add or rename events, so capture the payload from the exact host build. [V1 SDK event union](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts)
+
+| Group | Additional V1 SDK events |
+| --- | --- |
+| Server and installation | `server.connected`, `server.instance.disposed`, `installation.updated`, `installation.update-available` |
+| Session and messages | `session.status`, `session.updated`, `session.diff`, `session.error`, `message.updated`, `message.removed`, `message.part.removed` |
+| Permissions and commands | `permission.updated`, `permission.replied`, `command.executed`, `todo.updated` |
+| Workspace and language servers | `file.edited`, `file.watcher.updated`, `vcs.branch.updated`, `lsp.updated`, `lsp.client.diagnostics` |
+| Terminal and UI | `pty.created`, `pty.updated`, `pty.exited`, `pty.deleted`, `tui.prompt.append`, `tui.command.execute`, `tui.toast.show` |
+
 ### OpenCode V2 adapter in review
 
 [PR #138](https://github.com/jmylchreest/aide/pull/138) adds the V2 adapter on top of [PR #137](https://github.com/jmylchreest/aide/pull/137). The [reviewed V2 registration source](https://github.com/jmylchreest/aide/blob/09ae2a77a3b3313e90044e0776ef4d11f783a81d/src/opencode/v2.ts) uses these boundaries.
@@ -71,6 +144,23 @@ The [OpenCode V1 adapter](https://github.com/jmylchreest/aide/blob/4d152f5/src/o
 | `session.deleted`, location teardown | Drain observations and end tracked session state; dispose registrations at teardown. |
 
 The adapter scopes events to the sessions it started in its own location. `session.instructions.updated` is present in the PR's fixtures. The adapter does not yet consume it for Loom. [V2 plugin migration](https://opencode.ai/docs/build/plugins/migrate-v1)
+
+#### Additional OpenCode V2 runtime hooks
+
+These are the remaining runtime hook callbacks in the [OpenCode 2.4.4 SDK](https://github.com/anomalyco/opencode/tree/v2.4.4/packages/plugin/src/effect). PR #138 does not register them. Domain names below qualify their event names.
+
+| Unwired runtime hooks | Information or control |
+| --- | --- |
+| `session.fork` | Child session and the inherited context boundary. |
+| `session.generate`, `session.title` | Auxiliary model calls. Each needs its own registration if an adapter adds context there. |
+| `session.experimental.model.resolve`, `session.model.request` | Model selection and request configuration. |
+| `session.http.request`, `session.http.response` | Provider HTTP request and response. |
+| `session.experimental.ws.handshake`, `session.experimental.ws.send`, `session.experimental.ws.receive` | Native WebSocket provider traffic. |
+| `session.retry` | Retry lifecycle. |
+| `aisdk.sdk`, `aisdk.language` | AI SDK provider and language-model construction. |
+| `push.send` | Push delivery. |
+
+V2 also has domain transforms, actions, and a generic event stream. These are separate from the runtime hook domains above. The PR registers `command.transform` and `skill.transform`, plus the event cases in its table. All other transforms and bus events have no AIDE listener in this adapter. Use the [versioned SDK domains](https://github.com/anomalyco/opencode/tree/v2.4.4/packages/plugin/src/effect) and the [OpenCode event API](https://opencode.ai/docs/build/api) when mapping an additional callback or bus event. AIDE does not currently implement GUI or TUI plugin hooks.
 
 ## Loaded instruction evidence
 
