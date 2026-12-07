@@ -83,6 +83,15 @@ func (s *BoltStore) DeleteMemory(id string) error {
 	})
 }
 
+func (s *BoltStore) memoryCount() (int, error) {
+	var count int
+	err := s.db.View(func(tx *bolt.Tx) error {
+		count = tx.Bucket(BucketMemories).Stats().KeyN
+		return nil
+	})
+	return count, err
+}
+
 // ListMemories returns memories matching the given options.
 func (s *BoltStore) ListMemories(opts memory.SearchOptions) ([]*memory.Memory, error) {
 	opts.ApplyDefaults()

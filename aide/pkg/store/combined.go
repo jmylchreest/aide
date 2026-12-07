@@ -106,11 +106,19 @@ func (c *CombinedStore) ensureSearchMapping() error {
 	hash := MappingHash(m)
 	stored, err := c.bolt.GetMeta("search_mapping_hash")
 	if err == nil && hash == stored {
-		return nil
-	}
-
-	// First time or mapping changed — rebuild.
-	if err == nil {
+		count, err := c.bolt.memoryCount()
+		if err != nil {
+			return err
+		}
+		indexed, err := c.search.Count()
+		if err != nil {
+			return err
+		}
+		if indexed == uint64(count) {
+			return nil
+		}
+		log.Printf("store: rebuilding memory index (%d indexed, %d stored)", indexed, count)
+	} else if err == nil {
 		log.Printf("store: search mapping changed, rebuilding index")
 	}
 	if err := c.search.Clear(); err != nil {
@@ -210,6 +218,7 @@ func (c *CombinedStore) SearchMemoriesWithScore(query string, limit int, exclude
 	if exclude == nil {
 		exclude = memory.DefaultExcludeTags
 	}
+	seenSessions := make(map[string]bool)
 	var out []SearchResult
 	pageSize := min(max(limit, 16), 128)
 	for offset := 0; ; offset += pageSize {
@@ -227,6 +236,12 @@ func (c *CombinedStore) SearchMemoriesWithScore(query string, limit int, exclude
 			}
 			if memory.HasAnyTag(m.Tags, exclude) {
 				continue
+			}
+			if m.Category == memory.CategorySession {
+				if seenSessions[m.Content] {
+					continue
+				}
+				seenSessions[m.Content] = true
 			}
 			hit.Memory = m
 			out = append(out, hit)
@@ -263,11 +278,17 @@ func (c *CombinedStore) TouchMemory(ids []string) (int, error) {
 
 // SyncSearchIndex rebuilds the search index from bbolt (for recovery/migration).
 func (c *CombinedStore) SyncSearchIndex() error {
-	memories, err := c.bolt.ListMemories(memory.SearchOptions{})
-	if err != nil {
-		return err
+	opts := memory.SearchOptions{Limit: 128, IncludeAll: true}
+	for {
+		page, err := c.bolt.ListMemories(opts)
+		if err != nil || len(page) == 0 {
+			return err
+		}
+		if err := c.search.Reindex(page); err != nil {
+			return err
+		}
+		opts.AfterID = page[len(page)-1].ID
 	}
-	return c.search.Reindex(memories)
 }
 
 // SearchCount returns the number of documents in the search index.

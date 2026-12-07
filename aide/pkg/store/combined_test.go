@@ -357,3 +357,62 @@ func TestSearchFillsLimitAfterExclusions(t *testing.T) {
 		}
 	}
 }
+
+func TestRecallPrefersDurableIdentifierAndCollapsesRepeatedLogs(t *testing.T) {
+	cs, _, cleanup := setupTestCombinedStore(t)
+	defer cleanup()
+	for _, m := range []*memory.Memory{
+		{ID: "a", Category: memory.CategorySession, Content: "Ran command: cat hook-utils.ts"},
+		{ID: "b", Category: memory.CategorySession, Content: "Ran command: cat hook-utils.ts"},
+		{ID: "c", Category: memory.CategoryDiscovery, Content: "hook-utils.ts duplicates helpers from the client"},
+	} {
+		if err := cs.AddMemory(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ query, first string }{
+		{"hook-utils.ts", "c"}, {"Ran command: cat hook-utils.ts", "a"},
+	} {
+		hits, err := cs.SearchMemories(tc.query, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(hits) != 2 || hits[0].ID != tc.first {
+			t.Fatalf("%q: got %v", tc.query, hits)
+		}
+	}
+}
+
+func TestReopenRepairsIncompleteMemoryIndex(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "memory.db")
+	cs, err := NewCombinedStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 140; i++ {
+		m := &memory.Memory{ID: fmt.Sprintf("%03d", i), Content: "history", Category: memory.CategorySession}
+		if i == 139 {
+			m.Tags = []string{"forget"}
+			m.Content = "kestrel"
+		}
+		if err := cs.bolt.AddMemory(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cs.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cs, err = NewCombinedStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	count, err := cs.SearchCount()
+	if err != nil || count != 140 {
+		t.Fatalf("count %d, err %v", count, err)
+	}
+	hits, err := cs.SearchMemoriesWithScore("kestrel", 1, []string{})
+	if err != nil || len(hits) != 1 || hits[0].ID != "139" {
+		t.Fatalf("hits %v, err %v", hits, err)
+	}
+}
