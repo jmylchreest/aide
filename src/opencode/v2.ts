@@ -23,7 +23,7 @@ import type { HostLogLevel, HostPort } from "./core/host.js";
 import { resolveRootFrom } from "./resolve-root.js";
 import { openCodeUsageEvent } from "../core/model-usage.js";
 import { drainObservations } from "../lib/background-observability.js";
-import { debug, setDebugCwd } from "../lib/logger.js";
+import { debug, debugScope } from "../lib/logger.js";
 import type { OpenCodeToolResult } from "./types.js";
 import type {
   V2Context,
@@ -62,26 +62,31 @@ export async function v2Setup(
     directory,
     projectWorktree: ctx.location?.project?.directory,
   });
-  setDebugCwd(resolved.root);
-  debug(
-    SOURCE,
-    `setup: location=${JSON.stringify(ctx.location)} app=${ctx.app?.name ?? "?"}@${ctx.app?.version ?? "?"} root=${resolved.root} hasProjectRoot=${resolved.hasProjectRoot}`,
-  );
+  const inLocation = debugScope(resolved.root);
+  return inLocation(async () => {
+    debug(
+      SOURCE,
+      `setup: location=${JSON.stringify(ctx.location)} app=${ctx.app?.name ?? "?"}@${ctx.app?.version ?? "?"} root=${resolved.root} hasProjectRoot=${resolved.hasProjectRoot}`,
+    );
 
-  const engine = await createEngine({
-    cwd: resolved.root,
-    worktree: ctx.location?.project?.directory ?? resolved.root,
-    host: createV2Host(ctx),
-    pluginRoot,
-    skipInit: !resolved.hasProjectRoot,
+    const engine = await createEngine({
+      cwd: resolved.root,
+      toolCwd: directory ?? resolved.root,
+      worktree: ctx.location?.project?.directory ?? resolved.root,
+      host: createV2Host(ctx),
+      pluginRoot,
+      skipInit: !resolved.hasProjectRoot,
+      attachToProject: true,
+    });
+    return wireV2(ctx, engine, inLocation);
   });
-  return wireV2(ctx, engine);
 }
 
 /** Wire an engine to a V2 context. Exported for tests. */
 export async function wireV2(
   ctx: V2Context,
   engine: AideEngine,
+  inLocation = debugScope(engine.cwd),
 ): Promise<() => Promise<void>> {
   const regs: V2Disposable[] = [];
   const started = new Set<string>();
@@ -95,14 +100,14 @@ export async function wireV2(
     }
   };
   /** Run a hook body; log and swallow errors unless `rethrow` (intentional blocks). */
-  const guard = async (what: string, fn: () => Promise<void>, rethrow = false) => {
+  const guard = (what: string, fn: () => Promise<void>, rethrow = false) => inLocation(async () => {
     try {
       await fn();
     } catch (err) {
       debug(SOURCE, `${what} failed${rethrow ? "" : " (non-fatal)"}: ${err}`);
       if (rethrow) throw err;
     }
-  };
+  });
   const ensureStarted = async (sessionId: string) => {
     if (!sessionId || started.has(sessionId)) return;
     started.add(sessionId);
@@ -222,7 +227,7 @@ export async function wireV2(
   // ---------------------------------------------------------------- commands / skills
   const commands = engine.skillCommands();
   await register("command.transform", () =>
-    ctx.command.transform((ed) => {
+    ctx.command.transform((ed) => inLocation(() => {
       for (const cmd of commands) {
         ed.add({
           name: cmd.name,
@@ -245,12 +250,12 @@ export async function wireV2(
         });
       }
       debug(SOURCE, `registered ${commands.length} aide commands`);
-    }),
+    })),
   );
 
   // Expose aide skills to V2's native skill tool (V1 did this via skills.paths).
   await register("skill.transform", () =>
-    ctx.skill.transform((ed) => {
+    ctx.skill.transform((ed) => inLocation(() => {
       let added = 0;
       for (const cmd of commands) {
         if (ed.get(cmd.skill)) continue; // user/project skill of the same name wins
@@ -268,11 +273,11 @@ export async function wireV2(
         }
       }
       debug(SOURCE, `registered ${added} aide skills with native skill tool`);
-    }),
+    })),
   );
 
   // ---------------------------------------------------------------- events
-  const loop = (async () => {
+  const loop = inLocation(async () => {
     try {
       for await (const ev of ctx.event.subscribe({ signal: ac.signal })) {
         await guard(`event ${ev?.type}`, () => onEvent(engine, started, ev));
@@ -280,11 +285,11 @@ export async function wireV2(
     } catch (err) {
       if (!ac.signal.aborted) debug(SOURCE, `event loop ended: ${err}`);
     }
-  })();
+  });
 
   debug(SOURCE, `wired: ${regs.length} registrations`);
 
-  return async () => {
+  return () => inLocation(async () => {
     debug(SOURCE, `cleanup: ending ${started.size} session(s)`);
     ac.abort();
     for (const r of regs) await r.dispose().catch(() => {});
@@ -297,7 +302,7 @@ export async function wireV2(
     for (const sessionId of started) await engine.sessionEnded(sessionId);
     started.clear();
     await Promise.race([loop, new Promise((r) => setTimeout(r, 100))]);
-  };
+  });
 }
 
 async function onEvent(engine: AideEngine, started: Set<string>, ev: V2Event): Promise<void> {

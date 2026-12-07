@@ -79,6 +79,7 @@ const AidePlugin: Plugin = async (ctx: PluginInput): Promise<Hooks> => {
 
   return createHooks(resolved.root, ctx.worktree, ctx.client, pluginRoot, {
     skipInit: !resolved.hasProjectRoot,
+    toolCwd: ctx.directory,
   });
 };
 

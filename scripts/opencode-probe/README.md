@@ -29,4 +29,5 @@ See `FINDINGS.md` for what the probe established, and
 Run `./e2e.sh v1=/path/to/v1 v2=/path/to/v2` to test the built Aide plugin.
 Set `AIDE_BIN` to a binary built from the branch. The probe uses a separate local
 port for each fake provider. The V2 lifecycle check also needs Python 3.9 or newer
-and checks persisted command attachments, compaction, and session deletion.
+and checks persisted command attachments, shared mode across locations,
+compaction, and session deletion.

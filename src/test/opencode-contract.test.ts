@@ -7,17 +7,21 @@
 vi.mock("../lib/background-observability.js", () => ({ enqueueObservation: vi.fn(() => true), drainObservations: vi.fn(async () => true) }));
 vi.mock("child_process", () => ({ execFileSync: vi.fn(() => "") }));
 vi.mock("../core/mcp-sync.js", () => ({ syncMcpServers: vi.fn() }));
-vi.mock("../core/session-init.js", async (original) => ({
-  ...(await original<object>()),
-  ensureDirectories: vi.fn(),
-  loadConfig: () => ({}),
-  cleanupStaleStateFiles: vi.fn(),
-  resetHudState: vi.fn(),
-  runSessionInit: () => ({}),
-  initializeSession: (sessionId: string) => ({ sessionId, cwd: "/tmp", startedAt: "t" }),
-  buildWelcomeContext: () => "<aide-welcome>WELCOME</aide-welcome>",
-  getProjectName: () => "test",
-}));
+vi.mock("../core/session-init.js", async (original) => {
+  const actual = await original<typeof import("../core/session-init.js")>();
+  return {
+    ...actual,
+    ensureDirectories: vi.fn(),
+    loadConfig: () => ({}),
+    cleanupStaleStateFiles: vi.fn(),
+    resetHudState: vi.fn(),
+    runSessionInit: vi.fn(() => ({})),
+    readSessionContext: vi.fn(actual.readSessionContext),
+    initializeSession: (sessionId: string) => ({ sessionId, cwd: "/tmp", startedAt: "t" }),
+    buildWelcomeContext: () => "<aide-welcome>WELCOME</aide-welcome>",
+    getProjectName: () => "test",
+  };
+});
 vi.mock("../core/aide-client.js", async (original) => ({
   ...(await original<object>()),
   findAideBinary: () => "aide",
@@ -42,17 +46,19 @@ vi.mock("../core/tool-observe.js", async (original) => ({
 }));
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 import { execFileSync } from "child_process";
 import { enqueueObservation } from "../lib/background-observability.js";
 import { checkPersistence } from "../core/persistence-logic.js";
 import { getState } from "../core/aide-client.js";
+import { runSessionInit, readSessionContext, resetHudState } from "../core/session-init.js";
 import { recordToolEvent } from "../core/tool-observe.js";
 import { createEngine } from "../opencode/core/engine.js";
 import { v1Hooks } from "../opencode/v1.js";
 import { createV1Host } from "../opencode/v1-host.js";
-import { createV2Host, wireV2 } from "../opencode/v2.js";
+import { createV2Host, v2Setup, wireV2 } from "../opencode/v2.js";
 import type { Hooks, OpenCodeClient, OpenCodeToolResult } from "../opencode/types.js";
 import type { V2Context, V2Event } from "../opencode/v2-types.js";
 
@@ -84,6 +90,8 @@ interface Driver {
 }
 
 interface V2Driver extends Driver {
+  dispose(): Promise<void>;
+  writeCall(sessionId: string, path: string): Promise<void>;
   commandPrompt(): Parameters<V2Context["session"]["prompt"]>[0] | undefined;
   errorWrite(sessionId: string): Promise<void> | void;
   executeCommand(sessionId: string, prompt: { text: string; files: unknown[] }): Promise<void>;
@@ -198,7 +206,7 @@ function channel<T>() {
   };
 }
 
-async function v2Driver(): Promise<V2Driver> {
+async function v2Driver(location?: V2Context["location"]): Promise<V2Driver> {
   const hooks = new Map<string, (e: any) => Promise<void> | void>();
   const commandDefs: { name: string; execute: (i: any) => Promise<void> }[] = [];
   const synthetic: string[] = [];
@@ -212,7 +220,7 @@ async function v2Driver(): Promise<V2Driver> {
     },
   });
   const ctx = {
-    location: fx("v2", "setup.json").location,
+    location: location ?? fx("v2", "setup.json").location,
     session: {
       ...domain("session"),
       synthetic: async (i: { text: string }) => {
@@ -245,8 +253,9 @@ async function v2Driver(): Promise<V2Driver> {
     },
     event: { subscribe: ({ signal }: { signal?: AbortSignal } = {}) => events.iterate(signal) },
   } as unknown as V2Context;
-  const engine = await createEngine({ cwd: "/tmp", worktree: "/tmp", host: createV2Host(ctx) });
-  await wireV2(ctx, engine);
+  const dispose = location
+    ? await v2Setup(ctx)
+    : await wireV2(ctx, await createEngine({ cwd: "/tmp", worktree: "/tmp", host: createV2Host(ctx) }));
   const call = (k: string, e: unknown) => hooks.get(k)!(e);
   const emit = async (type: string, sid: string, extra: Record<string, unknown> = {}) => {
     events.push({ type, data: { sessionID: sid, ...extra } });
@@ -255,6 +264,10 @@ async function v2Driver(): Promise<V2Driver> {
   const read = fx<any[]>("v2", "hook_tool.execute.before.json").find((c) => c.tool === "read");
   const contextFx = fx("v2", "hook_session.context.json");
   return {
+    dispose,
+    async writeCall(sid, path) {
+      await call("tool.execute.before", { sessionID: sid, id: "write", tool: "write", input: { path } });
+    },
     async start(sid, prompt) {
       const e = fx("v2", "hook_session.prompt.json");
       await call("session.prompt", {
@@ -452,6 +465,86 @@ describe("OpenCode v2 specifics", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(checkPersistence).mockReturnValue(null);
+  });
+
+  it("attaches to a shared project with an active mode, using the location for relative paths", async () => {
+    const root = mkdtempSync(join(tmpdir(), "aide-opencode-locations-"));
+    const firstDir = join(root, "first");
+    const secondDir = join(root, "second");
+    mkdirSync(join(root, ".git"));
+    mkdirSync(firstDir);
+    mkdirSync(secondDir);
+    writeFileSync(join(secondDir, "location-only.ts"), "");
+    writeFileSync(join(root, "root-only.ts"), "");
+    vi.stubEnv("AIDE_PROJECT_ROOT", undefined);
+    const drivers: V2Driver[] = [];
+    try {
+      vi.mocked(getState).mockReturnValue(null);
+      const first = await v2Driver({ directory: firstDir, project: { directory: root } });
+      drivers.push(first);
+      await first.start("ses_first", "hello");
+      expect(runSessionInit).toHaveBeenCalledOnce();
+      expect(resetHudState).toHaveBeenCalledOnce();
+
+      vi.mocked(getState).mockImplementation((_binary, _cwd, key) => key === "mode" ? "swarm" : null);
+      const second = await v2Driver({ directory: secondDir, project: { directory: root } });
+      drivers.push(second);
+      await second.start("ses_second", "hello");
+      expect(readSessionContext).toHaveBeenCalledWith("aide", expect.stringContaining("aide-opencode-locations-"), "test", 2);
+      expect(runSessionInit).toHaveBeenCalledOnce();
+      expect(resetHudState).toHaveBeenCalledOnce();
+      expect(await first.toolAllowed("ses_first", "architect")).toBe(false);
+      await expect(second.writeCall("ses_second", "location-only.ts")).rejects.toThrow("already exists");
+      await expect(second.writeCall("ses_second", "root-only.ts")).resolves.toBeUndefined();
+      expect(jobs("tool-start").at(-1)?.info).toMatchObject({
+        toolInput: { file_path: join(secondDir, "root-only.ts") },
+      });
+    } finally {
+      await Promise.all(drivers.map((driver) => driver.dispose()));
+      vi.unstubAllEnvs();
+      vi.mocked(getState).mockReturnValue(null);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps interleaved V2 hook logs and debug sentinels in their own projects", async () => {
+    const temp = mkdtempSync(join(tmpdir(), "aide-opencode-logs-"));
+    const first = join(temp, "first");
+    const second = join(temp, "second");
+    for (const dir of [first, second]) mkdirSync(join(dir, ".aide"), { recursive: true });
+    writeFileSync(join(first, ".aide", ".debug"), "");
+    vi.stubEnv("AIDE_PROJECT_ROOT", undefined);
+    vi.stubEnv("AIDE_DEBUG", undefined);
+    const drivers: V2Driver[] = [];
+    const log = (dir: string) => join(dir, ".aide", "_logs", "debug.log");
+    try {
+      const a = await v2Driver({ directory: first });
+      drivers.push(a);
+      const b = await v2Driver({ directory: second });
+      drivers.push(b);
+      await Promise.all([
+        a.runCommand("ses_first", "aide:magic", "first-private-argument"),
+        b.runCommand("ses_second", "aide:magic", "second-before-debug"),
+      ]);
+      expect(() => readFileSync(log(second), "utf8")).toThrow(/ENOENT/);
+      writeFileSync(join(second, ".aide", ".debug"), "");
+      await Promise.all([
+        b.runCommand("ses_second", "aide:magic", "second-private-argument"),
+        a.runCommand("ses_first", "aide:magic", "first-after-second-started"),
+      ]);
+      const firstLog = readFileSync(log(first), "utf8");
+      const secondLog = readFileSync(log(second), "utf8");
+      expect(firstLog).toContain("first-private-argument");
+      expect(firstLog).toContain("first-after-second-started");
+      expect(firstLog).not.toContain("second-private-argument");
+      expect(secondLog).toContain("second-private-argument");
+      expect(secondLog).not.toContain("second-before-debug");
+      expect(secondLog).not.toContain("first-");
+    } finally {
+      await Promise.all(drivers.map((driver) => driver.dispose()));
+      vi.unstubAllEnvs();
+      rmSync(temp, { recursive: true, force: true });
+    }
   });
 
   it("captures the non-enumerable tool error message", async () => {

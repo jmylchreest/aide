@@ -12,7 +12,7 @@
 
 import { describe, it, expect } from "vitest";
 import { join } from "path";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import {
@@ -299,6 +299,23 @@ describe("local development installs", () => {
   it("install replaces a local entry with the release pin", () => {
     const out = addAideToConfig({ plugin: [pkgDir] }, { version: "0.3.0" });
     expect(out.plugin).toEqual([`${PLUGIN_NAME}@0.3.0`]);
+  });
+
+  it("keeps another plugin nested inside the Aide package when uninstalling", () => {
+    const local = mkdtempSync(join(tmpdir(), "aide-plugin-"));
+    try {
+      const nestedPlugin = join(local, "other");
+      mkdirSync(nestedPlugin);
+      writeFileSync(join(local, "package.json"), JSON.stringify({ name: PLUGIN_NAME }));
+      writeFileSync(join(nestedPlugin, "package.json"), JSON.stringify({ name: "other-plugin" }));
+      const nestedFile = join(nestedPlugin, "index.ts");
+      const config: OpenCodeConfig = { plugin: [local, nestedFile], plugins: [nestedPlugin] };
+      expect(removeAideFromConfig(config)).toMatchObject({
+        plugin: [nestedFile], plugins: [nestedPlugin],
+      });
+    } finally {
+      rmSync(local, { recursive: true, force: true });
+    }
   });
 
   it("decodes escaped file URLs and resolves paths relative to their config", () => {

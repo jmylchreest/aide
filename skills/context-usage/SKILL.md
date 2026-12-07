@@ -52,11 +52,16 @@ test -f "$DB" || { echo "ERROR: OpenCode database not found at $DB"; exit 1; }
 ### Step 1b: Detect the schema
 
 ```bash
-sqlite3 -readonly "$DB" "SELECT CASE WHEN EXISTS (SELECT 1 FROM session_v2 WHERE id='$SESSION_ID') THEN 'v2' ELSE 'v1' END;"
+HAS_V2=$(sqlite3 -readonly "$DB" "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_v2');") &&
+if [ "$HAS_V2" = 1 ]; then
+  SCHEMA=$(sqlite3 -readonly "$DB" "SELECT CASE WHEN EXISTS (SELECT 1 FROM session_v2 WHERE id='$SESSION_ID') THEN 'v2' ELSE 'v1' END;")
+else
+  SCHEMA=v1
+fi
 ```
 
-If SQLite reports `no such table: session_v2`, use V1. A database used by both
-hosts may have both schemas; the query checks which schema contains the session.
+A database used by both hosts may have both schemas. Use `$SCHEMA` to select
+the query block in the same Bash call.
 
 - `v1` (OpenCode 1.x): Use Steps 2–5.
 - `v2` (OpenCode 2.x): Use the **V2 queries** section.

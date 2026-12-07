@@ -115,7 +115,8 @@ function localAidePluginPath(entry: string, configDirectory?: string): string | 
     const pkg = join(dir, "package.json");
     if (existsSync(pkg)) {
       try {
-        if (JSON.parse(readFileSync(pkg, "utf-8")).name === PLUGIN_NAME) return dir;
+        const manifest: unknown = JSON.parse(readFileSync(pkg, "utf-8"));
+        return configRecord(manifest)?.name === PLUGIN_NAME ? dir : null;
       } catch {
         /* unreadable package.json: keep walking */
       }

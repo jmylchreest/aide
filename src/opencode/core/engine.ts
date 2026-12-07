@@ -114,12 +114,15 @@ interface OpenCodeSessionState {
 
 interface AideState {
   binary: string | null;
+  /** Aide store root; tool paths are relative to the host location instead. */
   cwd: string;
+  toolCwd: string;
   worktree: string;
   /** Root of the aide plugin package (for finding bundled skills) */
   pluginRoot: string | null;
   /** Skip initializing aide for non-project directories */
   skipInit: boolean;
+  attachToProject: boolean;
   memories: MemoryInjection | null;
   sessions: Map<string, OpenCodeSessionState>;
   /** Host-specific operations (logging, session continuation) */
@@ -133,10 +136,12 @@ type Handler<I, O> = (input: I, output: O) => Promise<void>;
 
 export interface EngineOptions {
   cwd: string;
+  toolCwd?: string;
   worktree: string;
   host: HostPort;
   pluginRoot?: string;
   skipInit?: boolean;
+  attachToProject?: boolean;
 }
 
 export interface SkillCommand {
@@ -200,9 +205,11 @@ export async function createEngine(opts: EngineOptions): Promise<AideEngine> {
   const state: AideState = {
     binary: null,
     cwd: opts.cwd,
+    toolCwd: opts.toolCwd ?? opts.cwd,
     worktree: opts.worktree,
     pluginRoot: opts.pluginRoot || null,
     skipInit: opts.skipInit ?? false,
+    attachToProject: opts.attachToProject ?? false,
     memories: null,
     sessions: new Map(),
     host: opts.host,
@@ -362,23 +369,28 @@ function initializeAide(state: AideState): void {
       }
     }
 
-    const config = loadConfig(state.cwd);
-    cleanupStaleStateFiles(state.cwd);
-    resetHudState(state.cwd);
-
     state.binary = findAideBinary({
       cwd: state.cwd,
       pluginRoot: state.pluginRoot || undefined,
     });
 
+    // A new location can attach to the same store while another is in a mode.
+    if (state.attachToProject && state.binary && getState(state.binary, state.cwd, "mode")) {
+      state.memories = readSessionContext(state.binary, state.cwd, getProjectName(state.cwd), 2);
+      return;
+    }
+
+    cleanupStaleStateFiles(state.cwd);
+    resetHudState(state.cwd);
+
     if (state.binary) {
-      const projectName = getProjectName(state.cwd);
       state.memories = runSessionInit(
         state.binary,
         state.cwd,
-        projectName,
+        getProjectName(state.cwd),
         2,
-        config,
+        loadConfig(state.cwd),
+        state.attachToProject,
       );
     }
 
@@ -613,7 +625,7 @@ function createToolBeforeHandler(
 ) => Promise<void> {
   return async (input, output) => {
     establishContext(state, input.sessionID, "unknown");
-    const tool = normaliseTool(input.tool, output.args);
+    const tool = normaliseTool(input.tool, output.args, state.toolCwd);
     const agent = input.agent ?? state.sessions.get(input.sessionID)?.agent;
     if (agent && denySwarmTool(state, agent, tool.name)) {
       throw new Error(`Agent "${agent}" is not allowed to use "${tool.name}" in swarm mode.`);
@@ -621,7 +633,7 @@ function createToolBeforeHandler(
 
     // Write guard: block Write tool on existing files
     try {
-      const guardResult = checkWriteGuard(tool.name, tool.args, state.cwd);
+      const guardResult = checkWriteGuard(tool.name, tool.args, state.toolCwd);
       if (!guardResult.allowed) {
         debug(SOURCE, `Write guard blocked: ${guardResult.message}`);
         throw new Error(guardResult.message);
@@ -676,6 +688,7 @@ function createToolAfterHandler(state: AideState): (
       (input.args || _output.metadata?.args) as
         | Record<string, unknown>
         | undefined,
+      state.toolCwd,
     );
     const toolArgs = tool.args;
     const failed = Boolean(toolFailureText(undefined, _output));

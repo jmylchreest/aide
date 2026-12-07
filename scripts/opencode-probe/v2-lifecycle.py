@@ -131,6 +131,17 @@ def main(opencode, aide):
                 assert attachment.name in prompt[0], "skill command lost its attachment"
 
                 subprocess.run([aide, "state", "set", "mode", "eco"], check=True)
+                nested = project / "nested"
+                nested.mkdir()
+                new_session = call("POST", "/api/session", {
+                    "title": "Second Aide location",
+                    "location": {"directory": str(nested)},
+                })["data"]["id"]
+                call("POST", f"/api/session/{new_session}/prompt", {"text": "Hello from a nested location."})
+                call("POST", f"/api/experimental/session/{new_session}/wait")
+                assert "eco" in subprocess.check_output([aide, "state", "get", "mode"], text=True), (
+                    "the second location cleared the active project mode"
+                )
                 call("POST", route + "/compact", {})
                 call("POST", wait_route)
                 compacted = conn.execute(
@@ -154,8 +165,9 @@ def main(opencode, aide):
 
             trace = project / ".aide" / "_logs" / "debug.log"
             log_text = trace.read_text()
+            assert f'setup: location={{"directory":"{nested}"' in log_text, "second location did not load Aide"
             assert "hook session.compaction" in log_text and "event session.compaction.ended" in log_text
-            print("  ok    V2 native MCP sync, shell identity, command attachments, compaction and deletion")
+            print("  ok    V2 native MCP sync, shell identity, command attachments, location startup, compaction and deletion")
         finally:
             server.terminate()
 

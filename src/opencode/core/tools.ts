@@ -15,6 +15,7 @@
  * their live args object, and mutating it would change the actual tool call.
  */
 
+import { isAbsolute, resolve } from "path";
 import { canonicalToolName } from "../../core/tool-observe.js";
 
 export interface NormalisedTool {
@@ -53,15 +54,20 @@ function str(v: unknown): string | undefined {
 export function normaliseTool(
   raw: string,
   args: Record<string, unknown> | undefined | null,
+  cwd?: string,
 ): NormalisedTool {
   const name = canonicalOpenCodeToolName(raw);
   const src = args ?? {};
-  const filePath =
+  const path =
     str(src.file_path) ??
     str(src.filePath) ??
     (FILE_PATH_TOOLS.has(name) ? str(src.path) : undefined);
+  const filePath = path && cwd && !isAbsolute(path) ? resolve(cwd, path) : path;
   const out: Record<string, unknown> = { ...src };
-  if (filePath && out.file_path === undefined) out.file_path = filePath;
+  if (filePath) {
+    out.file_path = filePath;
+    if (typeof src.filePath === "string") out.filePath = filePath;
+  }
   return {
     raw,
     name,

@@ -375,13 +375,15 @@ function openCodeServers(
   return Object.fromEntries(entries);
 }
 
-function readOpenCodeConfig(path: string): Record<string, CanonicalMcpServer> {
+function readOpenCodeConfig(path: string): Record<string, CanonicalMcpServer> | undefined {
   try {
-    const raw: unknown = JSON.parse(readFileSync(path, "utf-8"));
-    const mcp = configRecord(configRecord(raw)?.mcp) ?? {};
+    const raw = configRecord(JSON.parse(readFileSync(path, "utf-8")));
+    if (!raw) return undefined;
+    const mcp = raw.mcp === undefined ? {} : configRecord(raw.mcp);
+    if (!mcp) return undefined;
     return { ...openCodeServers(mcp, false), ...openCodeServers(nativeMcpServers(mcp.servers) ?? {}, true) };
-  } catch {
-    return {};
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? {} : undefined;
   }
 }
 
@@ -444,7 +446,7 @@ function readCodexConfig(path: string): Record<string, CanonicalMcpServer> {
 function readAssistantConfig(
   platform: McpPlatform,
   path: string,
-): Record<string, CanonicalMcpServer> {
+): Record<string, CanonicalMcpServer> | undefined {
   if (platform === "claude-code") return readClaudeConfig(path);
   if (platform === "opencode") return readOpenCodeConfig(path);
   if (platform === "codex") return readCodexConfig(path);
@@ -531,6 +533,7 @@ function writeClaudeConfig(
 function writeOpenCodeConfig(
   path: string,
   servers: Record<string, CanonicalMcpServer>,
+  previousCanonical: Record<string, CanonicalMcpServer>,
 ): boolean {
   const dir = dirname(path);
   if (!existsSync(dir)) {
@@ -566,29 +569,24 @@ function writeOpenCodeConfig(
   const useNative = native !== undefined ||
     (fields.servers === undefined && Array.isArray(existing.plugins));
   for (const [name, server] of Object.entries(servers)) {
+    const inLegacy = Object.hasOwn(legacyServers, name);
     const inNative = Object.hasOwn(nativeServers, name);
-    const previous = inNative ? nativeServers[name]
-      : Object.hasOwn(legacyServers, name) ? legacyServers[name] : undefined;
-    if (sortedStringify(previous) === sortedStringify(server)) continue;
-    const isNative = inNative || (!previous && useNative);
-    const entries = isNative ? (native ??= {}) : fields;
-    if (!previous && Object.hasOwn(entries, name)) continue;
-    const raw = configRecord(entries[name]) ?? {};
-    const entry: Record<string, unknown> = { ...raw, type: server.type };
-    const command = server.command ? [server.command, ...(server.args ?? [])] : undefined;
-
-    // Preserve unrepresented fields such as per-server timeouts and OAuth.
-    for (const [key, value] of Object.entries({
-      command: server.type === "local" ? command : undefined,
-      url: server.type === "remote" ? server.url : undefined,
-      headers: server.type === "remote" ? server.headers : undefined,
-      environment: server.env,
-      ...(isNative ? { disabled: server.enabled === false } : { enabled: server.enabled !== false }),
-    })) {
-      if (value === undefined) delete entry[key];
-      else entry[key] = value;
+    const previous = inNative ? nativeServers[name] : inLegacy ? legacyServers[name] : undefined;
+    const changed = sortedStringify(previous) !== sortedStringify(server);
+    const synced = previousCanonical[name];
+    // A native edit may already match the winner but still need to reach its
+    // legacy counterpart. Leave pre-existing differences alone on import.
+    const updateLegacy = inLegacy && inNative && synced &&
+      serverConfigHash(synced) !== serverConfigHash(server) &&
+      serverConfigHash(legacyServers[name]) !== serverConfigHash(server);
+    if (!changed && !updateLegacy) continue;
+    if (inLegacy || (!previous && !useNative && !Object.hasOwn(fields, name))) {
+      updateOpenCodeEntry(fields, name, server, false);
     }
-    Object.defineProperty(entries, name, { value: entry, enumerable: true, writable: true, configurable: true });
+    if ((inNative && changed) || (!previous && useNative)) {
+      native ??= {};
+      if (inNative || !Object.hasOwn(native, name)) updateOpenCodeEntry(native, name, server, true);
+    }
   }
 
   if (native) fields.servers = native;
@@ -597,6 +595,29 @@ function writeOpenCodeConfig(
   existing.mcp = fields;
   writeFileSync(path, JSON.stringify(existing, null, 2) + "\n");
   return true;
+}
+
+function updateOpenCodeEntry(
+  entries: Record<string, unknown>,
+  name: string,
+  server: CanonicalMcpServer,
+  native: boolean,
+): void {
+  const entry = { ...configRecord(entries[name]), type: server.type } as Record<string, unknown>;
+  const command = server.command ? [server.command, ...(server.args ?? [])] : undefined;
+
+  // Preserve settings the shared config cannot represent, such as OAuth and timeouts.
+  for (const [key, value] of Object.entries({
+    command: server.type === "local" ? command : undefined,
+    url: server.type === "remote" ? server.url : undefined,
+    headers: server.type === "remote" ? server.headers : undefined,
+    environment: server.env,
+    ...(native ? { disabled: server.enabled === false } : { enabled: server.enabled !== false }),
+  })) {
+    if (value === undefined) delete entry[key];
+    else entry[key] = value;
+  }
+  Object.defineProperty(entries, name, { value: entry, enumerable: true, writable: true, configurable: true });
 }
 
 /**
@@ -659,8 +680,9 @@ function writeAssistantConfig(
   platform: McpPlatform,
   path: string,
   servers: Record<string, CanonicalMcpServer>,
+  previousCanonical: Record<string, CanonicalMcpServer>,
 ): boolean {
-  if (platform === "opencode") return writeOpenCodeConfig(path, servers);
+  if (platform === "opencode") return writeOpenCodeConfig(path, servers, previousCanonical);
   if (platform === "claude-code") writeClaudeConfig(path, servers);
   else if (platform === "codex") writeCodexConfig(path, servers);
   return true;
@@ -786,7 +808,7 @@ interface McpSource {
 /**
  * Gather all MCP config source files for a given scope.
  */
-function gatherSources(scope: McpScope, cwd: string): McpSource[] {
+function gatherSources(scope: McpScope, cwd: string): McpSource[] | undefined {
   const platforms: McpPlatform[] = ["claude-code", "opencode", "codex"];
   const sources: McpSource[] = [];
 
@@ -801,9 +823,13 @@ function gatherSources(scope: McpScope, cwd: string): McpSource[] {
   for (const platform of platforms) {
     const paths = getAssistantReadPaths(platform, scope, cwd);
     for (const p of paths) {
+      const servers = readAssistantConfig(platform, p);
+      // A missing snapshot cannot establish deletions or safely resolve conflicts.
+      // Leave the journal and all destinations at the last successful sync.
+      if (!servers) return undefined;
       sources.push({
         path: p,
-        servers: readAssistantConfig(platform, p),
+        servers,
         mtime: getFileMtime(p),
       });
     }
@@ -981,6 +1007,7 @@ function syncScope(
 
   const jrnlPath = scope === "user" ? userJournalPath() : journalPath(cwd);
   const sources = gatherSources(scope, cwd);
+  if (!sources) return result;
   const { resolved: finalServers, journal } = updateJournalAndResolve(
     jrnlPath,
     sources,
@@ -1036,10 +1063,14 @@ function syncScope(
   const assistantPaths = getAssistantWritePaths(platform, scope, cwd);
   for (const p of assistantPaths) {
     const existingAssistant = readAssistantConfig(platform, p);
+    if (!existingAssistant) continue;
     const assistantChanged =
       sortedStringify(existingAssistant) !== sortedStringify(assistantServers);
 
-    if (assistantChanged && writeAssistantConfig(platform, p, assistantServers)) {
+    // OpenCode may already expose the latest native entry while the legacy
+    // entry in the same file still needs that update.
+    if ((assistantChanged || (platform === "opencode" && aideChanged)) &&
+        writeAssistantConfig(platform, p, assistantServers, aideServers)) {
       result.modified = true;
     }
   }

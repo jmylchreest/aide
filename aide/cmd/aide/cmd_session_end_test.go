@@ -126,7 +126,16 @@ func TestSessionEndValidation(t *testing.T) {
 	}
 }
 
-func TestSessionContextPreservesActiveMode(t *testing.T) {
+func TestSessionStartupPreservesActiveModeOnRequest(t *testing.T) {
+	for _, args := range [][]string{{"context"}, {"init", "--preserve-mode"}} {
+		t.Run(args[0], func(t *testing.T) {
+			assertSessionPreservesMode(t, args)
+		})
+	}
+}
+
+func assertSessionPreservesMode(t *testing.T, args []string) {
+	t.Helper()
 	dbPath := newSessionTestDB(t)
 	backend, err := NewBackend(dbPath)
 	if err != nil {
@@ -138,7 +147,7 @@ func TestSessionContextPreservesActiveMode(t *testing.T) {
 	}
 	backend.Close()
 
-	if err := cmdSession(dbPath, []string{"context", "--project=test", "--session-limit=2"}); err != nil {
+	if err := cmdSession(dbPath, append(args, "--project=test", "--session-limit=2")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -149,7 +158,7 @@ func TestSessionContextPreservesActiveMode(t *testing.T) {
 	defer backend.Close()
 	mode, err := backend.GetState("mode", "")
 	if err != nil || mode == nil || mode.Value != "eco" {
-		t.Fatalf("session context changed the active mode: state=%v err=%v", mode, err)
+		t.Fatalf("session %s changed the active mode: state=%v err=%v", args[0], mode, err)
 	}
 }
 

@@ -33,10 +33,11 @@ export async function createHooks(
   worktree: string,
   client: OpenCodeClient,
   pluginRoot?: string,
-  options?: { skipInit?: boolean },
+  options?: { skipInit?: boolean; toolCwd?: string },
 ): Promise<Hooks> {
   const engine = await createEngine({
     cwd,
+    toolCwd: options?.toolCwd,
     worktree,
     host: createV1Host(client),
     pluginRoot,

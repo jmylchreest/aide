@@ -20,7 +20,8 @@
 #   DBG              extra opencode flags, e.g. --print-logs
 #
 # Isolation: HOME and the XDG config/data/state/cache vars are set (V2 ignores
-# $HOME). XDG_RUNTIME_DIR is left alone: aide puts its sockets there and long
+# $HOME). AIDE_PROJECT_ROOT is pinned to the probe project. XDG_RUNTIME_DIR is
+# left alone: aide puts its sockets there and long
 # scratch paths overflow the 108-byte socket limit. V2 runs with
 # --standalone so it never touches the shared background service on :49374.
 # Output lands in $PROBE_WORK/out/<host>.jsonl.
@@ -33,6 +34,7 @@ if [[ "$WORK" != /* ]]; then WORK=$PWD/$WORK; fi
 H=$WORK/home-$HOST
 PROJECT=${PROBE_PROJECT:-$WORK/project-$HOST}
 mkdir -p "$H/.config/opencode" "$WORK/out" "$PROJECT"
+PROJECT=$(cd "$PROJECT" && pwd -P)
 if [[ -n "${PROBE_GIT:-}" && ! -d "$PROJECT/.git" ]]; then
   git -C "$PROJECT" init -q && echo "# probe project" > "$PROJECT/README.md" &&
     git -C "$PROJECT" add README.md &&
@@ -74,6 +76,7 @@ fi
 export HOME=$H XDG_CONFIG_HOME=$H/.config XDG_DATA_HOME=$H/.local/share \
   XDG_STATE_HOME=$H/.local/state XDG_CACHE_HOME=$H/.cache
 unset AIDE_PLUGIN_ROOT AIDE_SESSION_ID OPENCODE OPENCODE_SESSION_ID
+export AIDE_PROJECT_ROOT="$PROJECT"
 unset OPENCODE_CONFIG OPENCODE_CONFIG_DIR OPENCODE_CONFIG_CONTENT
 export PROBE_OUT=$WORK/out OUT=$WORK/out LABEL=$HOST \
   OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_MODELS_FETCH=1 OPENCODE_DISABLE_DEFAULT_PLUGINS=1

@@ -344,10 +344,11 @@ export function runSessionInit(
   projectName: string,
   sessionLimit: number,
   config?: AideConfig,
+  preserveMode = false,
 ): MemoryInjection {
   const shareImport =
     config?.share?.autoImport || isTruthy(process.env.AIDE_SHARE_AUTO_IMPORT);
-  return loadSessionContext(binary, cwd, projectName, sessionLimit, "init", shareImport)
+  return loadSessionContext(binary, cwd, projectName, sessionLimit, "init", shareImport, preserveMode)
     ?? emptyMemoryInjection();
 }
 
@@ -375,6 +376,7 @@ function loadSessionContext(
   sessionLimit: number,
   command: "init" | "context",
   shareImport = false,
+  preserveMode = false,
 ): MemoryInjection | null {
   const result = emptyMemoryInjection();
   if (isFalsy(process.env.AIDE_MEMORY_INJECT)) {
@@ -391,6 +393,7 @@ function loadSessionContext(
 
     // Add --share-import if configured or env var set
     if (shareImport) args.push("--share-import");
+    if (preserveMode) args.push("--preserve-mode");
 
     const output = execFileSync(binary, args, {
       cwd,

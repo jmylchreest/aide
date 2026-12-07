@@ -133,6 +133,7 @@ Options:
     --session-limit=N    Number of recent sessions to include (default: 3)
   init only:
     --cleanup-age=DUR    Max age for stale agent entries (default: 30m)
+    --preserve-mode     Leave the shared project mode in place
     --share-import       Import shared data from .aide/shared/ on session start
     --format=json        Output as JSON (default)
   end:
@@ -293,8 +294,12 @@ func sessionInit(dbPath string, args []string) error {
 
 	result := SessionInitResult{}
 
-	// 1. Delete global state keys
+	// A mode can start while another OpenCode location is initializing.
+	preserveMode := hasFlag(args, "--preserve-mode")
 	for _, key := range sessionStateKeys {
+		if preserveMode && key == "mode" {
+			continue
+		}
 		if err := backend.DeleteState(key); err == nil {
 			result.StateKeysDeleted++
 		}
