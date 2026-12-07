@@ -9,6 +9,7 @@ import (
 	"github.com/jmylchreest/aide/aide/pkg/contextshare"
 	"github.com/jmylchreest/aide/aide/pkg/grammar"
 	"github.com/jmylchreest/aide/aide/pkg/grpcapi"
+	"github.com/jmylchreest/aide/aide/pkg/instinct"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 	"github.com/jmylchreest/aide/aide/pkg/store"
 )
@@ -37,6 +38,9 @@ func startDaemonWithStore(t *testing.T, open func(string) (store.Store, error)) 
 	t.Cleanup(func() { st.Close() })
 
 	srv := grpcapi.NewServer(st, dbPath, socketPath, grammar.NewCompositeLoader())
+	if ps, ok := st.(store.InstinctProposalStore); ok {
+		srv.SetInstinctStore(ps)
+	}
 	if err := srv.EnableCheckouts(root, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -205,5 +209,39 @@ func TestMemorySearchParity(t *testing.T) {
 				t.Fatalf("exclude %v: %+v, %v", tags, hits, err)
 			}
 		}
+	}
+}
+
+func TestReflectAcceptDaemonRetry(t *testing.T) {
+	path := startDaemonWithStore(t, func(path string) (store.Store, error) { return store.NewCombinedStore(path) })
+	b, err := NewBackend(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if !b.UsingGRPC() {
+		t.Fatal("expected daemon")
+	}
+	ps := b.InstinctStore()
+	p := &instinct.Proposal{Shape: "repetition", ProposedInstinct: instinct.ProposedMemory{Category: "instinct", Content: "[DRAFT] rewrite", Tags: []string{"draft", "instinct_key:repeat"}}}
+	if err := ps.AddInstinctProposal(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := reflectAccept(path, []string{p.ID}); err == nil {
+		t.Fatal("accepted raw draft")
+	}
+	if err := reflectAccept(path, []string{p.ID, "--content=Use the cached result"}); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := ps.GetInstinctProposal(p.ID)
+	if err != nil || receipt.AcceptedMemoryID == "" {
+		t.Fatal(receipt, err)
+	}
+	if err := reflectAccept(path, []string{p.ID}); err != nil {
+		t.Fatal(err)
+	}
+	hits, err := b.SearchMemories("cached", 5)
+	if err != nil || len(hits) != 1 || hits[0].ID != receipt.AcceptedMemoryID {
+		t.Fatal(hits, err)
 	}
 }

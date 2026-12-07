@@ -3,6 +3,7 @@ package adapter
 import (
 	"context"
 	"fmt"
+	"github.com/jmylchreest/aide/aide/pkg/memory"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -223,4 +224,14 @@ func protoToObserve(e *grpcapi.ObserveEvent) *observe.Event {
 		out.Timestamp = e.Timestamp.AsTime()
 	}
 	return out
+}
+
+func (a *InstinctAdapter) AcceptInstinctProposal(id, content string, supersedes []string) (*memory.Memory, error) {
+	ctx, cancel := a.rpcCtx()
+	defer cancel()
+	resp, err := a.client.Instinct.Accept(ctx, &grpcapi.InstinctAcceptRequest{Id: id, Content: content, Supersedes: supersedes})
+	if err != nil {
+		return nil, err
+	}
+	return ProtoToMemory(resp.Memory), nil
 }

@@ -6,6 +6,7 @@ package store
 
 import (
 	"log"
+	"strings"
 	"time"
 
 	"github.com/jmylchreest/aide/aide/pkg/instinct"
@@ -372,4 +373,31 @@ func (c *CombinedStore) TokenStats(sessionID string, since, until time.Time) (*m
 }
 func (c *CombinedStore) CleanupTokenEvents(maxAge time.Duration) (int, error) {
 	return c.bolt.CleanupTokenEvents(maxAge)
+}
+
+func (c *CombinedStore) AcceptInstinctProposal(id, content string, supersedes []string) (*memory.Memory, error) {
+	m, err := c.bolt.AcceptInstinctProposal(id, content, supersedes)
+	if err != nil {
+		return nil, err
+	}
+	// Rebuild affected index entries on retry if the process stopped after commit.
+	ids := []string{m.ID}
+	for _, tag := range m.Tags {
+		if list, ok := strings.CutPrefix(tag, "supersedes:"); ok {
+			ids = append(ids, strings.Split(list, ",")...)
+		}
+	}
+	for _, id := range ids {
+		current, err := c.bolt.GetMemory(id)
+		if err == ErrNotFound {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err := c.search.IndexMemory(current); err != nil {
+			return nil, err
+		}
+	}
+	return m, nil
 }

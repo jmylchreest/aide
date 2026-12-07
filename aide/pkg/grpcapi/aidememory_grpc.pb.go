@@ -8,7 +8,6 @@ package grpcapi
 
 import (
 	context "context"
-
 	grpc "google.golang.org/grpc"
 	codes "google.golang.org/grpc/codes"
 	status "google.golang.org/grpc/status"
@@ -3960,6 +3959,7 @@ var ObserveService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
+	InstinctService_Accept_FullMethodName       = "/aidememory.InstinctService/Accept"
 	InstinctService_List_FullMethodName         = "/aidememory.InstinctService/List"
 	InstinctService_Get_FullMethodName          = "/aidememory.InstinctService/Get"
 	InstinctService_Add_FullMethodName          = "/aidememory.InstinctService/Add"
@@ -3971,6 +3971,7 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type InstinctServiceClient interface {
+	Accept(ctx context.Context, in *InstinctAcceptRequest, opts ...grpc.CallOption) (*InstinctAcceptResponse, error)
 	List(ctx context.Context, in *InstinctListRequest, opts ...grpc.CallOption) (*InstinctListResponse, error)
 	Get(ctx context.Context, in *InstinctGetRequest, opts ...grpc.CallOption) (*InstinctGetResponse, error)
 	Add(ctx context.Context, in *InstinctAddRequest, opts ...grpc.CallOption) (*InstinctAddResponse, error)
@@ -3984,6 +3985,16 @@ type instinctServiceClient struct {
 
 func NewInstinctServiceClient(cc grpc.ClientConnInterface) InstinctServiceClient {
 	return &instinctServiceClient{cc}
+}
+
+func (c *instinctServiceClient) Accept(ctx context.Context, in *InstinctAcceptRequest, opts ...grpc.CallOption) (*InstinctAcceptResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(InstinctAcceptResponse)
+	err := c.cc.Invoke(ctx, InstinctService_Accept_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *instinctServiceClient) List(ctx context.Context, in *InstinctListRequest, opts ...grpc.CallOption) (*InstinctListResponse, error) {
@@ -4049,6 +4060,7 @@ type InstinctService_WatchClient = grpc.ServerStreamingClient[InstinctProposal]
 // All implementations must embed UnimplementedInstinctServiceServer
 // for forward compatibility.
 type InstinctServiceServer interface {
+	Accept(context.Context, *InstinctAcceptRequest) (*InstinctAcceptResponse, error)
 	List(context.Context, *InstinctListRequest) (*InstinctListResponse, error)
 	Get(context.Context, *InstinctGetRequest) (*InstinctGetResponse, error)
 	Add(context.Context, *InstinctAddRequest) (*InstinctAddResponse, error)
@@ -4064,6 +4076,9 @@ type InstinctServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedInstinctServiceServer struct{}
 
+func (UnimplementedInstinctServiceServer) Accept(context.Context, *InstinctAcceptRequest) (*InstinctAcceptResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Accept not implemented")
+}
 func (UnimplementedInstinctServiceServer) List(context.Context, *InstinctListRequest) (*InstinctListResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method List not implemented")
 }
@@ -4098,6 +4113,24 @@ func RegisterInstinctServiceServer(s grpc.ServiceRegistrar, srv InstinctServiceS
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&InstinctService_ServiceDesc, srv)
+}
+
+func _InstinctService_Accept_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(InstinctAcceptRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InstinctServiceServer).Accept(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InstinctService_Accept_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InstinctServiceServer).Accept(ctx, req.(*InstinctAcceptRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _InstinctService_List_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -4190,6 +4223,10 @@ var InstinctService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "aidememory.InstinctService",
 	HandlerType: (*InstinctServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "Accept",
+			Handler:    _InstinctService_Accept_Handler,
+		},
 		{
 			MethodName: "List",
 			Handler:    _InstinctService_List_Handler,

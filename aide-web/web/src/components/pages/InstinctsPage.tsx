@@ -219,6 +219,11 @@ function ProposalRow({ proposal, tab, expanded, onToggle, onChange, project }: P
 
   const colourClass = SHAPE_COLOURS[proposal.shape] ?? "bg-aide-surface text-aide-text-muted";
 
+  const proposed = proposal.proposed_instinct;
+  const reviewed = (editContent ?? proposed.content).trim();
+  const needsReview = !reviewed || reviewed.startsWith("[DRAFT") ||
+    (proposed.tags?.includes("draft") && reviewed === proposed.content.trim());
+
   async function doAccept() {
     setBusy("accept");
     setError(null);
@@ -345,7 +350,8 @@ function ProposalRow({ proposal, tab, expanded, onToggle, onChange, project }: P
               <button
                 type="button"
                 onClick={doAccept}
-                disabled={busy !== null}
+                title={needsReview ? "Rewrite the draft before accepting" : undefined}
+                disabled={busy !== null || needsReview}
                 className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs bg-aide-accent text-white hover:opacity-90 disabled:opacity-50"
               >
                 <Check className="w-3 h-3" />
