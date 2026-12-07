@@ -81,10 +81,11 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	switch {
 	case req.Method == personalcontext.CapabilitiesMethod && req.Version == 0:
 		return encoder.Encode(personalcontext.Capabilities{Features: []string{"diagnostics", "ordered_hashes", "if_none_match", "source_provenance"}, Methods: map[string][]int{
-			personalcontext.ListMethod:   {personalcontext.ListVersion},
-			personalcontext.StatusMethod: {personalcontext.StatusVersion},
-			personalcontext.PromptMethod: {personalcontext.PromptVersion},
-			personalcontext.ApplyMethod:  {personalcontext.ApplyVersion, personalcontext.ApplyStoreVersion},
+			personalcontext.ListMethod:      {personalcontext.ListVersion},
+			personalcontext.StatusMethod:    {personalcontext.StatusVersion},
+			personalcontext.PromptMethod:    {personalcontext.PromptVersion},
+			personalcontext.ApplyMethod:     {personalcontext.ApplyVersion, personalcontext.ApplyStoreVersion},
+			personalcontext.MemoryAddMethod: {personalcontext.MemoryAddVersion},
 		}})
 	case req.Method == personalcontext.ApplyMethod && (req.Version == personalcontext.ApplyVersion || req.Version == personalcontext.ApplyStoreVersion):
 		home, err := os.UserHomeDir()
@@ -101,6 +102,12 @@ func run(args []string, input io.Reader, output io.Writer) error {
 			response = personalcontext.ApplyResponse{Status: "rejected", Error: err.Error()}
 		}
 		response.Version = req.Version
+		return encoder.Encode(response)
+	case req.Method == personalcontext.MemoryAddMethod && req.Version == personalcontext.MemoryAddVersion:
+		response, err := AddMemory(req.Memory)
+		if err != nil {
+			response = personalcontext.MemoryAddResponse{Version: personalcontext.MemoryAddVersion, Status: "rejected", Error: err.Error()}
+		}
 		return encoder.Encode(response)
 	case req.Method == personalcontext.ListMethod && req.Version == personalcontext.ListVersion,
 		req.Method == personalcontext.StatusMethod && req.Version == personalcontext.StatusVersion,
@@ -169,7 +176,19 @@ func listContext(inputs sourceInputs) personalcontext.ListResponse {
 
 	for _, managed := range inputs.Managed {
 		sourceID := decisionSourceID(managed.ID)
-		records, status, diagnostics := decisionRecords(sourceID, managed.ID, managed.Inputs)
+		records, status, diagnostics := decisionRecords(sourceID, managed.ID, managed.DecisionInputs)
+		appendSource(sourceID, status, records)
+		for _, diagnostic := range diagnostics {
+			response.Diagnostics = addDiagnostic(response.Diagnostics, "%s", diagnostic)
+		}
+	}
+
+	for _, managed := range inputs.Managed {
+		if len(managed.Memories) == 0 && !managed.MemoriesFailed {
+			continue
+		}
+		sourceID := memorySourceID(managed.ID)
+		records, status, diagnostics := memoryRecords(sourceID, managed)
 		appendSource(sourceID, status, records)
 		for _, diagnostic := range diagnostics {
 			response.Diagnostics = addDiagnostic(response.Diagnostics, "%s", diagnostic)
@@ -264,7 +283,7 @@ func decodeFile(source fileSource, relative string, data []byte) (personalcontex
 	_, id := fields["id"]
 	_, category := fields["category"]
 	switch {
-	case source.Kind == "decision" || (topic && decision):
+	case source.Kind == "decision" || (source.Kind != "memory" && topic && decision):
 		d, err := contextshare.ParseDecision(data)
 		if err != nil {
 			return record, errors.New("invalid decision Markdown")

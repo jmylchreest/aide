@@ -76,13 +76,14 @@ func rankContext(project, topic string, rows []SessionDecision, read personalcon
 		rank := rankedContext{Record: record, Status: "included"}
 		switch record.Scope {
 		case memory.DecisionScopePersonal:
-			if projectName == "" && record.Kind == "decision" && len(record.Tags) > 0 {
+			filtersByProject := record.Kind == "decision" || record.Kind == "memory"
+			if filtersByProject && projectName == "" && len(record.Tags) > 0 {
 				projectName, _ = anchor.ProjectIdentity(project)
 			}
-			if record.Kind != "decision" || personalcontext.AppliesToProject(record.Tags, projectName) {
+			if !filtersByProject || personalcontext.AppliesToProject(record.Tags, projectName) {
 				rank.ScopeTier, rank.Reason = 1, "personal default"
 			} else {
-				rank.Reason = "personal decision is tagged for another project"
+				rank.Reason = "personal " + record.Kind + " is tagged for another project"
 			}
 		case memory.DecisionScopeProject:
 			if record.ScopeID != "" && record.ScopeID == project {

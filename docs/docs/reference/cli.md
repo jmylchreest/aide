@@ -28,6 +28,9 @@ aide memory export --format=markdown     # Export to markdown
 | `memory reindex` | Rebuild the Bleve search index            |
 | `memory export`  | Export memories to markdown               |
 
+
+Use `aide memory --layer=personal add CONTENT` to write a user-owned fact or observation. It accepts `--category=TYPE`, `--tags=a,b`, and `--personal-store=ID`. Read it back with `aide memory --layer=personal list --format=json`. See [Loom personal memories](../features/loom.md#write-personal-memories).
+
 ## Decisions
 
 ```bash

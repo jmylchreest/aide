@@ -70,7 +70,7 @@ Loom automatically reads the built-in `personal` store at `~/.aide/personal/` wh
 }
 ```
 
-A source include reads existing files. A managed store can also receive personal decision writes. Each write uses one named store, and changing the default redirects future writes. An unknown store ID fails explicitly. Loom reads the latest revision per topic in each store and preserves the store ID in provenance. The built-in source ID is `personal-decisions`. Named managed stores use `personal-decisions:<id>`.
+A source include reads existing files. A managed store can also receive personal decision and memory writes. Each write uses one named store, and changing the default redirects future writes. An unknown store ID fails explicitly. Loom reads the latest revision per topic in each store and preserves the store ID in provenance. The built-in source ID is `personal-decisions`. Named managed stores use `personal-decisions:<id>`.
 
 Use a personal decision for a durable choice that applies to the user, such as a worktree location, preferred tone, or location of local tooling. Use the project layer for shared build, product, and operational rules. A project tag narrows where a personal decision applies without changing its audience. Add it when the user says “for this project” or “for AIDE only”. Use `identity.projectName` from `aide anchor --json` for the active project. A preference stated in general terms remains available across projects. A matching project tag admits the decision before ranking.
 
@@ -87,7 +87,19 @@ The explicit personal view lets you inspect records from any project. Its option
 
 Use `aide decision --layer=personal import FILE` to preserve an existing AIDE Markdown revision. Retrying the same import returns the existing revision. `set-personal` and `import-personal` remain aliases. To read AIDE-formatted decisions in place, configure a file include such as `"glob": "~/notes/decisions/**/*.md"`. To migrate from the spike, move entries from `~/.aide/personal/sources.json` into `loom.includes` and give each `"provider": "file"`.
 
-Loom detects AIDE decision and memory Markdown and reads their structured metadata. Ordinary text defaults to reference material. Set `kind` to `guidance` to opt into instruction text. The `claude-rules` reader preserves validated `paths` as conditional applicability. Skipped or unreadable files, invalid records, and unsafe file types such as executables and pipes appear in diagnostics. A usable source can still supply records when another file fails. Loom can read personal memory Markdown from includes and AIDE scores it at injection. Managed personal writes currently cover decisions. Project memory commands continue to write memories and session summaries to the project store.
+Loom detects AIDE decision and memory Markdown and reads their structured metadata. Ordinary text defaults to reference material. Set `kind` to `guidance` to opt into instruction text. The `claude-rules` reader preserves validated `paths` as conditional applicability. Skipped or unreadable files, invalid records, and unsafe file types such as executables and pipes appear in diagnostics. A usable source can still supply records when another file fails. Loom can also read existing AIDE memory Markdown through file includes.
+
+### Write personal memories
+
+Use a personal memory for a user-specific fact or observation. For example, “My local debugger is installed in `~/bin`” is a memory. “Use my debugger from `~/bin`” is a decision for future sessions.
+
+```sh
+aide memory --layer=personal add --category=learning --tags=source:user \
+  "My local debugger is installed in ~/bin."
+aide memory --layer=personal list --format=json
+```
+
+The write creates `memories/<ULID>.md` in the default managed store. Pass `--personal-store=ID` to choose a different store for writing or listing. Add `--tags=project:NAME,source:user` for a fact explicitly relevant to that project. At injection, AIDE admits general and matching project-tagged personal memories and scores them using the existing memory scorer. `memory --layer=personal list --project=NAME` selects memories explicitly tagged for that project. Ordinary project memory commands and automatic session summaries keep using the project store.
 
 ## Source adjustments
 
@@ -138,7 +150,7 @@ Loading the same file through a harness and Loom duplicates its content. Loom ca
 
 ## Inspect what was injected
 
-Use `aide decision get TOPIC --format=json` or `aide decision list --effective --format=json` to see admitted, excluded, and shadowed candidates. Use `aide session init --project=NAME --session-limit=0` for the budgeted order. In the aide-web Injections page, open an event to see the configured source ID, managed store ID when present, record ID or topic, revision, scope, project tags on personal decisions, emitted position, and score or precedence. One entry may have multiple origins. Events that include personal Loom content keep metadata and accounting while hiding the preview.
+Use `aide decision get TOPIC --format=json` or `aide decision list --effective --format=json` to see admitted, excluded, and shadowed candidates. Use `aide session init --project=NAME --session-limit=0` for the budgeted order. In the aide-web Injections page, open an event to see the configured source ID, managed store ID when present, record ID or topic, revision, scope, project tags on personal decisions and memories, emitted position, and score or precedence. One entry may have multiple origins. Events that include personal Loom content keep metadata and accounting while hiding the preview.
 
 The standalone commands read the configured inventory for inspection and prompt assembly. This inventory can contain multiple audiences. AIDE applies active-project and team admission when it builds effective context.
 
@@ -161,6 +173,7 @@ Run `aide-loom` with one JSON request on stdin and read one JSON response on std
 | `context.list` | 1 | Ordered records, metadata, and hashes |
 | `context.prompt` | 1 | A JSON object containing Markdown |
 | `decision.apply` | 1, 2 | A created, existing, or rejected personal decision revision. Version 2 accepts `apply.store_id` for an explicit named destination. |
+| `memory.add` | 1 | Creates a personal memory from `memory.content` and optional `memory.store_id`, `memory.category`, and `memory.tags`. Returns the ID and destination store. |
 
 A caller can reuse its last list if the status hash matches, or send `if_none_match` with `context.list` to receive `not_modified: true` and an empty record list when unchanged. Set `diagnostics: true` to request source diagnostics in JSON. Each operation checks its own version. Automatic AIDE lookups use the embedded provider.
 

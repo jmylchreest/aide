@@ -1,6 +1,6 @@
 ---
 name: decide
-description: Record project decisions and durable personal preferences with the appropriate audience
+description: Formal decision-making interview for shared rules and durable personal preferences
 triggers:
   - decide
   - help me decide
@@ -124,26 +124,32 @@ Wait for explicit user approval before recording:
 
 ### Phase 6: RECORD
 
-Ask who should follow the decision. If another developer can choose differently and still follow the project's rules, use the personal layer. Use the project layer for shared obligations such as build standards, supported toolchains, API contracts, deployment policy, and product direction. Split a mixed request into two records. Ask who should follow the rule if the audience is unclear.
+Choose the layer according to who should follow the decision. Build standards, product choices, and operating rules belong in the project store. If other developers can choose differently and still follow the project rules, use the personal layer. For facts or observations that do not set a future rule, see `memorise`.
 
-| User's wording | Write destination and tags |
+| Wording | Layer and tags |
 | --- | --- |
-| “Put my worktrees in `~/worktrees`.” | Personal. Keep the preference available across projects. |
-| “For this project, put my worktrees in `~/worktrees/aide`.” | Personal. Add `project:<resolved-name>` for the active project. |
-| “For AIDE, use a terse tone in notes you write for me.” | Personal. Add `project:aide` after confirming the project identity. |
-| “Use `make check` before merging in this repo.” | Project. Store the shared build standard in the project's AIDE store. |
-| “Use my local formatter from `~/bin`.” | Personal. The tool location applies to the user. |
+| “Put my worktrees under `~/worktrees`.” | Personal. Keep it available across projects. |
+| “For this project, put my worktrees under `~/worktrees/aide`.” | Personal. Add `project:<resolved-name>`. |
+| “For AIDE, use terse review notes when writing for me.” | Personal. Add `project:aide` after confirming the name. |
+| “Everyone runs `make check` before merging.” | Project. Save the shared build rule in the project store. |
 
-Use explicit wording such as “for this project”, “in this repo only”, or “for AIDE” to limit a personal decision. Resolve “this project” using `aide anchor --json` and read `identity.projectName`. Ask if the named project is ambiguous. The current checkout alone supplies no project boundary. Add multiple `project:<name>` tags only when the user names multiple projects. AIDE reads a personal decision with any matching project tag, and keeps decisions without project tags available across projects.
+Add a project tag when the wording explicitly limits a personal choice, such as “for this project”, “for AIDE”, or “in this repo only”. The current checkout does not imply a project boundary. Resolve “this project” with `aide anchor --json` and read `identity.projectName`. Ask if the user’s intended audience or project is unclear.
+
+Store a project decision with the usual command, or make the layer explicit with `--layer=project`:
 
 ```bash
-./.aide/bin/aide decision --layer=project set build-standard "Run make check before merging."
-./.aide/bin/aide decision --layer=personal set worktree-location "Put my worktrees under ~/worktrees."
+./.aide/bin/aide decision set "<topic-slug>" "<decision summary>" \
+  --rationale="<why this was chosen>" --by="<git-username>"
+```
+
+Store a personal decision with `--layer=personal`:
+
+```bash
 ./.aide/bin/aide decision --layer=personal set review-tone "Keep my AIDE review notes terse." \
   --tags=project:aide,writing
 ```
 
-The user config selects the default personal store. Pass `--personal-store=ID` when the user names a different store. Verify with `decision --layer=personal get TOPIC --format=json` and check the stored tags and `store_id`. A failed personal write stays a personal write. Report the failure before choosing any other destination. To edit a personal decision, omit `--tags` to retain that store's existing tags. Supplying `--tags` replaces the tag list, so include any tags that should remain. Use `--tags=` to clear all tags.
+Pass `--personal-store=ID` if the user names a store. On edits, omit `--tags` to keep existing tags. Supplying the option replaces the whole list, and `--tags=` clears it. Verify with `aide decision --layer=personal get TOPIC --format=json` and check the tags and `store_id`.
 
 **Applicability is optional.** Leave it blank by default for user-created decisions.
 Blank adds no restriction and needs no label or classification question. Respect any
@@ -181,7 +187,7 @@ edited, only superseded by a new version whose sole change is the name.
 - Be specific: `user-auth-method` not just `auth`
 - Include scope if relevant: `payments-queue-strategy`
 
-**Verify** a project decision with the project-only view:
+**Verify** the project decision was stored:
 
 ```bash
 ./.aide/bin/aide decision --layer=project get "<topic-slug>"
@@ -273,7 +279,7 @@ Project decisions stored via `./.aide/bin/aide decision set` are:
 - Minor implementation details
 - Obvious choices with no trade-offs
 - Temporary/experimental code
-- Personal facts or work logs that do not direct future behaviour
+- Personal facts or work logs that do not direct future behaviour (use memories)
 
 ## Changing Decisions
 
