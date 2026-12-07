@@ -41,9 +41,22 @@ The user config lives in `~/.aide/config/aide.json`.
 
 An include's `id` identifies the source. A decision carries its own `topic`, and a memory carries its own record ID. One include can produce many records. When two includes use the same ID, Loom ignores both until the collision is fixed and reports the conflicting entries. AIDE and unrelated sources continue to work.
 
-A file include accepts one `path` or a recursive `glob`. Relative locations resolve from the user's home. Scope defaults to `personal`. A team source uses a `scope_id` listed in `loom.teams`. A project source uses the active project's canonical absolute root as its `scope_id`. The source scope controls admission. Authored scope is preserved in the standalone wire records. Set project scope when a source contains records intended for a single checkout. AIDE reads Loom settings from the user file. Edit the JSON directly. Project configuration continues to control other project settings through the normal config hierarchy.
+A file include accepts one `path` or a recursive `glob`. Relative locations and locations beginning with `~/` resolve from the user's home. For example, `"glob": "~/agents.d/**/*.md"` includes `~/agents.d/something.md` and matches nested Markdown files. Use an explicit absolute path for a source outside your home. Loom rejects `..` components before scanning and skips symlinks.
 
-The built-in `personal-decisions` source reads `~/.aide/personal/decisions/` when Loom is enabled. That ID is reserved. Use `aide decision set-personal TOPIC "Decision text"` to append a revision, and `aide decision import-personal FILE` to import an exact portable Markdown revision. Reimporting the same revision is safe. To migrate from the spike, move entries from `~/.aide/personal/sources.json` into `loom.includes` and give each `"provider": "file"`. The managed decision directory stays in place.
+Scope defaults to `personal`. A team source uses a `scope_id` listed in `loom.teams`. A project source uses the active project's canonical absolute root as its `scope_id`. The source scope controls admission. Authored scope is preserved in the standalone wire records. Set project scope when a source contains records intended for a single checkout. AIDE reads Loom settings from the user file. Edit the JSON directly. Project configuration continues to control other project settings through the normal config hierarchy.
+
+### Write and read personal decisions
+
+Loom automatically reads `~/.aide/personal/decisions/` when enabled. The source ID `personal-decisions` is reserved. The following command appends a versioned Markdown revision under that directory. The next two commands show the structured record produced from that Markdown and the effective decision for the active project.
+
+```sh
+aide decision set-personal change-notes "Write change notes in complete sentences." \
+  --rationale="Help future readers understand what changed." --tags=writing
+aide-loom list | jq '.records[] | select(.topic == "change-notes")'
+aide decision get change-notes --format=json
+```
+
+Use `aide decision import-personal FILE` if you already have an AIDE-formatted decision. This imports the exact Markdown revision, and retrying the same import returns the existing revision. To read an existing directory in place, declare a separate file source with a glob such as `"glob": "~/notes/decisions/**/*.md"`. Loom detects the decision frontmatter automatically. To migrate from the spike, move entries from `~/.aide/personal/sources.json` into `loom.includes` and give each `"provider": "file"`.
 
 Loom detects AIDE decision and memory Markdown and reads their structured metadata. Ordinary text defaults to reference material. Set `kind` to `guidance` to opt into instruction text. The `claude-rules` reader preserves validated `paths` as conditional applicability. Skipped or unreadable files, invalid records, and unsafe file types such as executables and pipes appear in diagnostics. A usable source can still supply records when another file fails.
 

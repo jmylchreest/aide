@@ -205,14 +205,14 @@ func observeConfiguredSource(home string, source fileSource) (observedSource, er
 	if err := source.Context.Validate(""); err != nil {
 		return fail(err)
 	}
-	name := source.Path
+	location := source.Path
 	if source.Glob != "" {
-		name = filepath.FromSlash(source.Glob)
+		location = source.Glob
 	}
-	if !filepath.IsAbs(name) {
-		name = filepath.Join(home, name)
+	name, err := resolveSourceLocation(home, location)
+	if err != nil {
+		return fail(err)
 	}
-	name = filepath.Clean(name)
 	paths := []string{name}
 	root := filepath.Dir(name)
 	if source.Glob != "" {
@@ -221,7 +221,6 @@ func observeConfiguredSource(home string, source fileSource) (observedSource, er
 		if err := checkSourcePath(root); err != nil {
 			return fail(err)
 		}
-		var err error
 		paths = nil
 		err = doublestar.GlobWalk(os.DirFS(root), pattern, func(path string, entry fs.DirEntry) error {
 			if entry.IsDir() {
@@ -266,6 +265,38 @@ func observeConfiguredSource(home string, source fileSource) (observedSource, er
 		return observed, errors.New("no files matched")
 	}
 	return observed, nil
+}
+
+// Treat the home shorthand as a relative path after checking the original
+// components. Cleaning first would erase an explicit parent traversal.
+func resolveSourceLocation(home, location string) (string, error) {
+	location = filepath.ToSlash(location)
+	if strings.ContainsRune(location, 0) {
+		return "", errors.New("source location contains a NUL byte")
+	}
+	name, homeRelative := strings.CutPrefix(location, "~/")
+	if homeRelative && name == "" {
+		name = "."
+	}
+	if filepath.Separator == '\\' && (strings.HasPrefix(name, "//?/") || strings.HasPrefix(name, "//./")) {
+		return "", errors.New("Windows device paths are not supported")
+	}
+	for _, part := range strings.Split(name, "/") {
+		if part == ".." {
+			return "", errors.New("source location cannot contain a parent directory (..)")
+		}
+		if filepath.Separator == '\\' && part != "." && strings.TrimRight(part, ". ") != part {
+			return "", errors.New("Windows source location components cannot end in a dot or space")
+		}
+	}
+	path := filepath.FromSlash(name)
+	if !homeRelative && filepath.IsAbs(path) {
+		return filepath.Clean(path), nil
+	}
+	if !filepath.IsLocal(path) {
+		return "", errors.New("expected a home-relative location or an explicit absolute path")
+	}
+	return filepath.Join(home, path), nil
 }
 
 func checkSourcePath(path string) error {
