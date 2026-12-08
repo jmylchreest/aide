@@ -21,7 +21,7 @@ func startDaemonForTest(t *testing.T) string {
 	t.Helper()
 	return startDaemonWithStore(t, func(path string) (store.Store, error) { return store.NewBoltStore(path) })
 }
-func startDaemonWithStore(t *testing.T, open func(string) (store.Store, error)) string {
+func startDaemonWithStore(t *testing.T, open func(string) (store.Store, error), configure ...func(*grpcapi.Server, string)) string {
 	t.Helper()
 	root := t.TempDir()
 	memDir := filepath.Join(root, ".aide", "memory")
@@ -38,6 +38,9 @@ func startDaemonWithStore(t *testing.T, open func(string) (store.Store, error)) 
 	t.Cleanup(func() { st.Close() })
 
 	srv := grpcapi.NewServer(st, dbPath, socketPath, grammar.NewCompositeLoader())
+	for _, setup := range configure {
+		setup(srv, dbPath)
+	}
 	if ps, ok := st.(store.InstinctProposalStore); ok {
 		srv.SetInstinctStore(ps)
 	}

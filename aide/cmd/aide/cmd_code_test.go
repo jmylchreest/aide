@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jmylchreest/aide/aide/pkg/code"
+	"github.com/jmylchreest/aide/aide/pkg/grpcapi"
 	"github.com/jmylchreest/aide/aide/pkg/store"
 )
 
@@ -229,5 +230,54 @@ func TestIndexerReconcile_ReportsRefreshedInTouched(t *testing.T) {
 	}
 	if len(res.Touched) != 1 || filepath.Base(res.Touched[0]) != "stale.go" {
 		t.Errorf("Touched = %v, want the refreshed file", res.Touched)
+	}
+}
+
+func TestCodeReconcileOnline(t *testing.T) {
+	var cs *store.CodeStore
+	var root string
+	path := startDaemonWithStore(t, func(p string) (store.Store, error) { return store.NewBoltStore(p) }, func(srv *grpcapi.Server, dbPath string) {
+		root = store.ProjectRootFromDB(dbPath)
+		ip, sp := testCodeStorePaths(t, dbPath)
+		var err error
+		cs, err = store.NewCodeStore(ip, sp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cs.Close() })
+		srv.SetCodeStore(cs)
+		idx := NewIndexerFromStore(cs, newGrammarLoader(dbPath, nil), root)
+		srv.SetCodeReconciler(idx.reconcileRPC)
+	})
+	file := filepath.Join(root, "sample.go")
+	if err := os.WriteFile(file, []byte("package sample\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdCodeReconcile(path); err != nil {
+		t.Fatal(err)
+	}
+	old, err := cs.GetFileInfo("sample.go")
+	if err != nil || old == nil {
+		t.Fatalf("file missing after reconcile: %v", err)
+	}
+	if err := cs.SetFileInfo(&code.FileInfo{Path: "gone.go", ModTime: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("package sample\nfunc Changed() {}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Second)
+	if err := os.Chtimes(file, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdCodeReconcile(path); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := cs.GetFileInfo("sample.go")
+	if err != nil || !updated.ModTime.After(old.ModTime) {
+		t.Fatalf("modified file did not refresh: %v", err)
+	}
+	if _, err := cs.GetFileInfo("gone.go"); err == nil {
+		t.Fatal("deleted file survived reconciliation")
 	}
 }

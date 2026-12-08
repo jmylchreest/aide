@@ -469,10 +469,7 @@ func (s *MCPServer) startCodeReconciler(dbPath string) {
 		}
 
 		if srv := s.grpcSrv(); srv != nil {
-			srv.SetCodeReconciler(func() (int, int, error) {
-				res, err := indexer.Reconcile()
-				return res.Removed, res.Refreshed, err
-			})
+			srv.SetCodeReconciler(indexer.reconcileRPC)
 		}
 
 		res, err := indexer.Reconcile()
@@ -1021,7 +1018,7 @@ func (s *MCPServer) becomePrimary(dbPath string, cfg *mcpConfig) (func(), error)
 		if cfg.codeStoreEnabled && (isVCSRoot(c.Root) || config.Get().IndexNonVCS) {
 			indexer := NewIndexerFromStore(scoped.GetCodeStore(), child.grammarLoader, c.Root)
 			indexer.seed = scoped.SeedSource()
-			scoped.SetCodeReconciler(func() (int, int, error) { res, err := indexer.Reconcile(); return res.Removed, res.Refreshed, err })
+			scoped.SetCodeReconciler(indexer.reconcileRPC)
 			if res, err := indexer.Reconcile(); err != nil || res.Errors > 0 {
 				indexer.Close()
 				return nil, fmt.Errorf("initial checkout reconciliation failed (%d files): %v", res.Errors, err)
