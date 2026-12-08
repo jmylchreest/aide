@@ -469,6 +469,7 @@ message TaskClearResponse {
 // =============================================================================
 
 service CodeService {
+  rpc Reconcile(CodeReconcileRequest) returns (CodeReconcileResponse);
   rpc Search(CodeSearchRequest) returns (CodeSearchResponse);
   rpc Symbols(CodeSymbolsRequest) returns (CodeSymbolsResponse);
   rpc Stats(CodeStatsRequest) returns (CodeStatsResponse);
@@ -1522,4 +1523,13 @@ message MemoryReindexRequest {}
 
 message MemoryReindexResponse {
   uint64 count = 1;
+}
+
+message CodeReconcileRequest {}
+
+message CodeReconcileResponse {
+  int64 checked = 1;
+  int64 removed = 2;
+  int64 refreshed = 3;
+  int64 errors = 4;
 }
