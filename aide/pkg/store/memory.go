@@ -157,15 +157,15 @@ func (s *BoltStore) ListMemories(opts memory.SearchOptions) ([]*memory.Memory, e
 // SearchMemories performs a simple text search across memories.
 // Use SearchMemoriesAll to include normally excluded records.
 func (s *BoltStore) SearchMemories(query string, limit int) ([]*memory.Memory, error) {
-	return s.searchSubstring(query, limit, memory.DefaultExcludeTags)
+	return s.searchSubstring(query, limit, memory.DefaultExcludeTags, "")
 }
 
 // SearchMemoriesAll performs a simple text search without exclude-tag filtering.
 func (s *BoltStore) SearchMemoriesAll(query string, limit int) ([]*memory.Memory, error) {
-	return s.searchSubstring(query, limit, nil)
+	return s.searchSubstring(query, limit, nil, "")
 }
 
-func (s *BoltStore) searchSubstring(query string, limit int, exclude []string) ([]*memory.Memory, error) {
+func (s *BoltStore) searchSubstring(query string, limit int, exclude []string, category string) ([]*memory.Memory, error) {
 	var memories []*memory.Memory
 	queryLower := strings.ToLower(query)
 
@@ -183,7 +183,7 @@ func (s *BoltStore) searchSubstring(query string, limit int, exclude []string) (
 			}
 
 			// Simple substring search in content.
-			if !memory.HasAnyTag(m.Tags, exclude) && strings.Contains(strings.ToLower(m.Content), queryLower) {
+			if (category == "" || string(m.Category) == category) && !memory.HasAnyTag(m.Tags, exclude) && strings.Contains(strings.ToLower(m.Content), queryLower) {
 				memories = append(memories, &m)
 			}
 			return nil
@@ -264,10 +264,14 @@ func (s *BoltStore) TouchMemory(ids []string) (int, error) {
 
 // SearchMemoriesWithScore gives substring matches a zero relevance score.
 func (s *BoltStore) SearchMemoriesWithScore(query string, limit int, exclude []string) ([]SearchResult, error) {
+	return s.SearchMemoriesInCategory(query, limit, exclude, "")
+}
+
+func (s *BoltStore) SearchMemoriesInCategory(query string, limit int, exclude []string, category string) ([]SearchResult, error) {
 	if exclude == nil {
 		exclude = memory.DefaultExcludeTags
 	}
-	matches, err := s.searchSubstring(query, limit, exclude)
+	matches, err := s.searchSubstring(query, limit, exclude, category)
 	if err != nil {
 		return nil, err
 	}

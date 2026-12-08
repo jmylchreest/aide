@@ -452,12 +452,13 @@ func (x *MemorySearchRequest) GetIncludeAll() bool {
 }
 
 type MemorySearchResponse struct {
-	state                 protoimpl.MessageState `protogen:"open.v1"`
-	Memories              []*Memory              `protobuf:"bytes,1,rep,name=memories,proto3" json:"memories,omitempty"`
-	Scores                []float64              `protobuf:"fixed64,2,rep,packed,name=scores,proto3" json:"scores,omitempty"`
-	SupportsSearchOptions bool                   `protobuf:"varint,3,opt,name=supports_search_options,json=supportsSearchOptions,proto3" json:"supports_search_options,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	state                  protoimpl.MessageState `protogen:"open.v1"`
+	Memories               []*Memory              `protobuf:"bytes,1,rep,name=memories,proto3" json:"memories,omitempty"`
+	Scores                 []float64              `protobuf:"fixed64,2,rep,packed,name=scores,proto3" json:"scores,omitempty"`
+	SupportsSearchOptions  bool                   `protobuf:"varint,3,opt,name=supports_search_options,json=supportsSearchOptions,proto3" json:"supports_search_options,omitempty"`
+	SupportsCategoryFilter bool                   `protobuf:"varint,4,opt,name=supports_category_filter,json=supportsCategoryFilter,proto3" json:"supports_category_filter,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *MemorySearchResponse) Reset() {
@@ -507,6 +508,13 @@ func (x *MemorySearchResponse) GetScores() []float64 {
 func (x *MemorySearchResponse) GetSupportsSearchOptions() bool {
 	if x != nil {
 		return x.SupportsSearchOptions
+	}
+	return false
+}
+
+func (x *MemorySearchResponse) GetSupportsCategoryFilter() bool {
+	if x != nil {
+		return x.SupportsCategoryFilter
 	}
 	return false
 }
@@ -13222,11 +13230,12 @@ const file_aidememory_proto_rawDesc = "" +
 	"\bcategory\x18\x03 \x01(\tR\bcategory\x12!\n" +
 	"\fexclude_tags\x18\x04 \x03(\tR\vexcludeTags\x12\x1f\n" +
 	"\vinclude_all\x18\x05 \x01(\bR\n" +
-	"includeAll\"\x96\x01\n" +
+	"includeAll\"\xd0\x01\n" +
 	"\x14MemorySearchResponse\x12.\n" +
 	"\bmemories\x18\x01 \x03(\v2\x12.aidememory.MemoryR\bmemories\x12\x16\n" +
 	"\x06scores\x18\x02 \x03(\x01R\x06scores\x126\n" +
-	"\x17supports_search_options\x18\x03 \x01(\bR\x15supportsSearchOptions\"t\n" +
+	"\x17supports_search_options\x18\x03 \x01(\bR\x15supportsSearchOptions\x128\n" +
+	"\x18supports_category_filter\x18\x04 \x01(\bR\x16supportsCategoryFilter\"t\n" +
 	"\x11MemoryListRequest\x12\x1a\n" +
 	"\bcategory\x18\x01 \x01(\tR\bcategory\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\x05R\x05limit\x12\x19\n" +

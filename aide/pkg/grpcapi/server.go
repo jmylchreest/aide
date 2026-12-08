@@ -434,16 +434,19 @@ func (s *memoryServiceImpl) Search(ctx context.Context, req *MemorySearchRequest
 		if req.IncludeAll {
 			exclude = []string{}
 		}
-		hits, err := scored.SearchMemoriesWithScore(req.Query, limit, exclude)
+		hits, err := scored.SearchMemoriesInCategory(req.Query, limit, exclude, req.Category)
 		if err != nil {
 			return nil, err
 		}
-		response := &MemorySearchResponse{SupportsSearchOptions: true}
+		response := &MemorySearchResponse{SupportsSearchOptions: true, SupportsCategoryFilter: true}
 		for _, hit := range hits {
 			response.Memories = append(response.Memories, memoryToProto(hit.Memory))
 			response.Scores = append(response.Scores, hit.Score)
 		}
 		return response, nil
+	}
+	if req.Category != "" {
+		return nil, fmt.Errorf("store does not support category-filtered search")
 	}
 	memories, err := s.store.SearchMemories(req.Query, limit)
 	if err != nil {

@@ -64,6 +64,7 @@ Options:
     --all                  Show all memories including forgotten/excluded
 
   search:
+    --category=TYPE        Restrict matches to this memory category
     --min-score=X          Filter by minimum relevance score
 
   sessions:
@@ -260,7 +261,7 @@ func cmdReindex(dbPath string) error {
 
 func cmdSearch(dbPath string, args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: aide memory search QUERY [--limit=N] [--min-score=X] [--full] [--latest]")
+		return fmt.Errorf("usage: aide memory search QUERY [--category=TYPE] [--limit=N] [--min-score=X] [--full] [--latest]")
 	}
 
 	// Collect all non-flag arguments as the query (supports multi-word without quotes)
@@ -272,20 +273,20 @@ func cmdSearch(dbPath string, args []string) error {
 	}
 	query := strings.Join(queryParts, " ")
 	if query == "" {
-		return fmt.Errorf("usage: aide memory search QUERY [--limit=N] [--min-score=X] [--full] [--latest]")
+		return fmt.Errorf("usage: aide memory search QUERY [--category=TYPE] [--limit=N] [--min-score=X] [--full] [--latest]")
 	}
 
 	limit := 10
 	minScore := 0.0
-	showFull := hasFlag(args[1:], "--full")
-	latestOnly := hasFlag(args[1:], "--latest")
-	excludeOpts := parseExcludeOpts(args[1:])
+	showFull := hasFlag(args, "--full")
+	latestOnly := hasFlag(args, "--latest")
+	excludeOpts := parseExcludeOpts(args)
 
-	limit, err := parseIntFlag(args[1:], "--limit=", limit)
+	limit, err := parseIntFlag(args, "--limit=", limit)
 	if err != nil {
 		return err
 	}
-	if s := parseFlag(args[1:], "--min-score="); s != "" {
+	if s := parseFlag(args, "--min-score="); s != "" {
 		f, err := strconv.ParseFloat(s, 64)
 		if err != nil {
 			return fmt.Errorf("invalid --min-score= value %q: %w", s, err)
@@ -299,7 +300,7 @@ func cmdSearch(dbPath string, args []string) error {
 	}
 	defer backend.Close()
 
-	results, err := backend.SearchMemoriesWithScore(query, limit, minScore, excludeTagsFromOpts(excludeOpts))
+	results, err := backend.searchMemoriesWithScore(query, limit, minScore, excludeTagsFromOpts(excludeOpts), parseFlag(args, "--category="))
 	if err != nil {
 		return fmt.Errorf("failed to search: %w", err)
 	}
