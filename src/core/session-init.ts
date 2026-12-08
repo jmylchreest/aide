@@ -658,6 +658,11 @@ export function buildWelcomeContext(
   );
   lines.push("");
 
+  lines.push(
+    "When planning work that may be governed by project decisions, start with `./.aide/bin/aide decision context` to see the effective local and inherited rules.",
+  );
+  lines.push("");
+
   lines.push("## Code Retrieval");
   lines.push("");
   lines.push(
