@@ -281,3 +281,31 @@ func TestCodeReconcileOnline(t *testing.T) {
 		t.Fatal("deleted file survived reconciliation")
 	}
 }
+
+func TestCodeReconcileWithoutDaemon(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, ".aide", "memory")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "fresh.go"), []byte("package fresh\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "memory.db")
+	if err := cmdCodeReconcile(path); err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewBackend(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	cs, err := b.openCodeStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	if _, err := cs.GetFileInfo("fresh.go"); err != nil {
+		t.Fatal(err)
+	}
+}
