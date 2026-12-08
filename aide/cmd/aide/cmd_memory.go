@@ -1,14 +1,17 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jmylchreest/aide/aide/pkg/grpcapi"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
-	"github.com/jmylchreest/aide/aide/pkg/store"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // cmdMemoryDispatcher routes memory subcommands.
@@ -209,21 +212,27 @@ func cmdClearMemories(dbPath string) error {
 }
 
 func cmdReindex(dbPath string) error {
-	cs, err := store.NewCombinedStore(dbPath)
+	b, err := NewBackend(dbPath)
 	if err != nil {
-		return fmt.Errorf("failed to open store: %w", err)
+		return err
 	}
-	defer cs.Close()
-
-	if err := cs.SyncSearchIndex(); err != nil {
-		return fmt.Errorf("reindex failed: %w", err)
+	defer b.Close()
+	var count uint64
+	if b.useGRPC {
+		resp, err := b.grpcClient.Memory.Reindex(context.Background(), &grpcapi.MemoryReindexRequest{})
+		if status.Code(err) == codes.Unimplemented {
+			return fmt.Errorf("running aide daemon does not support online reindex; reload it with the updated binary: %w", err)
+		}
+		if err != nil {
+			return err
+		}
+		count = resp.Count
+	} else {
+		count, err = b.combined.ReindexMemories(context.Background())
+		if err != nil {
+			return err
+		}
 	}
-
-	count, err := cs.SearchCount()
-	if err != nil {
-		return fmt.Errorf("failed to get search count: %w", err)
-	}
-
 	fmt.Printf("Search index rebuilt: %d memories indexed\n", count)
 	return nil
 }

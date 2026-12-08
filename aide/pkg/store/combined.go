@@ -5,8 +5,10 @@
 package store
 
 import (
+	"context"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jmylchreest/aide/aide/pkg/instinct"
@@ -21,8 +23,10 @@ var _ Store = (*CombinedStore)(nil)
 // It implements the full Store interface so it can be used as a drop-in replacement
 // for BoltStore in any context that expects store.Store.
 type CombinedStore struct {
-	bolt   *BoltStore
-	search *SearchStore
+	// Serialize memory mutations with individual rebuild batches.
+	memoryMu sync.RWMutex
+	bolt     *BoltStore
+	search   *SearchStore
 }
 
 // NewCombinedStore creates a store that writes memories to both bbolt and search index.
@@ -115,7 +119,13 @@ func (c *CombinedStore) ensureSearchMapping() error {
 			return err
 		}
 		if indexed == uint64(count) {
-			return nil
+			orphans, err := c.orphanMemoryIDs(context.Background())
+			if err != nil {
+				return err
+			}
+			if len(orphans) == 0 {
+				return nil
+			}
 		}
 		log.Printf("store: rebuilding memory index (%d indexed, %d stored)", indexed, count)
 	} else if err == nil {
@@ -140,6 +150,8 @@ func (c *CombinedStore) Close() error {
 
 // AddMemory stores a memory in both bbolt and search index.
 func (c *CombinedStore) AddMemory(m *memory.Memory) error {
+	c.memoryMu.Lock()
+	defer c.memoryMu.Unlock()
 	if err := c.bolt.AddMemory(m); err != nil {
 		return err
 	}
@@ -152,6 +164,8 @@ func (c *CombinedStore) AddMemory(m *memory.Memory) error {
 
 // UpdateMemory updates a memory in both bbolt and search index.
 func (c *CombinedStore) UpdateMemory(m *memory.Memory) error {
+	c.memoryMu.Lock()
+	defer c.memoryMu.Unlock()
 	if err := c.bolt.UpdateMemory(m); err != nil {
 		return err
 	}
@@ -167,6 +181,8 @@ func (c *CombinedStore) UpdateMemory(m *memory.Memory) error {
 
 // DeleteMemory removes a memory from both stores.
 func (c *CombinedStore) DeleteMemory(id string) error {
+	c.memoryMu.Lock()
+	defer c.memoryMu.Unlock()
 	if err := c.bolt.DeleteMemory(id); err != nil {
 		return err
 	}
@@ -212,6 +228,8 @@ func (c *CombinedStore) SearchMemoriesUnfiltered(query string, limit int) ([]*me
 // SearchMemoriesWithScore pages ranked hits until the requested number of
 // eligible records is reached. Bolt holds the authoritative tags.
 func (c *CombinedStore) SearchMemoriesWithScore(query string, limit int, exclude []string) ([]SearchResult, error) {
+	c.memoryMu.RLock()
+	defer c.memoryMu.RUnlock()
 	if limit <= 0 {
 		limit = 10
 	}
@@ -261,6 +279,8 @@ type ScoredMemorySearcher interface {
 
 // ClearMemories removes all memories from both stores.
 func (c *CombinedStore) ClearMemories() (int, error) {
+	c.memoryMu.Lock()
+	defer c.memoryMu.Unlock()
 	count, err := c.bolt.ClearMemories()
 	if err != nil {
 		return count, err
@@ -278,21 +298,53 @@ func (c *CombinedStore) TouchMemory(ids []string) (int, error) {
 
 // SyncSearchIndex rebuilds the search index from bbolt (for recovery/migration).
 func (c *CombinedStore) SyncSearchIndex() error {
+	_, err := c.ReindexMemories(context.Background())
+	return err
+}
+
+// ReindexMemories refreshes existing documents in place. Queries and writes
+// can run between batches. A retry safely revisits any completed batches.
+func (c *CombinedStore) ReindexMemories(ctx context.Context) (uint64, error) {
 	opts := memory.SearchOptions{Limit: 128, IncludeAll: true}
 	for {
-		page, err := c.bolt.ListMemories(opts)
-		if err != nil || len(page) == 0 {
-			return err
+		if err := ctx.Err(); err != nil {
+			return 0, err
 		}
-		if err := c.search.Reindex(page); err != nil {
-			return err
+		c.memoryMu.Lock()
+		page, err := c.bolt.ListMemories(opts)
+		if err == nil && len(page) > 0 {
+			err = c.search.Reindex(page)
+		}
+		c.memoryMu.Unlock()
+		if err != nil {
+			return 0, err
+		}
+		if len(page) < opts.Limit {
+			break
 		}
 		opts.AfterID = page[len(page)-1].ID
 	}
+	c.memoryMu.Lock()
+	defer c.memoryMu.Unlock()
+	ids, err := c.orphanMemoryIDs(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		if err := c.search.DeleteMemory(id); err != nil {
+			return 0, err
+		}
+	}
+	return c.search.Count()
 }
 
 // SearchCount returns the number of documents in the search index.
 func (c *CombinedStore) SearchCount() (uint64, error) {
+	c.memoryMu.RLock()
+	defer c.memoryMu.RUnlock()
 	return c.search.Count()
 }
 
@@ -397,6 +449,8 @@ func (c *CombinedStore) CleanupTokenEvents(maxAge time.Duration) (int, error) {
 }
 
 func (c *CombinedStore) AcceptInstinctProposal(id, content string, supersedes []string) (*memory.Memory, error) {
+	c.memoryMu.Lock()
+	defer c.memoryMu.Unlock()
 	m, err := c.bolt.AcceptInstinctProposal(id, content, supersedes)
 	if err != nil {
 		return nil, err

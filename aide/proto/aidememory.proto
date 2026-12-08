@@ -17,6 +17,7 @@ service MemoryService {
   rpc List(MemoryListRequest) returns (MemoryListResponse);
   rpc Delete(MemoryDeleteRequest) returns (MemoryDeleteResponse);
   rpc Clear(MemoryClearRequest) returns (MemoryClearResponse);
+  rpc Reindex(MemoryReindexRequest) returns (MemoryReindexResponse);
   rpc Touch(MemoryTouchRequest) returns (MemoryTouchResponse);
 }
 
@@ -1521,4 +1522,10 @@ message InstinctAcceptRequest {
 
 message InstinctAcceptResponse {
   Memory memory = 1;
+}
+
+message MemoryReindexRequest {}
+
+message MemoryReindexResponse {
+  uint64 count = 1;
 }
