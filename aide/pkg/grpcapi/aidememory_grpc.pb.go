@@ -1673,6 +1673,7 @@ var TaskService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
+	CodeService_Reconcile_FullMethodName           = "/aidememory.CodeService/Reconcile"
 	CodeService_Search_FullMethodName              = "/aidememory.CodeService/Search"
 	CodeService_Symbols_FullMethodName             = "/aidememory.CodeService/Symbols"
 	CodeService_Stats_FullMethodName               = "/aidememory.CodeService/Stats"
@@ -1691,6 +1692,7 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type CodeServiceClient interface {
+	Reconcile(ctx context.Context, in *CodeReconcileRequest, opts ...grpc.CallOption) (*CodeReconcileResponse, error)
 	Search(ctx context.Context, in *CodeSearchRequest, opts ...grpc.CallOption) (*CodeSearchResponse, error)
 	Symbols(ctx context.Context, in *CodeSymbolsRequest, opts ...grpc.CallOption) (*CodeSymbolsResponse, error)
 	Stats(ctx context.Context, in *CodeStatsRequest, opts ...grpc.CallOption) (*CodeStatsResponse, error)
@@ -1711,6 +1713,16 @@ type codeServiceClient struct {
 
 func NewCodeServiceClient(cc grpc.ClientConnInterface) CodeServiceClient {
 	return &codeServiceClient{cc}
+}
+
+func (c *codeServiceClient) Reconcile(ctx context.Context, in *CodeReconcileRequest, opts ...grpc.CallOption) (*CodeReconcileResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CodeReconcileResponse)
+	err := c.cc.Invoke(ctx, CodeService_Reconcile_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *codeServiceClient) Search(ctx context.Context, in *CodeSearchRequest, opts ...grpc.CallOption) (*CodeSearchResponse, error) {
@@ -1846,6 +1858,7 @@ func (c *codeServiceClient) RunDeadCodeAnalysis(ctx context.Context, in *CodeRun
 // All implementations must embed UnimplementedCodeServiceServer
 // for forward compatibility.
 type CodeServiceServer interface {
+	Reconcile(context.Context, *CodeReconcileRequest) (*CodeReconcileResponse, error)
 	Search(context.Context, *CodeSearchRequest) (*CodeSearchResponse, error)
 	Symbols(context.Context, *CodeSymbolsRequest) (*CodeSymbolsResponse, error)
 	Stats(context.Context, *CodeStatsRequest) (*CodeStatsResponse, error)
@@ -1868,6 +1881,9 @@ type CodeServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedCodeServiceServer struct{}
 
+func (UnimplementedCodeServiceServer) Reconcile(context.Context, *CodeReconcileRequest) (*CodeReconcileResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Reconcile not implemented")
+}
 func (UnimplementedCodeServiceServer) Search(context.Context, *CodeSearchRequest) (*CodeSearchResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Search not implemented")
 }
@@ -1923,6 +1939,24 @@ func RegisterCodeServiceServer(s grpc.ServiceRegistrar, srv CodeServiceServer) {
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&CodeService_ServiceDesc, srv)
+}
+
+func _CodeService_Reconcile_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CodeReconcileRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CodeServiceServer).Reconcile(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CodeService_Reconcile_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CodeServiceServer).Reconcile(ctx, req.(*CodeReconcileRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _CodeService_Search_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -2141,6 +2175,10 @@ var CodeService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "aidememory.CodeService",
 	HandlerType: (*CodeServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "Reconcile",
+			Handler:    _CodeService_Reconcile_Handler,
+		},
 		{
 			MethodName: "Search",
 			Handler:    _CodeService_Search_Handler,
