@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	git "github.com/go-git/go-git/v5"
+	"github.com/jmylchreest/aide/aide/pkg/grpcapi"
 	"github.com/jmylchreest/aide/aide/pkg/observe"
 	"github.com/jmylchreest/aide/aide/pkg/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -268,5 +270,64 @@ func TestSupervisorPromotesAfterPrimaryExits(t *testing.T) {
 	// only populated if becomePrimary does it.
 	if client.grpcSrv() == nil {
 		t.Error("promoted client did not publish a gRPC server")
+	}
+}
+
+// A slow findings or survey open can leave a finished code index waiting for
+// the primary backend. Exercise that order, including replacement of the
+// previous backend, before using the real online reconciler.
+func TestLazyCodeStoreSurvivesPrimaryPublication(t *testing.T) {
+	db := electionRoot(t)
+	root := store.ProjectRootFromDB(db)
+	if _, err := git.PlainInit(root, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "sample.go"), []byte("package sample\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := newMCPServer(nil)
+	s.dbPath = db
+	s.checkoutRoot = root
+	s.grammarLoader = newGrammarLoader(db, nil)
+	server := grpcapi.NewServer(nil, db, grpcapi.SocketPathFromDB(db), s.grammarLoader)
+	s.grpcServer.Store(server)
+	ready := make(chan struct{})
+	initial, cleanup := s.initMCPCodeStore(db, &mcpConfig{codeStoreEnabled: true, codeStoreLazy: true}, server, ready)
+	if initial != nil || cleanup == nil {
+		t.Fatal("expected a lazy store")
+	}
+	defer cleanup()
+	var publish sync.Once
+	unblock := func() { publish.Do(func() { close(ready) }) }
+	defer unblock()
+	dir, err := analysisDir(db, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "code", "search.bleve", "index_meta.json")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("lazy index did not open")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if s.codeStoreReady.Load() || server.GetCodeStore() != nil {
+		t.Fatal("code store published before primary backend")
+	}
+	s.setBackend(&mcpBackend{codeStore: initial})
+	s.codeStoreReady.Store(false)
+	unblock()
+	s.codeInitWg.Wait()
+	cs := s.getCodeStore()
+	if cs == nil || cs != server.GetCodeStore() {
+		t.Fatal("MCP and gRPC must own the same open code store")
+	}
+	idx := NewIndexerFromStore(cs, s.grammarLoader, root)
+	res, err := idx.reconcileRPC(context.Background())
+	if err != nil || res.GetRefreshed() != 1 || res.GetErrors() != 0 {
+		t.Fatalf("reconcile %v: %v", res, err)
 	}
 }
