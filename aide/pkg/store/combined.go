@@ -228,6 +228,10 @@ func (c *CombinedStore) SearchMemoriesUnfiltered(query string, limit int) ([]*me
 // SearchMemoriesWithScore pages ranked hits until the requested number of
 // eligible records is reached. Bolt holds the authoritative tags.
 func (c *CombinedStore) SearchMemoriesWithScore(query string, limit int, exclude []string) ([]SearchResult, error) {
+	return c.SearchMemoriesInCategory(query, limit, exclude, "")
+}
+
+func (c *CombinedStore) SearchMemoriesInCategory(query string, limit int, exclude []string, category string) ([]SearchResult, error) {
 	c.memoryMu.RLock()
 	defer c.memoryMu.RUnlock()
 	if limit <= 0 {
@@ -240,9 +244,9 @@ func (c *CombinedStore) SearchMemoriesWithScore(query string, limit int, exclude
 	var out []SearchResult
 	pageSize := min(max(limit, 16), 128)
 	for offset := 0; ; offset += pageSize {
-		hits, err := c.search.searchPage(query, pageSize, offset)
+		hits, err := c.search.searchPage(query, pageSize, offset, category)
 		if err != nil {
-			return c.bolt.SearchMemoriesWithScore(query, limit, exclude)
+			return c.bolt.SearchMemoriesInCategory(query, limit, exclude, category)
 		}
 		for _, hit := range hits {
 			m, err := c.bolt.GetMemory(hit.ID)
@@ -252,7 +256,7 @@ func (c *CombinedStore) SearchMemoriesWithScore(query string, limit int, exclude
 			if err != nil {
 				return nil, err
 			}
-			if memory.HasAnyTag(m.Tags, exclude) {
+			if (category != "" && string(m.Category) != category) || memory.HasAnyTag(m.Tags, exclude) {
 				continue
 			}
 			if m.Category == memory.CategorySession {
@@ -274,6 +278,7 @@ func (c *CombinedStore) SearchMemoriesWithScore(query string, limit int, exclude
 }
 
 type ScoredMemorySearcher interface {
+	SearchMemoriesInCategory(string, int, []string, string) ([]SearchResult, error)
 	SearchMemoriesWithScore(string, int, []string) ([]SearchResult, error)
 }
 
