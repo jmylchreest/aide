@@ -71,14 +71,21 @@ type SearchResult struct {
 // When using direct DB, it uses CombinedStore's bleve-backed scored search.
 // excludeTags filters out memories with any of the given tags (nil = DefaultExcludeTags).
 func (b *Backend) SearchMemoriesWithScore(query string, limit int, minScore float64, excludeTags []string) ([]SearchResult, error) {
+	return b.searchMemoriesWithScore(query, limit, minScore, excludeTags, "")
+}
+
+func (b *Backend) searchMemoriesWithScore(query string, limit int, minScore float64, excludeTags []string, category string) ([]SearchResult, error) {
 	ctx, cancel := b.rpcCtx()
 	defer cancel()
 
 	var results []SearchResult
 	if b.useGRPC {
-		resp, err := b.grpcClient.Memory.Search(ctx, &grpcapi.MemorySearchRequest{Query: query, Limit: int32(limit), ExcludeTags: excludeTags, IncludeAll: excludeTags != nil && len(excludeTags) == 0})
+		resp, err := b.grpcClient.Memory.Search(ctx, &grpcapi.MemorySearchRequest{Query: query, Category: category, Limit: int32(limit), ExcludeTags: excludeTags, IncludeAll: excludeTags != nil && len(excludeTags) == 0})
 		if err != nil {
 			return nil, err
+		}
+		if category != "" && !resp.SupportsCategoryFilter {
+			return nil, fmt.Errorf("daemon does not support category-filtered search; restart it with the current aide binary")
 		}
 		if !resp.SupportsSearchOptions && (minScore > 0 || excludeTags != nil) {
 			return nil, fmt.Errorf("daemon does not support scored or filtered search; restart it with the current aide binary")
@@ -98,7 +105,7 @@ func (b *Backend) SearchMemoriesWithScore(query string, limit int, minScore floa
 	if !ok {
 		return nil, fmt.Errorf("backend does not support scored memory search")
 	}
-	hits, err := searcher.SearchMemoriesWithScore(query, limit, excludeTags)
+	hits, err := searcher.SearchMemoriesInCategory(query, limit, excludeTags, category)
 	if err != nil {
 		return nil, err
 	}

@@ -74,6 +74,7 @@ message MemorySearchResponse {
   repeated Memory memories = 1;
   repeated double scores = 2;
   bool supports_search_options = 3;
+  bool supports_category_filter = 4;
 }
 
 message MemoryListRequest {

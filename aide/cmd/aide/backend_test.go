@@ -217,6 +217,48 @@ func TestMemorySearchParity(t *testing.T) {
 	}
 }
 
+func TestMemorySearchCategory(t *testing.T) {
+	for _, daemon := range []bool{false, true} {
+		path := filepath.Join(t.TempDir(), "memory.db")
+		if daemon {
+			path = startDaemonWithStore(t, func(path string) (store.Store, error) { return store.NewCombinedStore(path) })
+		}
+		b, err := NewBackend(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range []*memory.Memory{
+			{ID: "01", Category: memory.CategorySession, Content: "kestrel"},
+			{ID: "02", Category: memory.CategoryGotcha, Content: "kestrel", Tags: []string{"forget"}},
+			{ID: "03", Category: memory.CategoryGotcha, Content: "a distant kestrel sighting"},
+		} {
+			if err := b.Store().AddMemory(m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := b.Close(); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			args []string
+			want string
+		}{
+			{[]string{"--category=gotcha", "kestrel", "--limit=1"}, "03:"},
+			{[]string{"kestrel", "--category=learning"}, "No matching memories"},
+			{[]string{"kestrel", "--category=gotcha", "--all", "--limit=1"}, "02:"},
+		} {
+			out := captureStdout(t, func() {
+				if err := cmdSearch(path, tc.args); err != nil {
+					t.Error(err)
+				}
+			})
+			if !strings.Contains(out, tc.want) || strings.Count(out, "\n") != 1 {
+				t.Fatalf("daemon=%v %v: got %q, want %q", daemon, tc.args, out, tc.want)
+			}
+		}
+	}
+}
+
 func TestReflectAcceptDaemonRetry(t *testing.T) {
 	path := startDaemonWithStore(t, func(path string) (store.Store, error) { return store.NewCombinedStore(path) })
 	b, err := NewBackend(path)
