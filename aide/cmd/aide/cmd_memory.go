@@ -18,6 +18,7 @@ import (
 func cmdMemoryDispatcher(dbPath string, args []string) error {
 	return dispatchSubcmd("memory", args, printMemoryUsage, []subcmd{
 		{name: "add", handler: func(a []string) error { return cmdAdd(dbPath, a) }},
+		{name: "get", handler: func(a []string) error { return cmdGetMemory(dbPath, a) }},
 		{name: "delete", handler: func(a []string) error { return cmdDelete(dbPath, a) }},
 		{name: "tag", handler: func(a []string) error { return cmdTag(dbPath, a) }},
 		{name: "search", handler: func(a []string) error { return cmdSearch(dbPath, a) }},
@@ -38,6 +39,7 @@ Usage:
 
 Subcommands:
   add        Add a memory (writes to bbolt + search index)
+  get ID     Read the full memory record by its exact ID (JSON)
   delete     Delete a memory by ID (or "all" to clear)
   tag        Edit tags on a memory (--add=X,Y --remove=A,B)
   search     Full-text search (fuzzy, prefix, substring matching)
@@ -84,6 +86,25 @@ Examples:
   aide memory tag 1234567890 --add=forget          # Soft-delete (forget) a memory
   aide memory tag 1234567890 --remove=forget        # Unforget a memory
   aide memory tag 1234567890 --add=personal,private  # Add multiple tags`)
+}
+
+func cmdGetMemory(dbPath string, args []string) error {
+	if len(args) != 1 || args[0] == "" {
+		return fmt.Errorf("usage: aide memory get ID")
+	}
+	backend, err := NewBackend(dbPath)
+	if err != nil {
+		return err
+	}
+	defer backend.Close()
+	m, err := backend.GetMemory(args[0])
+	if err != nil {
+		return fmt.Errorf("get memory %q: %w", args[0], err)
+	}
+	if m == nil {
+		return fmt.Errorf("memory %q not found", args[0])
+	}
+	return printJSON(m)
 }
 
 func cmdAdd(dbPath string, args []string) error {

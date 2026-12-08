@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -273,5 +275,46 @@ func TestReindexThroughLiveDaemon(t *testing.T) {
 	hits, err := b.SearchMemoriesWithScore("kestrel", 1, 0, nil)
 	if err != nil || len(hits) != 1 || hits[0].Memory.ID != "missing" {
 		t.Fatalf("got %v, %v", hits, err)
+	}
+}
+
+func TestMemoryGetByID(t *testing.T) {
+	for _, mode := range []string{"direct", "daemon"} {
+		t.Run(mode, func(t *testing.T) {
+			var path string
+			if mode == "daemon" {
+				path = startDaemonForTest(t)
+			} else {
+				path = filepath.Join(t.TempDir(), "memory.db")
+			}
+			b, err := NewBackend(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := &memory.Memory{ID: "read-by-id", Content: strings.Repeat("long record ", 40), Category: memory.CategoryLearning, Tags: []string{"example"}}
+			if err := b.Store().AddMemory(want); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.Close(); err != nil {
+				t.Fatal(err)
+			}
+			out := captureStdout(t, func() {
+				if err := cmdMemoryDispatcher(path, []string{"get", want.ID}); err != nil {
+					t.Error(err)
+				}
+			})
+			var got memory.Memory
+			if err := json.Unmarshal([]byte(out), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.ID != want.ID || got.Content != want.Content || got.Category != want.Category || len(got.Tags) != 1 || got.Tags[0] != "example" {
+				t.Fatalf("unexpected record: %+v", got)
+			}
+			for _, args := range [][]string{{"get"}, {"get", "absent"}, {"get", "first", "second"}} {
+				if err := cmdMemoryDispatcher(path, args); err == nil {
+					t.Errorf("expected failure for %v", args)
+				}
+			}
+		})
 	}
 }
