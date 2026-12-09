@@ -311,37 +311,31 @@ table tr:last-child td {
   top: 100%;
   left: 0;
   width: min(16rem, 52vw);
-  padding: 0.7rem 0.85rem;
-  border: 1px solid var(--border, #d5d5dd);
-  border-radius: 12px;
-  background: var(--elevated, #fafafd);
-  color: var(--muted, #53535e);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
-  font: 400 0.82rem/1.5 var(--sans, system-ui);
-  text-align: left;
+  padding: 0.6rem 0.8rem;
+  background: var(--ifm-background-surface-color, Canvas);
+  border: 1px solid var(--ifm-toc-border-color, currentColor);
+  border-inline-start: 2px solid var(--ifm-color-primary, LinkText);
+  border-radius: var(--ifm-global-radius, 0.5rem);
+  box-shadow: var(--ifm-global-shadow-lw);
+  color: var(--ifm-font-color-base, CanvasText);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 1.45;
+  text-align: start;
   white-space: normal;
-  cursor: inherit;
 }
 
-a:hover > .citation-tip,
-a:focus-visible > .citation-tip {
+.hook-citation:hover > .citation-tip,
+.hook-citation:focus-visible > .citation-tip {
   display: block;
 }
 
 .citation-tip strong {
   display: block;
-  color: var(--text, #24242c);
-  font: 600 1rem/1.3 var(--serif, Georgia, serif);
-  padding-bottom: 0.35rem;
-  margin-bottom: 0.4rem;
-  border-bottom: 1px solid var(--border, #d5d5dd);
-}
-
-[data-theme="dark"] .citation-tip {
-  --elevated: #18181f;
-  --border: #32323e;
-  --text: #ededf1;
-  --muted: #b9b9c4;
+  margin-bottom: 0.2rem;
+  font-size: 0.875rem;
+  font-weight: var(--ifm-heading-font-weight, 600);
 }
 
 tr:last-child .citation-tip {
