@@ -44,7 +44,7 @@
     ]
   },
   "engines": {
-    "node": ">=20.0"
+    "node": ">=22.12.0"
   },
   "overrides": {
     "tinypool": "2.2.0",
