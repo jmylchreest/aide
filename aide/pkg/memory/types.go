@@ -250,6 +250,7 @@ var DefaultExcludeTags = []string{"forget"}
 
 // SearchOptions configures memory search behavior.
 type SearchOptions struct {
+	AfterID     string // Exclusive cursor for paged reads in key order.
 	Category    Category
 	Plan        string
 	Tags        []string

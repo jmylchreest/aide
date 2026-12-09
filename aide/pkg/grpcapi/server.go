@@ -115,7 +115,7 @@ type Server struct {
 	// analyzers run so the analyzer doesn't operate on stale index entries.
 	// Returns (removed, refreshed, err). Set by the daemon when the file
 	// watcher is enabled; nil otherwise.
-	codeReconciler func() (int, int, error)
+	codeReconciler func(context.Context) (*CodeReconcileResponse, error)
 }
 
 // NewServer creates a new gRPC server.
@@ -237,20 +237,20 @@ func (s *Server) SetFindingsRunner(r *findings.Runner) {
 
 // SetCodeReconciler installs the reconcile callback used to refresh the code
 // index before project-wide analyzers run. Pass nil to disable.
-func (s *Server) SetCodeReconciler(fn func() (int, int, error)) {
+func (s *Server) SetCodeReconciler(fn func(context.Context) (*CodeReconcileResponse, error)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.codeReconciler = fn
 }
 
-func (s *Server) reconcileCode() (int, int, error) {
+func (s *Server) reconcileCode(ctx context.Context) (*CodeReconcileResponse, error) {
 	s.mu.RLock()
 	fn := s.codeReconciler
 	s.mu.RUnlock()
 	if fn == nil {
-		return 0, 0, nil
+		return nil, nil
 	}
-	return fn()
+	return fn(ctx)
 }
 
 // SetMCPTools sets the list of registered MCP tools.
@@ -429,6 +429,25 @@ func (s *memoryServiceImpl) Search(ctx context.Context, req *MemorySearchRequest
 		limit = 10
 	}
 
+	if scored, ok := s.store.(store.ScoredMemorySearcher); ok {
+		exclude := req.ExcludeTags
+		if req.IncludeAll {
+			exclude = []string{}
+		}
+		hits, err := scored.SearchMemoriesInCategory(req.Query, limit, exclude, req.Category)
+		if err != nil {
+			return nil, err
+		}
+		response := &MemorySearchResponse{SupportsSearchOptions: true, SupportsCategoryFilter: true}
+		for _, hit := range hits {
+			response.Memories = append(response.Memories, memoryToProto(hit.Memory))
+			response.Scores = append(response.Scores, hit.Score)
+		}
+		return response, nil
+	}
+	if req.Category != "" {
+		return nil, fmt.Errorf("store does not support category-filtered search")
+	}
 	memories, err := s.store.SearchMemories(req.Query, limit)
 	if err != nil {
 		return nil, err
@@ -451,6 +470,7 @@ func (s *memoryServiceImpl) List(ctx context.Context, req *MemoryListRequest) (*
 	}
 
 	opts := memory.SearchOptions{
+		AfterID: req.AfterId, Tags: req.Tags,
 		Category: memory.Category(req.Category),
 		Limit:    limit,
 	}
@@ -478,6 +498,20 @@ func (s *memoryServiceImpl) Delete(ctx context.Context, req *MemoryDeleteRequest
 	return &MemoryDeleteResponse{
 		Success: true,
 	}, nil
+}
+
+func (s *memoryServiceImpl) Reindex(ctx context.Context, req *MemoryReindexRequest) (*MemoryReindexResponse, error) {
+	r, ok := s.store.(interface {
+		ReindexMemories(context.Context) (uint64, error)
+	})
+	if !ok {
+		return nil, status.Error(codes.FailedPrecondition, "memory store has no search index")
+	}
+	count, err := r.ReindexMemories(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &MemoryReindexResponse{Count: count}, nil
 }
 
 func (s *memoryServiceImpl) Clear(ctx context.Context, req *MemoryClearRequest) (*MemoryClearResponse, error) {
@@ -1390,6 +1424,19 @@ func (s *codeServiceImpl) Stats(ctx context.Context, req *CodeStatsRequest) (*Co
 	}, nil
 }
 
+func (s *codeServiceImpl) Reconcile(ctx context.Context, req *CodeReconcileRequest) (*CodeReconcileResponse, error) {
+	scoped, release, err := s.server.checkoutFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	res, err := scoped.reconcileCode(ctx)
+	if err == nil && res == nil {
+		return nil, status.Error(codes.FailedPrecondition, "code reconciler unavailable for this checkout")
+	}
+	return res, err
+}
+
 func (s *codeServiceImpl) Index(req *CodeIndexRequest, stream grpc.ServerStreamingServer[CodeIndexEvent]) error {
 	scoped, release, err := s.server.checkoutFor(stream.Context())
 	if err != nil {
@@ -1633,10 +1680,10 @@ func (s *codeServiceImpl) RunDeadCodeAnalysis(ctx context.Context, req *CodeRunD
 		return nil, fmt.Errorf("findings store not available")
 	}
 
-	if removed, refreshed, err := s.server.reconcileCode(); err != nil {
+	if res, err := s.server.reconcileCode(ctx); err != nil {
 		return nil, fmt.Errorf("reconcile code index: %w", err)
-	} else if removed > 0 || refreshed > 0 {
-		fmt.Printf("reconcile before deadcode: removed %d, refreshed %d\n", removed, refreshed)
+	} else if res.GetRemoved() > 0 || res.GetRefreshed() > 0 {
+		fmt.Printf("reconcile before deadcode: removed %d, refreshed %d\n", res.Removed, res.Refreshed)
 	}
 
 	stats, err := cs.Stats()
@@ -3245,6 +3292,23 @@ func (s *instinctServiceImpl) Add(ctx context.Context, req *InstinctAddRequest) 
 		bus.Publish(p)
 	}
 	return &InstinctAddResponse{Proposal: instinctProposalToProto(p)}, nil
+}
+
+func (s *instinctServiceImpl) Accept(ctx context.Context, req *InstinctAcceptRequest) (*InstinctAcceptResponse, error) {
+	ps, err := s.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	m, err := ps.AcceptInstinctProposal(req.Id, req.Content, req.Supersedes)
+	if err != nil {
+		return nil, err
+	}
+	if bus := s.server.InstinctBus(); bus != nil {
+		if p, err := ps.GetInstinctProposal(req.Id); err == nil && p != nil {
+			bus.Publish(p)
+		}
+	}
+	return &InstinctAcceptResponse{Memory: memoryToProto(m)}, nil
 }
 
 func (s *instinctServiceImpl) UpdateStatus(ctx context.Context, req *InstinctUpdateStatusRequest) (*InstinctUpdateStatusResponse, error) {

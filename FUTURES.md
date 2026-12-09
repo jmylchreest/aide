@@ -266,19 +266,19 @@ Decisions pages whenever those grow a live-tail toggle.
 
 ---
 
-## Friction detection in OpenCode (blocked on upstream)
+## Friction detection in OpenCode V1 (blocked on upstream; solved on V2)
 
 The friction instinct detector reads `observe.Event.Error`, populated when a
 tool call fails. On Claude Code this works via the `PostToolUseFailure` hook,
-and Codex mirrors that registration. **OpenCode has no equivalent**: its plugin
-API exposes only `tool.execute.after`, which fires on success — when a native
-tool throws, no hook runs, so the failure is invisible to aide.
+and Codex mirrors that registration.
 
-There is an open OpenCode feature request to add a `tool.execute.error` hook
-(anomalyco/opencode#10027). Until it lands, native-tool friction is uncapturable
-under OpenCode. (MCP-tool failures are unaffected — the Go MCP middleware sets
-`Error` directly, independent of the harness.)
+**OpenCode V2** reports failures: `tool.hook("execute.after")` fires with
+`status: "error"`, and `src/opencode/v2.ts` routes `error.message` (a
+non-enumerable property — read it explicitly) through `recordToolEvent`.
 
-When the upstream hook ships: register it in `src/opencode/hooks.ts` and route
-its error payload through `recordToolEvent({ errorText })`, mirroring the
-Claude Code `PostToolUseFailure` handler in `src/hooks/tool-observe.ts`.
+**OpenCode V1** still has no equivalent: `tool.execute.after` fires only on
+success, so native-tool failures are invisible there. There is an open
+OpenCode feature request for a `tool.execute.error` hook
+(anomalyco/opencode#10027); if it ships for V1, wire it in `src/opencode/v1.ts`
+to the engine's `toolAfter` with an error result, as v2.ts does. (MCP-tool
+failures are unaffected — the Go MCP middleware sets `Error` directly.)

@@ -111,6 +111,7 @@ type SessionDecision struct {
 func cmdSession(dbPath string, args []string) error {
 	return dispatchSubcmd("session", args, printSessionUsage, []subcmd{
 		{name: "init", handler: func(a []string) error { return sessionInit(dbPath, a) }},
+		{name: "context", handler: func(a []string) error { return sessionContext(dbPath, a) }},
 		{name: "end", handler: func(a []string) error { return sessionEnd(dbPath, a) }},
 	})
 }
@@ -123,13 +124,16 @@ Usage:
 
 Subcommands:
   init       Initialize a new session (reset state, cleanup, fetch context)
+  context    Fetch session context without running startup cleanup or import
   end        End a session (record end message, clear transient state)
 
 Options:
-  init:
+  init and context:
     --project=NAME       Project name for memory filtering
-    --cleanup-age=DUR    Max age for stale agent entries (default: 30m)
     --session-limit=N    Number of recent sessions to include (default: 3)
+  init only:
+    --cleanup-age=DUR    Max age for stale agent entries (default: 30m)
+    --preserve-mode     Leave the shared project mode in place
     --share-import       Import shared data from .aide/shared/ on session start
     --format=json        Output as JSON (default)
   end:
@@ -270,7 +274,6 @@ func sessionEndPublish(backend *Backend, dbPath string) int {
 // 5. Fetch decisions (latest per topic)
 // 6. Fetch recent session memories
 func sessionInit(dbPath string, args []string) error {
-	project := parseFlag(args, "--project=")
 	cleanupAge := DefaultSessionCleanupAge
 
 	if dur := parseFlag(args, "--cleanup-age="); dur != "" {
@@ -291,8 +294,12 @@ func sessionInit(dbPath string, args []string) error {
 
 	result := SessionInitResult{}
 
-	// 1. Delete global state keys
+	// A mode can start while another OpenCode location is initializing.
+	preserveMode := hasFlag(args, "--preserve-mode")
 	for _, key := range sessionStateKeys {
+		if preserveMode && key == "mode" {
+			continue
+		}
 		if err := backend.DeleteState(key); err == nil {
 			result.StateKeysDeleted++
 		}
@@ -323,13 +330,27 @@ func sessionInit(dbPath string, args []string) error {
 		}
 	}
 
-	// 4-7. Gather context (skip if project root is invalid)
-	if validateProjectRoot(dbPath) {
-		sessionFetchContext(backend, project, sessionLimit, &result)
-	}
+	return writeSessionContext(backend, args, sessionLimit, true, &result)
+}
 
-	// Ensure nil slices become empty arrays in JSON
-	sessionInitDefaults(&result)
+func sessionContext(dbPath string, args []string) error {
+	sessionLimit, err := parseIntFlag(args, "--session-limit=", DefaultSessionLimit)
+	if err != nil {
+		return err
+	}
+	backend, err := NewBackend(dbPath)
+	if err != nil {
+		return err
+	}
+	defer backend.Close()
+	return writeSessionContext(backend, args, sessionLimit, false, &SessionInitResult{})
+}
+
+func writeSessionContext(backend *Backend, args []string, sessionLimit int, refreshPeers bool, result *SessionInitResult) error {
+	if validateProjectRoot(backend.dbPath) {
+		sessionFetchContext(backend, parseFlag(args, "--project="), sessionLimit, refreshPeers, result)
+	}
+	sessionInitDefaults(result)
 
 	out, err := json.Marshal(result)
 	if err != nil {
@@ -394,7 +415,7 @@ func autoImportShared(backend *Backend, sharedDir string) int {
 // When memory scoring is enabled (default), memories are sorted by computed
 // priority score (highest first). When scoring is disabled via
 // AIDE_MEMORY_SCORING_DISABLED=1, chronological ULID order is preserved.
-func sessionFetchContext(backend *Backend, project string, sessionLimit int, result *SessionInitResult) {
+func sessionFetchContext(backend *Backend, project string, sessionLimit int, refreshPeers bool, result *SessionInitResult) {
 	now := time.Now()
 	cfg := memoryScoringConfig()
 
@@ -407,52 +428,79 @@ func sessionFetchContext(backend *Backend, project string, sessionLimit int, res
 	bs := &budgetState{budget: config.Get().Memory.InjectionTokenBudget}
 	bs.remaining = bs.budget
 
-	// Global memories (scope:global tag) — exclude forgotten and partials
-	globalMems, err := backend.ListMemories("global", 100, nil)
-	if err == nil {
-		var filtered []*memory.Memory
-		for _, m := range globalMems {
-			if hasAllTags(m.Tags, []string{"scope:global"}) && !memory.HasAnyTag(m.Tags, []string{"partial"}) {
-				filtered = append(filtered, m)
+	// Retrieve eligible records in pages so the daemon response and ranking pool
+	// stay bounded even when a project has years of memories.
+	seen := make(map[string]bool)
+	sessions := make(recentSessionCollector)
+	selectRanked := func(category memory.Category, tag string, maximum int) ([]memory.ScoredMemory, bool) {
+		var best []memory.ScoredMemory
+		overflow := false
+		err := visitSessionMemories(backend, category, tag, func(page []*memory.Memory) {
+			var eligible []*memory.Memory
+			for _, m := range page {
+				if category == "" && sessionLimit > 0 {
+					sessions.add(m)
+				}
+				if !seen[m.ID] && !memory.HasAnyTag(m.Tags, []string{"partial", "session-summary"}) {
+					eligible = append(eligible, m)
+				}
 			}
-		}
-		sorted := scoreAndSort(filtered, now, cfg)
-		for _, sm := range sorted {
-			if !bs.take(sm.Memory.Content) {
-				break // budget exhausted — drop this and all lower-ranked
+			best = append(best, scoreAndSort(eligible, now, cfg)...)
+			if cfg.ScoringEnabled {
+				sort.SliceStable(best, func(i, j int) bool { return best[i].Score > best[j].Score })
 			}
-			result.GlobalMemories = append(result.GlobalMemories, memoryToSession(sm.Memory, sm.Score))
+			if len(best) > maximum {
+				overflow = true
+				best = best[:maximum]
+			}
+		})
+		if err != nil {
+			return nil, false
 		}
+		return best, overflow
 	}
-
-	// Project memories — exclude partials, cap at DefaultProjectMemoryLimit
+	globals, _ := selectRanked("global", "scope:global", 100)
+	for _, sm := range globals {
+		if !bs.take(sm.Memory.Content) {
+			break
+		}
+		seen[sm.Memory.ID] = true
+		result.GlobalMemories = append(result.GlobalMemories, memoryToSession(sm.Memory, sm.Score))
+	}
 	if project != "" {
-		projectMems, err := backend.ListMemories("", 1000, nil)
-		if err == nil {
-			projectTag := "project:" + project
-			var filtered []*memory.Memory
-			for _, m := range projectMems {
-				if hasAllTags(m.Tags, []string{projectTag}) && !memory.HasAnyTag(m.Tags, []string{"partial"}) {
-					filtered = append(filtered, m)
-				}
-			}
-			sorted := scoreAndSort(filtered, now, cfg)
-			// Cap project memories with overflow hint
-			if len(sorted) > DefaultProjectMemoryLimit {
-				sorted = sorted[:DefaultProjectMemoryLimit]
+		ranked, overflow := selectRanked("", "project:"+project, DefaultProjectMemoryLimit)
+		result.ProjectMemoryOverflow = overflow
+		for _, sm := range ranked {
+			if !bs.take(sm.Memory.Content) {
 				result.ProjectMemoryOverflow = true
+				break
 			}
-			for _, sm := range sorted {
-				if !bs.take(sm.Memory.Content) {
-					// Budget exhausted: drop this and all lower-ranked project
-					// memories, and flag the overflow so the plugin hints at it.
-					result.ProjectMemoryOverflow = true
-					break
-				}
-				result.ProjectMemories = append(result.ProjectMemories, memoryToSession(sm.Memory, sm.Score))
-			}
+			seen[sm.Memory.ID] = true
+			result.ProjectMemories = append(result.ProjectMemories, memoryToSession(sm.Memory, sm.Score))
 		}
 	}
+	// Keep optional history within its own allowance. Decisions are independent.
+	remaining := bs.budget
+	var history []*SessionGroup
+	for _, g := range sessions.latest(sessionLimit) {
+		kept := g.Memories[:0]
+		for _, m := range g.Memories {
+			if seen[m.ID] {
+				continue
+			}
+			cost := code.EstimateTokensForText(m.Content)
+			if bs.budget > 0 && cost > remaining {
+				continue
+			}
+			remaining -= cost
+			kept = append(kept, m)
+		}
+		g.Memories = kept
+		if len(kept) > 0 {
+			history = append(history, g)
+		}
+	}
+	result.RecentSessions = history
 
 	// Own decisions first (latest per topic), then the estate cascade.
 	seenTopics := make(map[string]bool)
@@ -481,7 +529,11 @@ func sessionFetchContext(backend *Backend, project string, sessionLimit int, res
 		}
 	}
 	result.Decisions = append(result.Decisions, cascadeDecisions(backend.dbPath, seenTopics)...)
-	result.Decisions = append(result.Decisions, peerDecisions(backend.dbPath, seenTopics)...)
+	if refreshPeers {
+		result.Decisions = append(result.Decisions, peerDecisions(backend.dbPath, seenTopics)...)
+	} else {
+		result.Decisions = append(result.Decisions, collectPeerDecisions(backend.dbPath, seenTopics, subscription.CachedRoot)...)
+	}
 
 	// Highest precedence first so guardrails lead the injected block; the
 	// ring order (local > parent > peer) is preserved within a weight, and
@@ -489,11 +541,6 @@ func sessionFetchContext(backend *Backend, project string, sessionLimit int, res
 	sort.SliceStable(result.Decisions, func(i, j int) bool {
 		return result.Decisions[i].Precedence > result.Decisions[j].Precedence
 	})
-
-	// Recent sessions (grouped by session tag)
-	if project != "" && sessionLimit > 0 {
-		result.RecentSessions = fetchRecentSessions(backend, project, sessionLimit)
-	}
 
 	sessionFetchCodebaseMap(backend, result)
 	sessionFetchEstate(backend, result)
@@ -573,6 +620,14 @@ const peerSyncMaxAge = time.Hour
 // seenTopics is read and updated so callers can layer rings in precedence
 // order; shared by session init and `aide decision list --origin`.
 func peerDecisions(dbPath string, seenTopics map[string]bool) []SessionDecision {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return collectPeerDecisions(dbPath, seenTopics, func(root string, sub config.SubscriptionConfig) (string, error) {
+		return subscription.EnsureFresh(ctx, root, sub, peerSyncMaxAge)
+	})
+}
+
+func collectPeerDecisions(dbPath string, seenTopics map[string]bool, shareRootFor func(string, config.SubscriptionConfig) (string, error)) []SessionDecision {
 	if v := os.Getenv("AIDE_CASCADE_DISABLED"); v == "1" || strings.EqualFold(v, "true") {
 		return nil
 	}
@@ -582,10 +637,8 @@ func peerDecisions(dbPath string, seenTopics map[string]bool) []SessionDecision 
 	}
 	var out []SessionDecision
 	root := store.ProjectRootFromDB(dbPath)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	for _, sub := range subs {
-		shareRoot, err := subscription.EnsureFresh(ctx, root, sub, peerSyncMaxAge)
+		shareRoot, err := shareRootFor(root, sub)
 		if err != nil {
 			continue
 		}
@@ -810,101 +863,103 @@ func validateProjectRoot(dbPath string) bool {
 	return true
 }
 
-// fetchRecentSessions returns the most recent session groups for a project.
-// For each session, it prefers session-summary memories over raw partials.
-// If a session-summary exists, only that is included. Otherwise, non-partial
-// memories are included (decisions, learnings, etc.) as a fallback.
-func fetchRecentSessions(backend *Backend, project string, limit int) []*SessionGroup {
-	allMems, err := backend.ListMemories("", 1000, nil)
-	if err != nil {
+func visitSessionMemories(backend *Backend, category memory.Category, tag string, visit func([]*memory.Memory)) error {
+	const pageSize = 128
+	opts := memory.SearchOptions{Category: category, Tags: []string{tag}, Limit: pageSize}
+	for {
+		page, err := backend.Store().ListMemories(opts)
+		if err != nil {
+			return err
+		}
+		if len(page) == 0 {
+			return nil
+		}
+		last := page[len(page)-1].ID
+		if last <= opts.AfterID {
+			// Older daemons ignore cursors. Keep their first page and stop.
+			return nil
+		}
+		// Defensively filter results from daemons predating scoped list requests.
+		filtered := make([]*memory.Memory, 0, len(page))
+		for _, m := range page {
+			if hasAllTags(m.Tags, opts.Tags) {
+				filtered = append(filtered, m)
+			}
+		}
+		visit(filtered)
+		if len(page) < pageSize {
+			return nil
+		}
+		opts.AfterID = last
+	}
+}
+
+// Session IDs and creation times may be imported, so ULID ordering alone
+// cannot determine which group was active most recently.
+type recentSession struct {
+	last    time.Time
+	summary *memory.Memory
+	others  []*memory.Memory
+}
+type recentSessionCollector map[string]*recentSession
+
+func (c recentSessionCollector) add(m *memory.Memory) {
+	var id string
+	for _, tag := range m.Tags {
+		if strings.HasPrefix(tag, "session:") {
+			id = strings.TrimPrefix(tag, "session:")
+			break
+		}
+	}
+	if id == "" {
+		return
+	}
+	g := c[id]
+	if g == nil {
+		g = &recentSession{}
+		c[id] = g
+	}
+	if m.CreatedAt.After(g.last) {
+		g.last = m.CreatedAt
+	}
+	if memory.HasAnyTag(m.Tags, []string{"partial"}) {
+		return
+	}
+	if memory.HasAnyTag(m.Tags, []string{"session-summary"}) {
+		if g.summary == nil || !m.CreatedAt.Before(g.summary.CreatedAt) {
+			g.summary = m
+			g.others = nil
+		}
+	} else if g.summary == nil {
+		g.others = append(g.others, m)
+	}
+}
+
+func (c recentSessionCollector) latest(limit int) []*SessionGroup {
+	if limit <= 0 {
 		return nil
 	}
-
-	projectTag := "project:" + project
-
-	// Track per-session: summaries, non-partial memories, and latest timestamp
-	type sessionData struct {
-		summaries  []*memory.Memory
-		nonPartial []*memory.Memory
-		lastAt     string
+	groups := make([]*SessionGroup, 0, len(c))
+	for id, g := range c {
+		records := g.others
+		if g.summary != nil {
+			records = []*memory.Memory{g.summary}
+		}
+		if len(records) > 0 {
+			groups = append(groups, &SessionGroup{SessionID: id, LastAt: g.last.Format(time.RFC3339), Memories: records})
+		}
 	}
-	sessionMap := make(map[string]*sessionData)
-
-	for _, m := range allMems {
-		hasProject := false
-		var sessionID string
-
-		for _, tag := range m.Tags {
-			if tag == projectTag {
-				hasProject = true
-			}
-			if strings.HasPrefix(tag, "session:") {
-				sessionID = strings.TrimPrefix(tag, "session:")
-			}
+	sort.Slice(groups, func(i, j int) bool {
+		a, b := groups[i].SessionID, groups[j].SessionID
+		if c[a].last.Equal(c[b].last) {
+			return a > b
 		}
-
-		if !hasProject || sessionID == "" {
-			continue
-		}
-
-		data, ok := sessionMap[sessionID]
-		if !ok {
-			data = &sessionData{}
-			sessionMap[sessionID] = data
-		}
-
-		ts := m.CreatedAt.Format(time.RFC3339)
-		if data.lastAt == "" || ts > data.lastAt {
-			data.lastAt = ts
-		}
-
-		isSummary := memory.HasAnyTag(m.Tags, []string{"session-summary"})
-		isPartial := memory.HasAnyTag(m.Tags, []string{"partial"})
-
-		if isSummary && !isPartial {
-			// Non-partial session summary — highest priority
-			data.summaries = append(data.summaries, m)
-		} else if !isPartial {
-			// Non-partial, non-summary memory (decisions, learnings, etc.)
-			data.nonPartial = append(data.nonPartial, m)
-		}
-		// Skip raw partials entirely — they are granular tool-event records
-	}
-
-	// Build SessionGroups, preferring summaries over raw memories
-	sessions := make([]*SessionGroup, 0, len(sessionMap))
-	for sid, data := range sessionMap {
-		group := &SessionGroup{
-			SessionID: sid,
-			LastAt:    data.lastAt,
-		}
-		switch {
-		case len(data.summaries) > 0:
-			// Use the most recent summary only
-			latest := data.summaries[0]
-			for _, s := range data.summaries[1:] {
-				if s.CreatedAt.After(latest.CreatedAt) {
-					latest = s
-				}
-			}
-			group.Memories = []*memory.Memory{latest}
-		case len(data.nonPartial) > 0:
-			group.Memories = data.nonPartial
-		default:
-			// Session has only partials — skip it
-			continue
-		}
-		sessions = append(sessions, group)
-	}
-
-	sort.Slice(sessions, func(i, j int) bool {
-		return sessions[i].LastAt > sessions[j].LastAt
+		return c[a].last.After(c[b].last)
 	})
-
-	if len(sessions) > limit {
-		sessions = sessions[:limit]
+	if len(groups) > limit {
+		groups = groups[:limit]
 	}
-	return sessions
+	return groups
 }
 
 // sessionInitDefaults ensures nil slices become empty arrays in JSON output.

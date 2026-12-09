@@ -120,7 +120,7 @@ Hooks are implemented through the plugin system. OpenCode's session events are m
 
 - No native status line support
 - Subagent tracking is observational (no spawn control)
-- Persistence uses re-prompting instead of stop-blocking
+- V1 re-prompts after `session.idle` when persistence requires more work. V2 can queue synthetic input during `session.experimental.idle` to continue the active execution.
 
 ### Codex CLI
 

@@ -166,6 +166,8 @@ export function toolFailureText(
 
 export interface ToolObserveInput {
   toolName: string;
+  /** Original host spelling when the adapter canonicalizes the tool name. */
+  rawToolName?: string;
   toolInput?: {
     file_path?: string;
     offset?: number;
@@ -206,19 +208,20 @@ export interface ToolObserveInput {
  * pollute the dashboard with an "other" bucket.
  *
  * Lookup order: exact → case-insensitive → cross-harness alias.
+ * Exported so host adapters map names onto the same vocabulary.
  */
-function canonicalTool(name: string): string | undefined {
+export function canonicalToolName(name: string): string | undefined {
+  const key = name.toLowerCase();
   return (
-    Object.keys(NATIVE_TOOL_TAXONOMY).find(
-      (k) => k.toLowerCase() === name.toLowerCase(),
-    ) ?? TOOL_ALIASES[name.toLowerCase()]
+    Object.keys(NATIVE_TOOL_TAXONOMY).find((k) => k.toLowerCase() === key) ??
+    (Object.hasOwn(TOOL_ALIASES, key) ? TOOL_ALIASES[key] : undefined)
   );
 }
 
 function prepareToolObservation(cwd: string, input: ToolObserveInput) {
   const retrieval = aideRetrievalTool(input.toolName);
   const aideTool = aideWorkTool(input.toolName);
-  const name = canonicalTool(input.toolName) ?? aideTool;
+  const name = canonicalToolName(input.toolName) ?? aideTool;
   const tax = retrieval
     ? {
         category: "consume",
@@ -348,7 +351,7 @@ function toolObservationArgs(
   args.push(
     "--attr=accounting_version=1",
     "--attr=observation_stage=host_result",
-    `--attr=raw_tool=${input.toolName}`,
+    `--attr=raw_tool=${input.rawToolName ?? input.toolName}`,
   );
   for (const [key, value] of Object.entries(retrievalAttrs))
     args.push(`--attr=${key}=${value}`);

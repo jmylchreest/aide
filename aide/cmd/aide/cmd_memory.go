@@ -1,20 +1,24 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jmylchreest/aide/aide/pkg/grpcapi"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
-	"github.com/jmylchreest/aide/aide/pkg/store"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // cmdMemoryDispatcher routes memory subcommands.
 func cmdMemoryDispatcher(dbPath string, args []string) error {
 	return dispatchSubcmd("memory", args, printMemoryUsage, []subcmd{
 		{name: "add", handler: func(a []string) error { return cmdAdd(dbPath, a) }},
+		{name: "get", handler: func(a []string) error { return cmdGetMemory(dbPath, a) }},
 		{name: "delete", handler: func(a []string) error { return cmdDelete(dbPath, a) }},
 		{name: "tag", handler: func(a []string) error { return cmdTag(dbPath, a) }},
 		{name: "search", handler: func(a []string) error { return cmdSearch(dbPath, a) }},
@@ -35,6 +39,7 @@ Usage:
 
 Subcommands:
   add        Add a memory (writes to bbolt + search index)
+  get ID     Read the full memory record by its exact ID (JSON)
   delete     Delete a memory by ID (or "all" to clear)
   tag        Edit tags on a memory (--add=X,Y --remove=A,B)
   search     Full-text search (fuzzy, prefix, substring matching)
@@ -55,6 +60,7 @@ Options:
     --all                  Show all memories including forgotten/excluded
 
   search:
+    --category=TYPE        Restrict matches to this memory category
     --min-score=X          Filter by minimum relevance score
 
   sessions:
@@ -81,6 +87,25 @@ Examples:
   aide memory tag 1234567890 --add=forget          # Soft-delete (forget) a memory
   aide memory tag 1234567890 --remove=forget        # Unforget a memory
   aide memory tag 1234567890 --add=personal,private  # Add multiple tags`)
+}
+
+func cmdGetMemory(dbPath string, args []string) error {
+	if len(args) != 1 || args[0] == "" {
+		return fmt.Errorf("usage: aide memory get ID")
+	}
+	backend, err := NewBackend(dbPath)
+	if err != nil {
+		return err
+	}
+	defer backend.Close()
+	m, err := backend.GetMemory(args[0])
+	if err != nil {
+		return fmt.Errorf("get memory %q: %w", args[0], err)
+	}
+	if m == nil {
+		return fmt.Errorf("memory %q not found", args[0])
+	}
+	return printJSON(m)
 }
 
 func cmdAdd(dbPath string, args []string) error {
@@ -205,28 +230,34 @@ func cmdClearMemories(dbPath string) error {
 }
 
 func cmdReindex(dbPath string) error {
-	cs, err := store.NewCombinedStore(dbPath)
+	b, err := NewBackend(dbPath)
 	if err != nil {
-		return fmt.Errorf("failed to open store: %w", err)
+		return err
 	}
-	defer cs.Close()
-
-	if err := cs.SyncSearchIndex(); err != nil {
-		return fmt.Errorf("reindex failed: %w", err)
+	defer b.Close()
+	var count uint64
+	if b.useGRPC {
+		resp, err := b.grpcClient.Memory.Reindex(context.Background(), &grpcapi.MemoryReindexRequest{})
+		if status.Code(err) == codes.Unimplemented {
+			return fmt.Errorf("running aide daemon does not support online reindex; reload it with the updated binary: %w", err)
+		}
+		if err != nil {
+			return err
+		}
+		count = resp.Count
+	} else {
+		count, err = b.combined.ReindexMemories(context.Background())
+		if err != nil {
+			return err
+		}
 	}
-
-	count, err := cs.SearchCount()
-	if err != nil {
-		return fmt.Errorf("failed to get search count: %w", err)
-	}
-
 	fmt.Printf("Search index rebuilt: %d memories indexed\n", count)
 	return nil
 }
 
 func cmdSearch(dbPath string, args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: aide memory search QUERY [--limit=N] [--min-score=X] [--full] [--latest]")
+		return fmt.Errorf("usage: aide memory search QUERY [--category=TYPE] [--limit=N] [--min-score=X] [--full] [--latest]")
 	}
 
 	// Collect all non-flag arguments as the query (supports multi-word without quotes)
@@ -238,20 +269,20 @@ func cmdSearch(dbPath string, args []string) error {
 	}
 	query := strings.Join(queryParts, " ")
 	if query == "" {
-		return fmt.Errorf("usage: aide memory search QUERY [--limit=N] [--min-score=X] [--full] [--latest]")
+		return fmt.Errorf("usage: aide memory search QUERY [--category=TYPE] [--limit=N] [--min-score=X] [--full] [--latest]")
 	}
 
 	limit := 10
 	minScore := 0.0
-	showFull := hasFlag(args[1:], "--full")
-	latestOnly := hasFlag(args[1:], "--latest")
-	excludeOpts := parseExcludeOpts(args[1:])
+	showFull := hasFlag(args, "--full")
+	latestOnly := hasFlag(args, "--latest")
+	excludeOpts := parseExcludeOpts(args)
 
-	limit, err := parseIntFlag(args[1:], "--limit=", limit)
+	limit, err := parseIntFlag(args, "--limit=", limit)
 	if err != nil {
 		return err
 	}
-	if s := parseFlag(args[1:], "--min-score="); s != "" {
+	if s := parseFlag(args, "--min-score="); s != "" {
 		f, err := strconv.ParseFloat(s, 64)
 		if err != nil {
 			return fmt.Errorf("invalid --min-score= value %q: %w", s, err)
@@ -265,7 +296,7 @@ func cmdSearch(dbPath string, args []string) error {
 	}
 	defer backend.Close()
 
-	results, err := backend.SearchMemoriesWithScore(query, limit, minScore, excludeTagsFromOpts(excludeOpts))
+	results, err := backend.searchMemoriesWithScore(query, limit, minScore, excludeTagsFromOpts(excludeOpts), parseFlag(args, "--category="))
 	if err != nil {
 		return fmt.Errorf("failed to search: %w", err)
 	}

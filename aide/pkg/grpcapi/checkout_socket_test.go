@@ -11,6 +11,8 @@ import (
 
 	"github.com/jmylchreest/aide/aide/pkg/grammar"
 	"github.com/jmylchreest/aide/aide/pkg/store"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestCheckoutSharedSocketAndRestart(t *testing.T) {
@@ -92,6 +94,18 @@ func TestCheckoutSharedSocketAndRestart(t *testing.T) {
 		t.Fatal("clients use different sockets")
 	}
 	ctx := context.Background()
+	// A shared socket must never reconcile the primary checkout on behalf of
+	// a worktree whose own indexer is unavailable.
+	active.SetCodeReconciler(func(context.Context) (*CodeReconcileResponse, error) {
+		return &CodeReconcileResponse{Checked: 8, Removed: 1, Refreshed: 3, Errors: 2}, nil
+	})
+	summary, err := clients[0].Code.Reconcile(ctx, &CodeReconcileRequest{})
+	if err != nil || summary.GetChecked() != 8 || summary.GetRemoved() != 1 || summary.GetRefreshed() != 3 || summary.GetErrors() != 2 {
+		t.Fatalf("primary reconcile summary %v, err %v", summary, err)
+	}
+	if _, err := clients[1].Code.Reconcile(ctx, &CodeReconcileRequest{}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("expected unavailable worktree reconciler, got %v", err)
+	}
 	var wg sync.WaitGroup
 	for _, client := range clients {
 		wg.Add(1)

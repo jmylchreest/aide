@@ -124,7 +124,7 @@ describe("OpenCode retrieval hint delivery", () => {
       ),
     ).toBe(true);
     expect(output.output?.match(/\[aide:context\]/g)).toHaveLength(1);
-    expect(recordFileRead).toHaveBeenCalledWith("aide", cwd, "large.ts", {
+    expect(recordFileRead).toHaveBeenCalledWith("aide", cwd, join(cwd, "large.ts"), {
       identity: { host: "opencode", sessionId: "session", actorId: "session" },
       content,
     });
@@ -165,7 +165,7 @@ describe("OpenCode retrieval hint delivery", () => {
     const output = await execute("read", { filePath: "large.ts" });
     expect(output.output).toContain("[aide:smart-read]");
     expect(output.output).not.toContain("[aide:context]");
-    expect(getPreviousRead).toHaveBeenCalledWith("aide", cwd, "large.ts", {
+    expect(getPreviousRead).toHaveBeenCalledWith("aide", cwd, join(cwd, "large.ts"), {
       host: "opencode",
       sessionId: "session",
       actorId: "session",

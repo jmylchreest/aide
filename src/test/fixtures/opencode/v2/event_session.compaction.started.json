@@ -1,0 +1,17 @@
+{
+  "id": "evt_22c295c8c0027e31GUcG2VjmRL",
+  "created": 1796037237900,
+  "type": "session.compaction.started",
+  "durable": {
+    "aggregateID": "ses_dd3d6a980ffej6e6RYEE0I0G41",
+    "seq": 5,
+    "version": 1
+  },
+  "location": {
+    "directory": "/work"
+  },
+  "data": {
+    "sessionID": "ses_dd3d6a980ffej6e6RYEE0I0G41",
+    "reason": "auto"
+  }
+}

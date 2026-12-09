@@ -1,0 +1,26 @@
+[
+  {
+    "input": {
+      "tool": "bash",
+      "sessionID": "ses_dd3d70376ffezQQ2FCsrZmBZN9",
+      "callID": "call_1796037214820"
+    },
+    "output": {
+      "args": {
+        "command": "echo PROBE_ENV=$PROBE_ENV"
+      }
+    }
+  },
+  {
+    "input": {
+      "tool": "read",
+      "sessionID": "ses_dd3d70376ffezQQ2FCsrZmBZN9",
+      "callID": "call_1796037215199"
+    },
+    "output": {
+      "args": {
+        "filePath": "/nonexistent/probe-missing.txt"
+      }
+    }
+  }
+]

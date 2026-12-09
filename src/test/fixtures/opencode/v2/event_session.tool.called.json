@@ -1,0 +1,22 @@
+{
+  "id": "evt_22c294b760017FMa5epnaw7TKm",
+  "created": 1796037233527,
+  "type": "session.tool.called",
+  "durable": {
+    "aggregateID": "ses_dd3d6b84effeKVaxlCLgwnV9Kk",
+    "seq": 11,
+    "version": 1
+  },
+  "location": {
+    "directory": "/work"
+  },
+  "data": {
+    "sessionID": "ses_dd3d6b84effeKVaxlCLgwnV9Kk",
+    "assistantMessageID": "msg_22c294b42001ftz2T8j3gGImtQ",
+    "id": "call_1796037233483",
+    "input": {
+      "command": "echo PROBE_ENV=$PROBE_ENV"
+    },
+    "executed": false
+  }
+}

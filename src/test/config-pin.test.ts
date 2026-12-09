@@ -11,6 +11,10 @@
  */
 
 import { describe, it, expect } from "vitest";
+import { join } from "path";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import {
   addAideToConfig,
   configuredPluginVersion,
@@ -19,10 +23,12 @@ import {
   isMcpCommandCurrent,
   mcpCommand,
   pluginSpec,
+  readConfig,
   removeAideFromConfig,
   PLUGIN_NAME,
   type OpenCodeConfig,
 } from "../cli/config.js";
+import { nativeMcpServers } from "../lib/opencode-config.js";
 
 describe("pluginSpec", () => {
   it("pins the exact version", () => {
@@ -161,5 +167,167 @@ describe("isAideConfigured / removeAideFromConfig", () => {
     const cleaned = removeAideFromConfig(config);
     expect(cleaned.plugin).toEqual(["other"]);
     expect(cleaned.mcp).toBeUndefined();
+  });
+});
+
+describe("OpenCode V2-shaped configs", () => {
+  const v2: OpenCodeConfig = {
+    plugins: ["other", `${PLUGIN_NAME}@0.1.0`],
+    mcp: {
+      servers: {
+        aide: { type: "local", command: mcpCommand("0.1.0"), disabled: false },
+        other: { type: "local", command: ["x"] },
+      },
+    },
+  };
+
+  it("detects plugin and MCP in V2 shape", () => {
+    expect(isAideConfigured(v2)).toEqual({ plugin: true, mcp: true });
+    expect(configuredPluginVersion(v2)).toBe("0.1.0");
+    expect(isMcpCommandCurrent(v2, "0.1.0")).toBe(true);
+  });
+
+  it("re-pins in place without adding V1-shaped duplicates", () => {
+    const out = addAideToConfig(v2, { version: "0.2.0" });
+    expect(out.plugin).toBeUndefined();
+    expect(out.plugins).toEqual(["other", `${PLUGIN_NAME}@0.2.0`]);
+    const servers = nativeMcpServers(out.mcp?.servers);
+    expect(servers?.aide.command).toEqual(mcpCommand("0.2.0"));
+    expect(servers?.other.command).toEqual(["x"]);
+    expect(out.mcp?.aide).toBeUndefined();
+  });
+
+  it("uninstall removes both shapes and keeps other entries", () => {
+    const out = removeAideFromConfig(v2);
+    expect(out.plugins).toEqual(["other"]);
+    expect(out.mcp).toEqual({ servers: { other: { type: "local", command: ["x"] } } });
+    expect(isAideConfigured(out)).toEqual({ plugin: false, mcp: false });
+  });
+
+  it("does not mutate the input config", () => {
+    const before = JSON.stringify(v2);
+    addAideToConfig(v2, { version: "0.2.0" });
+    removeAideFromConfig(v2);
+    expect(JSON.stringify(v2)).toBe(before);
+  });
+
+  it("re-pins native objects and legacy tuples in place and preserves their options", () => {
+    const options = { related: true };
+    const config: OpenCodeConfig = {
+      plugin: [[`${PLUGIN_NAME}@0.1.0`, options], "old-other"],
+      plugins: [
+        { package: `${PLUGIN_NAME}@0.2.0`, options },
+        "native-other",
+        `${PLUGIN_NAME}@0.1.0`,
+      ],
+    };
+    expect(configuredPluginVersion(config)).toBe("0.2.0");
+    const updated = addAideToConfig(config, { noMcp: true, version: "0.3.0" });
+    expect(updated.plugin).toEqual([[`${PLUGIN_NAME}@0.3.0`, options], "old-other"]);
+    expect(updated.plugins).toEqual([{ package: `${PLUGIN_NAME}@0.3.0`, options }, "native-other"]);
+    expect(removeAideFromConfig(updated)).toMatchObject({
+      plugin: ["old-other"],
+      plugins: ["native-other"],
+    });
+  });
+
+  it("repairs both mixed MCP pins while preserving native disabling and defaults", () => {
+    const config: OpenCodeConfig = {
+      mcp: {
+        aide: { type: "local", command: mcpCommand("0.3.0") },
+        timeout: { catalog: 1234 },
+        servers: { aide: { type: "local", disabled: true, command: mcpCommand("0.2.0") } },
+      },
+    };
+    expect(isMcpCommandCurrent(config, "0.3.0")).toBe(false);
+    const updated = addAideToConfig(config, { version: "0.3.0" });
+    expect(isMcpCommandCurrent(updated, "0.3.0")).toBe(true);
+    expect(nativeMcpServers(updated.mcp?.servers)?.aide).toMatchObject({ disabled: true });
+    expect(updated.mcp?.timeout).toEqual({ catalog: 1234 });
+    expect(nativeMcpServers(config.mcp?.servers)?.aide.command).toEqual(mcpCommand("0.2.0"));
+  });
+
+  it("leaves a legacy MCP server named 'servers' untouched", () => {
+    const servers = { type: "local", command: ["other"] };
+    const config: OpenCodeConfig = { plugins: [], mcp: { servers } };
+    const updated = addAideToConfig(config, { version: "1.0.0" });
+    expect(updated.mcp?.servers).toEqual(servers);
+    expect(updated.mcp?.aide?.command).toEqual(mcpCommand("1.0.0"));
+    expect(removeAideFromConfig(updated).mcp).toEqual({ servers });
+  });
+});
+
+it("refuses to treat an existing unparsable config as empty", () => {
+  const directory = mkdtempSync(join(tmpdir(), "aide-config"));
+  try {
+    const configPath = join(directory, "opencode.json");
+    expect(readConfig(configPath)).toEqual({});
+    writeFileSync(configPath, "{");
+    expect(() => readConfig(configPath)).toThrow("Cannot read OpenCode config");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+describe("describeOpenCodeHost", () => {
+  it("classifies V1 and V2 versions", async () => {
+    const { describeOpenCodeHost } = await import("../cli/status.js");
+    expect(describeOpenCodeHost(() => "1.18.35\n")).toBe("1.18.35 (V1 plugin API)");
+    expect(describeOpenCodeHost(() => "2.4.3\n")).toBe("2.4.3 (V2 plugin API)");
+    expect(describeOpenCodeHost(() => "1.17.2")).toMatch(/older than 1.18.29: not supported/);
+    expect(describeOpenCodeHost(() => null)).toBe("not found on PATH");
+  });
+});
+
+describe("local development installs", () => {
+  const pkgDir = join(__dirname, "..", "..", "packages", "opencode-plugin");
+
+  it("recognises the package directory (V2) and a file inside it (V1)", () => {
+    expect(isAidePluginEntry(pkgDir)).toBe(true);
+    expect(isAidePluginEntry(join(pkgDir, "src", "opencode", "index.ts"))).toBe(true);
+    expect(isAidePluginEntry(`file://${pkgDir}`)).toBe(true);
+    expect(isAidePluginEntry("/nonexistent/aide")).toBe(false);
+    expect(isAidePluginEntry("relative/path")).toBe(false);
+  });
+
+  it("reports and uninstalls a local entry", () => {
+    const config: OpenCodeConfig = { plugin: ["other", pkgDir] };
+    expect(configuredPluginVersion(config)).toBe(`local:${pkgDir}`);
+    expect(removeAideFromConfig(config).plugin).toEqual(["other"]);
+  });
+
+  it("install replaces a local entry with the release pin", () => {
+    const out = addAideToConfig({ plugin: [pkgDir] }, { version: "0.3.0" });
+    expect(out.plugin).toEqual([`${PLUGIN_NAME}@0.3.0`]);
+  });
+
+  it("keeps another plugin nested inside the Aide package when uninstalling", () => {
+    const local = mkdtempSync(join(tmpdir(), "aide-plugin-"));
+    try {
+      const nestedPlugin = join(local, "other");
+      mkdirSync(nestedPlugin);
+      writeFileSync(join(local, "package.json"), JSON.stringify({ name: PLUGIN_NAME }));
+      writeFileSync(join(nestedPlugin, "package.json"), JSON.stringify({ name: "other-plugin" }));
+      const nestedFile = join(nestedPlugin, "index.ts");
+      const config: OpenCodeConfig = { plugin: [local, nestedFile], plugins: [nestedPlugin] };
+      expect(removeAideFromConfig(config)).toMatchObject({
+        plugin: [nestedFile], plugins: [nestedPlugin],
+      });
+    } finally {
+      rmSync(local, { recursive: true, force: true });
+    }
+  });
+
+  it("decodes escaped file URLs and resolves paths relative to their config", () => {
+    const local = mkdtempSync(join(tmpdir(), "aide plugin "));
+    try {
+      writeFileSync(join(local, "package.json"), JSON.stringify({ name: PLUGIN_NAME }));
+      expect(isAidePluginEntry({ package: pathToFileURL(local).href })).toBe(true);
+      const config: OpenCodeConfig = { plugins: [{ package: "./" }] };
+      expect(configuredPluginVersion(config, local)).toBe(`local:${local}`);
+      expect(removeAideFromConfig(config, local).plugins).toBeUndefined();
+    } finally {
+      rmSync(local, { recursive: true, force: true });
+    }
   });
 });

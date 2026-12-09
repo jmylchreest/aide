@@ -1,0 +1,19 @@
+{
+  "input": {
+    "tool": "bash",
+    "sessionID": "ses_dd3d70376ffezQQ2FCsrZmBZN9",
+    "callID": "call_1796037214820",
+    "args": {
+      "command": "echo PROBE_ENV=$PROBE_ENV"
+    }
+  },
+  "output": {
+    "title": "echo PROBE_ENV=$PROBE_ENV",
+    "metadata": {
+      "output": "PROBE_ENV=v1-shell-env\n",
+      "exit": 0,
+      "truncated": false
+    },
+    "output": "PROBE_ENV=v1-shell-env\n"
+  }
+}

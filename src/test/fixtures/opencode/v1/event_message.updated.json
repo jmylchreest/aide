@@ -1,0 +1,20 @@
+{
+  "id": "evt_22c28fce3001mjr1nPcnSC86wB",
+  "type": "message.updated",
+  "properties": {
+    "sessionID": "ses_dd3d70376ffezQQ2FCsrZmBZN9",
+    "info": {
+      "id": "msg_22c28fcda001dCFZWKtRysslIN",
+      "role": "user",
+      "sessionID": "ses_dd3d70376ffezQQ2FCsrZmBZN9",
+      "time": {
+        "created": 1796037213402
+      },
+      "agent": "build",
+      "model": {
+        "providerID": "local",
+        "modelID": "probe-model"
+      }
+    }
+  }
+}
