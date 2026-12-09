@@ -62,6 +62,9 @@ export function normaliseTool(
     (FILE_PATH_TOOLS.has(name) ? str(src.path) : undefined);
   const out: Record<string, unknown> = { ...src };
   if (filePath && out.file_path === undefined) out.file_path = filePath;
+  if (name === "Edit" && out.new_string === undefined && typeof src.newString === "string") {
+    out.new_string = src.newString;
+  }
   return {
     raw,
     name,
