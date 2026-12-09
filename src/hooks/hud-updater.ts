@@ -19,6 +19,7 @@ import { setSessionContext } from "../lib/anchor.js";
 
 const SOURCE = "hud-updater";
 import { updateToolStats } from "../core/tool-tracking.js";
+import { toolFailureText } from "../core/tool-observe.js";
 import { storePartialMemory } from "../core/partial-memory.js";
 import {
   getAgentStates,
@@ -41,6 +42,7 @@ interface HookInput {
     description?: string;
     [key: string]: unknown;
   };
+  tool_response?: unknown;
   tool_result?: {
     success: boolean;
     duration?: number;
@@ -92,7 +94,7 @@ async function main(): Promise<void> {
           filePath: data.tool_input?.file_path,
           command: data.tool_input?.command,
           description: data.tool_input?.description,
-          success: data.tool_result?.success,
+          success: !toolFailureText(data.tool_result?.success, data.tool_response ?? data.tool_result),
         });
       }
       log.end("updateSessionState");

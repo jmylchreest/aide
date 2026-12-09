@@ -19,7 +19,7 @@ import {
   mkdirSync,
   existsSync,
 } from "fs";
-import { join } from "path";
+import { delimiter, join } from "path";
 import { tmpdir } from "os";
 
 vi.mock("fs", () => isolatedTmpFs());
@@ -321,10 +321,10 @@ describe("Codex config generator", () => {
     expect(status.mcp).toBe(true);
     expect(status.hooks).toBe(true);
 
-    // Verify TOML config has aide MCP server (command varies: "aide-plugin" if global, "bun" if local dev)
+    // The launcher depends on how the installer was invoked.
     const toml = readFileSync(getCodexConfigTomlPath("user"), "utf-8");
     expect(toml).toContain("[mcp_servers.aide]");
-    expect(toml).toMatch(/command = "(aide-plugin|bun)"/);
+    expect(toml).toMatch(/command = "(aide-plugin|bunx?)"/);
 
     // Verify hooks.json
     const hooks = readJson(getCodexHooksJsonPath("user"));
@@ -356,6 +356,44 @@ describe("Codex config generator", () => {
       (h: any) => h.command.includes("session-end"),
     );
     expect(hasSessionEnd).toBe(true);
+  });
+
+  it("keeps a package runner's temporary PATH out of new and upgraded configs", async () => {
+    const { installCodex, getCodexConfigTomlPath, getCodexHooksJsonPath } =
+      await import("../cli/codex-config.js");
+    const bin = join(projectDir, "node_modules", ".bin");
+    mkdirSync(bin, { recursive: true });
+    const exe = process.platform === "win32" ? "aide-plugin.cmd" : "aide-plugin";
+    writeFileSync(join(bin, exe), "", { mode: 0o755 });
+    const path = process.env.PATH ?? "";
+    process.env.PATH = bin + delimiter + path;
+    try {
+      installCodex("user");
+      const hooksPath = getCodexHooksJsonPath("user");
+      const configPath = getCodexConfigTomlPath("user");
+      const hooks = readJson(hooksPath);
+      const hook = hooks.hooks.PreCompact[0].hooks[0];
+      const expected = "bunx -y @jmylchreest/aide-plugin hook pre-compact";
+      expect(hook.command).toBe(expected);
+      expect(readFileSync(configPath, "utf8")).toContain('command = "bunx"');
+
+      hook.command = "aide-plugin hook pre-compact";
+      hook.timeout = 77;
+      delete hooks.hooks.PostCompact;
+      writeFileSync(hooksPath, JSON.stringify(hooks));
+      writeFileSync(configPath, '[mcp_servers.aide]\ncommand = "aide-plugin"\nargs = ["mcp"]\nstartup_timeout_sec = 45\n');
+      expect(installCodex("user")).toMatchObject({ hooksRepaired: true, mcpRepaired: true });
+      expect(readFileSync(configPath, "utf8")).toContain("startup_timeout_sec = 45");
+      const repaired = readJson(hooksPath);
+      expect(repaired.hooks.PreCompact[0].hooks[0]).toEqual({ ...hook, command: expected });
+      expect(repaired.hooks.PostCompact[0].hooks[0].command).toBe(
+        "bunx -y @jmylchreest/aide-plugin hook post-compact",
+      );
+      process.env.PATH = path;
+      expect(installCodex("user")).toMatchObject({ hooksWritten: false, configWritten: false });
+    } finally {
+      process.env.PATH = path;
+    }
   });
 
   it("does not overwrite existing config on reinstall", async () => {

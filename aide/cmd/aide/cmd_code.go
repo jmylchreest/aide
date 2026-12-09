@@ -7,13 +7,17 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/jmylchreest/aide/aide/pkg/aideignore"
 	"github.com/jmylchreest/aide/aide/pkg/code"
 	"github.com/jmylchreest/aide/aide/pkg/codeindex"
 	"github.com/jmylchreest/aide/aide/pkg/grammar"
+	"github.com/jmylchreest/aide/aide/pkg/grpcapi"
 	"github.com/jmylchreest/aide/aide/pkg/observe"
 	"github.com/jmylchreest/aide/aide/pkg/store"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // cmdCodeDispatcher routes code subcommands.
@@ -37,18 +41,21 @@ func cmdCodeReconcile(dbPath string) error {
 	}
 	defer backend.Close()
 
+	var res *grpcapi.CodeReconcileResponse
 	if backend.UsingGRPC() {
-		return fmt.Errorf("a daemon is currently holding the code index; stop the MCP server first, then run `aide code reconcile` (or run `aide code clear && aide code index` for a full rebuild)")
+		res, err = backend.grpcClient.Code.Reconcile(context.Background(), &grpcapi.CodeReconcileRequest{})
+		if status.Code(err) == codes.Unimplemented {
+			return fmt.Errorf("reload the running aide daemon with online code reconciliation support: %w", err)
+		}
+	} else {
+		cs, openErr := backend.openCodeStore()
+		if openErr != nil {
+			return fmt.Errorf("failed to open code store: %w", openErr)
+		}
+		defer cs.Close()
+		idx := NewIndexerFromStore(cs, newGrammarLoader(dbPath, nil), store.ProjectRootFromDB(dbPath))
+		res, err = idx.reconcileRPC(context.Background())
 	}
-
-	cs, err := backend.openCodeStore()
-	if err != nil {
-		return fmt.Errorf("failed to open code store: %w", err)
-	}
-	defer cs.Close()
-
-	idx := NewIndexerFromStore(cs, newGrammarLoader(dbPath, nil), store.ProjectRootFromDB(dbPath))
-	res, err := idx.Reconcile()
 	if err != nil {
 		return fmt.Errorf("reconcile failed: %w", err)
 	}
@@ -445,11 +452,12 @@ func cmdCodeReadCheck(dbPath string, args []string) error {
 
 // Indexer provides a reusable indexing interface for the watcher.
 type Indexer struct {
-	seed      codeindex.Seed
-	store     store.CodeIndexStore
-	parser    *code.Parser
-	ownsStore bool
-	rootDir   string // absolute project root for relative path computation
+	reconcileMu sync.Mutex
+	seed        codeindex.Seed
+	store       store.CodeIndexStore
+	parser      *code.Parser
+	ownsStore   bool
+	rootDir     string // absolute project root for relative path computation
 }
 
 // NewIndexer creates a new indexer by opening a new code store.
@@ -522,7 +530,22 @@ type ReconcileResult struct {
 // every symbol and reference bucket entry to catch orphan rows whose fileinfo
 // was already cleared but whose symbol/reference rows survived. Finally the
 // working tree is walked to pick up files the index has never seen.
-func (idx *Indexer) Reconcile() (res ReconcileResult, err error) {
+func (idx *Indexer) Reconcile() (ReconcileResult, error) { return idx.reconcile(context.Background()) }
+
+func (idx *Indexer) reconcileRPC(ctx context.Context) (*grpcapi.CodeReconcileResponse, error) {
+	res, err := idx.reconcile(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &grpcapi.CodeReconcileResponse{Checked: int64(res.Checked), Removed: int64(res.Removed), Refreshed: int64(res.Refreshed), Errors: int64(res.Errors)}, nil
+}
+
+func (idx *Indexer) reconcile(ctx context.Context) (res ReconcileResult, err error) {
+	idx.reconcileMu.Lock()
+	defer idx.reconcileMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
 	span := observe.Start("Indexer.Reconcile", observe.KindSpan).Category("indexer").Subtype("reconcile")
 	defer span.End()
 	defer func() {
@@ -544,7 +567,7 @@ func (idx *Indexer) Reconcile() (res ReconcileResult, err error) {
 	if _, err := idx.store.ListAllFileInfo(); err != nil {
 		return res, err
 	}
-	result, runErr := codeindex.Run(context.Background(), idx.store, idx.parser, idx.rootDir, nil, false, idx.seed, func(p codeindex.Progress) error {
+	result, runErr := codeindex.Run(ctx, idx.store, idx.parser, idx.rootDir, nil, false, idx.seed, func(p codeindex.Progress) error {
 		if !p.Skipped {
 			res.Touched = append(res.Touched, filepath.Join(idx.rootDir, p.Path))
 		}
@@ -553,6 +576,9 @@ func (idx *Indexer) Reconcile() (res ReconcileResult, err error) {
 	res.Checked = result.Indexed + result.Skipped + result.Removed
 	res.Removed = result.Removed
 	res.Refreshed = result.Indexed
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
 	if runErr != nil {
 		res.Errors++
 		return res, nil

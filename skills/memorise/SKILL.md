@@ -250,6 +250,8 @@ CONTEXT: <any useful context for future reference>
 | `source:discovered` | Provenance (always discovered)    | `source:discovered`   |
 | `session:<id>`      | Session context                   | `session:abc12345`    |
 
+When the abandoned approach is a specific dependency, add its exact package tag, such as `package:go:github.com/mattn/go-sqlite3`, `package:npm:@scope/name`, or `package:cargo:kestrel-rs`. Keep the reason and alternative in the memory. Manifest edits that introduce that package can surface the record once per session. Use the approach tag alone for broader design choices.
+
 ### Example
 
 ```bash

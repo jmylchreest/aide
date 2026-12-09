@@ -24,10 +24,8 @@ import {
 import { setSessionContext } from "../lib/anchor.js";
 import {
   buildSessionSummary,
-  getSessionCommits,
   storeSessionSummary,
 } from "../core/session-summary-logic.js";
-import { getScopedState } from "../core/aide-client.js";
 import {
   gatherPartials,
   buildSummaryFromPartials,
@@ -70,18 +68,13 @@ function captureSessionSummary(
   let summary: string | null = null;
 
   if (partials.length > 0) {
-    // Build from partials + git data, scoped to this session's start time
-    // (session-scoped startedAt; falls back to "4 hours ago" inside
-    // getSessionCommits when the session never recorded one).
-    const startedAt = getScopedState(binary, cwd, sessionId, "startedAt");
-    const commits = getSessionCommits(cwd, startedAt ?? undefined);
-    summary = buildSummaryFromPartials(partials, commits, []);
+    summary = buildSummaryFromPartials(partials);
     debug(SOURCE, `Built summary from ${partials.length} partials`);
   }
 
   // Fall back to transcript-based summary if partials didn't produce enough
   if (!summary) {
-    summary = buildSessionSummary(transcriptPath, cwd);
+    summary = buildSessionSummary(transcriptPath);
   }
 
   if (!summary) {

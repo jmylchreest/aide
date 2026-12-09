@@ -22,6 +22,8 @@ import { evaluateToolUse } from "../core/tool-enforcement.js";
 import { getState } from "../core/aide-client.js";
 import { emitInjectionEvent } from "../core/read-tracking.js";
 
+import { dependencyAdvisory } from "../core/dependency-advisory.js";
+
 const SOURCE = "pre-tool-enforcer";
 
 interface HookInput {
@@ -29,6 +31,7 @@ interface HookInput {
   session_id: string;
   cwd: string;
   tool_name?: string;
+  tool_input?: unknown;
   agent_name?: string;
   agent_id?: string;
   transcript_path?: string;
@@ -87,13 +90,15 @@ async function main(): Promise<void> {
       return;
     }
 
-    if (result.reminder) {
+    const advisory = dependencyAdvisory(toolName, data.tool_input, cwd, sessionId, aideBinary);
+    const reminder = [result.reminder, advisory].filter(Boolean).join("\n");
+    if (reminder) {
       if (aideBinary) {
         try {
           emitInjectionEvent(aideBinary, cwd, {
             source: SOURCE,
             subtype: "guard",
-            content: result.reminder,
+            content: reminder,
             sessionId,
             attrs: {
               tool: toolName,
@@ -109,7 +114,7 @@ async function main(): Promise<void> {
         continue: true,
         hookSpecificOutput: {
           hookEventName: "PreToolUse",
-          additionalContext: result.reminder,
+          additionalContext: reminder,
         },
       };
       emitHookResult(output);

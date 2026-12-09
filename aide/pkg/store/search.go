@@ -204,6 +204,10 @@ func (s *SearchStore) DeleteMemory(id string) error {
 
 // Search performs a flexible search across all analyzers with fuzzy matching.
 func (s *SearchStore) Search(queryStr string, limit int) ([]SearchResult, error) {
+	return s.searchPage(queryStr, limit, 0, "")
+}
+
+func (s *SearchStore) searchPage(queryStr string, limit, offset int, category string) ([]SearchResult, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -244,8 +248,28 @@ func (s *SearchStore) Search(queryStr string, limit int) ([]SearchResult, error)
 	// Combine with disjunction (OR) - any word via any analyzer counts
 	disjunction := bleve.NewDisjunctionQuery(allQueries...)
 
-	searchRequest := bleve.NewSearchRequest(disjunction)
+	// A literal identifier or phrase in a durable record is stronger evidence
+	// than a fuzzy match in a command log. Keep ordinary session hits eligible.
+	literal := bleve.NewMatchPhraseQuery(strings.Join(words, " "))
+	literal.SetField("content")
+	literal.SetBoost(8)
+	session := bleve.NewTermQuery(string(memory.CategorySession))
+	session.SetField("category")
+	durable := bleve.NewBooleanQuery()
+	durable.AddMust(literal)
+	durable.AddMustNot(session)
+	searchRequest := bleve.NewSearchRequest(bleve.NewDisjunctionQuery(disjunction, durable))
+	if memory.IsValidCategory(memory.Category(category)) {
+		filter := bleve.NewTermQuery(category)
+		filter.SetField("category")
+		restricted := bleve.NewBooleanQuery()
+		restricted.AddMust(searchRequest.Query)
+		restricted.AddFilter(filter)
+		searchRequest.Query = restricted
+	}
 	searchRequest.Size = limit
+	searchRequest.From = offset
+	searchRequest.SortBy([]string{"-_score", "_id"})
 	searchRequest.Fields = []string{"content", "category", "tags", "plan"}
 
 	searchResults, err := s.index.Search(searchRequest)
@@ -299,7 +323,9 @@ func (s *SearchStore) Reindex(memories []*memory.Memory) error {
 			Plan:         m.Plan,
 			Agent:        m.Agent,
 		}
-		batch.Index(m.ID, doc)
+		if err := batch.Index(m.ID, doc); err != nil {
+			return err
+		}
 	}
 	return s.index.Batch(batch)
 }

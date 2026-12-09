@@ -51,6 +51,7 @@ import {
 import { enqueueObservation } from "../../lib/background-observability.js";
 import { isToolDenied } from "../../core/tool-enforcement.js";
 import { checkPersistence, getActiveMode } from "../../core/persistence-logic.js";
+import { dependencyAdvisory } from "../../core/dependency-advisory.js";
 import { checkWriteGuard } from "../../core/write-guard.js";
 import {
   checkContextGuard,
@@ -86,10 +87,6 @@ import {
 import { isFalsy, reflectEnabled } from "../../lib/hook-utils.js";
 import { saveStateSnapshot } from "../../core/pre-compact-logic.js";
 import {
-  buildSessionSummaryFromState,
-  getSessionCommits,
-} from "../../core/session-summary-logic.js";
-import {
   gatherPartials,
   buildSummaryFromPartials,
 } from "../../core/partial-memory.js";
@@ -110,6 +107,7 @@ interface OpenCodeSessionState {
   skillsContext?: string;
   agent?: string;
   processedPrompts: Set<string>;
+  dependencyAdvisories?: string[];
 }
 
 interface AideState {
@@ -649,6 +647,12 @@ function createToolBeforeHandler(
       debug(SOURCE, `Write guard check failed (non-fatal): ${err}`);
     }
 
+    const advisory = dependencyAdvisory(input.tool, output.args, state.toolCwd, input.sessionID, state.binary);
+    if (advisory) {
+      const session = sessionState(state, input.sessionID);
+      (session.dependencyAdvisories ??= []).push(advisory);
+    }
+
     // Track tool use
     if (!state.binary) return;
 
@@ -904,34 +908,14 @@ function createCompactionHandler(
 
       // Persist a session summary as a memory before context is compacted.
       // This ensures the work-so-far is recoverable after compaction.
-      // Uses partials (if available) for a richer summary, falling back to git-only.
+      // Use only the evidence captured for this session.
       try {
         const partials = gatherPartials(
           state.binary,
           state.cwd,
           input.sessionID,
         );
-        let summary: string | null = null;
-
-        if (partials.length > 0) {
-          const commits = getSessionCommits(
-            state.cwd,
-            session?.startup?.startedAt,
-          );
-          summary = buildSummaryFromPartials(partials, commits, []);
-          debug(
-            SOURCE,
-            `Built pre-compact summary from ${partials.length} partials`,
-          );
-        }
-
-        // Fall back to state-only summary if no partials
-        if (!summary) {
-          summary = buildSessionSummaryFromState(
-            state.cwd,
-            session?.startup?.startedAt,
-          );
-        }
+        const summary = buildSummaryFromPartials(partials);
 
         if (summary) {
           // Tag as partial so the session-end summary supersedes it
@@ -1012,6 +996,10 @@ function createSystemTransformHandler(
   return async (_input, output) => {
     const previousLength = output.system.length;
     const session = _input.sessionID ? state.sessions.get(_input.sessionID) : undefined;
+    if (session?.dependencyAdvisories) {
+      output.system.push(...session.dependencyAdvisories);
+      session.dependencyAdvisories = undefined;
+    }
     if (session?.welcome) output.system.push(session.welcome);
 
     // Inject context pruning notes only after the first prune fires.
