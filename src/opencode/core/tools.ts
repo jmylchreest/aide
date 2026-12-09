@@ -68,6 +68,9 @@ export function normaliseTool(
     out.file_path = filePath;
     if (typeof src.filePath === "string") out.filePath = filePath;
   }
+  if (name === "Edit" && out.new_string === undefined && typeof src.newString === "string") {
+    out.new_string = src.newString;
+  }
   return {
     raw,
     name,

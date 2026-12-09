@@ -27,6 +27,7 @@ vi.mock("../core/aide-client.js", async (original) => ({
   findAideBinary: () => "aide",
   getState: vi.fn(() => null),
   setState: vi.fn(),
+  incrementState: vi.fn(),
 }));
 vi.mock("../core/skill-matcher.js", () => {
   const skill = { name: "magic", description: "magic skill", path: "/s/magic/SKILL.md", content: "SKILLBODY", triggers: ["magic"] };
@@ -52,7 +53,12 @@ import { join } from "path";
 import { execFileSync } from "child_process";
 import { enqueueObservation } from "../lib/background-observability.js";
 import { checkPersistence } from "../core/persistence-logic.js";
-import { getState } from "../core/aide-client.js";
+import { listMemoriesJson } from "../core/memory-query.js";
+vi.mock("../core/memory-query.js", async (original) => ({
+  ...(await original<object>()),
+  listMemoriesJson: vi.fn(() => []),
+}));
+import { getState, incrementState } from "../core/aide-client.js";
 import { runSessionInit, readSessionContext, resetHudState } from "../core/session-init.js";
 import { recordToolEvent } from "../core/tool-observe.js";
 import { createEngine } from "../opencode/core/engine.js";
@@ -97,7 +103,7 @@ interface Driver {
 
 interface V2Driver extends Driver {
   dispose(): Promise<void>;
-  writeCall(sessionId: string, path: string): Promise<void>;
+  writeCall(sessionId: string, path: string, content?: string): Promise<void>;
   commandPrompt(): Parameters<V2Context["session"]["prompt"]>[0] | undefined;
   errorWrite(sessionId: string): Promise<void> | void;
   executeCommand(sessionId: string, prompt: { text: string; files: unknown[] }): Promise<void>;
@@ -271,8 +277,8 @@ async function v2Driver(location?: V2Context["location"]): Promise<V2Driver> {
   const contextFx = fx("v2", "hook_session.context.json");
   return {
     dispose,
-    async writeCall(sid, path) {
-      await call("tool.execute.before", { sessionID: sid, id: "write", tool: "write", input: { path } });
+    async writeCall(sid, path, content) {
+      await call("tool.execute.before", { sessionID: sid, id: "write", tool: "write", input: { path, content } });
     },
     async start(sid, prompt) {
       const e = fx("v2", "hook_session.prompt.json");
@@ -471,6 +477,24 @@ describe("OpenCode v2 specifics", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(checkPersistence).mockReturnValue(null);
+  });
+
+  it("injects an abandoned-dependency advisory for a V2 manifest write", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "aide-opencode-advisory-"));
+    mkdirSync(join(directory, ".git"));
+    const driver = await v2Driver({ directory });
+    try {
+      vi.mocked(listMemoriesJson).mockReturnValueOnce([{
+        id: "1", category: "abandoned", content: "Use the native API.",
+        tags: ["project:test", "package:npm:old"],
+      }]);
+      vi.mocked(incrementState).mockReturnValueOnce(1);
+      await driver.writeCall("ses_advisory", "package.json", '{"dependencies":{"old":"1"}}');
+      expect((await driver.system("ses_advisory")).join("\n")).toContain("Use the native API.");
+    } finally {
+      await driver.dispose();
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("attaches to a shared project with an active mode, using the location for relative paths", async () => {

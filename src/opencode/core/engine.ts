@@ -647,7 +647,7 @@ function createToolBeforeHandler(
       debug(SOURCE, `Write guard check failed (non-fatal): ${err}`);
     }
 
-    const advisory = dependencyAdvisory(input.tool, output.args, state.toolCwd, input.sessionID, state.binary);
+    const advisory = dependencyAdvisory(input.tool, tool.args, state.toolCwd, input.sessionID, state.binary);
     if (advisory) {
       const session = sessionState(state, input.sessionID);
       (session.dependencyAdvisories ??= []).push(advisory);

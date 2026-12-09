@@ -148,11 +148,14 @@ describe("V1 tool hooks record normalised tool info", () => {
 
   it("tool.execute.after feeds partial memory for edit with the file path", async () => {
     const hooks = await createHooks("/tmp", "/tmp", {} as OpenCodeClient);
-    const args = { filePath: "/tmp/x.ts", oldString: "a", newString: "b" };
+    const args = { filePath: "/tmp/x.ts", oldString: "a", newString: "café" };
     await hooks["tool.execute.after"]!(
       { tool: "edit", sessionID: "ses_1", callID: "call_1", args },
       { title: "", output: "ok", metadata: {} } as OpenCodeToolResult,
     );
+    expect(calls("command")).toContainEqual(expect.objectContaining({
+      args: expect.arrayContaining(["--name=Edit", "--attr=argument_bytes=5"]),
+    }));
     expect(calls("partial-memory").map((j) => j.info)).toEqual([
       expect.objectContaining({ toolName: "Edit", filePath: "/tmp/x.ts" }),
     ]);
