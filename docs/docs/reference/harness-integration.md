@@ -11,9 +11,21 @@ The current register is based on [AIDE main at `e640d08`](https://github.com/jmy
 
 ## How events flow
 
-- Claude Code and Codex invoke command hooks. The command adapters pass host events to shared AIDE handlers.
-- OpenCode delivers events through plugin callbacks. Its plugin adapters translate those callbacks for the shared handlers.
-- In the proposed Loom integration, the daemon builds a snapshot from watched sources. When an adapter reports which files the host has already loaded for a request, AIDE uses that evidence to omit duplicate guidance from the session context.
+```mermaid
+flowchart LR
+    C["Claude Code hooks"] --> A["Command hook adapter"]
+    X["Codex hooks"] --> A
+    O["OpenCode hooks"] --> B["Plugin adapter"]
+    A --> H["Shared AIDE handlers"]
+    B --> H
+    A -.-> E["Proposed Loom input: request-scoped loaded paths"]
+    B -.-> E
+    F["Loom config and files"] --> W["Daemon watch set"]
+    W --> S["Loom snapshot"]
+    S --> R["Session context"]
+    E --> R
+    R --> P["Guidance for this request"]
+```
 
 ## Hook and listener register
 
