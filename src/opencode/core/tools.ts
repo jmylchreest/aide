@@ -41,9 +41,9 @@ const OPENCODE_ALIASES: Record<string, string> = {
 const FILE_PATH_TOOLS = new Set(["Read", "Edit", "MultiEdit", "Write"]);
 
 export function canonicalOpenCodeToolName(raw: string): string {
-  return (
-    OPENCODE_ALIASES[raw.toLowerCase()] ?? canonicalToolName(raw) ?? raw
-  );
+  const key = raw.toLowerCase();
+  if (Object.hasOwn(OPENCODE_ALIASES, key)) return OPENCODE_ALIASES[key];
+  return canonicalToolName(raw) ?? raw;
 }
 
 function str(v: unknown): string | undefined {

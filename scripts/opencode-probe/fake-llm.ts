@@ -28,7 +28,7 @@ function fillArgs(tool: ToolDef, kind: "shell" | "read"): Record<string, unknown
   for (const name of new Set([...req, ...Object.keys(props)])) {
     const t = props[name]?.type;
     if (/command|cmd/i.test(name)) args[name] = "echo PROBE_ENV=$PROBE_ENV";
-    else if (/path|file/i.test(name)) args[name] = "/nonexistent/probe-missing.txt";
+    else if (/path|file/i.test(name)) args[name] = process.env.PROBE_READ_PATH ?? "/nonexistent/probe-missing.txt";
     else if (req.includes(name)) args[name] = t === "number" || t === "integer" ? 1 : t === "boolean" ? false : "probe";
   }
   return args;
@@ -57,7 +57,7 @@ function decide(body: any): { tool?: { name: string; args: Record<string, unknow
 
 const usage = { prompt_tokens: 120, completion_tokens: 12, total_tokens: 132 };
 
-Bun.serve({
+const server = Bun.serve({
   port,
   hostname: "127.0.0.1",
   async fetch(req) {
@@ -90,4 +90,7 @@ Bun.serve({
     return new Response(sse, { headers: { "content-type": "text/event-stream" } });
   },
 });
-console.error(`fake-llm listening on ${port} (${label})`);
+if (process.env.PROBE_PROVIDER_PORT) {
+  appendFileSync(process.env.PROBE_PROVIDER_PORT, String(server.port));
+}
+console.error(`fake-llm listening on ${server.port} (${label})`);

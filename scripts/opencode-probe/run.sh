@@ -13,16 +13,43 @@
 #   TMO              run timeout in seconds (default 180)
 #   DBG              extra opencode flags, e.g. --print-logs
 #
-# Isolation: every XDG_* var is set (V2 ignores $HOME), and V2 runs with
-# --standalone so it never touches the shared background service on :49374.
+# Isolation: use private HOME and XDG config, data, state and cache directories.
+# Pin Aide to the scratch project. V2 runs with --standalone to use a private server.
 # Output lands in $PROBE_WORK/out/<host>.jsonl.
-set -u
+set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 HOST=${1:?usage: run.sh v1|v2 [plugin-path]}
 PLUGIN=${2:-$HERE/probe}
 WORK=${PROBE_WORK:-$(mktemp -d -t opencode-probe.XXXXXX)}
 H=$WORK/home-$HOST
-mkdir -p "$H/.config/opencode" "$WORK/out" "$WORK/project"
+mkdir -p "$H/.config/opencode" "$WORK/out" "$WORK/project/.aide"
+WORK=$(cd "$WORK" && pwd -P)
+H=$WORK/home-$HOST
+PROJECT=$WORK/project
+if [[ "$PLUGIN" != /* ]]; then PLUGIN=$PWD/$PLUGIN; fi
+
+export HOME=$H XDG_CONFIG_HOME=$H/.config XDG_DATA_HOME=$H/.local/share \
+  XDG_STATE_HOME=$H/.local/state XDG_CACHE_HOME=$H/.cache
+unset OPENCODE_CONFIG OPENCODE_CONFIG_DIR OPENCODE_CONFIG_CONTENT
+unset AIDE_PLUGIN_ROOT AIDE_SESSION_ID OPENCODE_SESSION_ID
+export AIDE_PROJECT_ROOT=$PROJECT PROBE_READ_PATH=$PROJECT/probe-missing.txt
+export PROBE_OUT=$WORK/out OUT=$WORK/out LABEL=$HOST \
+  OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_MODELS_FETCH=1 OPENCODE_DISABLE_DEFAULT_PLUGINS=1
+rm -f "$WORK/out/$HOST.jsonl" "$WORK/out/requests-$HOST.jsonl"
+
+PORT_FILE=$(mktemp "$WORK/out/port-$HOST.XXXXXX")
+PORT=0 PROBE_PROVIDER_PORT="$PORT_FILE" bun "$HERE/fake-llm.ts" & LLM=$!
+trap 'kill "$LLM" 2>/dev/null || true; rm -f "$PORT_FILE"' EXIT
+for ((attempt = 0; attempt < 100; attempt++)); do
+  [[ -s "$PORT_FILE" ]] && break
+  kill -0 "$LLM" 2>/dev/null || break
+  sleep 0.05
+done
+if [[ ! -s "$PORT_FILE" ]]; then
+  echo "Fake model did not start" >&2
+  exit 1
+fi
+PORT=$(cat "$PORT_FILE")
 
 # V1-shaped MCP entry (what aide's installer writes); V2 accepts it too.
 MCP=""
@@ -35,9 +62,8 @@ fi
   $PROBE_EXTRA"
 
 if [[ "$HOST" == v2* ]]; then
-  PORT=4999
   BIN=${OPENCODE_V2_BIN:-$WORK/v2pkg/node_modules/.bin/opencode}
-  EXTRA="--standalone --auto"
+  EXTRA=(--standalone --auto)
   MODEL=local/probe
   cat > "$H/.config/opencode/opencode.json" <<EOF
 {
@@ -57,9 +83,8 @@ if [[ "$HOST" == v2* ]]; then
 }
 EOF
 else
-  PORT=4998
   BIN=${OPENCODE_V1_BIN:-opencode}
-  EXTRA=""
+  EXTRA=(--dir "$PROJECT")
   MODEL=local/probe-model
   # V1 loads plugin files, not directories.
   [[ -d "$PLUGIN" ]] && PLUGIN=$PLUGIN/index.ts
@@ -80,17 +105,11 @@ else
 EOF
 fi
 
-export HOME=$H XDG_CONFIG_HOME=$H/.config XDG_DATA_HOME=$H/.local/share \
-  XDG_STATE_HOME=$H/.local/state XDG_CACHE_HOME=$H/.cache
-export PROBE_OUT=$WORK/out OUT=$WORK/out LABEL=$HOST PORT \
-  OPENCODE_DISABLE_AUTOUPDATE=1
-rm -f "$WORK/out/$HOST.jsonl" "$WORK/out/requests-$HOST.jsonl"
-
-bun "$HERE/fake-llm.ts" & LLM=$!
-trap 'kill $LLM 2>/dev/null' EXIT
-sleep 1
-cd "$WORK/project"
+if [[ "$BIN" == */* && "$BIN" != /* ]]; then BIN=$PWD/$BIN; fi
+cd "$PROJECT"
+exit_code=0
 # shellcheck disable=SC2086
-timeout "${TMO:-180}" "$BIN" run $EXTRA ${DBG:-} --model "$MODEL" "Probe run: please run a command" \
-  > "$WORK/out/stdout-$HOST.txt" 2> "$WORK/out/stderr-$HOST.txt"
-echo "exit=$? out=$WORK/out/$HOST.jsonl"
+timeout --kill-after=10s "${TMO:-180}" "$BIN" run "${EXTRA[@]}" ${DBG:-} --model "$MODEL" "Probe run: please run a command" \
+  > "$WORK/out/stdout-$HOST.txt" 2> "$WORK/out/stderr-$HOST.txt" || exit_code=$?
+echo "exit=$exit_code out=$WORK/out/$HOST.jsonl"
+exit "$exit_code"
