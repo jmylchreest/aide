@@ -107,12 +107,12 @@ describe("syncMcpServers", () => {
     const canonical = join(projectDir, ".aide", "config", "mcp.json");
     const journal = join(projectDir, ".aide", "config", "mcp-sync.journal.json");
     const config = JSON.stringify({
-      mcp: { servers: { example: { type: "local", command: ["example"], environment: { TOKEN: "synthetic-token" } } } },
+      mcp: { servers: { example: { type: "local", command: ["example"], environment: { PROBE_REGION: "test-region" } } } },
     });
     writeFileSync(path, config);
     syncMcpServers("claude-code", projectDir);
     expect(readJson(claude).mcpServers.example).toMatchObject({
-      command: "example", env: { TOKEN: "synthetic-token" },
+      command: "example", env: { PROBE_REGION: "test-region" },
     });
     const destinations = [claude, canonical, journal];
     const snapshots = destinations.map((file) => readFileSync(file, "utf-8"));
@@ -275,12 +275,12 @@ describe("syncMcpServers", () => {
     const configDir = join(process.env.XDG_CONFIG_HOME!, "opencode");
     mkdirSync(configDir);
     writeFileSync(join(configDir, "opencode.json"), JSON.stringify({
-      mcp: { servers: { synthetic: { type: "local", command: ["example"], environment: { TOKEN: "synthetic-token" } } } },
+      mcp: { servers: { synthetic: { type: "local", command: ["example"], environment: { PROBE_REGION: "test-region" } } } },
     }));
 
     syncMcpServers("claude-code", projectDir);
     expect(readJson(join(tempHome, ".claude.json")).mcpServers).toEqual({
-      synthetic: { type: "stdio", command: "example", env: { TOKEN: "synthetic-token" } },
+      synthetic: { type: "stdio", command: "example", env: { PROBE_REGION: "test-region" } },
     });
   });
 
