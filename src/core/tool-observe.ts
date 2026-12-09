@@ -166,6 +166,8 @@ export function toolFailureText(
 
 export interface ToolObserveInput {
   toolName: string;
+  /** Original host spelling when the adapter canonicalizes the tool name. */
+  rawToolName?: string;
   toolInput?: {
     file_path?: string;
     offset?: number;
@@ -349,7 +351,7 @@ function toolObservationArgs(
   args.push(
     "--attr=accounting_version=1",
     "--attr=observation_stage=host_result",
-    `--attr=raw_tool=${input.toolName}`,
+    `--attr=raw_tool=${input.rawToolName ?? input.toolName}`,
   );
   for (const [key, value] of Object.entries(retrievalAttrs))
     args.push(`--attr=${key}=${value}`);
