@@ -21,7 +21,7 @@
  * - 2: Block completion (stderr fed back as feedback)
  */
 
-import spawn from "cross-spawn";
+import { spawnSync } from "cross-spawn";
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import which from "which";
@@ -94,7 +94,7 @@ function commandSucceeds(cmd: string, cwd: string): boolean {
     debug(SOURCE, `Binary not found in PATH: ${bin}`);
     return false;
   }
-  const result = spawn.sync(bin, args, { cwd, stdio: "pipe", timeout: 60000 });
+  const result = spawnSync(bin, args, { cwd, stdio: "pipe", timeout: 60000 });
   if (result.status !== 0) {
     debug(SOURCE, `Command failed: ${cmd}: exit ${result.status}`);
     return false;

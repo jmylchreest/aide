@@ -7,7 +7,7 @@
  * The wrapper handles binary discovery/download, then exec's `aide mcp`.
  */
 
-import spawn from "cross-spawn";
+import { spawnSync } from "cross-spawn";
 import { existsSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
@@ -54,7 +54,7 @@ export async function mcp(extraArgs: string[]): Promise<void> {
   // Use bun (via cross-spawn for Windows .cmd resolution) to run the
   // TypeScript wrapper. stdio is inherited so the MCP JSON-RPC protocol
   // flows directly between OpenCode and the aide binary.
-  const result = spawn.sync("bun", args, {
+  const result = spawnSync("bun", args, {
     stdio: "inherit",
     env: process.env,
     cwd: root,
