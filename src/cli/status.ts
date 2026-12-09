@@ -3,6 +3,8 @@
  */
 
 import { existsSync } from "fs";
+import { sync } from "cross-spawn";
+import { dirname } from "node:path";
 import {
   configuredPluginVersion,
   getGlobalConfigPath,
@@ -30,6 +32,7 @@ export interface StatusFlags {
 function describePin(pinned: string | null, running: string | null): string {
   if (pinned === null) return "not found";
   if (pinned === "") return "registered (unpinned — run install to pin a version)";
+  if (pinned.startsWith("local:")) return `local development build (${pinned.slice("local:".length)})`;
   if (running && pinned !== running) {
     return `v${pinned} (stale — this package is v${running}, run install to re-pin)`;
   }
@@ -42,10 +45,13 @@ function showOpenCodeConfig(path: string, running: string | null): void {
     return;
   }
   const config = readConfig(path);
-  const s = isAideConfigured(config);
-  console.log(`  plugin: ${describePin(configuredPluginVersion(config), running)}`);
+  const s = isAideConfigured(config, dirname(path));
+  const pinned = configuredPluginVersion(config, dirname(path));
+  console.log(`  plugin: ${describePin(pinned, running)}`);
   if (!s.mcp) {
     console.log("  mcp:    not found");
+  } else if (pinned?.startsWith("local:")) {
+    console.log("  mcp:    registered (custom command; install would switch to the release)");
   } else if (isMcpCommandCurrent(config, running)) {
     console.log("  mcp:    registered");
   } else {
@@ -53,8 +59,32 @@ function showOpenCodeConfig(path: string, running: string | null): void {
   }
 }
 
+/**
+ * Installed OpenCode version and API generation. aide supports both: V1
+ * (1.x, `server` hooks) and V2 (2.x, `Plugin.define` domains).
+ */
+export function describeOpenCodeHost(
+  run: () => string | null = () => {
+    const r = sync("opencode", ["--version"], { encoding: "utf8", timeout: 10000 });
+    return r.status === 0 ? r.stdout : null;
+  },
+): string {
+  const out = run();
+  const match = out?.match(/(\d+)\.(\d+)\.(\d+)[^\s]*/);
+  if (!match) return "not found on PATH";
+  const [version, majorText, minorText, patchText] = match;
+  const major = Number(majorText);
+  if (major >= 2) return `${version} (V2 plugin API)`;
+  const minor = Number(minorText);
+  const patch = Number(patchText);
+  // V1 >= 1.18.29 loads the { setup, server } default export via `server`.
+  const dualExport = minor > 18 || (minor === 18 && patch >= 29);
+  return `${version} (V1 plugin API${dualExport ? "" : "; older than 1.18.29: not supported, upgrade OpenCode"})`;
+}
+
 function showOpenCodeStatus(): void {
   console.log("aide plugin status (OpenCode)\n");
+  console.log(`OpenCode: ${describeOpenCodeHost()}\n`);
 
   const running = getRunningPluginVersion();
   const globalPath = getGlobalConfigPath();

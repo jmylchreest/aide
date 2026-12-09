@@ -12,6 +12,8 @@ const SOURCE = "opencode-v1-host";
 export function createV1Host(client: OpenCodeClient): HostPort {
   return {
     async log(level: HostLogLevel, message: string): Promise<void> {
+      // Mirror into aide's debug log so V1 and V2 traces read the same.
+      debug("opencode-v1", `[${level}] ${message}`);
       try {
         await client.app.log({ body: { service: "aide", level, message } });
       } catch (err) {

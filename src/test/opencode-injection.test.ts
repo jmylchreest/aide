@@ -82,8 +82,9 @@ describe("OpenCode prepared context observations", () => {
       repeated,
     );
     const events = recorded();
-    expect(events).toHaveLength(3);
-    const texts = [parts.parts[1].text, system.system[1], repeated.system[0]];
+    const texts = [parts.parts[1].text, ...system.system.slice(1), ...repeated.system];
+    expect(events).toHaveLength(texts.length);
+    expect(texts).toContain("<skills>é🦊</skills>");
     for (let i = 0; i < events.length; i++) {
       expect(events[i]).toMatchObject({
         kind: "injection",
@@ -115,8 +116,7 @@ describe("OpenCode prepared context observations", () => {
       { model: { providerID: "p", modelID: "m" } },
       { system: [] },
     );
-    expect(recorded()).toHaveLength(1);
-    expect(recorded()[0].session).toBeUndefined();
+    expect(recorded()).toEqual([]);
   });
 });
 

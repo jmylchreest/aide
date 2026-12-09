@@ -83,7 +83,7 @@ func TestSessionCascadeDecisions(t *testing.T) {
 	defer backend.Close()
 
 	result := SessionInitResult{}
-	sessionFetchContext(backend, "", 0, &result)
+	sessionFetchContext(backend, "", 0, true, &result)
 
 	if d := decisionByTopic(result.Decisions, "shared-topic"); d == nil || d.Value != "child-override" || d.Origin != "" {
 		t.Errorf("shared-topic = %+v, want local child-override with no origin", d)
@@ -116,7 +116,7 @@ func TestSessionCascadeKillSwitch(t *testing.T) {
 	defer backend.Close()
 
 	result := SessionInitResult{}
-	sessionFetchContext(backend, "", 0, &result)
+	sessionFetchContext(backend, "", 0, true, &result)
 
 	if d := decisionByTopic(result.Decisions, "parent-only"); d != nil {
 		t.Errorf("cascade ran despite kill switch: %+v", d)

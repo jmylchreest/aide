@@ -33,10 +33,11 @@ export async function createHooks(
   worktree: string,
   client: OpenCodeClient,
   pluginRoot?: string,
-  options?: { skipInit?: boolean },
+  options?: { skipInit?: boolean; toolCwd?: string },
 ): Promise<Hooks> {
   const engine = await createEngine({
     cwd,
+    toolCwd: options?.toolCwd,
     worktree,
     host: createV1Host(client),
     pluginRoot,
@@ -50,7 +51,11 @@ export function v1Hooks(engine: AideEngine): Hooks {
   return {
     event: ({ event }) => onEvent(engine, event, assistantMessages),
     config: async (input) => registerCommands(engine, input),
+    "chat.params": async ({ sessionID, agent }) => {
+      if (agent) engine.sessionAgent(sessionID, agent);
+    },
     "command.execute.before": async (input, output) => {
+      debug(SOURCE, `hook command.execute.before ${input.command} session=${short(input.sessionID)}`);
       if (!input.command.startsWith("aide:")) return;
       const instruction = await engine.activateSkill(
         input.sessionID,
@@ -59,20 +64,55 @@ export function v1Hooks(engine: AideEngine): Hooks {
       );
       if (instruction) output.parts.push({ type: "text", text: instruction });
     },
-    "tool.execute.before": engine.toolBefore,
-    "tool.execute.after": engine.toolAfter,
-    "experimental.session.compacting": engine.compaction,
-    "experimental.chat.system.transform": engine.systemTransform,
-    "permission.ask": engine.permission,
-    "shell.env": engine.shellEnv,
+    "tool.execute.before": async (input, output) => {
+      debug(SOURCE, `hook tool.execute.before ${input.tool} call=${input.callID}`);
+      await engine.toolBefore(input, output);
+    },
+    "tool.execute.after": async (input, output) => {
+      debug(SOURCE, `hook tool.execute.after ${input.tool} call=${input.callID}`);
+      await engine.toolAfter(input, output);
+    },
+    "experimental.session.compacting": async (input, output) => {
+      const before = output.context.length;
+      await engine.sessionStarted(input.sessionID);
+      await engine.compaction(input, output);
+      debug(SOURCE, `hook session.compacting session=${short(input.sessionID)} injected=${output.context.length - before}`);
+    },
+    "experimental.chat.system.transform": async (input, output) => {
+      const before = output.system.length;
+      if (input.sessionID) await engine.sessionStarted(input.sessionID);
+      await engine.systemTransform(input, output);
+      debug(SOURCE, `hook chat.system.transform session=${short(input.sessionID)} injected=${output.system.length - before}`);
+    },
+    "permission.ask": async (input, output) => {
+      const before = output.status;
+      await engine.permission(input, output);
+      debug(SOURCE, `hook permission.ask ${input.permission ?? "?"} ${before} → ${output.status}`);
+    },
+    "shell.env": async (input, output) => {
+      await engine.shellEnv({ sessionID: input.sessionID }, output);
+      debug(SOURCE, `hook shell.env set=${Object.keys(output.env).filter((k) => k.startsWith("AIDE_")).join(",")}`);
+    },
   };
 }
+
+const short = (id?: string) => (id ?? "?").slice(0, 12);
+
+/** V1 events aide acts on; everything else is ignored (and not logged). */
+const HANDLED_EVENTS = new Set([
+  "session.created",
+  "session.compacted",
+  "session.idle",
+  "session.deleted",
+]);
 
 async function onEvent(
   engine: AideEngine,
   event: OpenCodeEvent,
   assistantMessages: Set<string>,
 ): Promise<void> {
+  if (HANDLED_EVENTS.has(event.type))
+    debug(SOURCE, `event ${event.type} session=${short(extractSessionId(event))}`);
   switch (event.type) {
     case "session.created":
       await engine.sessionStarted(extractSessionId(event));
@@ -121,7 +161,8 @@ async function onEvent(
       if (usage) engine.recordObserve([usage]);
       // Skill matching: user text parts only
       const messageID = (part as { messageID?: string }).messageID;
-      if (part.type === "text" && !(messageID && assistantMessages.has(messageID))) {
+      if (part.type === "text" && !part.synthetic && !part.ignored &&
+          !(messageID && assistantMessages.has(messageID))) {
         const text = (part as { text?: string }).text;
         if (text) await engine.userPrompt(extractSessionId(event), text, part.id || "");
       }
@@ -168,7 +209,7 @@ function registerCommands(engine: AideEngine, input: OpenCodeConfig): void {
       input.command[cmd.name] = {
         // IMPORTANT: Template wording must NOT trigger the native "skill" tool.
         // The instructions are injected by command.execute.before.
-        template: `Follow the aide "${cmd.skill}" instructions that have been injected into your system prompt. Do NOT use the skill tool. {{arguments}}`,
+        template: `Follow the aide "${cmd.skill}" instructions included with this request. Do NOT use the skill tool.\n\n$ARGUMENTS`,
         description: cmd.description,
       };
     }

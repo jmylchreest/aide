@@ -86,7 +86,7 @@ func TestSessionSelectionAcrossPages(t *testing.T) {
 	st, db := sessionSelectionFixture(t)
 	check := func(t *testing.T, b *Backend) {
 		var result SessionInitResult
-		sessionFetchContext(b, "test", 2, &result)
+		sessionFetchContext(b, "test", 2, true, &result)
 		found := map[string]bool{}
 		for _, m := range result.ProjectMemories {
 			found[m.ID] = true
@@ -130,6 +130,6 @@ func BenchmarkSessionSelection1600(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		var result SessionInitResult
-		sessionFetchContext(backend, "test", 1, &result)
+		sessionFetchContext(backend, "test", 1, true, &result)
 	}
 }

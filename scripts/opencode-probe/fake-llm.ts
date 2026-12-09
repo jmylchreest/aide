@@ -2,7 +2,10 @@
 // Script per conversation (keyed off the request's messages):
 //   no tool results yet          -> call the shell tool (echo $PROBE_ENV)
 //   1 tool result                -> call the read tool on a missing file (forces a tool error)
-//   last user msg PROBE-CONTINUE -> plain text "continued"
+//   2 tool results               -> call the write tool (if $PROBE_WRITE_PATH is set): a
+//                                   comment-heavy file, to exercise write-side hooks
+//   any later user message       -> plain text "continued" (persistence re-prompts,
+//                                   synthetic continuations; ends the loop)
 //   otherwise                    -> plain text "done"
 // Requests without tools (titles, compaction) get a plain text reply.
 // Every request body is appended to $OUT/requests-<label>.jsonl.
@@ -21,14 +24,23 @@ function text(c: unknown): string {
   return "";
 }
 
-function fillArgs(tool: ToolDef, kind: "shell" | "read"): Record<string, unknown> {
+const WRITE_PATH = process.env.PROBE_WRITE_PATH;
+const SHELL_CMD = process.env.PROBE_SHELL_CMD ??
+  "echo PROBE_ENV=$PROBE_ENV AIDE_PLATFORM=$AIDE_PLATFORM AIDE_SESSION_ID=$AIDE_SESSION_ID OPENCODE_SESSION_ID=$OPENCODE_SESSION_ID";
+// Missing file, so the read fails. Inside the project when given: V1 1.19.x
+// auto-rejects external directories in `run`, which ends the session early.
+const READ_PATH = process.env.PROBE_READ_PATH ?? "/nonexistent/probe-missing.txt";
+const WRITE_CONTENT = Array.from({ length: 12 }, (_, i) => `// step ${i}: increment the counter\nlet v${i} = ${i};`).join("\n") + "\n";
+
+function fillArgs(tool: ToolDef, kind: "shell" | "read" | "write"): Record<string, unknown> {
   const props = tool.function.parameters?.properties ?? {};
   const req: string[] = tool.function.parameters?.required ?? Object.keys(props);
   const args: Record<string, unknown> = {};
   for (const name of new Set([...req, ...Object.keys(props)])) {
     const t = props[name]?.type;
-    if (/command|cmd/i.test(name)) args[name] = "echo PROBE_ENV=$PROBE_ENV";
-    else if (/path|file/i.test(name)) args[name] = process.env.PROBE_READ_PATH ?? "/nonexistent/probe-missing.txt";
+    if (/command|cmd/i.test(name)) args[name] = SHELL_CMD;
+    else if (/path|file/i.test(name)) args[name] = kind === "write" ? WRITE_PATH : READ_PATH;
+    else if (kind === "write" && /content/i.test(name)) args[name] = WRITE_CONTENT;
     else if (req.includes(name)) args[name] = t === "number" || t === "integer" ? 1 : t === "boolean" ? false : "probe";
   }
   return args;
@@ -37,9 +49,24 @@ function fillArgs(tool: ToolDef, kind: "shell" | "read"): Record<string, unknown
 function decide(body: any): { tool?: { name: string; args: Record<string, unknown> }; text?: string } {
   const tools: ToolDef[] = body.tools ?? [];
   const msgs: Msg[] = body.messages ?? [];
+  // OpenCode renders catalog updates as user-role messages. They are not turns.
+  const users = msgs.filter((message) =>
+    message.role === "user" && !text(message.content).startsWith("<system-update>"));
+  const lastUser = users.at(-1);
+  if (/summarize the conversation above|exact section headings/i.test(text(lastUser?.content))) {
+    return { text: [
+      "## Objective", "- Verify the Aide compaction hook.",
+      "## Requirements", "- Use a local fake model.",
+      "## Decisions", "- Use the real OpenCode host.",
+      "## Work State", "### Completed", "- The first prompt finished.",
+      "### Active", "- Compact the conversation.", "### Blocked", "- (none)",
+      "## Next Move", "1. Check the saved summary.",
+      "## Relevant Files", "- (none)", "## Important Context", "- (none)",
+    ].join("\n") };
+  }
   if (tools.length === 0) return { text: "Probe title" };
-  const lastUser = [...msgs].reverse().find((m) => m.role === "user");
   if (lastUser && text(lastUser.content).includes("PROBE-CONTINUE")) return { text: "continued" };
+  if (users.length > 1) return { text: "continued" };
   // Count tool results since the last real user prompt.
   const lastUserIdx = msgs.lastIndexOf(lastUser as Msg);
   const toolResults = msgs.slice(lastUserIdx + 1).filter((m) => m.role === "tool").length;
@@ -51,6 +78,10 @@ function decide(body: any): { tool?: { name: string; args: Record<string, unknow
   if (toolResults === 1) {
     const t = tools.find((t) => /^read$/.test(t.function.name));
     if (t) return { tool: { name: t.function.name, args: fillArgs(t, "read") } };
+  }
+  if (toolResults === 2 && WRITE_PATH) {
+    const t = tools.find((t) => /^write$/.test(t.function.name));
+    if (t) return { tool: { name: t.function.name, args: fillArgs(t, "write") } };
   }
   return { text: `done (tools seen: ${names.join(",")})` };
 }

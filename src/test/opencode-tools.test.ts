@@ -1,7 +1,8 @@
 vi.mock("../lib/background-observability.js", () => ({ enqueueObservation: vi.fn(() => true) }));
 import { enqueueObservation } from "../lib/background-observability.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "fs";
+import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 
 vi.mock("child_process", () => ({ execFileSync: vi.fn(() => "") }));
@@ -144,6 +145,40 @@ describe("V1 tool hooks record normalised tool info", () => {
     expect(calls("command")).toContainEqual(expect.objectContaining({
       args: expect.arrayContaining(["--name=Bash", `--attr=raw_tool=${tool}`]),
     }));
+  });
+
+  it("attributes shell reads to the execution directory when identical files exist", async () => {
+    const root = mkdtempSync(join(tmpdir(), "aide-shell-"));
+    const location = join(root, "sub");
+    const nested = join(location, "nested");
+    try {
+      mkdirSync(nested, { recursive: true });
+      const output = "same contents\n";
+      for (const directory of [root, location, nested]) {
+        writeFileSync(join(directory, "notes.txt"), output);
+      }
+      const hooks = await createHooks(root, root, {} as OpenCodeClient, undefined, { toolCwd: location });
+      for (const [workdir, expected] of [
+        [undefined, join("sub", "notes.txt")],
+        ["nested", join("sub", "nested", "notes.txt")],
+        [root, "notes.txt"],
+      ] as const) {
+        const args = Object.freeze({ command: "cat notes.txt", ...(workdir && { workdir }) });
+        vi.mocked(enqueueObservation).mockClear();
+        await hooks["tool.execute.after"]!(
+          { tool: "shell", sessionID: "ses_1", callID: expected, args },
+          { title: "", output, metadata: { exit: 0 } },
+        );
+        expect(calls("command")).toContainEqual(expect.objectContaining({
+          args: expect.arrayContaining([
+            "--attr=retrieval_status=full_file",
+            `--attr=retrieval_target=${expected}`,
+          ]),
+        }));
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("tool.execute.after feeds partial memory for edit with the file path", async () => {

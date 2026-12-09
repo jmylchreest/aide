@@ -13,7 +13,7 @@
  */
 
 import { existsSync } from "fs";
-import { resolve, isAbsolute, normalize } from "path";
+import { resolve, isAbsolute, normalize, sep } from "path";
 import { debug } from "../lib/logger.js";
 
 const SOURCE = "write-guard";
@@ -83,8 +83,9 @@ export function checkWriteGuard(
   }
 
   // Check if this path is in the allowed-overwrite list
+  const patternPath = resolvedPath.split(sep).join("/");
   for (const pattern of WRITE_ALLOWED_PATTERNS) {
-    if (pattern.test(resolvedPath)) {
+    if (pattern.test(patternPath)) {
       debug(
         SOURCE,
         `Allowing Write to existing file (matches allow pattern): ${filePath}`,

@@ -191,6 +191,9 @@ export interface Hooks {
   /** Modify OpenCode config (register commands, etc.) */
   config?: (input: OpenCodeConfig) => Promise<void>;
 
+  /** Model request parameters identify the active agent, including on resume. */
+  "chat.params"?: (input: { sessionID: string; agent: string }) => Promise<void>;
+
   /** Intercept command execution (slash commands) */
   "command.execute.before"?: (
     input: { command: string; sessionID: string; arguments: string },
@@ -233,13 +236,13 @@ export interface Hooks {
 
   /** Permission control */
   "permission.ask"?: (
-    input: { permission?: string; tool?: unknown; patterns?: string[] },
+    input: { sessionID?: string; permission?: string; tool?: unknown; patterns?: string[] },
     output: { status: "ask" | "deny" | "allow" },
   ) => Promise<void>;
 
   /** Shell environment injection */
   "shell.env"?: (
-    input: { cwd: string },
+    input: { cwd: string; sessionID?: string },
     output: { env: Record<string, string> },
   ) => Promise<void>;
 }

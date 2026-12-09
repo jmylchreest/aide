@@ -121,3 +121,23 @@ function flush(): void {
     debug("observability", "Could not launch background worker");
   }
 }
+
+/**
+ * Wait (bounded) until every queued observation has been handed to a worker
+ * and that worker has finished. For long-lived hosts that get a shutdown
+ * signal (OpenCode V2 location cleanup): batches still queued behind a running
+ * worker are otherwise lost when the host exits, and a teardown that reads
+ * their results (`aide session end` summarising partials) must run after them.
+ * Resolves true when drained, false on timeout.
+ */
+export async function drainObservations(timeoutMs = 5000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (running || scheduled || pending.length > 0) {
+    if (Date.now() >= deadline) {
+      debug("observability", `Drain timed out with ${pending.length} batch line(s) pending`);
+      return false;
+    }
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  return true;
+}
