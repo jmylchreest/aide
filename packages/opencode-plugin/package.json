@@ -51,7 +51,7 @@
     "bun": ">=1.0.0"
   },
   "dependencies": {
-    "cross-spawn": "^7.0.6",
+    "cross-spawn": "^8.0.0",
     "smol-toml": "^1.9.1",
     "which": "^7.0.0"
   },

@@ -21,7 +21,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 import { join } from "path";
-import spawn from "cross-spawn";
+import { spawnSync } from "cross-spawn";
 import { homedir } from "os";
 
 // Kept in step with hudPointerFile() in src/lib/hud.ts.
@@ -104,7 +104,7 @@ function fromCache(): string | null {
 const script = fromEnv() ?? fromPointer() ?? fromCache();
 
 if (script) {
-  const result = spawn.sync("bun", [script, ...process.argv.slice(2)], {
+  const result = spawnSync("bun", [script, ...process.argv.slice(2)], {
     stdio: "inherit",
   });
   process.exit(result.status ?? 0);

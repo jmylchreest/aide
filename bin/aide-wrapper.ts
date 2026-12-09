@@ -225,8 +225,8 @@ function downloadBinary(): void {
   );
 
   // stdout is the MCP protocol channel. All installer output goes to stderr.
-  const crossSpawn = require("cross-spawn");
-  const result = crossSpawn.sync(
+  const { spawnSync } = require("cross-spawn");
+  const result = spawnSync(
     downloader.endsWith(".ts") ? "bun" : "node",
     args,
     {
