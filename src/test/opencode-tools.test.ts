@@ -21,10 +21,6 @@ vi.mock("../core/aide-client.js", async (original) => ({
   getState: () => null,
   setState: vi.fn(),
 }));
-vi.mock("../core/tool-observe.js", async (original) => ({
-  ...(await original<object>()),
-  recordToolEvent: vi.fn(),
-}));
 import { createHooks } from "../opencode/hooks.js";
 import { normaliseTool } from "../opencode/core/tools.js";
 import type { OpenCodeClient, OpenCodeToolResult } from "../opencode/types.js";
@@ -137,6 +133,17 @@ describe("V1 tool hooks record normalised tool info", () => {
     const output = { args: { ...c.output.args } };
     await hooks["tool.execute.before"]!(c.input, output);
     expect(output.args).toEqual(c.output.args);
+  });
+
+  it.each(["bash", "shell"])("records %s with its host spelling and Bash classification", async (tool) => {
+    const hooks = await createHooks("/tmp", "/tmp", {} as OpenCodeClient);
+    await hooks["tool.execute.after"]!(
+      { tool, sessionID: "ses_1", callID: "call_1", args: { command: "pwd" } },
+      { title: "", output: "/tmp", metadata: { exit: 0 } },
+    );
+    expect(calls("command")).toContainEqual(expect.objectContaining({
+      args: expect.arrayContaining(["--name=Bash", `--attr=raw_tool=${tool}`]),
+    }));
   });
 
   it("tool.execute.after feeds partial memory for edit with the file path", async () => {

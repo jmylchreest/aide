@@ -763,6 +763,7 @@ function createToolAfterHandler(state: AideState): (
     try {
       recordToolEvent(state.binary, state.cwd, {
         toolName: tool.name,
+        rawToolName: tool.raw,
         toolInput: toolArgs as {
           file_path?: string;
           offset?: number;
