@@ -11,7 +11,7 @@
 #   PROBE_MCP=1      also configure the mini MCP server (V1-shaped mcp.aide config)
 #   PROBE_EXTRA      extra top-level JSON members, e.g. '"permission": {"bash": "ask"}'
 #   PROBE_AIDE_BIN   aide binary: put on PATH and register `aide mcp` as the MCP server
-#   PROBE_GIT=1      make the project a git repo (aide only initialises in projects)
+#   PROBE_GIT=1      initialise a Git repository in the scratch project
 #   PROBE_PROMPT     user prompt (default "Probe run: please run a command")
 #   PROBE_PROJECT    project directory (default $PROBE_WORK/project-<host>)
 #   PROBE_SHELL_CMD  command the fake model runs (e.g. "aide state set mode autopilot")
@@ -19,11 +19,9 @@
 #   TMO              run timeout in seconds (default 180)
 #   DBG              extra opencode flags, e.g. --print-logs
 #
-# Isolation: HOME and the XDG config/data/state/cache vars are set (V2 ignores
-# $HOME). AIDE_PROJECT_ROOT is pinned to the probe project. XDG_RUNTIME_DIR is
-# left alone: aide puts its sockets there and long
-# scratch paths overflow the 108-byte socket limit. V2 runs with
-# --standalone so it never touches the shared background service on :49374.
+# Isolation: use private HOME and XDG config, data, state and cache directories.
+# Pin Aide to the scratch project. Leave XDG_RUNTIME_DIR alone to keep socket
+# paths within their length limit. V2 runs on a private server.
 # Output lands in $PROBE_WORK/out/<host>.jsonl.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -35,13 +33,14 @@ H=$WORK/home-$HOST
 PROJECT=${PROBE_PROJECT:-$WORK/project-$HOST}
 mkdir -p "$H/.config/opencode" "$WORK/out" "$PROJECT"
 PROJECT=$(cd "$PROJECT" && pwd -P)
+if [[ "$PLUGIN" != /* ]]; then PLUGIN=$PWD/$PLUGIN; fi
 if [[ -n "${PROBE_GIT:-}" && ! -d "$PROJECT/.git" ]]; then
   git -C "$PROJECT" init -q && echo "# probe project" > "$PROJECT/README.md" &&
     git -C "$PROJECT" add README.md &&
     git -C "$PROJECT" -c user.email=probe@example.invalid -c user.name=probe commit -qm init
 fi
-export PROBE_WRITE_PATH=$PROJECT/probe-written.ts
-[[ -n "${PROBE_GIT:-}" ]] && export PROBE_READ_PATH=$PROJECT/probe-missing.txt
+mkdir -p "$PROJECT/.aide"
+export PROBE_READ_PATH=$PROJECT/probe-missing.txt PROBE_WRITE_PATH=$PROJECT/probe-written.ts
 
 # V1-shaped MCP entry (what aide's installer writes); V2 accepts it too.
 MCP=""
@@ -87,7 +86,7 @@ PORT=0 PROBE_PROVIDER_PORT="$PORT_FILE" bun "$HERE/fake-llm.ts" & LLM=$!
 trap 'kill "$LLM" 2>/dev/null || true; rm -f "$PORT_FILE"' EXIT
 for ((attempt = 0; attempt < 100; attempt++)); do
   [[ -s "$PORT_FILE" ]] && break
-  kill -0 "$LLM" 2>/dev/null || exit 1
+  kill -0 "$LLM" 2>/dev/null || break
   sleep 0.05
 done
 if [[ ! -s "$PORT_FILE" ]]; then
@@ -140,13 +139,14 @@ else
 EOF
 fi
 
+if [[ "$BIN" == */* && "$BIN" != /* ]]; then BIN=$PWD/$BIN; fi
 cd "$PROJECT"
 exit_code=0
 if [[ "$HOST" == v2* && "${PROBE_V2_LIFECYCLE:-}" == 1 ]]; then
   timeout --kill-after=10s "${TMO:-180}" python3 "$HERE/v2-lifecycle.py" "$BIN" "$PROBE_AIDE_BIN" \
     > "$WORK/out/stdout-$HOST.txt" 2> "$WORK/out/stderr-$HOST.txt" || exit_code=$?
 else
-# shellcheck disable=SC2086
+  # shellcheck disable=SC2086
   timeout --kill-after=10s "${TMO:-180}" "$BIN" run "${EXTRA[@]}" ${DBG:-} --model "$MODEL" "${PROBE_PROMPT:-Probe run: please run a command}" \
     > "$WORK/out/stdout-$HOST.txt" 2> "$WORK/out/stderr-$HOST.txt" || exit_code=$?
 fi

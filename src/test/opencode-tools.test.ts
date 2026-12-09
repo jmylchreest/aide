@@ -99,6 +99,8 @@ describe("normaliseTool", () => {
 
   it("passes unknown tools through unchanged", () => {
     expect(normaliseTool("aide_memory_search", {}).name).toBe("aide_memory_search");
+    expect(normaliseTool("constructor", {}).name).toBe("constructor");
+    expect(normaliseTool("__proto__", {}).name).toBe("__proto__");
   });
 });
 

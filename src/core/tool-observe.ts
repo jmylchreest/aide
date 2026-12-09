@@ -209,10 +209,10 @@ export interface ToolObserveInput {
  * Exported so host adapters map names onto the same vocabulary.
  */
 export function canonicalToolName(name: string): string | undefined {
+  const key = name.toLowerCase();
   return (
-    Object.keys(NATIVE_TOOL_TAXONOMY).find(
-      (k) => k.toLowerCase() === name.toLowerCase(),
-    ) ?? TOOL_ALIASES[name.toLowerCase()]
+    Object.keys(NATIVE_TOOL_TAXONOMY).find((k) => k.toLowerCase() === key) ??
+    (Object.hasOwn(TOOL_ALIASES, key) ? TOOL_ALIASES[key] : undefined)
   );
 }
 

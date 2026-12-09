@@ -12,6 +12,10 @@ function safe(v: unknown, depth = 0): unknown {
   if (Array.isArray(v)) return v.slice(0, 50).map((x) => safe(x, depth + 1));
   const o: Record<string, unknown> = {};
   for (const k of Object.keys(v as object).slice(0, 80)) {
+    if (k === "env" || k === "environment") {
+      o[k] = "[redacted]";
+      continue;
+    }
     try { o[k] = safe((v as any)[k], depth + 1); } catch (e) { o[k] = `[throws ${e}]`; }
   }
   return o;
@@ -27,6 +31,7 @@ const continued = new Set<string>();
 
 // ---------------------------------------------------------------- V2
 async function setup(ctx: any) {
+  if (typeof ctx.session?.hook !== "function") return;
   const H = "v2";
   log(H, "setup", { keys: Object.keys(ctx), location: ctx.location, app: ctx.app, options: ctx.options, cwd: process.cwd() });
   const ac = new AbortController();
