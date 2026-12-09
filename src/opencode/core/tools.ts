@@ -64,6 +64,11 @@ export function normaliseTool(
     (FILE_PATH_TOOLS.has(name) ? str(src.path) : undefined);
   const filePath = path && cwd && !isAbsolute(path) ? resolve(cwd, path) : path;
   const out: Record<string, unknown> = { ...src };
+  if (name === "Bash" && cwd) {
+    // Retrieval accounting runs at the project root, but the shell runs at the host location.
+    const workdir = src.workdir ?? src.cwd ?? ".";
+    if (typeof workdir === "string") out.workdir = resolve(cwd, workdir);
+  }
   if (filePath) {
     out.file_path = filePath;
     if (typeof src.filePath === "string") out.filePath = filePath;
