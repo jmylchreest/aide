@@ -304,7 +304,8 @@ table tr:last-child td {
   position: relative;
 }
 
-.citation-tip {
+.hook-citation::after {
+  content: attr(aria-label);
   display: none;
   position: absolute;
   z-index: 2;
@@ -326,19 +327,12 @@ table tr:last-child td {
   white-space: normal;
 }
 
-.hook-citation:hover > .citation-tip,
-.hook-citation:focus-visible > .citation-tip {
+.hook-citation:hover::after,
+.hook-citation:focus-visible::after {
   display: block;
 }
 
-.citation-tip strong {
-  display: block;
-  margin-bottom: 0.2rem;
-  font-size: 0.875rem;
-  font-weight: var(--ifm-heading-font-weight, 600);
-}
-
-tr:last-child .citation-tip {
+tr:last-child .hook-citation::after {
   top: auto;
   bottom: 100%;
 }
