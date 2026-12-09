@@ -3,7 +3,7 @@
  */
 
 import { existsSync } from "fs";
-import { sync } from "cross-spawn";
+import { spawnSync } from "cross-spawn";
 import { dirname } from "node:path";
 import {
   configuredPluginVersion,
@@ -65,7 +65,7 @@ function showOpenCodeConfig(path: string, running: string | null): void {
  */
 export function describeOpenCodeHost(
   run: () => string | null = () => {
-    const r = sync("opencode", ["--version"], { encoding: "utf8", timeout: 10000 });
+    const r = spawnSync("opencode", ["--version"], { encoding: "utf8", timeout: 10000 });
     return r.status === 0 ? r.stdout : null;
   },
 ): string {
