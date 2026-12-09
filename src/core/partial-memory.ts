@@ -49,7 +49,7 @@ export interface ToolCompletionInfo {
  * Check whether a tool completion is "significant" enough to write a partial.
  */
 export function isSignificantToolUse(info: ToolCompletionInfo): boolean {
-  if (!SIGNIFICANT_TOOLS.has(info.toolName)) return false;
+  if (info.success === false || !SIGNIFICANT_TOOLS.has(info.toolName)) return false;
 
   // For Bash, only track if we have a command (skip empty/failed)
   if (info.toolName === "Bash") {
@@ -240,22 +240,16 @@ export function cleanupPartials(
 /**
  * Build a final session summary that incorporates partials.
  *
- * If partials are available, they're included alongside git data
- * to produce a richer summary than either source alone.
+ * Only completed operations attributed to the session belong here.
  */
 export function buildSummaryFromPartials(
   partials: string[],
-  gitCommits: string[],
-  gitFiles: string[],
 ): string | null {
   const { files, commands, tasks } = categorizePartials(partials);
-  // Merge file changes from partials and git, preserving order, de-duped.
-  const allFiles = Array.from(new Set([...files, ...gitFiles]));
 
   const summaryParts = [
     renderBulletSection("Tasks", tasks, 5),
-    renderBulletSection("Commits", gitCommits),
-    renderBulletSection("Files Modified", allFiles, 15),
+    renderBulletSection("Files Modified", files, 15),
     renderBulletSection("Commands", commands, 10),
   ].filter((s): s is string => s !== null);
 

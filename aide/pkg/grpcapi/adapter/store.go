@@ -133,6 +133,7 @@ func (g *StoreAdapter) ListMemories(opts memory.SearchOptions) ([]*memory.Memory
 		limit = DefaultMemoryListLimit
 	}
 	resp, err := g.client.Memory.List(ctx, &grpcapi.MemoryListRequest{
+		AfterId: opts.AfterID, Tags: opts.Tags,
 		Category: string(opts.Category),
 		Limit:    int32(limit),
 	})

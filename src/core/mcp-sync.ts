@@ -7,7 +7,7 @@
  *
  * Supports:
  *   - Claude Code: ~/.claude.json (user), .mcp.json (project) (reads legacy ~/.mcp.json)
- *   - OpenCode:    ~/.config/opencode/opencode.json (user), ./opencode.json (project)
+ *   - OpenCode:    $XDG_CONFIG_HOME/opencode/opencode.json (user), ./opencode.json (project)
  *   - Codex CLI:   ~/.codex/config.toml (user), .codex/config.toml (project)
  *   - Aide canonical: ~/.aide/config/mcp.json (user), .aide/config/mcp.json (project)
  *
@@ -27,6 +27,7 @@ import { join, dirname } from "path";
 import { homedir } from "os";
 import * as TOML from "smol-toml";
 import { anchoredRoot } from "../lib/anchor.js";
+import { configRecord, getGlobalConfigPath, nativeMcpServers } from "../lib/opencode-config.js";
 
 // =============================================================================
 // Types
@@ -205,7 +206,7 @@ function getAssistantReadPaths(
   }
   if (platform === "opencode") {
     return scope === "user"
-      ? [join(homedir(), ".config", "opencode", "opencode.json")]
+      ? [getGlobalConfigPath()]
       : [join(cwd, "opencode.json")];
   }
   if (platform === "codex") {
@@ -228,7 +229,7 @@ function getAssistantWritePaths(
   }
   if (platform === "opencode") {
     return scope === "user"
-      ? [join(homedir(), ".config", "opencode", "opencode.json")]
+      ? [getGlobalConfigPath()]
       : [join(cwd, "opencode.json")];
   }
   if (platform === "codex") {
@@ -346,40 +347,43 @@ function readClaudeConfig(path: string): Record<string, CanonicalMcpServer> {
  * }
  * ```
  */
-function readOpenCodeConfig(path: string): Record<string, CanonicalMcpServer> {
-  if (!existsSync(path)) return {};
+function openCodeServers(
+  fields: Record<string, unknown>,
+  native: boolean,
+): Record<string, CanonicalMcpServer> {
+  const entries = Object.entries(fields).flatMap(([name, value]) => {
+    const def = configRecord(value);
+    if (!def) return [];
+    const type = def.type ?? (!native && typeof def.enabled === "boolean" && name !== "servers" ? "local" : undefined);
+    if (type !== "local" && type !== "remote") return [];
 
+    const [command, ...args] = Array.isArray(def.command) &&
+      def.command.every((part) => typeof part === "string") ? def.command as string[] : [];
+    const server: CanonicalMcpServer = {
+      name,
+      type,
+      transport: type === "remote" ? "http" : undefined,
+      command,
+      args: args.length ? args : undefined,
+      url: typeof def.url === "string" ? def.url : undefined,
+      env: configRecord(def.environment) as CanonicalMcpServer["env"],
+      headers: configRecord(def.headers) as CanonicalMcpServer["headers"],
+      enabled: native ? def.disabled !== true : def.enabled !== false,
+    };
+    return [[name, server] as const];
+  });
+  return Object.fromEntries(entries);
+}
+
+function readOpenCodeConfig(path: string): Record<string, CanonicalMcpServer> | undefined {
   try {
-    const raw = JSON.parse(readFileSync(path, "utf-8"));
-    const servers: Record<string, CanonicalMcpServer> = {};
-
-    for (const [name, def] of Object.entries(
-      (raw.mcp || {}) as Record<string, Record<string, unknown>>,
-    )) {
-      const ocType = (def.type as string) || "local";
-      const isRemote = ocType === "remote";
-
-      // OpenCode uses "command": ["cmd", "arg1", "arg2"] — split into command + args
-      const cmdArray = def.command as string[] | undefined;
-      const command = cmdArray?.[0];
-      const args = cmdArray?.slice(1);
-
-      servers[name] = {
-        name,
-        type: isRemote ? "remote" : "local",
-        transport: isRemote ? "http" : undefined,
-        command,
-        args: args?.length ? args : undefined,
-        url: def.url as string | undefined,
-        env: (def.environment as Record<string, string>) || undefined,
-        headers: def.headers as Record<string, string> | undefined,
-        enabled: def.enabled !== false,
-      };
-    }
-
-    return servers;
-  } catch {
-    return {};
+    const raw = configRecord(JSON.parse(readFileSync(path, "utf-8")));
+    if (!raw) return undefined;
+    const mcp = raw.mcp === undefined ? {} : configRecord(raw.mcp);
+    if (!mcp) return undefined;
+    return { ...openCodeServers(mcp, false), ...openCodeServers(nativeMcpServers(mcp.servers) ?? {}, true) };
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? {} : undefined;
   }
 }
 
@@ -442,7 +446,7 @@ function readCodexConfig(path: string): Record<string, CanonicalMcpServer> {
 function readAssistantConfig(
   platform: McpPlatform,
   path: string,
-): Record<string, CanonicalMcpServer> {
+): Record<string, CanonicalMcpServer> | undefined {
   if (platform === "claude-code") return readClaudeConfig(path);
   if (platform === "opencode") return readOpenCodeConfig(path);
   if (platform === "codex") return readCodexConfig(path);
@@ -529,54 +533,91 @@ function writeClaudeConfig(
 function writeOpenCodeConfig(
   path: string,
   servers: Record<string, CanonicalMcpServer>,
-): void {
+  previousCanonical: Record<string, CanonicalMcpServer>,
+): boolean {
   const dir = dirname(path);
   if (!existsSync(dir)) {
     mkdirSync(dir, { recursive: true });
   }
 
-  // Read existing file to preserve non-mcp keys
-  let existing: Record<string, unknown> = {};
-  if (existsSync(path)) {
-    try {
-      existing = JSON.parse(readFileSync(path, "utf-8"));
-    } catch {
-      // Start fresh
+  // Leave a file we cannot parse (including JSONC) intact.
+  const original = existsSync(path) ? readFileSync(path, "utf-8") : undefined;
+  let existing: Record<string, unknown> | undefined;
+  try {
+    existing = original === undefined ? {} : configRecord(JSON.parse(original));
+  } catch {
+    return false;
+  }
+  if (!existing) return false;
+
+  const mcp = configRecord(existing.mcp);
+  if (existing.mcp !== undefined && !mcp) return false;
+  const fields = mcp ?? {};
+  let native = nativeMcpServers(fields.servers);
+  const before = sortedStringify(fields);
+  const legacyServers = openCodeServers(fields, false);
+  const nativeServers = openCodeServers(native ?? {}, true);
+  for (const [entries, known] of [[fields, legacyServers], [native, nativeServers]] as const) {
+    if (!entries) continue;
+    for (const name of Object.keys(known)) {
+      if (!Object.hasOwn(servers, name)) delete entries[name];
     }
   }
 
-  // Ensure $schema is present
-  if (!existing.$schema) {
-    existing.$schema = "https://opencode.ai/config.json";
-  }
-
-  const mcp: Record<string, Record<string, unknown>> = {};
+  // Keep existing entries in their original map. New entries follow the
+  // native shape when a project already uses it, including an empty map.
+  const useNative = native !== undefined ||
+    (fields.servers === undefined && Array.isArray(existing.plugins));
   for (const [name, server] of Object.entries(servers)) {
-    const entry: Record<string, unknown> = {};
-
-    if (server.type === "remote") {
-      entry.type = "remote";
-      if (server.url) entry.url = server.url;
-      if (server.headers) entry.headers = server.headers;
-    } else {
-      entry.type = "local";
-      // OpenCode uses "command": ["cmd", "arg1", ...]
-      const cmdArray: string[] = [];
-      if (server.command) cmdArray.push(server.command);
-      if (server.args) cmdArray.push(...server.args);
-      if (cmdArray.length > 0) entry.command = cmdArray;
+    const inLegacy = Object.hasOwn(legacyServers, name);
+    const inNative = Object.hasOwn(nativeServers, name);
+    const previous = inNative ? nativeServers[name] : inLegacy ? legacyServers[name] : undefined;
+    const changed = sortedStringify(previous) !== sortedStringify(server);
+    const synced = previousCanonical[name];
+    // A native edit may already match the winner but still need to reach its
+    // legacy counterpart. Leave pre-existing differences alone on import.
+    const updateLegacy = inLegacy && inNative && synced &&
+      serverConfigHash(synced) !== serverConfigHash(server) &&
+      serverConfigHash(legacyServers[name]) !== serverConfigHash(server);
+    if (!changed && !updateLegacy) continue;
+    if (inLegacy || (!previous && !useNative && !Object.hasOwn(fields, name))) {
+      updateOpenCodeEntry(fields, name, server, false);
     }
-
-    if (server.env && Object.keys(server.env).length > 0) {
-      entry.environment = server.env;
+    if ((inNative && changed) || (!previous && useNative)) {
+      native ??= {};
+      if (inNative || !Object.hasOwn(native, name)) updateOpenCodeEntry(native, name, server, true);
     }
-
-    entry.enabled = server.enabled !== false;
-    mcp[name] = entry;
   }
 
-  existing.mcp = mcp;
+  if (native) fields.servers = native;
+  if (before === sortedStringify(fields)) return false;
+  existing.$schema ??= "https://opencode.ai/config.json";
+  existing.mcp = fields;
   writeFileSync(path, JSON.stringify(existing, null, 2) + "\n");
+  return true;
+}
+
+function updateOpenCodeEntry(
+  entries: Record<string, unknown>,
+  name: string,
+  server: CanonicalMcpServer,
+  native: boolean,
+): void {
+  const entry = { ...configRecord(entries[name]), type: server.type } as Record<string, unknown>;
+  const command = server.command ? [server.command, ...(server.args ?? [])] : undefined;
+
+  // Preserve settings the shared config cannot represent, such as OAuth and timeouts.
+  for (const [key, value] of Object.entries({
+    command: server.type === "local" ? command : undefined,
+    url: server.type === "remote" ? server.url : undefined,
+    headers: server.type === "remote" ? server.headers : undefined,
+    environment: server.env,
+    ...(native ? { disabled: server.enabled === false } : { enabled: server.enabled !== false }),
+  })) {
+    if (value === undefined) delete entry[key];
+    else entry[key] = value;
+  }
+  Object.defineProperty(entries, name, { value: entry, enumerable: true, writable: true, configurable: true });
 }
 
 /**
@@ -639,10 +680,12 @@ function writeAssistantConfig(
   platform: McpPlatform,
   path: string,
   servers: Record<string, CanonicalMcpServer>,
-): void {
+  previousCanonical: Record<string, CanonicalMcpServer>,
+): boolean {
+  if (platform === "opencode") return writeOpenCodeConfig(path, servers, previousCanonical);
   if (platform === "claude-code") writeClaudeConfig(path, servers);
-  else if (platform === "opencode") writeOpenCodeConfig(path, servers);
   else if (platform === "codex") writeCodexConfig(path, servers);
+  return true;
 }
 
 // =============================================================================
@@ -765,7 +808,7 @@ interface McpSource {
 /**
  * Gather all MCP config source files for a given scope.
  */
-function gatherSources(scope: McpScope, cwd: string): McpSource[] {
+function gatherSources(scope: McpScope, cwd: string): McpSource[] | undefined {
   const platforms: McpPlatform[] = ["claude-code", "opencode", "codex"];
   const sources: McpSource[] = [];
 
@@ -780,9 +823,13 @@ function gatherSources(scope: McpScope, cwd: string): McpSource[] {
   for (const platform of platforms) {
     const paths = getAssistantReadPaths(platform, scope, cwd);
     for (const p of paths) {
+      const servers = readAssistantConfig(platform, p);
+      // A missing snapshot cannot establish deletions or safely resolve conflicts.
+      // Leave the journal and all destinations at the last successful sync.
+      if (!servers) return undefined;
       sources.push({
         path: p,
-        servers: readAssistantConfig(platform, p),
+        servers,
         mtime: getFileMtime(p),
       });
     }
@@ -933,6 +980,14 @@ function updateJournalAndResolve(
  * track state transitions, resolves using latest-mtime-wins per server,
  * and writes the result to the aide canonical config and current assistant.
  */
+function sortedStringify(value: unknown): string | undefined {
+  return JSON.stringify(value, (_key, item: unknown) => {
+    const record = configRecord(item);
+    if (!record) return item;
+    return Object.fromEntries(Object.keys(record).sort().map((key) => [key, record[key]]));
+  });
+}
+
 function syncScope(
   platform: McpPlatform,
   scope: McpScope,
@@ -952,6 +1007,7 @@ function syncScope(
 
   const jrnlPath = scope === "user" ? userJournalPath() : journalPath(cwd);
   const sources = gatherSources(scope, cwd);
+  if (!sources) return result;
   const { resolved: finalServers, journal } = updateJournalAndResolve(
     jrnlPath,
     sources,
@@ -979,8 +1035,6 @@ function syncScope(
   }
 
   // Write to aide canonical config (if changed) — includes ALL servers
-  const sortedStringify = (obj: object) =>
-    JSON.stringify(obj, Object.keys(obj).sort());
   const aideChanged =
     sortedStringify(aideServers) !== sortedStringify(finalServers);
 
@@ -1009,11 +1063,14 @@ function syncScope(
   const assistantPaths = getAssistantWritePaths(platform, scope, cwd);
   for (const p of assistantPaths) {
     const existingAssistant = readAssistantConfig(platform, p);
+    if (!existingAssistant) continue;
     const assistantChanged =
       sortedStringify(existingAssistant) !== sortedStringify(assistantServers);
 
-    if (assistantChanged) {
-      writeAssistantConfig(platform, p, assistantServers);
+    // OpenCode may already expose the latest native entry while the legacy
+    // entry in the same file still needs that update.
+    if ((assistantChanged || (platform === "opencode" && aideChanged)) &&
+        writeAssistantConfig(platform, p, assistantServers, aideServers)) {
       result.modified = true;
     }
   }

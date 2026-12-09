@@ -1,0 +1,27 @@
+{
+  "location": {
+    "directory": "/work"
+  },
+  "data": [
+    {
+      "name": "init",
+      "description": "guided AGENTS.md setup"
+    },
+    {
+      "name": "review",
+      "description": "review changes [commit|branch|pr], defaults to uncommitted"
+    },
+    {
+      "name": "goal",
+      "description": "keep working until an objective is met [pause|resume|clear]"
+    },
+    {
+      "name": "automation",
+      "description": "create an automation, or list, pause, resume and delete this project's automations"
+    },
+    {
+      "name": "probe:hello",
+      "description": "probe command"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "id": "evt_22c294bf0001sqH5YZQ7ClF6u2",
+  "created": 1796037233648,
+  "type": "session.step.ended",
+  "durable": {
+    "aggregateID": "ses_dd3d6b84effeKVaxlCLgwnV9Kk",
+    "seq": 14,
+    "version": 1
+  },
+  "location": {
+    "directory": "/work"
+  },
+  "data": {
+    "sessionID": "ses_dd3d6b84effeKVaxlCLgwnV9Kk",
+    "assistantMessageID": "msg_22c294b42001ftz2T8j3gGImtQ",
+    "finish": "tool-calls",
+    "rawFinish": "tool_calls",
+    "cost": 0,
+    "tokens": {
+      "input": 120,
+      "output": 12,
+      "reasoning": 0,
+      "cache": {
+        "read": 0,
+        "write": 0
+      }
+    },
+    "snapshot": "853694aae8816094a0d875fee7ea26278dbf5d0f",
+    "files": []
+  }
+}

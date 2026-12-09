@@ -10,7 +10,7 @@ import (
 
 	"github.com/jmylchreest/aide/aide/pkg/config"
 	"github.com/jmylchreest/aide/aide/pkg/instinct"
-	"github.com/jmylchreest/aide/aide/pkg/memory"
+
 	"github.com/jmylchreest/aide/aide/pkg/observe"
 	"github.com/jmylchreest/aide/aide/pkg/store"
 	"github.com/oklog/ulid/v2"
@@ -97,7 +97,7 @@ Usage:
 Subcommands:
   run              Run the parser catalogue against a session's events and write
                    new proposals. Idempotent: existing proposals (open or
-                   rejected) are deduped by (shape + content_hash).
+                   rejected) match by detector subject, or by content for unkeyed proposals.
   list             List existing proposals (filter by status with --status=).
   candidates       Emit raw candidate data (e.g. user-prompt events with nearby
                    edit context) suitable for LLM judgement in a skill body.
@@ -208,7 +208,7 @@ func reflectRun(dbPath string, args []string) error {
 	}
 	relevant := make([]instinct.Proposal, 0, len(existing))
 	for _, p := range existing {
-		if p.Status == instinct.StatusOpen || p.Status == instinct.StatusRejected {
+		if p.Status == instinct.StatusOpen || p.Status == instinct.StatusRejected || (p.Status == instinct.StatusAccepted && p.SubjectKey() != "") {
 			relevant = append(relevant, *p)
 		}
 	}
@@ -573,145 +573,19 @@ func reflectAccept(dbPath string, args []string) error {
 		return fmt.Errorf("instinct proposal store unavailable")
 	}
 
-	prop, err := ps.GetInstinctProposal(id)
+	m, err := ps.AcceptInstinctProposal(id, contentOverride, manualSupersedes)
 	if err != nil {
 		return err
 	}
-	if prop == nil {
-		return fmt.Errorf("proposal %s not found", id)
-	}
-
-	content := prop.ProposedInstinct.Content
-	if contentOverride != "" {
-		content = contentOverride
-	}
-
-	// Supersession has two sources:
-	//   1. STRUCTURAL — instinct memories that share the same instinct_key
-	//      tag (cheap, deterministic dedupe of old-instinct → new-instinct
-	//      of the same shape/subject). Catches the case where a session
-	//      re-proposes the same pattern after detector tweaks.
-	//   2. SEMANTIC — IDs passed via --supersedes=<csv>. The reflect skill
-	//      is expected to populate this after asking the LLM to find
-	//      memories that conflict with the new instinct's content (e.g. a
-	//      manual "always run rustdoc" memory being superseded by a new
-	//      "rustdoc runs repeatedly — cache" instinct). Works for arbitrary
-	//      memories, not just instinct-tagged ones.
-	// Both sources are unioned. Each superseded record gets tagged
-	// `superseded` + `superseded_by:<new_id>`. The new memory carries a
-	// single `supersedes:<csv>` tag listing all predecessors.
-	structuralSet, err := findSupersededInstincts(backend.Store(), prop.ProposedInstinct.Tags)
-	if err != nil {
-		return fmt.Errorf("search prior instincts: %w", err)
-	}
-	superseded := unionSuperseded(backend.Store(), structuralSet, manualSupersedes)
-
-	newTags := append([]string(nil), prop.ProposedInstinct.Tags...)
-	if len(superseded) > 0 {
-		ids := make([]string, 0, len(superseded))
-		for _, m := range superseded {
-			ids = append(ids, m.ID)
+	result := map[string]any{"proposal_id": id, "memory_id": m.ID, "status": string(instinct.StatusAccepted)}
+	for _, tag := range m.Tags {
+		if ids, ok := strings.CutPrefix(tag, "supersedes:"); ok {
+			result["superseded"] = splitCSV(ids)
 		}
-		newTags = append(newTags, "supersedes:"+strings.Join(ids, ","))
-	}
-
-	mem := &memory.Memory{
-		Category: memory.Category(prop.ProposedInstinct.Category),
-		Content:  content,
-		Tags:     newTags,
-		Priority: prop.ProposedInstinct.Priority,
-	}
-	if err := backend.Store().AddMemory(mem); err != nil {
-		return fmt.Errorf("create memory: %w", err)
-	}
-
-	for _, old := range superseded {
-		old.Tags = appendUnique(old.Tags, "superseded", "superseded_by:"+mem.ID)
-		if err := backend.Store().UpdateMemory(old); err != nil {
-			fmt.Fprintf(os.Stderr, "warning: failed to mark memory %s as superseded: %v\n", old.ID, err)
-		}
-	}
-
-	if _, err := ps.UpdateInstinctProposalStatus(id, instinct.StatusAccepted, "", mem.ID); err != nil {
-		return fmt.Errorf("update proposal status: %w", err)
-	}
-
-	result := map[string]any{
-		"proposal_id": id,
-		"memory_id":   mem.ID,
-		"status":      string(instinct.StatusAccepted),
-	}
-	if len(superseded) > 0 {
-		ids := make([]string, 0, len(superseded))
-		for _, m := range superseded {
-			ids = append(ids, m.ID)
-		}
-		result["superseded"] = ids
 	}
 	out, _ := json.MarshalIndent(result, "", "  ")
 	fmt.Println(string(out))
 	return nil
-}
-
-// findSupersededInstincts returns memories that share an instinct_key tag
-// with newTags. Used by accept to mark prior instincts superseded.
-func findSupersededInstincts(st store.Store, newTags []string) ([]*memory.Memory, error) {
-	key := ""
-	for _, t := range newTags {
-		if strings.HasPrefix(t, "instinct_key:") {
-			key = t
-			break
-		}
-	}
-	if key == "" {
-		return nil, nil
-	}
-	// Search broadly across all memories; filter by key + category client-side.
-	// IncludeAll bypasses the default "forget" exclusion so we also see things
-	// already marked superseded (we never want to re-supersede those).
-	mems, err := st.ListMemories(memory.SearchOptions{
-		Category:   memory.CategoryInstinct,
-		Tags:       []string{key},
-		Limit:      100,
-		IncludeAll: true,
-	})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]*memory.Memory, 0, len(mems))
-	for _, m := range mems {
-		if memory.HasTag(m.Tags, "superseded") {
-			continue
-		}
-		out = append(out, m)
-	}
-	return out, nil
-}
-
-// unionSuperseded combines structural (instinct_key tag) matches with manual
-// IDs from --supersedes, dedupes, and fetches any manual records not already
-// in the structural set. Manual IDs that don't resolve are returned as
-// (best-effort) — missing IDs are silently dropped after a stderr warning.
-func unionSuperseded(st store.Store, structural []*memory.Memory, manualIDs []string) []*memory.Memory {
-	seen := make(map[string]struct{}, len(structural)+len(manualIDs))
-	out := make([]*memory.Memory, 0, len(structural)+len(manualIDs))
-	for _, m := range structural {
-		seen[m.ID] = struct{}{}
-		out = append(out, m)
-	}
-	for _, id := range manualIDs {
-		if _, dup := seen[id]; dup {
-			continue
-		}
-		m, err := st.GetMemory(id)
-		if err != nil || m == nil {
-			fmt.Fprintf(os.Stderr, "warning: --supersedes id %q not found\n", id)
-			continue
-		}
-		seen[id] = struct{}{}
-		out = append(out, m)
-	}
-	return out
 }
 
 // splitCSV parses a comma-separated list, trimming whitespace and skipping
@@ -728,20 +602,6 @@ func splitCSV(s string) []string {
 		}
 	}
 	return out
-}
-
-func appendUnique(tags []string, more ...string) []string {
-	seen := make(map[string]struct{}, len(tags)+len(more))
-	for _, t := range tags {
-		seen[t] = struct{}{}
-	}
-	for _, t := range more {
-		if _, ok := seen[t]; !ok {
-			tags = append(tags, t)
-			seen[t] = struct{}{}
-		}
-	}
-	return tags
 }
 
 // reflectReject marks a proposal rejected (with optional reason).

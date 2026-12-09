@@ -20,11 +20,6 @@ import {
 import { setSessionContext } from "../lib/anchor.js";
 import { saveStateSnapshot as coreSaveStateSnapshot } from "../core/pre-compact-logic.js";
 import {
-  buildSessionSummaryFromState,
-  getSessionCommits,
-  storeSessionSummary,
-} from "../core/session-summary-logic.js";
-import {
   gatherPartials,
   buildSummaryFromPartials,
 } from "../core/partial-memory.js";
@@ -90,10 +85,9 @@ async function main(): Promise<void> {
 
       // Persist a session summary as a memory before context is compacted.
       // This ensures the work-so-far is recoverable after compaction.
-      // Uses partials (if available) for a richer summary, falling back to git-only.
+      // Uses evidence captured for this session.
       try {
         const partials = gatherPartials(binary, cwd, sessionId);
-        const commits = getSessionCommits(cwd);
         let summary: string | null = null;
         // `checkpoint` tag marks the richest, structured snapshot so the
         // session-start resume path can find it; `partial` keeps it out of
@@ -106,7 +100,7 @@ async function main(): Promise<void> {
           summary = buildSessionCheckpoint({
             sessionId,
             partials,
-            commits,
+            commits: [],
             taskTree: getTaskTree(binary, cwd),
             liveState: getGitLiveState(cwd),
           });
@@ -118,13 +112,8 @@ async function main(): Promise<void> {
             );
           } else {
             // Defensive: partials present but checkpoint empty — fall back.
-            summary = buildSummaryFromPartials(partials, commits, []);
+            summary = buildSummaryFromPartials(partials);
           }
-        }
-
-        // Fall back to state-only summary if no partials
-        if (!summary) {
-          summary = buildSessionSummaryFromState(cwd);
         }
 
         if (summary) {

@@ -1,0 +1,19 @@
+{
+  "id": "evt_22c294c47002PwzzADloRdrrvb",
+  "created": 1796037233735,
+  "type": "session.text.ended",
+  "durable": {
+    "aggregateID": "ses_dd3d6b84effeKVaxlCLgwnV9Kk",
+    "seq": 26,
+    "version": 1
+  },
+  "location": {
+    "directory": "/work"
+  },
+  "data": {
+    "sessionID": "ses_dd3d6b84effeKVaxlCLgwnV9Kk",
+    "assistantMessageID": "msg_22c294c30001RGien43ujiIIQv",
+    "ordinal": 0,
+    "text": "done (tools seen: edit,glob,grep,question,read,shell,skill,subagent,webfetch,websearch,write,execute)"
+  }
+}

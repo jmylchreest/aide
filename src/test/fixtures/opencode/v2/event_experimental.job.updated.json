@@ -1,0 +1,23 @@
+{
+  "id": "evt_22c294bdb001C5DSllwzaPgViU",
+  "created": 1796037233627,
+  "type": "experimental.job.updated",
+  "location": {
+    "directory": "/work"
+  },
+  "data": {
+    "info": {
+      "kind": "shell",
+      "id": "sh_22c294b91001n3HUVtJ72Z072W",
+      "sessionID": "ses_dd3d6b84effeKVaxlCLgwnV9Kk",
+      "status": "completed",
+      "title": "echo PROBE_ENV=$PROBE_ENV",
+      "time": {
+        "started": 1796037233622,
+        "completed": 1796037233626
+      },
+      "shellID": "sh_22c294b91001n3HUVtJ72Z072W",
+      "command": "echo PROBE_ENV=$PROBE_ENV"
+    }
+  }
+}

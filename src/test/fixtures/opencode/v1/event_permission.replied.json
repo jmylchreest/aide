@@ -1,0 +1,9 @@
+{
+  "id": "evt_22c2903fe001pAdVjBpAjMAPgz",
+  "type": "permission.replied",
+  "properties": {
+    "sessionID": "ses_dd3d70376ffezQQ2FCsrZmBZN9",
+    "requestID": "per_22c2903f9001tf7rtuwAmwg3Rp",
+    "reply": "reject"
+  }
+}

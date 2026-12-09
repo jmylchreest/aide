@@ -1,3 +1,5 @@
+vi.mock("../core/dependency-advisory.js", () => ({ dependencyAdvisory: vi.fn() }));
+import { dependencyAdvisory } from "../core/dependency-advisory.js";
 vi.mock("../lib/background-observability.js", () => ({ enqueueObservation: vi.fn(() => true) }));
 import { enqueueObservation } from "../lib/background-observability.js";
 import { describe, expect, it, vi } from "vitest";
@@ -80,8 +82,9 @@ describe("OpenCode prepared context observations", () => {
       repeated,
     );
     const events = recorded();
-    expect(events).toHaveLength(3);
-    const texts = [parts.parts[1].text, system.system[1], repeated.system[0]];
+    const texts = [parts.parts[1].text, ...system.system.slice(1), ...repeated.system];
+    expect(events).toHaveLength(texts.length);
+    expect(texts).toContain("<skills>é🦊</skills>");
     for (let i = 0; i < events.length; i++) {
       expect(events[i]).toMatchObject({
         kind: "injection",
@@ -113,7 +116,17 @@ describe("OpenCode prepared context observations", () => {
       { model: { providerID: "p", modelID: "m" } },
       { system: [] },
     );
-    expect(recorded()).toHaveLength(1);
-    expect(recorded()[0].session).toBeUndefined();
+    expect(recorded()).toEqual([]);
   });
+});
+
+it("delivers a pending dependency advisory once to the originating OpenCode session", async () => {
+  const hooks=await createHooks("/tmp","/tmp",{} as OpenCodeClient);
+  vi.mocked(dependencyAdvisory).mockReturnValueOnce("Recorded dependency alternative");
+  await hooks["tool.execute.before"]!({tool:"apply_patch",sessionID:"first",callID:"call"},{args:{patchText:"fixture"}});
+  for(const [sessionID,expected] of [["second",false],["first",true],["first",false]] as const){
+    const output={system:[] as string[]};
+    await hooks["experimental.chat.system.transform"]!({sessionID,model:{providerID:"p",modelID:"m"}},output);
+    expect(output.system.includes("Recorded dependency alternative")).toBe(expected);
+  }
 });

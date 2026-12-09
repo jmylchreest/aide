@@ -243,8 +243,7 @@ Only after the user has chosen — writes are CLI-only per aide convention:
   --content="<your synthesis>" \
   --supersedes=<mem-id1>,<mem-id2>
 
-# Accept verbatim (the [DRAFT…] template lands as the memory — almost
-# never what you want, included only for completeness):
+# Accept an already-written proposal with no draft marker. Generated drafts require --content:
 ./.aide/bin/aide reflect accept <proposal-id>
 
 # Reject (with reason for the audit trail):

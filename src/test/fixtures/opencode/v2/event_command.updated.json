@@ -1,0 +1,9 @@
+{
+  "id": "evt_22c294adc002zJJtRiIvlPFMOq",
+  "created": 1796037233372,
+  "type": "command.updated",
+  "location": {
+    "directory": "/work"
+  },
+  "data": {}
+}

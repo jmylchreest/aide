@@ -1,0 +1,23 @@
+{
+  "id": "evt_22c294c1d001jTSSqBPu25RgWm",
+  "created": 1796037233693,
+  "type": "session.tool.failed",
+  "durable": {
+    "aggregateID": "ses_dd3d6b84effeKVaxlCLgwnV9Kk",
+    "seq": 21,
+    "version": 2
+  },
+  "location": {
+    "directory": "/work"
+  },
+  "data": {
+    "sessionID": "ses_dd3d6b84effeKVaxlCLgwnV9Kk",
+    "assistantMessageID": "msg_22c294bfd001FkWPoHFNKqi9ZS",
+    "id": "call_1796037233670",
+    "error": {
+      "type": "tool.execution",
+      "message": "File not found: /nonexistent/probe-missing.txt\n\nThe folder /nonexistent does not exist. The nearest folder that does is /."
+    },
+    "executed": false
+  }
+}

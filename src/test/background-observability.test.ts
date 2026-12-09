@@ -90,3 +90,18 @@ describe("background observability", () => {
     expect(result.stdout.trim()).toBe("false");
   });
 });
+
+describe("workerEnv", () => {
+  it("asks a compiled Bun host (OpenCode) to behave as bun", async () => {
+    const { workerEnv } = await import("../lib/background-observability.js");
+    expect(workerEnv("/home/u/.opencode/bin/opencode", "1.4.4", {}).BUN_BE_BUN).toBe("1");
+    expect(workerEnv("/x/@opencode/cli/bin/opencode.exe", "1.4.4", {}).BUN_BE_BUN).toBe("1");
+  });
+
+  it("leaves real runtimes alone", async () => {
+    const { workerEnv } = await import("../lib/background-observability.js");
+    expect(workerEnv("/usr/local/bin/bun", "1.4.4", {}).BUN_BE_BUN).toBeUndefined();
+    expect(workerEnv("/usr/bin/node", undefined, {}).BUN_BE_BUN).toBeUndefined();
+    expect(workerEnv("/usr/bin/claude", undefined, {}).BUN_BE_BUN).toBeUndefined();
+  });
+});

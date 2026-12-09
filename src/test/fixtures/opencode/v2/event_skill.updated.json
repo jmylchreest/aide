@@ -1,0 +1,9 @@
+{
+  "id": "evt_22c294add001GoHQr3DHYHi2fq",
+  "created": 1796037233373,
+  "type": "skill.updated",
+  "location": {
+    "directory": "/work"
+  },
+  "data": {}
+}

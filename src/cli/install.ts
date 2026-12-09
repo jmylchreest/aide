@@ -20,7 +20,6 @@ import {
   getGlobalConfigPath,
   getProjectConfigPath,
   isAideConfigured,
-  isMcpCommandCurrent,
   pluginSpec,
   readConfig,
   writeConfig,
@@ -28,7 +27,7 @@ import {
 import { installCodex, isCodexConfigured } from "./codex-config.js";
 import { execFileSync } from "child_process";
 import { existsSync } from "fs";
-import { join } from "path";
+import { dirname, join } from "path";
 import {
   compareVersions,
   getBaseVersion,
@@ -133,27 +132,21 @@ async function installOpenCode(flags: InstallFlags): Promise<void> {
   const spec = pluginSpec(version);
 
   const existing = readConfig(configPath);
-  const before = isAideConfigured(existing);
-  const pinnedBefore = configuredPluginVersion(existing);
+  const configDirectory = dirname(configPath);
+  const before = isAideConfigured(existing, configDirectory);
+  const pinnedBefore = configuredPluginVersion(existing, configDirectory);
   const pluginNeedsRepin = before.plugin && pinnedBefore !== (version ?? "");
-  const mcpNeedsUpdate =
-    !flags.noMcp && before.mcp && !isMcpCommandCurrent(existing, version);
+  const updated = addAideToConfig(existing, { noMcp: flags.noMcp, version, configDirectory });
+  const mcpNeedsUpdate = before.mcp && JSON.stringify(existing.mcp) !== JSON.stringify(updated.mcp);
 
-  const configUnchanged =
-    before.plugin && (before.mcp || flags.noMcp) && !pluginNeedsRepin && !mcpNeedsUpdate;
-
-  if (configUnchanged) {
+  if (JSON.stringify(existing) === JSON.stringify(updated)) {
     console.log(`aide is already configured in ${configPath}\n`);
     console.log(`  plugin: ${spec}`);
     console.log("  mcp:    registered");
   } else {
-    const updated = addAideToConfig(existing, {
-      noMcp: flags.noMcp,
-      version,
-    });
     writeConfig(configPath, updated);
 
-    const after = isAideConfigured(updated);
+    const after = isAideConfigured(updated, configDirectory);
     console.log(`Updated: ${configPath}\n`);
 
     if (!before.plugin && after.plugin) {

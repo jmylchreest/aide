@@ -5,7 +5,10 @@
 package store
 
 import (
+	"context"
 	"log"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/jmylchreest/aide/aide/pkg/instinct"
@@ -20,8 +23,10 @@ var _ Store = (*CombinedStore)(nil)
 // It implements the full Store interface so it can be used as a drop-in replacement
 // for BoltStore in any context that expects store.Store.
 type CombinedStore struct {
-	bolt   *BoltStore
-	search *SearchStore
+	// Serialize memory mutations with individual rebuild batches.
+	memoryMu sync.RWMutex
+	bolt     *BoltStore
+	search   *SearchStore
 }
 
 // NewCombinedStore creates a store that writes memories to both bbolt and search index.
@@ -105,11 +110,25 @@ func (c *CombinedStore) ensureSearchMapping() error {
 	hash := MappingHash(m)
 	stored, err := c.bolt.GetMeta("search_mapping_hash")
 	if err == nil && hash == stored {
-		return nil
-	}
-
-	// First time or mapping changed — rebuild.
-	if err == nil {
+		count, err := c.bolt.memoryCount()
+		if err != nil {
+			return err
+		}
+		indexed, err := c.search.Count()
+		if err != nil {
+			return err
+		}
+		if indexed == uint64(count) {
+			orphans, err := c.orphanMemoryIDs(context.Background())
+			if err != nil {
+				return err
+			}
+			if len(orphans) == 0 {
+				return nil
+			}
+		}
+		log.Printf("store: rebuilding memory index (%d indexed, %d stored)", indexed, count)
+	} else if err == nil {
 		log.Printf("store: search mapping changed, rebuilding index")
 	}
 	if err := c.search.Clear(); err != nil {
@@ -131,6 +150,8 @@ func (c *CombinedStore) Close() error {
 
 // AddMemory stores a memory in both bbolt and search index.
 func (c *CombinedStore) AddMemory(m *memory.Memory) error {
+	c.memoryMu.Lock()
+	defer c.memoryMu.Unlock()
 	if err := c.bolt.AddMemory(m); err != nil {
 		return err
 	}
@@ -143,6 +164,8 @@ func (c *CombinedStore) AddMemory(m *memory.Memory) error {
 
 // UpdateMemory updates a memory in both bbolt and search index.
 func (c *CombinedStore) UpdateMemory(m *memory.Memory) error {
+	c.memoryMu.Lock()
+	defer c.memoryMu.Unlock()
 	if err := c.bolt.UpdateMemory(m); err != nil {
 		return err
 	}
@@ -158,6 +181,8 @@ func (c *CombinedStore) UpdateMemory(m *memory.Memory) error {
 
 // DeleteMemory removes a memory from both stores.
 func (c *CombinedStore) DeleteMemory(id string) error {
+	c.memoryMu.Lock()
+	defer c.memoryMu.Unlock()
 	if err := c.bolt.DeleteMemory(id); err != nil {
 		return err
 	}
@@ -179,99 +204,88 @@ func (c *CombinedStore) ListMemories(opts memory.SearchOptions) ([]*memory.Memor
 
 // SearchMemories performs full-text search using bleve, returning []*memory.Memory
 // to satisfy the Store interface. Falls back to bolt substring search on error.
-// Results are post-filtered by DefaultExcludeTags.
+// Default exclusions apply before counting hits toward the limit.
 func (c *CombinedStore) SearchMemories(query string, limit int) ([]*memory.Memory, error) {
-	memories, err := c.SearchMemoriesUnfiltered(query, limit)
+	return c.searchMemories(query, limit, nil)
+}
+
+func (c *CombinedStore) searchMemories(query string, limit int, exclude []string) ([]*memory.Memory, error) {
+	hits, err := c.SearchMemoriesWithScore(query, limit, exclude)
 	if err != nil {
 		return nil, err
 	}
-	return memory.FilterMemories(memories, memory.DefaultExcludeTags), nil
+	out := make([]*memory.Memory, 0, len(hits))
+	for _, hit := range hits {
+		out = append(out, hit.Memory)
+	}
+	return out, nil
 }
 
-// SearchMemoriesUnfiltered performs full-text search without exclude-tag filtering.
 func (c *CombinedStore) SearchMemoriesUnfiltered(query string, limit int) ([]*memory.Memory, error) {
-	results, err := c.search.Search(query, limit)
-	if err != nil {
-		// Fall back to substring search (unfiltered)
-		return c.bolt.SearchMemoriesAll(query, limit)
-	}
-
-	// Enrich results with full memory data from bolt (source of truth)
-	memories := make([]*memory.Memory, 0, len(results))
-	for _, r := range results {
-		if m, err := c.bolt.GetMemory(r.ID); err == nil {
-			memories = append(memories, m)
-		}
-	}
-	return memories, nil
+	return c.searchMemories(query, limit, []string{})
 }
 
-// SearchMemoriesWithScore performs full-text search returning results with relevance scores.
-// This is the scored variant for callers that need score-based filtering (e.g. CLI --min-score).
-// Results are post-filtered by the provided excludeTags (pass nil for DefaultExcludeTags).
-func (c *CombinedStore) SearchMemoriesWithScore(query string, limit int, excludeTags []string) ([]SearchResult, error) {
-	if excludeTags == nil {
-		excludeTags = memory.DefaultExcludeTags
-	}
+// SearchMemoriesWithScore pages ranked hits until the requested number of
+// eligible records is reached. Bolt holds the authoritative tags.
+func (c *CombinedStore) SearchMemoriesWithScore(query string, limit int, exclude []string) ([]SearchResult, error) {
+	return c.SearchMemoriesInCategory(query, limit, exclude, "")
+}
 
-	results, err := c.search.Search(query, limit)
-	if err != nil {
-		// Fall back to substring search (unfiltered, we filter below)
-		memories, subErr := c.bolt.SearchMemoriesAll(query, limit)
-		if subErr != nil {
-			return nil, err // Return original search error
-		}
-		// Convert to SearchResult format
-		fallback := make([]SearchResult, len(memories))
-		for i, m := range memories {
-			fallback[i] = SearchResult{
-				ID:       m.ID,
-				Content:  m.Content,
-				Category: string(m.Category),
-				Score:    0.0, // No score for substring match
-				Memory:   m,
-			}
-		}
-		results = fallback
-	} else {
-		// Enrich results with full memory data
-		for i := range results {
-			if m, err := c.bolt.GetMemory(results[i].ID); err == nil {
-				results[i].Memory = m
-			}
-		}
+func (c *CombinedStore) SearchMemoriesInCategory(query string, limit int, exclude []string, category string) ([]SearchResult, error) {
+	c.memoryMu.RLock()
+	defer c.memoryMu.RUnlock()
+	if limit <= 0 {
+		limit = 10
 	}
-
-	// Apply exclude-tag filtering
-	if len(excludeTags) > 0 {
-		excludeSet := make(map[string]bool, len(excludeTags))
-		for _, t := range excludeTags {
-			excludeSet[t] = true
+	if exclude == nil {
+		exclude = memory.DefaultExcludeTags
+	}
+	seenSessions := make(map[string]bool)
+	var out []SearchResult
+	pageSize := min(max(limit, 16), 128)
+	for offset := 0; ; offset += pageSize {
+		hits, err := c.search.searchPage(query, pageSize, offset, category)
+		if err != nil {
+			return c.bolt.SearchMemoriesInCategory(query, limit, exclude, category)
 		}
-		filtered := make([]SearchResult, 0, len(results))
-		for _, r := range results {
-			if r.Memory == nil {
+		for _, hit := range hits {
+			m, err := c.bolt.GetMemory(hit.ID)
+			if err == ErrNotFound {
 				continue
 			}
-			excluded := false
-			for _, tag := range r.Memory.Tags {
-				if excludeSet[tag] {
-					excluded = true
-					break
-				}
+			if err != nil {
+				return nil, err
 			}
-			if !excluded {
-				filtered = append(filtered, r)
+			if (category != "" && string(m.Category) != category) || memory.HasAnyTag(m.Tags, exclude) {
+				continue
+			}
+			if m.Category == memory.CategorySession {
+				if seenSessions[m.Content] {
+					continue
+				}
+				seenSessions[m.Content] = true
+			}
+			hit.Memory = m
+			out = append(out, hit)
+			if len(out) == limit {
+				return out, nil
 			}
 		}
-		results = filtered
+		if len(hits) < pageSize {
+			return out, nil
+		}
 	}
+}
 
-	return results, nil
+type ScoredMemorySearcher interface {
+	SearchMemoriesInCategory(string, int, []string, string) ([]SearchResult, error)
+	SearchMemoriesWithScore(string, int, []string) ([]SearchResult, error)
 }
 
 // ClearMemories removes all memories from both stores.
 func (c *CombinedStore) ClearMemories() (int, error) {
+	c.memoryMu.Lock()
+	defer c.memoryMu.Unlock()
 	count, err := c.bolt.ClearMemories()
 	if err != nil {
 		return count, err
@@ -289,15 +303,53 @@ func (c *CombinedStore) TouchMemory(ids []string) (int, error) {
 
 // SyncSearchIndex rebuilds the search index from bbolt (for recovery/migration).
 func (c *CombinedStore) SyncSearchIndex() error {
-	memories, err := c.bolt.ListMemories(memory.SearchOptions{})
-	if err != nil {
-		return err
+	_, err := c.ReindexMemories(context.Background())
+	return err
+}
+
+// ReindexMemories refreshes existing documents in place. Queries and writes
+// can run between batches. A retry safely revisits any completed batches.
+func (c *CombinedStore) ReindexMemories(ctx context.Context) (uint64, error) {
+	opts := memory.SearchOptions{Limit: 128, IncludeAll: true}
+	for {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		c.memoryMu.Lock()
+		page, err := c.bolt.ListMemories(opts)
+		if err == nil && len(page) > 0 {
+			err = c.search.Reindex(page)
+		}
+		c.memoryMu.Unlock()
+		if err != nil {
+			return 0, err
+		}
+		if len(page) < opts.Limit {
+			break
+		}
+		opts.AfterID = page[len(page)-1].ID
 	}
-	return c.search.Reindex(memories)
+	c.memoryMu.Lock()
+	defer c.memoryMu.Unlock()
+	ids, err := c.orphanMemoryIDs(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		if err := c.search.DeleteMemory(id); err != nil {
+			return 0, err
+		}
+	}
+	return c.search.Count()
 }
 
 // SearchCount returns the number of documents in the search index.
 func (c *CombinedStore) SearchCount() (uint64, error) {
+	c.memoryMu.RLock()
+	defer c.memoryMu.RUnlock()
 	return c.search.Count()
 }
 
@@ -399,4 +451,33 @@ func (c *CombinedStore) TokenStats(sessionID string, since, until time.Time) (*m
 }
 func (c *CombinedStore) CleanupTokenEvents(maxAge time.Duration) (int, error) {
 	return c.bolt.CleanupTokenEvents(maxAge)
+}
+
+func (c *CombinedStore) AcceptInstinctProposal(id, content string, supersedes []string) (*memory.Memory, error) {
+	c.memoryMu.Lock()
+	defer c.memoryMu.Unlock()
+	m, err := c.bolt.AcceptInstinctProposal(id, content, supersedes)
+	if err != nil {
+		return nil, err
+	}
+	// Rebuild affected index entries on retry if the process stopped after commit.
+	ids := []string{m.ID}
+	for _, tag := range m.Tags {
+		if list, ok := strings.CutPrefix(tag, "supersedes:"); ok {
+			ids = append(ids, strings.Split(list, ",")...)
+		}
+	}
+	for _, id := range ids {
+		current, err := c.bolt.GetMemory(id)
+		if err == ErrNotFound {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err := c.search.IndexMemory(current); err != nil {
+			return nil, err
+		}
+	}
+	return m, nil
 }

@@ -375,7 +375,12 @@ def rehearse_opencode(work, registry, base_env, note, clients, opencode_cli):
         probe = loader / "probe.ts"
         probe.write_text('import plugin from "@jmylchreest/aide-plugin";\n'
                          'import {readFileSync} from "node:fs";\n'
-                         'if (typeof plugin !== "function") throw new Error("plugin export missing");\n'
+                         # Releases before OpenCode V2 support export the V1 plugin
+                         # function; later ones the dual { id, setup, server } object.
+                         'const v1 = typeof plugin === "function" ? plugin : plugin?.server;\n'
+                         'if (typeof v1 !== "function") throw new Error("plugin export missing");\n'
+                         'if (typeof plugin !== "function" && typeof plugin.setup !== "function")\n'
+                         '  throw new Error("dual export missing V2 setup");\n'
                          'console.log(JSON.parse(readFileSync("node_modules/@jmylchreest/aide-plugin/package.json", "utf8")).version);\n')
         check(run(["bun", str(probe)], cwd=loader, env=env) == expected,
               "Configured OpenCode plugin did not load the pinned version")

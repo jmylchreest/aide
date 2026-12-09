@@ -21,6 +21,7 @@
 
 import { existsSync, mkdirSync, appendFileSync } from "fs";
 import { join } from "path";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { anchoredRoot } from "./anchor.js";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
@@ -55,9 +56,8 @@ export class Logger {
     // Resolve to the canonical project root so logs land alongside the
     // real .aide/ store, not in a stray subdir the harness launched from.
     const { root, hasMarker } = anchoredRoot(this.cwd);
-    // Set debugLogCwd so isDebugEnabled() can check the sentinel file at
-    // the resolved root.
-    setDebugCwd(root);
+    // Single-session hook processes still use the default debug directory.
+    if (!debugLocation.getStore()) setDebugCwd(root);
     // No marker means no project here, and creating .aide/_logs would plant
     // one wherever a hook happened to run. Disabling covers every write:
     // they all check `enabled` first.
@@ -277,6 +277,14 @@ export class Logger {
 // Debug log state - tracks cwd for file-based logging
 let debugLogCwd = process.cwd();
 
+const debugLocation = new AsyncLocalStorage<ReturnType<typeof anchoredRoot>>();
+
+/** Bind shared helpers' debug output to the host location running the callback. */
+export function debugScope(cwd: string): <T>(callback: () => T) => T {
+  const location = anchoredRoot(cwd);
+  return (callback) => debugLocation.run(location, callback);
+}
+
 // Cache sentinel file check per cwd to avoid repeated stat calls
 let debugSentinelCwd = "";
 let debugSentinelResult = false;
@@ -295,6 +303,9 @@ let debugSentinelResult = false;
 export function isDebugEnabled(): boolean {
   const debugEnv = process.env.AIDE_DEBUG || "";
   if (debugEnv === "1" || debugEnv === "true") return true;
+
+  const location = debugLocation.getStore();
+  if (location) return location.hasMarker && existsSync(join(location.root, ".aide", ".debug"));
 
   // Check sentinel file (cached per cwd). Resolve to project root so the
   // sentinel works regardless of which subdir the hook fired from.
@@ -340,7 +351,7 @@ export function setDebugCwd(cwd: string): void {
 export function debug(source: string, msg: string): void {
   if (!isDebugEnabled()) return;
 
-  const { root, hasMarker } = anchoredRoot(debugLogCwd);
+  const { root, hasMarker } = debugLocation.getStore() ?? anchoredRoot(debugLogCwd);
   // See the Logger constructor: no marker, no .aide/ planted here.
   if (!hasMarker) return;
   const logDir = join(root, ".aide", "_logs");

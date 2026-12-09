@@ -26,6 +26,10 @@ vi.mock("fs", () => isolatedTmpFs());
 
 let tempHome = "";
 
+vi.mock("node:os", () => ({
+  ...actualOs(),
+  homedir: () => tempHome,
+}));
 vi.mock("os", () => ({
   ...actualOs(),
   homedir: () => tempHome,
@@ -41,12 +45,122 @@ describe("syncMcpServers", () => {
   beforeEach(() => {
     projectDir = mkdtempSync(join(tmpdir(), "aide-mcp-project-"));
     tempHome = mkdtempSync(join(tmpdir(), "aide-mcp-home-"));
+    const configHome = join(tempHome, "xdg-config");
+    mkdirSync(configHome);
+    vi.stubEnv("XDG_CONFIG_HOME", configHome);
+    vi.stubEnv("AIDE_PROJECT_ROOT", undefined);
+    vi.stubEnv("AIDE_PLUGIN_ROOT", undefined);
     resetModules();
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     rmSync(projectDir, { recursive: true, force: true });
     rmSync(tempHome, { recursive: true, force: true });
+  });
+
+  it("preserves native and mixed OpenCode MCP entries and settings when importing a server", async () => {
+    const { syncMcpServers } = await import("../core/mcp-sync.js");
+    const path = join(projectDir, "opencode.json");
+    const native = {
+      type: "local",
+      command: ["aide", "mcp"],
+      disabled: true,
+      timeout: { execution: 1234 },
+    };
+    const legacy = { type: "local", command: ["aide-old", "mcp"], enabled: false };
+    writeFileSync(path, JSON.stringify({
+      plugins: ["example"],
+      mcp: {
+        timeout: { catalog: 10000 },
+        aide: legacy,
+        servers: { aide: native, remote: { type: "remote", url: "https://example.invalid", oauth: false } },
+      },
+    }));
+    writeFileSync(join(projectDir, ".mcp.json"), JSON.stringify({
+      mcpServers: { imported: { command: "example" } },
+    }));
+
+    syncMcpServers("opencode", projectDir);
+    const out = readJson(path);
+    expect(out).toMatchObject({
+      plugins: ["example"],
+      mcp: {
+        timeout: { catalog: 10000 },
+        aide: legacy,
+        servers: {
+          aide: native,
+          remote: { type: "remote", url: "https://example.invalid", oauth: false },
+          imported: { type: "local", command: ["example"], disabled: false },
+        },
+      },
+    });
+    expect(readJson(join(projectDir, ".aide", "config", "mcp.json")).mcpServers.aide)
+      .toMatchObject({ command: "aide", enabled: false });
+    expect(syncMcpServers("opencode", projectDir).project.modified).toBe(false);
+  });
+
+  it("keeps the last synced snapshot and journal until OpenCode config can be parsed again", async () => {
+    const { syncMcpServers } = await import("../core/mcp-sync.js");
+    const path = join(projectDir, "opencode.json");
+    const claude = join(projectDir, ".mcp.json");
+    const canonical = join(projectDir, ".aide", "config", "mcp.json");
+    const journal = join(projectDir, ".aide", "config", "mcp-sync.journal.json");
+    const config = JSON.stringify({
+      mcp: { servers: { example: { type: "local", command: ["example"], environment: { PROBE_REGION: "test-region" } } } },
+    });
+    writeFileSync(path, config);
+    syncMcpServers("claude-code", projectDir);
+    expect(readJson(claude).mcpServers.example).toMatchObject({
+      command: "example", env: { PROBE_REGION: "test-region" },
+    });
+    const destinations = [claude, canonical, journal];
+    const snapshots = destinations.map((file) => readFileSync(file, "utf-8"));
+
+    const jsonc = config.replace("{", "{ /* user comment */ ");
+    writeFileSync(path, jsonc);
+    const newer = new Date(Date.now() + 10_000);
+    utimesSync(path, newer, newer);
+    for (const platform of ["claude-code", "opencode"] as const) {
+      expect(syncMcpServers(platform, projectDir).project.modified).toBe(false);
+      expect(readFileSync(path, "utf-8")).toBe(jsonc);
+      expect(destinations.map((file) => readFileSync(file, "utf-8"))).toEqual(snapshots);
+    }
+
+    writeFileSync(path, '{"mcp":{"servers":{}}}');
+    utimesSync(path, newer, newer);
+    syncMcpServers("claude-code", projectDir);
+    expect(readJson(claude).mcpServers).toEqual({});
+  });
+
+  it.each(["canonical", "native"] as const)("syncs a %s server update to both OpenCode definitions", async (source) => {
+    const { syncMcpServers } = await import("../core/mcp-sync.js");
+    const path = join(projectDir, "opencode.json");
+    const canonical = join(projectDir, ".aide", "config", "mcp.json");
+    writeFileSync(path, JSON.stringify({
+      mcp: {
+        example: { type: "local", command: ["old"], enabled: true, timeout: 4000 },
+        servers: { example: { type: "local", command: ["old"], timeout: { execution: 9000 } } },
+      },
+    }));
+    syncMcpServers("opencode", projectDir);
+    if (source === "canonical") {
+      writeFileSync(canonical, JSON.stringify({
+        mcpServers: { example: { type: "local", command: "new", args: ["mcp"], enabled: false } },
+      }));
+    } else {
+      const config = readJson(path);
+      Object.assign(config.mcp.servers.example, { command: ["new", "mcp"], disabled: true });
+      writeFileSync(path, JSON.stringify(config));
+    }
+    const newer = new Date(Date.now() + 10_000);
+    utimesSync(source === "canonical" ? canonical : path, newer, newer);
+
+    syncMcpServers("opencode", projectDir);
+    expect(readJson(path).mcp).toEqual({
+      example: { type: "local", command: ["new", "mcp"], enabled: false, timeout: 4000 },
+      servers: { example: { type: "local", command: ["new", "mcp"], disabled: true, timeout: { execution: 9000 } } },
+    });
   });
 
   it("writes empty assistant config when servers removed", async () => {
@@ -154,6 +268,20 @@ describe("syncMcpServers", () => {
     });
     expect(existsSync(join(tempHome, ".mcp.json"))).toBe(false);
     expect(existsSync(join(projectDir, ".mcp.json"))).toBe(false);
+  });
+
+  it("reads the user OpenCode config from the private XDG directory", async () => {
+    const { syncMcpServers } = await import("../core/mcp-sync.js");
+    const configDir = join(process.env.XDG_CONFIG_HOME!, "opencode");
+    mkdirSync(configDir);
+    writeFileSync(join(configDir, "opencode.json"), JSON.stringify({
+      mcp: { servers: { synthetic: { type: "local", command: ["example"], environment: { PROBE_REGION: "test-region" } } } },
+    }));
+
+    syncMcpServers("claude-code", projectDir);
+    expect(readJson(join(tempHome, ".claude.json")).mcpServers).toEqual({
+      synthetic: { type: "stdio", command: "example", env: { PROBE_REGION: "test-region" } },
+    });
   });
 
   it("keeps user and project scopes isolated", async () => {
