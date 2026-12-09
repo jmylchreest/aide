@@ -56,11 +56,17 @@ import { getState } from "../core/aide-client.js";
 import { runSessionInit, readSessionContext, resetHudState } from "../core/session-init.js";
 import { recordToolEvent } from "../core/tool-observe.js";
 import { createEngine } from "../opencode/core/engine.js";
+import dualPlugin, { AidePlugin } from "../opencode/index.js";
 import { v1Hooks } from "../opencode/v1.js";
 import { createV1Host } from "../opencode/v1-host.js";
 import { createV2Host, v2Setup, wireV2 } from "../opencode/v2.js";
 import type { Hooks, OpenCodeClient, OpenCodeToolResult } from "../opencode/types.js";
 import type { V2Context, V2Event } from "../opencode/v2-types.js";
+
+it("exposes the V1 server through the named export used by existing development shims", () => {
+  expect(typeof AidePlugin).toBe("function");
+  expect(AidePlugin).toBe(dualPlugin.server);
+});
 
 const FIX = join(__dirname, "fixtures", "opencode");
 const fx = <T = any>(host: string, name: string): T =>
@@ -511,7 +517,11 @@ describe("OpenCode v2 specifics", () => {
     const temp = mkdtempSync(join(tmpdir(), "aide-opencode-logs-"));
     const first = join(temp, "first");
     const second = join(temp, "second");
-    for (const dir of [first, second]) mkdirSync(join(dir, ".aide"), { recursive: true });
+    for (const dir of [first, second]) {
+      // An enclosing Git worktree takes precedence over a standalone .aide marker.
+      mkdirSync(join(dir, ".git"), { recursive: true });
+      mkdirSync(join(dir, ".aide"));
+    }
     writeFileSync(join(first, ".aide", ".debug"), "");
     vi.stubEnv("AIDE_PROJECT_ROOT", undefined);
     vi.stubEnv("AIDE_DEBUG", undefined);

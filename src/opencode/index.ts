@@ -61,7 +61,8 @@ if (!process.env.AIDE_PLUGIN_ROOT) {
   process.env.AIDE_PLUGIN_ROOT = pluginRoot;
 }
 
-const AidePlugin: Plugin = async (ctx: PluginInput): Promise<Hooks> => {
+// Older generated development shims re-export this function as their default.
+export const AidePlugin: Plugin = async (ctx: PluginInput): Promise<Hooks> => {
   // Log raw plugin input BEFORE any resolution for diagnostics.
   // This is the key to understanding what OpenCode actually passes.
   const rawLog = `aide plugin init (raw ctx): directory=${JSON.stringify(ctx.directory)} worktree=${JSON.stringify(ctx.worktree)} project=${JSON.stringify(ctx.project)}`;

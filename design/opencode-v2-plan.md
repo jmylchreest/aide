@@ -223,7 +223,7 @@ contract suite's lifecycle cases pass for both hosts. Ship as "V2 preview" if de
 
 1. ~~V2 session teardown signal~~ `session.deleted`, plus location cleanup (process end, like Claude
    Code's SessionEnd), after draining queued observations.
-2. ~~Named `AidePlugin` export?~~ Removed; V1 floor is 1.18.29 (`status` reports older as unsupported).
+2. ~~Named `AidePlugin` export?~~ Retained for existing generated development shims. The supported V1 loader (1.18.29+) selects the default object's server.
 3. ~~MCP via config vs self-registration?~~ Config on both hosts: one path, verified on both.
 4. ~~Is V1's `permission.ask` hook dead on 1.18.x?~~ Yes on 1.18.35 (Slice 1b).
 5. V1 end-of-support: none planned; revisit when OpenCode announces V1 EOL.
