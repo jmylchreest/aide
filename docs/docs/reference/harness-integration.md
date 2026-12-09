@@ -33,19 +33,19 @@ flowchart LR
 
 Claude Code runs the commands in [the Claude plugin manifest](https://github.com/jmylchreest/aide/blob/e640d08/.claude-plugin/plugin.json) with JSON on stdin. Codex's [hook generator](https://github.com/jmylchreest/aide/blob/e640d08/src/cli/codex-config.ts) registers `aide-plugin hook <handler>` commands. Its [dispatcher](https://github.com/jmylchreest/aide/blob/e640d08/src/cli/hook.ts) normalizes known aliases, sets `AIDE_PLATFORM=codex`, and invokes the shared scripts under `src/hooks/`.
 
-| Host event | Claude Code handlers | Codex handlers | Data and behavior |
-| --- | --- | --- | --- |
-| `SessionStart` | `session-start`, `usage-catchup` | Same | Use `session_id`, `cwd`, and available startup and transcript data. Resolve the project, initialize session state, and emit initial context. Usage catch-up reads available transcript usage. |
-| `UserPromptSubmit` | `skill-injector`, `usage-catchup` | Same | Use `prompt`, `session_id`, and `cwd`. Match and emit skills for the current prompt. The prompt text gives no native file inventory. |
-| `PreToolUse` | `tool-tracker`, `write-guard`, `pre-tool-enforcer`, `context-guard`, `search-enrichment`, `agent-signals` | Same except `agent-signals` | Use `tool_name`, `tool_input`, caller identity, and the host's correlation IDs when present. Track calls, enforce write and role policy, and supply applicable context. Return guard decisions in the host's format. |
-| `PostToolUse` | `tool-observe`, `hud-updater`, `comment-checker`, `context-pruning` | Same | Use tool identity, input, and result where available. Observe success, update HUD state, and inspect eligible output. The adapter must check which output changes the host can apply. |
-| `PostToolUseFailure` | `tool-observe` | Generated `tool-observe` registration. The current public Codex hook reference does not list this event. | Keep tool failures linked to the original call when the host emits a failure event. Check delivery against the target Codex version. |
-| `SubagentStart` | `subagent-tracker` | Same | Use the parent session and `agent_id` or role from the host. Track the child and supply its context when supported. |
-| `SubagentStop` | `subagent-tracker` | Unregistered | Claude Code closes child tracking using the child identifier. Codex supports this host event and the current AIDE generator leaves it unregistered. |
-| `PreCompact` | `pre-compact` | Same | Use the session or actor and compaction trigger when supplied. Save state and suspend context comparisons while compaction is pending. |
-| `PostCompact` | Unregistered | `post-compact` | Codex confirms the actor's context reset. AIDE only treats a completed compaction as a reset. |
-| `Stop` | `persistence`, `session-summary`, `agent-cleanup`, `reflect` | `persistence`, `session-summary`, `agent-cleanup`, `session-end` | Use stop state and the available transcript. Handle continuation decisions separately from observational work. |
-| `SessionEnd` | `session-end`, `usage-catchup` | Unregistered | End session-scoped state and record final usage where available. The generated Codex config calls its cleanup from `Stop`. |
+| Host event | Claude Code handlers | Codex handlers | Data and behavior | Host sources |
+| --- | --- | --- | --- | --- |
+| `SessionStart` | `session-start`, `usage-catchup` | Same | Use `session_id`, `cwd`, and available startup and transcript data. Resolve the project, initialize session state, and emit initial context. Usage catch-up reads available transcript usage. | [Claude docs](https://code.claude.com/docs/en/hooks#sessionstart) · [Codex docs](https://learn.chatgpt.com/docs/hooks#sessionstart) · [Codex source](https://github.com/openai/codex/blob/34368316335c814f682414747902b8c30ecb27f4/codex-rs/hooks/src/schema.rs#L114) |
+| `UserPromptSubmit` | `skill-injector`, `usage-catchup` | Same | Use `prompt`, `session_id`, and `cwd`. Match and emit skills for the current prompt. The prompt text gives no native file inventory. | [Claude docs](https://code.claude.com/docs/en/hooks#userpromptsubmit) · [Claude SDK type](https://github.com/anthropics/claude-agent-sdk-python/blob/57b4e4bec917aa2f040e0c4d904b121759abe55e/src/claude_agent_sdk/types.py#L424) · [Codex docs](https://learn.chatgpt.com/docs/hooks#userpromptsubmit) · [Codex source](https://github.com/openai/codex/blob/34368316335c814f682414747902b8c30ecb27f4/codex-rs/hooks/src/schema.rs#L116) |
+| `PreToolUse` | `tool-tracker`, `write-guard`, `pre-tool-enforcer`, `context-guard`, `search-enrichment`, `agent-signals` | Same except `agent-signals` | Use `tool_name`, `tool_input`, caller identity, and the host's correlation IDs when present. Track calls, enforce write and role policy, and supply applicable context. Return guard decisions in the host's format. | [Claude docs](https://code.claude.com/docs/en/hooks#pretooluse) · [Claude SDK type](https://github.com/anthropics/claude-agent-sdk-python/blob/57b4e4bec917aa2f040e0c4d904b121759abe55e/src/claude_agent_sdk/types.py#L388) · [Codex docs](https://learn.chatgpt.com/docs/hooks#pretooluse) · [Codex source](https://github.com/openai/codex/blob/34368316335c814f682414747902b8c30ecb27f4/codex-rs/hooks/src/schema.rs#L104) |
+| `PostToolUse` | `tool-observe`, `hud-updater`, `comment-checker`, `context-pruning` | Same | Use tool identity, input, and result where available. Observe success, update HUD state, and inspect eligible output. The adapter must check which output changes the host can apply. | [Claude docs](https://code.claude.com/docs/en/hooks#posttooluse) · [Claude SDK type](https://github.com/anthropics/claude-agent-sdk-python/blob/57b4e4bec917aa2f040e0c4d904b121759abe55e/src/claude_agent_sdk/types.py#L397) · [Codex docs](https://learn.chatgpt.com/docs/hooks#posttooluse) · [Codex source](https://github.com/openai/codex/blob/34368316335c814f682414747902b8c30ecb27f4/codex-rs/hooks/src/schema.rs#L108) |
+| `PostToolUseFailure` | `tool-observe` | Generated `tool-observe` registration. The current public Codex hook reference does not list this event. | Keep tool failures linked to the original call when the host emits a failure event. Check delivery against the target Codex version. | [Claude docs](https://code.claude.com/docs/en/hooks#posttoolusefailure) · [Claude SDK type](https://github.com/anthropics/claude-agent-sdk-python/blob/57b4e4bec917aa2f040e0c4d904b121759abe55e/src/claude_agent_sdk/types.py#L410) · [AIDE registration](https://github.com/jmylchreest/aide/blob/e640d08/src/cli/codex-config.ts#L330) |
+| `SubagentStart` | `subagent-tracker` | Same | Use the parent session and `agent_id` or role from the host. Track the child and supply its context when supported. | [Claude docs](https://code.claude.com/docs/en/hooks#subagentstart) · [Claude SDK type](https://github.com/anthropics/claude-agent-sdk-python/blob/57b4e4bec917aa2f040e0c4d904b121759abe55e/src/claude_agent_sdk/types.py#L518) · [Codex docs](https://learn.chatgpt.com/docs/hooks#subagentstart) · [Codex source](https://github.com/openai/codex/blob/34368316335c814f682414747902b8c30ecb27f4/codex-rs/hooks/src/schema.rs#L118) |
+| `SubagentStop` | `subagent-tracker` | Unregistered | Claude Code closes child tracking using the child identifier. Codex supports this host event and the current AIDE generator leaves it unregistered. | [Claude docs](https://code.claude.com/docs/en/hooks#subagentstop) · [Claude SDK type](https://github.com/anthropics/claude-agent-sdk-python/blob/57b4e4bec917aa2f040e0c4d904b121759abe55e/src/claude_agent_sdk/types.py#L485) · [Codex docs](https://learn.chatgpt.com/docs/hooks#subagentstop) · [Codex source](https://github.com/openai/codex/blob/34368316335c814f682414747902b8c30ecb27f4/codex-rs/hooks/src/schema.rs#L120) |
+| `PreCompact` | `pre-compact` | Same | Use the session or actor and compaction trigger when supplied. Save state and suspend context comparisons while compaction is pending. | [Claude docs](https://code.claude.com/docs/en/hooks#precompact) · [Claude SDK type](https://github.com/anthropics/claude-agent-sdk-python/blob/57b4e4bec917aa2f040e0c4d904b121759abe55e/src/claude_agent_sdk/types.py#L501) · [Codex docs](https://learn.chatgpt.com/docs/hooks#precompact) · [Codex source](https://github.com/openai/codex/blob/34368316335c814f682414747902b8c30ecb27f4/codex-rs/hooks/src/schema.rs#L110) |
+| `PostCompact` | Unregistered | `post-compact` | Codex confirms the actor's context reset. AIDE only treats a completed compaction as a reset. | [Claude docs](https://code.claude.com/docs/en/hooks#postcompact) · [Codex docs](https://learn.chatgpt.com/docs/hooks#postcompact) · [Codex source](https://github.com/openai/codex/blob/34368316335c814f682414747902b8c30ecb27f4/codex-rs/hooks/src/schema.rs#L112) |
+| `Stop` | `persistence`, `session-summary`, `agent-cleanup`, `reflect` | `persistence`, `session-summary`, `agent-cleanup`, `session-end` | Use stop state and the available transcript. Handle continuation decisions separately from observational work. | [Claude docs](https://code.claude.com/docs/en/hooks#stop) · [Claude SDK type](https://github.com/anthropics/claude-agent-sdk-python/blob/57b4e4bec917aa2f040e0c4d904b121759abe55e/src/claude_agent_sdk/types.py#L470) · [Codex docs](https://learn.chatgpt.com/docs/hooks#stop) · [Codex source](https://github.com/openai/codex/blob/34368316335c814f682414747902b8c30ecb27f4/codex-rs/hooks/src/schema.rs#L122) |
+| `SessionEnd` | `session-end`, `usage-catchup` | Unregistered | End session-scoped state and record final usage where available. The generated Codex config calls its cleanup from `Stop`. | [Claude docs](https://code.claude.com/docs/en/hooks#sessionend) · [Codex docs](https://learn.chatgpt.com/docs/hooks#sessionend) · [Codex source](https://github.com/openai/codex/blob/34368316335c814f682414747902b8c30ecb27f4/codex-rs/hooks/src/schema.rs#L828) |
 
 Common command-hook fields are `hook_event_name`, `session_id`, `cwd`, and, where available, `transcript_path`, `agent_id`, `agent_name`, `permission_mode`, and `tool_use_id`. The [normalizer](https://github.com/jmylchreest/aide/blob/e640d08/src/lib/hook-utils.ts) accepts known camel-case aliases such as `sessionId`, `toolInput`, and `workingDirectory`. Preserve the distinction between the session and a child actor. Use the launch checkout for file and project attribution. Treat missing correlation fields as unknown.
 
@@ -57,21 +57,21 @@ The following public command-hook events have no AIDE registration on main. The 
 
 | Host events | Information available |
 | --- | --- |
-| `Setup` | Initialization or maintenance trigger for an explicitly requested setup run. |
-| `InstructionsLoaded` | The loaded instruction file, its scope, and the load reason. See [Loaded instruction evidence](#loaded-instruction-evidence). |
-| `UserPromptExpansion`, `PreSkillShellCommand` | Expansion of a typed command or a skill's embedded shell invocation before execution. |
-| `PermissionRequest`, `PermissionDenied` | Permission request details or an auto-mode denial. Use the distinct host policies and response schemas. |
-| `PostToolBatch` | Correlation and outcomes for a resolved batch of tool calls. |
-| `Notification`, `MessageDisplay` | A host notification or streamed display text. Display transformations do not establish model-visible instructions. |
-| `TaskCreated`, `TaskCompleted`, `TeammateIdle` | Host task and teammate lifecycle information. |
-| `StopFailure` | A turn that ended after a host or API failure. |
-| `ConfigChange`, `CwdChanged`, `DirectoryAdded`, `FileChanged` | Configuration, working directory, added directory, or watched file changes. These can invalidate earlier evidence. |
-| `WorktreeCreate`, `WorktreeRemove` | Host worktree creation and removal. Creation can be delegated to a hook using the host worktree response. |
-| `PostCompact` | Completion of context compaction. |
-| `PreModelSwitch`, `PostModelSwitch` | A requested model change or the new selected model. |
-| `Elicitation`, `ElicitationResult` | An MCP request for user input or the corresponding result. |
+| [`Setup`](https://code.claude.com/docs/en/hooks#setup) | Initialization or maintenance trigger for an explicitly requested setup run. |
+| [`InstructionsLoaded`](https://code.claude.com/docs/en/hooks#instructionsloaded) | The loaded instruction file, its scope, and the load reason. See [Loaded instruction evidence](#loaded-instruction-evidence). |
+| [`UserPromptExpansion`](https://code.claude.com/docs/en/hooks#userpromptexpansion), [`PreSkillShellCommand`](https://code.claude.com/docs/en/hooks#preskillshellcommand) | Expansion of a typed command or a skill's embedded shell invocation before execution. |
+| [`PermissionRequest`](https://code.claude.com/docs/en/hooks#permissionrequest) · [Claude SDK type](https://github.com/anthropics/claude-agent-sdk-python/blob/57b4e4bec917aa2f040e0c4d904b121759abe55e/src/claude_agent_sdk/types.py#L526), [`PermissionDenied`](https://code.claude.com/docs/en/hooks#permissiondenied) | Permission request details or an auto-mode denial. Use the distinct host policies and response schemas. |
+| [`PostToolBatch`](https://code.claude.com/docs/en/hooks#posttoolbatch) | Correlation and outcomes for a resolved batch of tool calls. |
+| [`Notification`](https://code.claude.com/docs/en/hooks#notification) · [Claude SDK type](https://github.com/anthropics/claude-agent-sdk-python/blob/57b4e4bec917aa2f040e0c4d904b121759abe55e/src/claude_agent_sdk/types.py#L509), [`MessageDisplay`](https://code.claude.com/docs/en/hooks#messagedisplay) | A host notification or streamed display text. Display transformations do not establish model-visible instructions. |
+| [`TaskCreated`](https://code.claude.com/docs/en/hooks#taskcreated), [`TaskCompleted`](https://code.claude.com/docs/en/hooks#taskcompleted), [`TeammateIdle`](https://code.claude.com/docs/en/hooks#teammateidle) | Host task and teammate lifecycle information. |
+| [`StopFailure`](https://code.claude.com/docs/en/hooks#stopfailure) | A turn that ended after a host or API failure. |
+| [`ConfigChange`](https://code.claude.com/docs/en/hooks#configchange), [`CwdChanged`](https://code.claude.com/docs/en/hooks#cwdchanged), [`DirectoryAdded`](https://code.claude.com/docs/en/hooks#directoryadded), [`FileChanged`](https://code.claude.com/docs/en/hooks#filechanged) | Configuration, working directory, added directory, or watched file changes. These can invalidate earlier evidence. |
+| [`WorktreeCreate`](https://code.claude.com/docs/en/hooks#worktreecreate), [`WorktreeRemove`](https://code.claude.com/docs/en/hooks#worktreeremove) | Host worktree creation and removal. Creation can be delegated to a hook using the host worktree response. |
+| [`PostCompact`](https://code.claude.com/docs/en/hooks#postcompact) | Completion of context compaction. |
+| [`PreModelSwitch`](https://code.claude.com/docs/en/hooks#premodelswitch), [`PostModelSwitch`](https://code.claude.com/docs/en/hooks#postmodelswitch) | A requested model change or the new selected model. |
+| [`Elicitation`](https://code.claude.com/docs/en/hooks#elicitation), [`ElicitationResult`](https://code.claude.com/docs/en/hooks#elicitationresult) | An MCP request for user input or the corresponding result. |
 
-Claude Code also exposes [in-process mod events](https://code.claude.com/docs/en/plugins/mods/events) with a separate runtime API. AIDE currently uses the command-hook manifest.
+Claude Code also exposes [in-process mod events](https://code.claude.com/docs/en/plugins/mods/events) with a separate runtime API. AIDE currently uses the command-hook manifest. The public [Claude Agent SDK hook types](https://github.com/anthropics/claude-agent-sdk-python/blob/57b4e4bec917aa2f040e0c4d904b121759abe55e/src/claude_agent_sdk/types.py#L324) describe the subset available to Python SDK clients.
 
 #### Additional Codex hooks
 
@@ -79,31 +79,31 @@ The public Codex hook reference also documents these events with no current AIDE
 
 | Host events | Information available |
 | --- | --- |
-| `PermissionRequest` | Tool identity, arguments, and permission request context. |
-| `Interrupt` | An active main-thread interruption with its turn identity. |
-| `PreModelRequest`, `PostModelRequest` | Diagnostic events per request attempt. They expose request identity and model information. The post event adds outcome and any reported usage. Their output cannot amend the model request, and the payload gives no instruction-file paths. |
+| [`PermissionRequest`](https://learn.chatgpt.com/docs/hooks#permissionrequest) ([source](https://github.com/openai/codex/blob/34368316335c814f682414747902b8c30ecb27f4/codex-rs/hooks/src/schema.rs#L106)) | Tool identity, arguments, and permission request context. |
+| [`Interrupt`](https://learn.chatgpt.com/docs/hooks#interrupt) ([source](https://github.com/openai/codex/blob/34368316335c814f682414747902b8c30ecb27f4/codex-rs/hooks/src/schema.rs#L124)) | An active main-thread interruption with its turn identity. |
+| [`PreModelRequest`](https://learn.chatgpt.com/docs/hooks#premodelrequest-and-postmodelrequest) ([source](https://github.com/openai/codex/blob/34368316335c814f682414747902b8c30ecb27f4/codex-rs/hooks/src/events/model_request.rs#L25)), [`PostModelRequest`](https://learn.chatgpt.com/docs/hooks#premodelrequest-and-postmodelrequest) ([source](https://github.com/openai/codex/blob/34368316335c814f682414747902b8c30ecb27f4/codex-rs/hooks/src/events/model_request.rs#L26)) | Diagnostic events per request attempt. They expose request identity and model information. The post event adds outcome and any reported usage. Their output cannot amend the model request, and the payload gives no instruction-file paths. |
 
 ### OpenCode V1
 
-The [OpenCode V1 adapter](https://github.com/jmylchreest/aide/blob/e640d08/src/opencode/v1.ts) registers plugin callbacks. It keeps the host session identifier and location and translates the payload into AIDE's shared behavior.
+The [OpenCode V1 adapter](https://github.com/jmylchreest/aide/blob/e640d08/src/opencode/v1.ts) registers plugin callbacks. It keeps the host session identifier and location and translates the payload into AIDE's shared behavior. Hook and event names below link to the V1 SDK declarations. [V1 plugin documentation](https://opencode.ai/v1/docs/plugins/#events)
 
 | OpenCode hook or event | AIDE listener | Data and behavior |
 | --- | --- | --- |
-| `config` | `registerCommands` | Register AIDE commands and skill discovery paths in the host config. |
-| `chat.params` | `sessionAgent` | Record the session’s agent for role-based tool checks. |
-| `command.execute.before` | `activateSkill` | Use command name, arguments, and session ID to prepare a skill invocation. |
-| event `session.created` | `sessionStarted` | Use `properties.info.id`; initialize session tracking and prepare welcome context. |
-| event `session.compacted` | `compacted` | Use the session ID to confirm that compaction completed. |
-| event `session.idle` | `persistenceReason`, `sessionStopped` | Re-prompt an idle session when persistence requires it, then queue the session summary and reflection. |
-| event `session.deleted` | `sessionEnded` | Use the session ID to clean up tracked session state. |
-| event `message.updated` | `onEvent` | Remember assistant message IDs so their streamed text cannot trigger user-prompt skill matching. |
-| event `message.part.updated` | `openCodeUsageEvent`, `userPrompt` | Read `properties.part` and its session/message identity. Observe usage and match skills where applicable. |
-| `tool.execute.before` | `toolBefore` | Use tool name, call ID, session ID, and arguments for policy and tracking. |
-| `tool.execute.after` | `toolAfter` | Use the completed tool's identity and output for observation and supported output adjustments. |
-| `permission.ask` | `permission` | Check host permission requests against AIDE's agent-role policy. |
-| `shell.env` | `shellEnv` | Add the AIDE session and actor environment to the host shell boundary. |
-| `experimental.session.compacting` | `compaction` | Preserve context and prepare a partial summary before compaction. |
-| `experimental.chat.system.transform` | `systemTransform` | Receives system text blocks, session context, and model identity. Appends AIDE's welcome, skill, and session context. The registered interface supplies no typed loaded-file paths. |
+| [`config`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L225) | `registerCommands` | Register AIDE commands and skill discovery paths in the host config. |
+| [`chat.params`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L247) | `sessionAgent` | Record the session’s agent for role-based tool checks. |
+| [`command.execute.before`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L262) | `activateSkill` | Use command name, arguments, and session ID to prepare a skill invocation. |
+| event [`session.created`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L563) | `sessionStarted` | Use `properties.info.id`; initialize session tracking and prepare welcome context. |
+| event [`session.compacted`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L483) | `compacted` | Use the session ID to confirm that compaction completed. |
+| event [`session.idle`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L476) | `persistenceReason`, `sessionStopped` | Re-prompt an idle session when persistence requires it, then queue the session summary and reflection. |
+| event [`session.deleted`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L577) | `sessionEnded` | Use the session ID to clean up tracked session state. |
+| event [`message.updated`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L146) | `onEvent` | Remember assistant message IDs so their streamed text cannot trigger user-prompt skill matching. |
+| event [`message.part.updated`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L407) | `openCodeUsageEvent`, `userPrompt` | Read `properties.part` and its session/message identity. Observe usage and match skills where applicable. |
+| [`tool.execute.before`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L266) | `toolBefore` | Use tool name, call ID, session ID, and arguments for policy and tracking. |
+| [`tool.execute.after`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L274) | `toolAfter` | Use the completed tool's identity and output for observation and supported output adjustments. |
+| [`permission.ask`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L261) | `permission` | Check host permission requests against AIDE's agent-role policy. |
+| [`shell.env`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L270) | `shellEnv` | Add the AIDE session and actor environment to the host shell boundary. |
+| [`experimental.session.compacting`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L305) | `compaction` | Preserve context and prepare a partial summary before compaction. |
+| [`experimental.chat.system.transform`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L291) | `systemTransform` | Receives system text blocks, session context, and model identity. Appends AIDE's welcome, skill, and session context. The registered interface supplies no typed loaded-file paths. |
 
 #### Additional OpenCode V1 hooks and events
 
@@ -111,41 +111,41 @@ The rest of the [OpenCode 1.19.6 plugin callback interface](https://github.com/a
 
 | Unwired SDK callbacks | Information or control |
 | --- | --- |
-| `dispose` | Plugin unload. AIDE tracks session deletion through the event listener. |
-| `tool`, `auth`, `provider`, `tool.definition` | Tool definitions, authentication, provider behavior, and tool schema transforms. |
-| `chat.message`, `chat.headers` | Prompt admission and request headers. |
-| `experimental.chat.messages.transform`, `experimental.text.complete` | Transform conversation messages or completed text. |
-| `experimental.provider.small_model` | Small-model selection. |
-| `experimental.compaction.autocontinue` | Automatic continuation after compaction. |
+| [`dispose`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L223) | Plugin unload. AIDE tracks session deletion through the event listener. |
+| [`tool`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L226), [`auth`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L229), [`provider`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L230), [`tool.definition`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L334) | Tool definitions, authentication, provider behavior, and tool schema transforms. |
+| [`chat.message`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L234), [`chat.headers`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L257) | Prompt admission and request headers. |
+| [`experimental.chat.messages.transform`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L282), [`experimental.text.complete`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L327) | Transform conversation messages or completed text. |
+| [`experimental.provider.small_model`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L297) | Small-model selection. |
+| [`experimental.compaction.autocontinue`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L316) | Automatic continuation after compaction. |
 
 The generic `event` callback can receive the following additional V1 SDK events. AIDE main falls through without handling them. Some 1.x releases add or rename events, so capture the payload from the exact host build. [V1 SDK event union](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts)
 
 | Group | Additional V1 SDK events |
 | --- | --- |
-| Server and installation | `server.connected`, `server.instance.disposed`, `installation.updated`, `installation.update-available` |
-| Session and messages | `session.status`, `session.updated`, `session.diff`, `session.error`, `message.removed`, `message.part.removed` |
-| Permissions and commands | `permission.updated`, `permission.replied`, `command.executed`, `todo.updated` |
-| Workspace and language servers | `file.edited`, `file.watcher.updated`, `vcs.branch.updated`, `lsp.updated`, `lsp.client.diagnostics` |
-| Terminal and UI | `pty.created`, `pty.updated`, `pty.exited`, `pty.deleted`, `tui.prompt.append`, `tui.command.execute`, `tui.toast.show` |
+| Server and installation | [`server.connected`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L698), [`server.instance.disposed`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L4), [`installation.updated`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L11), [`installation.update-available`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L18) |
+| Session and messages | [`session.status`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L468), [`session.updated`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L570), [`session.diff`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L584), [`session.error`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L592), [`message.removed`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L153), [`message.part.removed`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L415) |
+| Permissions and commands | [`permission.updated`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L440), [`permission.replied`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L445), [`command.executed`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L524), [`todo.updated`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L516) |
+| Workspace and language servers | [`file.edited`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L490), [`file.watcher.updated`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L600), [`vcs.branch.updated`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L608), [`lsp.updated`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L33), [`lsp.client.diagnostics`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L25) |
+| Terminal and UI | [`pty.created`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L669), [`pty.updated`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L676), [`pty.exited`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L683), [`pty.deleted`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L691), [`tui.prompt.append`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L615), [`tui.command.execute`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L622), [`tui.toast.show`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L646) |
 
 ### OpenCode V2
 
-The V2 adapter registers hooks and transforms once per OpenCode location and routes each session to the shared engine. [V2 adapter source](https://github.com/jmylchreest/aide/blob/e640d08/src/opencode/v2.ts)
+The V2 adapter registers hooks and transforms once per OpenCode location and routes each session to the shared engine. [V2 adapter source](https://github.com/jmylchreest/aide/blob/e640d08/src/opencode/v2.ts) Hook and event names below link to the V2 SDK and event schemas. [Server plugin documentation](https://opencode.ai/docs/build/plugins/server)
 
 | OpenCode V2 boundary | AIDE behavior |
 | --- | --- |
-| `session.prompt` | Lazily initialize the session and handle the submitted prompt and skill matching. |
-| `session.context` | Ensure the session is started, run the shared system transform, and append text to `event.system` before a model request. |
-| `session.compaction` | Run the shared compaction handler and add preserved context. |
-| `session.experimental.idle` | Apply V2 persistence while the current execution is still active. The adapter can queue synthetic continuation input. |
-| `tool.execute.before`, `tool.execute.after` | Map tool identity, parameters, results, and failures into the shared engine. |
-| `permission.evaluate`, `shell.create.before` | Apply permission policy and pass shell environment at the V2 boundaries. |
-| `command.transform`, `skill.transform` | Register AIDE commands and publish skills through V2 transforms. |
-| `session.execution.succeeded`, `session.execution.failed`, `session.execution.interrupted` | Mark the tracked execution stopped. |
-| `session.compaction.ended`, `session.step.ended` | Confirm compaction and record per-step usage, respectively. |
-| `session.deleted`, location teardown | Drain observations and end tracked session state; dispose registrations at teardown. |
+| [`session.prompt`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L210) | Lazily initialize the session and handle the submitted prompt and skill matching. |
+| [`session.context`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L211) | Ensure the session is started, run the shared system transform, and append text to `event.system` before a model request. |
+| [`session.compaction`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L212) | Run the shared compaction handler and add preserved context. |
+| [`session.experimental.idle`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L223) | Apply V2 persistence while the current execution is still active. The adapter can queue synthetic continuation input. |
+| [`tool.execute.before`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/tool.ts#L26), [`tool.execute.after`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/tool.ts#L36) | Map tool identity, parameters, results, and failures into the shared engine. |
+| [`permission.evaluate`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/permission.ts#L22), [`shell.create.before`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/shell.ts#L12) | Apply permission policy and pass shell environment at the V2 boundaries. |
+| [`command.transform`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/command.ts#L25), [`skill.transform`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/skill.ts#L15) | Register AIDE commands and publish skills through V2 transforms. |
+| [`session.execution.succeeded`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/schema/src/session-event.ts#L248), [`session.execution.failed`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/schema/src/session-event.ts#L252), [`session.execution.interrupted`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/schema/src/session-event.ts#L259) | Mark the tracked execution stopped. |
+| [`session.compaction.ended`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/schema/src/session-event.ts#L620), [`session.step.ended`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/schema/src/session-event.ts#L372) | Confirm compaction and record per-step usage, respectively. |
+| [`session.deleted`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/schema/src/session-event.ts#L183), [location teardown](https://opencode.ai/docs/build/plugins/server#lifecycle) | Drain observations and end tracked session state; dispose registrations at teardown. |
 
-The adapter scopes events to the sessions it started in its own location. `session.instructions.updated` is present in the captured V2 fixtures. The adapter does not yet consume it for Loom. [V2 plugin migration](https://opencode.ai/docs/build/plugins/migrate-v1)
+The adapter scopes events to the sessions it started in its own location. The captured V2 fixtures include [`session.instructions.updated`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/schema/src/session-event.ts#L267). The adapter does not yet consume it for Loom. [V2 plugin migration](https://opencode.ai/docs/build/plugins/migrate-v1)
 
 #### Additional OpenCode V2 runtime hooks
 
@@ -153,14 +153,14 @@ These are the remaining runtime hook callbacks in the [OpenCode 2.4.4 SDK](https
 
 | Unwired runtime hooks | Information or control |
 | --- | --- |
-| `session.fork` | Child session and the inherited context boundary. |
-| `session.generate`, `session.title` | Auxiliary model calls. Each needs its own registration if an adapter adds context there. |
-| `session.experimental.model.resolve`, `session.model.request` | Model selection and request configuration. |
-| `session.http.request`, `session.http.response` | Provider HTTP request and response. |
-| `session.experimental.ws.handshake`, `session.experimental.ws.send`, `session.experimental.ws.receive` | Native WebSocket provider traffic. |
-| `session.retry` | Retry lifecycle. |
-| `aisdk.sdk`, `aisdk.language` | AI SDK provider and language-model construction. |
-| `push.send` | Push delivery. |
+| [`session.fork`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L209) | Child session and the inherited context boundary. |
+| [`session.generate`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L213), [`session.title`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L214) | Auxiliary model calls. Each needs its own registration if an adapter adds context there. |
+| [`session.experimental.model.resolve`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L215), [`session.model.request`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L216) | Model selection and request configuration. |
+| [`session.http.request`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L217), [`session.http.response`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L218) | Provider HTTP request and response. |
+| [`session.experimental.ws.handshake`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L219), [`session.experimental.ws.send`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L220), [`session.experimental.ws.receive`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L221) | Native WebSocket provider traffic. |
+| [`session.retry`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L222) | Retry lifecycle. |
+| [`aisdk.sdk`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/aisdk.ts#L6), [`aisdk.language`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/aisdk.ts#L12) | AI SDK provider and language-model construction. |
+| [`push.send`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/push.ts#L34) | Push delivery. |
 
 V2 also has domain transforms, actions, and a generic event stream. These are separate from the runtime hook domains above. The adapter registers `command.transform` and `skill.transform`, plus the event cases in its table. All other transforms and bus events have no AIDE listener in this adapter. Use the [versioned SDK domains](https://github.com/anomalyco/opencode/tree/v2.4.4/packages/plugin/src/effect) and the [OpenCode event API](https://opencode.ai/docs/build/api) when mapping an additional callback or bus event. AIDE does not currently implement GUI or TUI plugin hooks.
 
