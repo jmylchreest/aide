@@ -13,12 +13,12 @@ on:
 jobs:
   typescript:
     name: TypeScript Tests
-    runs-on: ${{ github.event_name != 'pull_request' && 'aide-linux' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           package-manager-cache: false
@@ -59,12 +59,12 @@ jobs:
 
   shared-context:
     name: Shared Context (no local paths)
-    runs-on: ${{ github.event_name != 'pull_request' && 'aide-linux' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           package-manager-cache: false
@@ -78,7 +78,7 @@ jobs:
 
   docs:
     name: Docs Type Check
-    runs-on: ${{ github.event_name != 'pull_request' && 'aide-linux' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: docs
@@ -86,7 +86,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           package-manager-cache: false
@@ -104,7 +104,7 @@ jobs:
 
   go:
     name: Go Tests (aide)
-    runs-on: ${{ github.event_name != 'pull_request' && 'aide-linux' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: aide
@@ -132,7 +132,7 @@ jobs:
 
   go-web:
     name: Go Tests (aide-web)
-    runs-on: ${{ github.event_name != 'pull_request' && 'aide-linux' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: aide-web
@@ -146,7 +146,7 @@ jobs:
           cache-dependency-path: aide-web/go.sum
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           package-manager-cache: false
@@ -179,7 +179,7 @@ jobs:
           if-no-files-found: error
   go-lint:
     name: Go Lint
-    runs-on: ${{ github.event_name != 'pull_request' && 'aide-linux' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -197,7 +197,7 @@ jobs:
 
   proto:
     name: Proto (buf lint + breaking)
-    runs-on: ${{ github.event_name != 'pull_request' && 'aide-linux' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -218,13 +218,13 @@ jobs:
 
   build:
     name: Build
-    runs-on: ${{ github.event_name != 'pull_request' && 'aide-linux' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
     needs: [typescript, go, go-web]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           package-manager-cache: false
@@ -281,7 +281,7 @@ jobs:
 
   plugin-upgrades:
     name: Plugin upgrade (${{ matrix.harness }})
-    runs-on: ${{ github.event_name != 'pull_request' && 'aide-linux' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -304,7 +304,7 @@ jobs:
         with:
           go-version-file: aide/go.mod
           cache-dependency-path: aide/go.sum
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           package-manager-cache: false
@@ -364,13 +364,13 @@ jobs:
 
   integration:
     name: Integration Tests
-    runs-on: ${{ github.event_name != 'pull_request' && 'aide-linux' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
     needs: build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           package-manager-cache: false

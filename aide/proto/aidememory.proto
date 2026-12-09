@@ -17,6 +17,7 @@ service MemoryService {
   rpc List(MemoryListRequest) returns (MemoryListResponse);
   rpc Delete(MemoryDeleteRequest) returns (MemoryDeleteResponse);
   rpc Clear(MemoryClearRequest) returns (MemoryClearResponse);
+  rpc Reindex(MemoryReindexRequest) returns (MemoryReindexResponse);
   rpc Touch(MemoryTouchRequest) returns (MemoryTouchResponse);
 }
 
@@ -65,15 +66,22 @@ message MemorySearchRequest {
   string query = 1;
   int32 limit = 2;
   string category = 3;
+  repeated string exclude_tags = 4;
+  bool include_all = 5;
 }
 
 message MemorySearchResponse {
   repeated Memory memories = 1;
+  repeated double scores = 2;
+  bool supports_search_options = 3;
+  bool supports_category_filter = 4;
 }
 
 message MemoryListRequest {
   string category = 1;
   int32 limit = 2;
+  string after_id = 3;
+  repeated string tags = 4;
 }
 
 message MemoryListResponse {
@@ -462,6 +470,7 @@ message TaskClearResponse {
 // =============================================================================
 
 service CodeService {
+  rpc Reconcile(CodeReconcileRequest) returns (CodeReconcileResponse);
   rpc Search(CodeSearchRequest) returns (CodeSearchResponse);
   rpc Symbols(CodeSymbolsRequest) returns (CodeSymbolsResponse);
   rpc Stats(CodeStatsRequest) returns (CodeStatsResponse);
@@ -1152,6 +1161,7 @@ message ObserveListResponse {
 // =============================================================================
 
 service InstinctService {
+  rpc Accept(InstinctAcceptRequest) returns (InstinctAcceptResponse);
   rpc List(InstinctListRequest) returns (InstinctListResponse);
   rpc Get(InstinctGetRequest) returns (InstinctGetResponse);
   rpc Add(InstinctAddRequest) returns (InstinctAddResponse);
@@ -1498,4 +1508,29 @@ message FindingReplaceAnalyzerResponse {}
 
 message FindingAddBatchRequest {
   repeated FindingAddRequest findings = 1;
+}
+
+message InstinctAcceptRequest {
+  string id = 1;
+  string content = 2;
+  repeated string supersedes = 3;
+}
+
+message InstinctAcceptResponse {
+  Memory memory = 1;
+}
+
+message MemoryReindexRequest {}
+
+message MemoryReindexResponse {
+  uint64 count = 1;
+}
+
+message CodeReconcileRequest {}
+
+message CodeReconcileResponse {
+  int64 checked = 1;
+  int64 removed = 2;
+  int64 refreshed = 3;
+  int64 errors = 4;
 }

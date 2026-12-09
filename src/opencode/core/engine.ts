@@ -50,6 +50,7 @@ import {
 import { enqueueObservation } from "../../lib/background-observability.js";
 import { evaluateToolUse, isToolDenied } from "../../core/tool-enforcement.js";
 import { checkPersistence, getActiveMode } from "../../core/persistence-logic.js";
+import { dependencyAdvisory } from "../../core/dependency-advisory.js";
 import { checkWriteGuard } from "../../core/write-guard.js";
 import {
   checkContextGuard,
@@ -85,10 +86,6 @@ import {
 import { isFalsy, reflectEnabled } from "../../lib/hook-utils.js";
 import { saveStateSnapshot } from "../../core/pre-compact-logic.js";
 import {
-  buildSessionSummaryFromState,
-  getSessionCommits,
-} from "../../core/session-summary-logic.js";
-import {
   gatherPartials,
   buildSummaryFromPartials,
 } from "../../core/partial-memory.js";
@@ -116,6 +113,7 @@ interface SessionInfo {
 }
 
 interface AideState {
+  dependencyAdvisories: Map<string, string[]>;
   initialized: boolean;
   binary: string | null;
   cwd: string;
@@ -211,6 +209,7 @@ export interface AideEngine {
  */
 export async function createEngine(opts: EngineOptions): Promise<AideEngine> {
   const state: AideState = {
+    dependencyAdvisories: new Map(),
     initialized: false,
     binary: null,
     cwd: opts.cwd,
@@ -570,6 +569,7 @@ async function handleSessionDeleted(
   state: AideState,
   sessionId: string,
 ): Promise<void> {
+  state.dependencyAdvisories.delete(sessionId);
 
   // Same teardown as the Claude Code SessionEnd hook — one implementation
   // in Go (`aide session end`) instead of a hand-synchronized TS copy.
@@ -724,6 +724,13 @@ function createToolBeforeHandler(
       debug(SOURCE, `Tool enforcement check failed (non-fatal): ${err}`);
     }
 
+    const advisory = dependencyAdvisory(input.tool, _output.args, state.cwd, input.sessionID, state.binary);
+    if (advisory) {
+      const pending = state.dependencyAdvisories.get(input.sessionID) ?? [];
+      pending.push(advisory);
+      state.dependencyAdvisories.set(input.sessionID, pending);
+    }
+
     // Track tool use
     if (!state.binary) return;
 
@@ -819,6 +826,7 @@ function createToolAfterHandler(state: AideState): (
       enqueueObservation({ kind: "partial-memory", binary: state.binary, cwd: state.cwd, info: {
         toolName: tool.name,
         sessionId: input.sessionID,
+        success: !toolFailureText(undefined, _output),
         filePath: tool.filePath,
         command: tool.command,
         description: tool.description,
@@ -977,34 +985,14 @@ function createCompactionHandler(
 
       // Persist a session summary as a memory before context is compacted.
       // This ensures the work-so-far is recoverable after compaction.
-      // Uses partials (if available) for a richer summary, falling back to git-only.
+      // Use only the evidence captured for this session.
       try {
         const partials = gatherPartials(
           state.binary,
           state.cwd,
           input.sessionID,
         );
-        let summary: string | null = null;
-
-        if (partials.length > 0) {
-          const commits = getSessionCommits(
-            state.cwd,
-            state.sessionState?.startedAt,
-          );
-          summary = buildSummaryFromPartials(partials, commits, []);
-          debug(
-            SOURCE,
-            `Built pre-compact summary from ${partials.length} partials`,
-          );
-        }
-
-        // Fall back to state-only summary if no partials
-        if (!summary) {
-          summary = buildSessionSummaryFromState(
-            state.cwd,
-            state.sessionState?.startedAt,
-          );
-        }
+        const summary = buildSummaryFromPartials(partials);
 
         if (summary) {
           // Tag as partial so the session-end summary supersedes it
@@ -1100,6 +1088,10 @@ function createSystemTransformHandler(
   output: { system: string[] },
 ) => Promise<void> {
   return async (_input, output) => {
+    if (_input.sessionID) {
+      output.system.push(...(state.dependencyAdvisories.get(_input.sessionID) ?? []));
+      state.dependencyAdvisories.delete(_input.sessionID);
+    }
     const previousLength = output.system.length;
     // Inject welcome context (memories, decisions, etc.) into system prompt
     if (state.welcomeContext) {

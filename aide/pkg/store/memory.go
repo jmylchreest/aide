@@ -83,6 +83,15 @@ func (s *BoltStore) DeleteMemory(id string) error {
 	})
 }
 
+func (s *BoltStore) memoryCount() (int, error) {
+	var count int
+	err := s.db.View(func(tx *bolt.Tx) error {
+		count = tx.Bucket(BucketMemories).Stats().KeyN
+		return nil
+	})
+	return count, err
+}
+
 // ListMemories returns memories matching the given options.
 func (s *BoltStore) ListMemories(opts memory.SearchOptions) ([]*memory.Memory, error) {
 	opts.ApplyDefaults()
@@ -98,8 +107,17 @@ func (s *BoltStore) ListMemories(opts memory.SearchOptions) ([]*memory.Memory, e
 	err := s.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketMemories)
 		cursor := b.Cursor()
+		var k, v []byte
+		if opts.AfterID == "" {
+			k, v = cursor.First()
+		} else {
+			k, v = cursor.Seek([]byte(opts.AfterID))
+			if string(k) == opts.AfterID {
+				k, v = cursor.Next()
+			}
+		}
 	memoryLoop:
-		for k, v := cursor.First(); k != nil; k, v = cursor.Next() {
+		for ; k != nil; k, v = cursor.Next() {
 			var m memory.Memory
 			if err := json.Unmarshal(v, &m); err != nil {
 				log.Printf("store: skipping malformed memory entry: %v", err)
@@ -137,17 +155,17 @@ func (s *BoltStore) ListMemories(opts memory.SearchOptions) ([]*memory.Memory, e
 }
 
 // SearchMemories performs a simple text search across memories.
-// Results are post-filtered by DefaultExcludeTags. Use SearchMemoriesAll to bypass.
+// Use SearchMemoriesAll to include normally excluded records.
 func (s *BoltStore) SearchMemories(query string, limit int) ([]*memory.Memory, error) {
-	memories, err := s.SearchMemoriesAll(query, limit)
-	if err != nil {
-		return nil, err
-	}
-	return memory.FilterMemories(memories, memory.DefaultExcludeTags), nil
+	return s.searchSubstring(query, limit, memory.DefaultExcludeTags, "")
 }
 
 // SearchMemoriesAll performs a simple text search without exclude-tag filtering.
 func (s *BoltStore) SearchMemoriesAll(query string, limit int) ([]*memory.Memory, error) {
+	return s.searchSubstring(query, limit, nil, "")
+}
+
+func (s *BoltStore) searchSubstring(query string, limit int, exclude []string, category string) ([]*memory.Memory, error) {
 	var memories []*memory.Memory
 	queryLower := strings.ToLower(query)
 
@@ -165,7 +183,7 @@ func (s *BoltStore) SearchMemoriesAll(query string, limit int) ([]*memory.Memory
 			}
 
 			// Simple substring search in content.
-			if strings.Contains(strings.ToLower(m.Content), queryLower) {
+			if (category == "" || string(m.Category) == category) && !memory.HasAnyTag(m.Tags, exclude) && strings.Contains(strings.ToLower(m.Content), queryLower) {
 				memories = append(memories, &m)
 			}
 			return nil
@@ -242,4 +260,24 @@ func (s *BoltStore) TouchMemory(ids []string) (int, error) {
 		return nil
 	})
 	return touched, err
+}
+
+// SearchMemoriesWithScore gives substring matches a zero relevance score.
+func (s *BoltStore) SearchMemoriesWithScore(query string, limit int, exclude []string) ([]SearchResult, error) {
+	return s.SearchMemoriesInCategory(query, limit, exclude, "")
+}
+
+func (s *BoltStore) SearchMemoriesInCategory(query string, limit int, exclude []string, category string) ([]SearchResult, error) {
+	if exclude == nil {
+		exclude = memory.DefaultExcludeTags
+	}
+	matches, err := s.searchSubstring(query, limit, exclude, category)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SearchResult, 0, len(matches))
+	for _, m := range matches {
+		out = append(out, SearchResult{ID: m.ID, Content: m.Content, Category: string(m.Category), Memory: m})
+	}
+	return out, nil
 }

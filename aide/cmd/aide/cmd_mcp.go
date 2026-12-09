@@ -331,7 +331,7 @@ func validateMCPFlag(arg string) error {
 
 // initMCPCodeStore sets up the code store and returns it with a cleanup. The
 // lazy path returns a nil store and publishes it later via setCodeStore.
-func (s *MCPServer) initMCPCodeStore(dbPath string, cfg *mcpConfig, grpcServer *grpcapi.Server) (store.CodeIndexStore, func()) {
+func (s *MCPServer) initMCPCodeStore(dbPath string, cfg *mcpConfig, grpcServer *grpcapi.Server, backendReady <-chan struct{}) (store.CodeIndexStore, func()) {
 	if !cfg.codeStoreEnabled {
 		mcpLog.Printf("code store: disabled")
 		return nil, nil
@@ -358,14 +358,16 @@ func (s *MCPServer) initMCPCodeStore(dbPath string, cfg *mcpConfig, grpcServer *
 		s.codeInitWg.Add(1)
 		go func() {
 			defer s.codeInitWg.Done()
-			time.Sleep(DefaultMCPPollInterval)
 			cs, err := openCodeStore()
 			if err != nil {
 				mcpLog.Printf("WARNING: lazy code store init failed: %v", err)
 				return
 			}
-			s.setCodeStore(cs)
+			// Promotion replaces the whole backend. Publish the lazy store only
+			// after that replacement, even if opening the index finished first.
+			<-backendReady
 			grpcServer.SetCodeStore(cs)
+			s.setCodeStore(cs)
 		}()
 		return nil, func() {
 			s.codeInitWg.Wait() // Ensure lazy init completes before closing
@@ -445,13 +447,7 @@ func (s *MCPServer) startCodeReconciler(dbPath string) {
 	}
 
 	s.startBackground(func() {
-		// Wait for the lazy-loaded code store to be ready.
-		for i := 0; i < DefaultMCPPollCount; i++ {
-			if s.codeStoreReady.Load() {
-				break
-			}
-			time.Sleep(DefaultMCPPollInterval)
-		}
+		s.codeInitWg.Wait()
 
 		var indexer *Indexer
 		if cs := s.getCodeStore(); cs != nil {
@@ -469,10 +465,7 @@ func (s *MCPServer) startCodeReconciler(dbPath string) {
 		}
 
 		if srv := s.grpcSrv(); srv != nil {
-			srv.SetCodeReconciler(func() (int, int, error) {
-				res, err := indexer.Reconcile()
-				return res.Removed, res.Refreshed, err
-			})
+			srv.SetCodeReconciler(indexer.reconcileRPC)
 		}
 
 		res, err := indexer.Reconcile()
@@ -532,14 +525,7 @@ func (s *MCPServer) startCodeWatcher(dbPath string, cfg *mcpConfig) {
 	}
 
 	s.startBackground(func() {
-		if cfg.codeStoreLazy {
-			for i := 0; i < DefaultMCPPollCount; i++ {
-				if s.codeStoreReady.Load() {
-					break
-				}
-				time.Sleep(DefaultMCPPollInterval)
-			}
-		}
+		s.codeInitWg.Wait()
 
 		var indexer *Indexer
 		if cs := s.getCodeStore(); cs != nil {
@@ -992,7 +978,8 @@ func (s *MCPServer) becomePrimary(dbPath string, cfg *mcpConfig) (func(), error)
 	// Initialize stores BEFORE starting gRPC server.
 	// grpcServer.Start() registers service implementations that capture store
 	// references at registration time, so stores must be set first.
-	cs, csCleanup := s.initMCPCodeStore(dbPath, cfg, grpcServer)
+	backendReady := make(chan struct{})
+	cs, csCleanup := s.initMCPCodeStore(dbPath, cfg, grpcServer, backendReady)
 	fs, fsCleanup := s.initMCPFindingsStore(dbPath, grpcServer, st)
 	ss, ssCleanup := s.initMCPSurveyStore(dbPath, grpcServer)
 	for _, cleanup := range []func(){csCleanup, fsCleanup, ssCleanup} {
@@ -1011,6 +998,7 @@ func (s *MCPServer) becomePrimary(dbPath string, cfg *mcpConfig) (func(), error)
 		surveyStore:   ss,
 	})
 	s.codeStoreReady.Store(cs != nil)
+	close(backendReady)
 	if err = grpcServer.EnableCheckouts(s.sourceRoot(), func(scoped *grpcapi.Server, c checkout.Info) (func(), error) {
 		child := newMCPServer(&mcpBackend{store: st, codeStore: scoped.GetCodeStore(), findingsStore: scoped.GetFindingsStore(), surveyStore: scoped.GetSurveyStore()})
 		child.dbPath = dbPath
@@ -1021,7 +1009,7 @@ func (s *MCPServer) becomePrimary(dbPath string, cfg *mcpConfig) (func(), error)
 		if cfg.codeStoreEnabled && (isVCSRoot(c.Root) || config.Get().IndexNonVCS) {
 			indexer := NewIndexerFromStore(scoped.GetCodeStore(), child.grammarLoader, c.Root)
 			indexer.seed = scoped.SeedSource()
-			scoped.SetCodeReconciler(func() (int, int, error) { res, err := indexer.Reconcile(); return res.Removed, res.Refreshed, err })
+			scoped.SetCodeReconciler(indexer.reconcileRPC)
 			if res, err := indexer.Reconcile(); err != nil || res.Errors > 0 {
 				indexer.Close()
 				return nil, fmt.Errorf("initial checkout reconciliation failed (%d files): %v", res.Errors, err)

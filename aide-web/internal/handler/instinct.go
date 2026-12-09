@@ -10,18 +10,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jmylchreest/aide/aide/pkg/grpcapi"
 	"github.com/jmylchreest/aide/aide/pkg/instinct"
-	"github.com/jmylchreest/aide/aide/pkg/memory"
+
 	"github.com/jmylchreest/aide/aide/pkg/store"
 )
-
-func newInstinctMemoryFromProposal(p *instinct.Proposal, content string) *memory.Memory {
-	return &memory.Memory{
-		Category: memory.Category(p.ProposedInstinct.Category),
-		Content:  content,
-		Tags:     p.ProposedInstinct.Tags,
-		Priority: p.ProposedInstinct.Priority,
-	}
-}
 
 type InstinctEvidenceItem struct {
 	ObserveEventIDs []string           `json:"observe_event_ids,omitempty"`
@@ -155,15 +146,8 @@ func (h *Handler) APIAcceptInstinctProposal(ctx context.Context, input *struct {
 	if prop == nil {
 		return nil, huma.Error404NotFound("proposal not found")
 	}
-	content := prop.ProposedInstinct.Content
-	if input.Body.ContentOverride != "" {
-		content = input.Body.ContentOverride
-	}
-	mem := newInstinctMemoryFromProposal(prop, content)
-	if err := st.AddMemory(mem); err != nil {
-		return nil, err
-	}
-	if _, err := ps.UpdateInstinctProposalStatus(input.ID, instinct.StatusAccepted, "", mem.ID); err != nil {
+	mem, err := ps.AcceptInstinctProposal(input.ID, input.Body.ContentOverride, nil)
+	if err != nil {
 		return nil, err
 	}
 	out := &AcceptInstinctProposalOutput{}
