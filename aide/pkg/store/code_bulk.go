@@ -124,6 +124,11 @@ func (s *CodeStore) IndexFiles(files []code.FileBatch) error {
 		return err
 	}
 	s.searchDirty = false
+	if s.onFileChange != nil {
+		for _, f := range files {
+			s.onFileChange(f.Path)
+		}
+	}
 	return nil
 }
 

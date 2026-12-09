@@ -246,6 +246,13 @@ func (s *SurveyStoreImpl) ReplaceEntriesForAnalyzerAndFile(analyzer, filePath st
 	}, newEntries)
 }
 
+// ReplaceEntriesForFiles commits one incremental analyzer batch in a single
+// Bolt transaction and search-index update. A selected path with no rows
+// removes its previous entries.
+func (s *SurveyStoreImpl) ReplaceEntriesForFiles(analyzer string, paths map[string]bool, entries []*survey.Entry) error {
+	return s.replace(func(e *survey.Entry) bool { return e.Analyzer == analyzer && paths[e.FilePath] }, entries)
+}
+
 // Clear removes all survey entries.
 func (s *SurveyStoreImpl) Clear() error {
 	return s.searchableStore.Clear()

@@ -58,6 +58,63 @@ func RunEntrypointsWithRegistry(rootDir string, codeSearcher CodeSearcher, reg *
 	return result, nil
 }
 
+// EntrypointPack selects files handled by the indexed detector. Filesystem-only
+// pack rules are reserved for an explicit survey without a code index.
+func EntrypointPack(path string) *grammar.Pack {
+	reg := grammar.DefaultPackRegistry()
+	lang, ok := reg.LangForExtension(filepath.Ext(path))
+	if !ok {
+		return nil
+	}
+	pack := reg.Get(lang)
+	if pack == nil || pack.Entrypoints == nil {
+		return nil
+	}
+	rules := pack.Entrypoints
+	if len(rules.Symbols) == 0 && len(rules.Refs) == 0 {
+		return nil
+	}
+	path = filepath.ToSlash(path)
+	if isGeneratedFile(pack, path) || isTestFile(pack, path) {
+		return nil
+	}
+	return pack
+}
+
+// FileEntrypoints applies the same grammar rules as a full survey to the
+// symbols and references already extracted for one file.
+func FileEntrypoints(pack *grammar.Pack, symbols []SymbolHit, refs []ReferenceHit) []*Entry {
+	result := &EntrypointsResult{}
+	local := fileHits{symbols: make(map[string][]SymbolHit), refs: make(map[string][]ReferenceHit)}
+	for _, s := range symbols {
+		local.symbols[s.Name] = append(local.symbols[s.Name], s)
+	}
+	for _, r := range refs {
+		local.refs[r.Kind] = append(local.refs[r.Kind], r)
+	}
+	result.processSymbols(pack, local)
+	result.processRefs(pack, local)
+	return result.Entries
+}
+
+type fileHits struct {
+	symbols map[string][]SymbolHit
+	refs    map[string][]ReferenceHit
+}
+
+func (f fileHits) FindSymbols(name string, _ string, _ int) ([]SymbolHit, error) {
+	return f.symbols[name], nil
+}
+func (f fileHits) FindReferences(name string, kind string, _ int) ([]ReferenceHit, error) {
+	var hits []ReferenceHit
+	for _, ref := range f.refs[kind] {
+		if strings.Contains(ref.Symbol, name) {
+			hits = append(hits, ref)
+		}
+	}
+	return hits, nil
+}
+
 // processSymbols searches the code index for entry point symbols defined in a pack.
 func (r *EntrypointsResult) processSymbols(pack *grammar.Pack, cs CodeSearcher) {
 	// Build set of file extensions for this language to filter results.
@@ -68,7 +125,7 @@ func (r *EntrypointsResult) processSymbols(pack *grammar.Pack, cs CodeSearcher) 
 
 	for _, sym := range pack.Entrypoints.Symbols {
 		results, err := cs.FindSymbols(sym.Name, sym.Kind, 100)
-		if err != nil {
+		if err != nil || len(results) == 0 {
 			continue
 		}
 
@@ -155,7 +212,7 @@ func (r *EntrypointsResult) processRefs(pack *grammar.Pack, cs CodeSearcher) {
 		}
 
 		results, err := cs.FindReferences(ref.Name, refKind, 100)
-		if err != nil {
+		if err != nil || len(results) == 0 {
 			continue
 		}
 
