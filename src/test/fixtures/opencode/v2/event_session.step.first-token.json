@@ -1,0 +1,17 @@
+{
+  "id": "evt_22c294b70001uGzQnJoElUdPwZ",
+  "created": 1796037233520,
+  "type": "session.step.first-token",
+  "durable": {
+    "aggregateID": "ses_dd3d6b84effeKVaxlCLgwnV9Kk",
+    "seq": 8,
+    "version": 1
+  },
+  "location": {
+    "directory": "/work"
+  },
+  "data": {
+    "sessionID": "ses_dd3d6b84effeKVaxlCLgwnV9Kk",
+    "assistantMessageID": "msg_22c294b42001ftz2T8j3gGImtQ"
+  }
+}

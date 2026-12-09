@@ -1,0 +1,179 @@
+/**
+ * OpenCode V1 wiring: translates V1 plugin hooks and events onto AideEngine.
+ * No aide logic lives here — only V1 shapes.
+ *
+ * V1 events/hooks used:
+ *   session.created → sessionStarted       session.idle → persistence re-prompt + sessionStopped
+ *   session.deleted → sessionEnded         session.compacted → compacted
+ *   message.part.updated → usage + userPrompt (text parts, deduped by part id)
+ *   config → aide:<skill> commands + skills.paths   command.execute.before → activateSkill
+ *   tool.execute.*, experimental.*, permission.ask, shell.env → engine handlers
+ */
+
+import { createEngine, type AideEngine } from "./core/engine.js";
+import { createV1Host } from "./v1-host.js";
+import { openCodeUsageEvent } from "../core/model-usage.js";
+import { debug } from "../lib/logger.js";
+import type {
+  Hooks,
+  OpenCodeClient,
+  OpenCodeConfig,
+  OpenCodeEvent,
+  OpenCodePart,
+  OpenCodeSession,
+} from "./types.js";
+
+const SOURCE = "opencode-v1";
+
+/**
+ * Create all OpenCode V1 hooks wired to the aide engine.
+ */
+export async function createHooks(
+  cwd: string,
+  worktree: string,
+  client: OpenCodeClient,
+  pluginRoot?: string,
+  options?: { skipInit?: boolean },
+): Promise<Hooks> {
+  const engine = await createEngine({
+    cwd,
+    worktree,
+    host: createV1Host(client),
+    pluginRoot,
+    skipInit: options?.skipInit,
+  });
+  return v1Hooks(engine);
+}
+
+export function v1Hooks(engine: AideEngine): Hooks {
+  const assistantMessages = new Set<string>();
+  return {
+    event: ({ event }) => onEvent(engine, event, assistantMessages),
+    config: async (input) => registerCommands(engine, input),
+    "command.execute.before": async (input, output) => {
+      if (!input.command.startsWith("aide:")) return;
+      const instruction = await engine.activateSkill(
+        input.sessionID,
+        input.command.slice("aide:".length),
+        input.arguments || "",
+      );
+      if (instruction) output.parts.push({ type: "text", text: instruction });
+    },
+    "tool.execute.before": engine.toolBefore,
+    "tool.execute.after": engine.toolAfter,
+    "experimental.session.compacting": engine.compaction,
+    "experimental.chat.system.transform": engine.systemTransform,
+    "permission.ask": engine.permission,
+    "shell.env": engine.shellEnv,
+  };
+}
+
+async function onEvent(
+  engine: AideEngine,
+  event: OpenCodeEvent,
+  assistantMessages: Set<string>,
+): Promise<void> {
+  switch (event.type) {
+    case "session.created":
+      await engine.sessionStarted(extractSessionId(event));
+      break;
+    case "session.compacted":
+      engine.compacted(extractSessionId(event));
+      break;
+    case "session.idle": {
+      const sessionId = extractSessionId(event);
+      // V1 has no stop-blocking: persistence re-prompts after the session idles.
+      const reason = engine.persistenceReason(sessionId);
+      if (reason) {
+        if (await engine.host.continueSession(sessionId, reason)) {
+          debug(SOURCE, `Re-prompted session ${sessionId.slice(0, 8)} for persistence`);
+        } else {
+          await engine.host.log(
+            "warn",
+            "[aide:persistence] Session went idle but persistence mode is active. Work may be incomplete.",
+          );
+        }
+      }
+      engine.sessionStopped(sessionId);
+      break;
+    }
+    case "session.deleted":
+      await engine.sessionEnded(extractSessionId(event));
+      break;
+    case "message.updated": {
+      // Text parts carry no role; remember assistant messages (announced
+      // before their parts stream) so their text isn't treated as a prompt.
+      const info = event.properties.info as { id?: string; role?: string } | undefined;
+      if (info?.id && info.role === "assistant") {
+        assistantMessages.add(info.id);
+        if (assistantMessages.size > 1000) {
+          const keep = Array.from(assistantMessages).slice(-500);
+          assistantMessages.clear();
+          for (const id of keep) assistantMessages.add(id);
+        }
+      }
+      break;
+    }
+    case "message.part.updated": {
+      const part = event.properties.part as OpenCodePart | undefined;
+      if (!part) break;
+      const usage = openCodeUsageEvent(part);
+      if (usage) engine.recordObserve([usage]);
+      // Skill matching: user text parts only
+      const messageID = (part as { messageID?: string }).messageID;
+      if (part.type === "text" && !(messageID && assistantMessages.has(messageID))) {
+        const text = (part as { text?: string }).text;
+        if (text) await engine.userPrompt(extractSessionId(event), text, part.id || "");
+      }
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+/**
+ * Extract session ID from a V1 event. Shapes differ:
+ * - session.created/deleted/updated: { properties: { info: { id: string } } }
+ * - session.idle/compacted:          { properties: { sessionID: string } }
+ * - message.part.updated:            { properties: { part: { sessionID: string } } }
+ */
+export function extractSessionId(event: OpenCodeEvent): string {
+  const info = event.properties.info as OpenCodeSession | undefined;
+  if (info?.id) return info.id;
+  const sessionID = event.properties.sessionID as string | undefined;
+  if (sessionID) return sessionID;
+  const part = event.properties.part as OpenCodePart | undefined;
+  if (part && "sessionID" in part && part.sessionID) return part.sessionID;
+  return "unknown";
+}
+
+function registerCommands(engine: AideEngine, input: OpenCodeConfig): void {
+  try {
+    // Register skill directories with OpenCode's native skill discovery as a
+    // fallback, so the native `skill` tool can also find them.
+    const raw = input as Record<string, unknown>;
+    const skillsConfig = raw.skills as { paths?: string[]; urls?: string[] } | undefined;
+    const existingPaths = skillsConfig?.paths ?? [];
+    const newPaths = engine.skillPaths().filter((p) => !existingPaths.includes(p));
+    if (newPaths.length > 0) {
+      raw.skills = { ...skillsConfig, paths: [...existingPaths, ...newPaths] };
+    }
+
+    if (!input.command) input.command = {};
+    const commands = engine.skillCommands();
+    for (const cmd of commands) {
+      // User config takes priority
+      if (input.command[cmd.name]) continue;
+      input.command[cmd.name] = {
+        // IMPORTANT: Template wording must NOT trigger the native "skill" tool.
+        // The instructions are injected by command.execute.before.
+        template: `Follow the aide "${cmd.skill}" instructions that have been injected into your system prompt. Do NOT use the skill tool. {{arguments}}`,
+        description: cmd.description,
+      };
+    }
+    debug(SOURCE, `Registered ${commands.length} aide commands via config hook`);
+  } catch (err) {
+    debug(SOURCE, `Config hook failed (non-fatal): ${err}`);
+  }
+}

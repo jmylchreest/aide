@@ -1,0 +1,12 @@
+[
+  {
+    "id": "opencode",
+    "name": "OpenCode",
+    "path": "skill://opencode/SKILL.md"
+  },
+  {
+    "id": "report",
+    "name": "Report",
+    "path": "skill://report/SKILL.md"
+  }
+]

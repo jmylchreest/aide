@@ -233,7 +233,7 @@ export interface Hooks {
 
   /** Permission control */
   "permission.ask"?: (
-    input: { tool: string; permission: string; patterns: string[] },
+    input: { permission?: string; tool?: unknown; patterns?: string[] },
     output: { status: "ask" | "deny" | "allow" },
   ) => Promise<void>;
 

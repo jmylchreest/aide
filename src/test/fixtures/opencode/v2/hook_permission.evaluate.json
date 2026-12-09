@@ -1,0 +1,14 @@
+{
+  "sessionID": "ses_dd3d6b84effeKVaxlCLgwnV9Kk",
+  "agent": "build",
+  "action": "shell",
+  "resources": [
+    "echo PROBE_ENV=$PROBE_ENV"
+  ],
+  "source": {
+    "type": "tool",
+    "messageID": "msg_22c294b42001ftz2T8j3gGImtQ",
+    "id": "call_1796037233483"
+  },
+  "effect": "allow"
+}

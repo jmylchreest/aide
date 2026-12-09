@@ -1,0 +1,10 @@
+{
+  "id": "evt_22c28ff92001P0uFa8WkMubf48",
+  "type": "session.status",
+  "properties": {
+    "sessionID": "ses_dd3d70376ffezQQ2FCsrZmBZN9",
+    "status": {
+      "type": "busy"
+    }
+  }
+}
