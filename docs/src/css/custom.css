@@ -298,3 +298,53 @@ table tr:last-child td {
 [data-theme="dark"] .card:hover {
   box-shadow: 0 8px 25px rgba(0, 0, 0, 0.4);
 }
+
+/* Hook citations are ordinary links. Keep the caption inside the table on narrow screens. */
+.hook-citation {
+  position: relative;
+}
+
+.citation-tip {
+  display: none;
+  position: absolute;
+  z-index: 2;
+  top: 100%;
+  left: 0;
+  width: min(16rem, 52vw);
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--border, #d5d5dd);
+  border-radius: 12px;
+  background: var(--elevated, #fafafd);
+  color: var(--muted, #53535e);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+  font: 400 0.82rem/1.5 var(--sans, system-ui);
+  text-align: left;
+  white-space: normal;
+  cursor: inherit;
+}
+
+a:hover > .citation-tip,
+a:focus-visible > .citation-tip {
+  display: block;
+}
+
+.citation-tip strong {
+  display: block;
+  color: var(--text, #24242c);
+  font: 600 1rem/1.3 var(--serif, Georgia, serif);
+  padding-bottom: 0.35rem;
+  margin-bottom: 0.4rem;
+  border-bottom: 1px solid var(--border, #d5d5dd);
+}
+
+[data-theme="dark"] .citation-tip {
+  --elevated: #18181f;
+  --border: #32323e;
+  --text: #ededf1;
+  --muted: #b9b9c4;
+}
+
+tr:last-child .citation-tip {
+  top: auto;
+  bottom: 100%;
+}
