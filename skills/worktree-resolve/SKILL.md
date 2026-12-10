@@ -272,24 +272,6 @@ After resolution, report:
 - Build successful: ✓
 ```
 
-## Quick Commands
-
-```bash
-# List all feat branches from swarm
-git branch --list 'feat/*'
-
-# Merge all clean branches at once (risky - prefer one at a time)
-for branch in $(git branch --list 'feat/*' | tr -d ' '); do
-  git merge $branch --no-edit || echo "Conflict in $branch"
-done
-
-# Bulk cleanup worktrees
-git worktree list | grep '.aide/worktrees' | awk '{print $1}' | xargs -I {} git worktree remove {}
-
-# Bulk delete feat branches (only if merged)
-git branch --list 'feat/*' | xargs git branch -d
-```
-
 ## Failure Handling
 
 ### If merge fails:
@@ -310,13 +292,7 @@ git branch --list 'feat/*' | xargs git branch -d
 
 ### If worktree removal fails:
 
-```bash
-# Force remove if necessary
-git worktree remove --force .aide/worktrees/<name>
-
-# Prune any orphaned entries
-git worktree prune
-```
+Inspect the named worktree with `git -C <path> status --short` and `git worktree list --porcelain`. Before retrying ordinary removal, you must verify the path belongs to the resolved task, the worktree is clean and its branch has been merged. If local changes or a lock remain, preserve the worktree and report its path and the reason cleanup stopped.
 
 ## Verification Criteria
 

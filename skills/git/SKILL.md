@@ -111,7 +111,7 @@ git stash pop
 ### Worktree failures:
 
 1. **Branch already exists** - Use different name or checkout existing
-2. **Dirty working tree** - Stash or commit before worktree operations
+2. **Dirty working tree** - Before adding a worktree, check the current branch and status. Create the new worktree from the intended base and leave pending edits in their original checkout. For example, use `git worktree add -b docs/example <path> origin/main` to start from main while another change is in progress.
 3. **Locked worktree** - Check `git worktree list` for stale entries, use `git worktree prune`
 
 ### Recovery commands:
