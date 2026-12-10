@@ -40,18 +40,24 @@ func Run(rootDir string, analyzers []string, surveyStore store.SurveyStore, code
 	if len(analyzers) == 0 || (len(analyzers) == 1 && analyzers[0] == "") {
 		analyzers = AllAnalyzers()
 	}
-	headCommit := survey.HeadCommit(rootDir)
 
 	results := make([]Result, 0, len(analyzers))
 	for _, name := range analyzers {
-		results = append(results, runOne(rootDir, name, headCommit, surveyStore, codeStore))
+		results = append(results, runOne(rootDir, name, surveyStore, codeStore))
 	}
 	return results
 }
 
-func runOne(rootDir, name, headCommit string, surveyStore store.SurveyStore, codeStore store.CodeIndexStore) Result {
+func runOne(rootDir, name string, surveyStore store.SurveyStore, codeStore store.CodeIndexStore) Result {
 	res := Result{Analyzer: name}
 
+	if name == survey.AnalyzerEntrypoints {
+		if owner, ok := surveyStore.(interface{ LockEntrypointRun() func() }); ok {
+			unlock := owner.LockEntrypointRun()
+			defer unlock()
+		}
+	}
+	headCommit := survey.HeadCommit(rootDir)
 	switch name {
 	case survey.AnalyzerTopology:
 		result, err := survey.RunTopology(rootDir)

@@ -35,7 +35,12 @@ const columns: Column<SurveyItem>[] = [
     label: "File",
     width: "36%",
     render: (row) => (
-      <PathLabel path={row.file_path} />
+      <span>
+        <PathLabel path={row.file_path} />
+        {row.analyzer === "entrypoints" && row.metadata?.run_commit && (
+          <code className="ml-2 text-aide-text-dim" title={row.metadata.run_commit}>@ {row.metadata.run_commit.slice(0, 8)}</code>
+        )}
+      </span>
     ),
   },
   {

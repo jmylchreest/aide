@@ -5,8 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing/object"
 
 	"github.com/jmylchreest/aide/aide/pkg/code"
 	"github.com/jmylchreest/aide/aide/pkg/store"
@@ -282,4 +287,124 @@ func TestSurveyRetriesRemovalWithoutNewEdit(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("stale row survived the transient error")
+}
+
+// A full run has finished reading the index when it starts diffing the old
+// rows. Hold it there while the file changes and the worker requests its turn.
+type pausedSurveyDiff struct {
+	*store.SurveyStoreImpl
+	collected chan struct{}
+	resume    chan struct{}
+}
+
+func (s *pausedSurveyDiff) ListEntries(opts survey.SearchOptions) ([]*survey.Entry, error) {
+	close(s.collected)
+	<-s.resume
+	return s.SurveyStoreImpl.ListEntries(opts)
+}
+
+type waitingSurveyWorker struct {
+	*store.SurveyStoreImpl
+	waiting chan struct{}
+}
+
+func (s *waitingSurveyWorker) LockEntrypointRun() func() {
+	close(s.waiting)
+	return s.SurveyStoreImpl.LockEntrypointRun()
+}
+
+func TestSurveyFullRunOverlapsFileRefresh(t *testing.T) {
+	root := t.TempDir()
+	cs, err := store.NewCodeStore(filepath.Join(root, "index.db"), filepath.Join(root, "search.bleve"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	ss, err := store.NewSurveyStore(filepath.Join(root, "survey"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	repo, err := git.PlainInit(root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := repo.Worktree()
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := func(msg string) string {
+		t.Helper()
+		hash, err := tree.Commit(msg, &git.CommitOptions{AllowEmptyCommits: true, Author: &object.Signature{Name: "Survey Test", Email: "test@example.com", When: time.Now()}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hash.String()
+	}
+	index := func(path string, line int) {
+		t.Helper()
+		if err := cs.IndexFileBatch(path, []*code.Symbol{{Name: "main", Kind: "function", StartLine: line}}, nil, time.Now(), 80); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := commit("initial")
+	index("a.go", 1)
+	index("b.go", 1)
+	q := surveyRefresh{root: root, code: cs, entries: ss}
+	if _, err := q.refresh(context.Background(), []string{"a.go", "b.go"}); err != nil {
+		t.Fatal(err)
+	}
+	assertFile := func(path, hash, line string) {
+		t.Helper()
+		entries, err := ss.GetFileEntries(path)
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("%s entries %v err %v", path, entries, err)
+		}
+		meta := entries[0].Metadata
+		if meta[survey.MetaRunCommit] != hash || meta["line"] != line {
+			t.Fatalf("%s metadata %v", path, meta)
+		}
+	}
+	assertFile("a.go", first, "1")
+	assertFile("b.go", first, "1")
+	full := &pausedSurveyDiff{ss, make(chan struct{}), make(chan struct{})}
+	completed := make(chan []surveyrun.Result, 1)
+	go func() { completed <- surveyrun.Run(root, []string{survey.AnalyzerEntrypoints}, full, cs) }()
+	select {
+	case <-full.collected:
+	case <-time.After(5 * time.Second):
+		t.Fatal("full run did not collect")
+	}
+	var release sync.Once
+	resume := func() { release.Do(func() { close(full.resume) }) }
+	defer resume()
+	second := commit("edit")
+	index("a.go", 7)
+	worker := &waitingSurveyWorker{ss, make(chan struct{})}
+	q.entries = worker
+	refreshed := make(chan error, 1)
+	go func() { _, err := q.refresh(context.Background(), []string{"a.go"}); refreshed <- err }()
+	select {
+	case <-worker.waiting:
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker skipped publication lock")
+	}
+	select {
+	case err := <-refreshed:
+		t.Fatalf("worker finished before the full run published: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	resume()
+	if res := <-completed; res[0].Err != "" {
+		t.Fatal(res[0].Err)
+	}
+	if err := <-refreshed; err != nil {
+		t.Fatal(err)
+	}
+	assertFile("a.go", second, "7")
+	assertFile("b.go", first, "1")
+	lines := surveyFreshnessLines(root, map[string]int{survey.AnalyzerEntrypoints: 2}, func(string) []*survey.Entry { t.Fatal("sampled a single file for analyzer freshness"); return nil })
+	if len(lines) != 1 || !strings.Contains(lines[0], "per file") {
+		t.Fatalf("freshness: %v", lines)
+	}
 }

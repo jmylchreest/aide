@@ -20,6 +20,7 @@ const (
 )
 
 type refreshEntryStore interface {
+	LockEntrypointRun() func()
 	ListEntries(survey.SearchOptions) ([]*survey.Entry, error)
 	SearchEntries(string, survey.SearchOptions) ([]*survey.SearchResult, error)
 	ReplaceEntriesForFiles(string, map[string]bool, []*survey.Entry) error
@@ -183,6 +184,9 @@ func (q *surveyRefresh) run(ctx context.Context) {
 }
 
 func (q *surveyRefresh) refresh(ctx context.Context, paths []string) ([]string, error) {
+	unlock := q.entries.LockEntrypointRun()
+	defer unlock()
+	head := survey.HeadCommit(q.root)
 	var failed []string
 	var errs []error
 	changes := make(map[string]bool)
@@ -201,7 +205,7 @@ func (q *surveyRefresh) refresh(ctx context.Context, paths []string) ([]string, 
 		next, err := surveyrun.IndexedFileEntrypoints(q.code, p)
 		if err == nil {
 			var changed bool
-			changed, err = q.changed(p, next)
+			changed, err = q.changed(p, next, head)
 			if err == nil && changed {
 				survey.AnnotateEstTokens(q.root, next)
 				changes[p] = true
@@ -214,6 +218,7 @@ func (q *surveyRefresh) refresh(ctx context.Context, paths []string) ([]string, 
 		}
 	}
 	if len(changes) > 0 && ctx.Err() == nil {
+		survey.StampRunCommit(rows, head)
 		if err := q.entries.ReplaceEntriesForFiles(survey.AnalyzerEntrypoints, changes, rows); err != nil {
 			for _, p := range paths {
 				if changes[p] {
@@ -226,7 +231,7 @@ func (q *surveyRefresh) refresh(ctx context.Context, paths []string) ([]string, 
 	return failed, errors.Join(errs...)
 }
 
-func (q *surveyRefresh) changed(p string, next []*survey.Entry) (bool, error) {
+func (q *surveyRefresh) changed(p string, next []*survey.Entry, head string) (bool, error) {
 	// SearchEntries uses the exact file and analyzer keyword indexes. One
 	// extra hit is sufficient to detect a removal without loading every row.
 	hits, err := q.entries.SearchEntries("", survey.SearchOptions{Analyzer: survey.AnalyzerEntrypoints, FilePath: p, Limit: len(next) + 1})
@@ -235,6 +240,9 @@ func (q *surveyRefresh) changed(p string, next []*survey.Entry) (bool, error) {
 	}
 	old := make([]*survey.Entry, 0, len(hits))
 	for _, hit := range hits {
+		if head != "" && hit.Entry.Metadata[survey.MetaRunCommit] == "" {
+			return true, nil
+		}
 		old = append(old, hit.Entry)
 	}
 	return !sameEntrypoints(next, old), nil

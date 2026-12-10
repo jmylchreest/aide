@@ -82,7 +82,9 @@ export function SurveyOverview({ entries, onModuleSelect }: Props) {
           >
             <span className="text-aide-text font-medium">{name}</span>
             <span className="text-aide-text-dim">{info.count} entries</span>
-            {info.commit && (
+            {name === "entrypoints" ? (
+              <span className="text-aide-text-dim">Commit per file</span>
+            ) : info.commit && (
               <span className="text-aide-accent-dim">@ {info.commit}</span>
             )}
           </span>

@@ -1,11 +1,8 @@
 // Package survey: freshness.go tags analyzer runs with the git commit they
 // ran at, and computes how stale stored entries are relative to HEAD.
 //
-// The run commit is stamped into each entry's Metadata rather than kept as a
-// separate run record: entries for an analyzer are always replaced wholesale
-// (ReplaceEntriesForAnalyzer), so every entry in an analyzer shares one run,
-// and metadata flows unchanged through every storage path (direct BoltDB,
-// gRPC daemon, web dashboard) with no schema or proto change.
+// Each row carries its run commit. Entrypoint batches can refresh individual
+// files, so their stamps describe the last publication of each file.
 package survey
 
 import (

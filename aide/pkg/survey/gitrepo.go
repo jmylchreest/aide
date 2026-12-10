@@ -28,7 +28,7 @@ type ChurnStat struct {
 // OpenGitRepo opens a git repository. Returns nil, nil if not a git repo.
 // This follows the design decision: not-a-git-repo is a graceful skip, not an error.
 func OpenGitRepo(dir string) (*GitRepo, error) {
-	repo, err := git.PlainOpenWithOptions(dir, &git.PlainOpenOptions{DetectDotGit: true})
+	repo, err := git.PlainOpenWithOptions(dir, &git.PlainOpenOptions{DetectDotGit: true, EnableDotGitCommonDir: true})
 	if err == git.ErrRepositoryNotExists {
 		return nil, nil // Not a git repo — not an error for survey purposes
 	}

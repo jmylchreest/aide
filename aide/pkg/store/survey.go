@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -30,6 +31,14 @@ var (
 // backed by the generic searchableStore.
 type SurveyStoreImpl struct {
 	*searchableStore[survey.Entry]
+	entrypointRun sync.Mutex
+}
+
+// LockEntrypointRun serializes collection through publication for this checkout.
+// Code-index writers and survey readers use independent locks.
+func (s *SurveyStoreImpl) LockEntrypointRun() func() {
+	s.entrypointRun.Lock()
+	return s.entrypointRun.Unlock
 }
 
 // NewSurveyStore opens or creates a survey store at the given directory.
