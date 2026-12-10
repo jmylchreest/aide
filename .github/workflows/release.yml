@@ -336,6 +336,8 @@ jobs:
             -X github.com/jmylchreest/aide/aide/internal/version.Date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             -o "../dist/${BINARY_NAME}" ./cmd/aide
 
+          CGO_ENABLED=0 go build -ldflags "-s -w" -o "../dist/aide-loom-${BINARY_NAME#aide-}" ./cmd/aide-loom
+
       - name: Compress binary with UPX
         if: matrix.goos != 'darwin' && !(matrix.goos == 'windows' && matrix.goarch == 'arm64')
         uses: svenstaro/upx-action@daf799fa059e79b583cea3ae4ea39f6f67825112 # v3

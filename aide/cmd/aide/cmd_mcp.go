@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/jmylchreest/aide/aide/internal/loom"
 	"github.com/jmylchreest/aide/aide/internal/version"
 	"github.com/jmylchreest/aide/aide/pkg/aideignore"
 	"github.com/jmylchreest/aide/aide/pkg/checkout"
@@ -1077,6 +1078,17 @@ func (s *MCPServer) becomePrimary(dbPath string, cfg *mcpConfig) (func(), error)
 		s.startCodeWatcher(dbPath, cfg)
 	}
 	cleanups = append(cleanups, s.stopCodeWatcher)
+
+	loomCtx, stopLoom := context.WithCancel(context.Background())
+	loomDone := make(chan struct{})
+	go func() {
+		defer close(loomDone)
+		logError := func(err error) { mcpLog.Printf("Loom watcher: %v", err) }
+		if err := loom.Watch(loomCtx, logError); err != nil {
+			logError(err)
+		}
+	}()
+	cleanups = append(cleanups, func() { stopLoom(); <-loomDone })
 
 	return func() {
 		runTeardowns(cleanups)

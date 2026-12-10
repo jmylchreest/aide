@@ -763,15 +763,16 @@ func (s *decisionServiceImpl) Set(ctx context.Context, req *DecisionSetRequest) 
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	dec := &memory.Decision{
-		DecisionContext: context,
-		Checkout:        ProvenanceFromProto(req.Checkout),
-		Topic:           req.Topic,
-		Decision:        req.Decision,
-		Rationale:       req.Rationale,
-		Details:         req.Details,
-		References:      req.References,
-		DecidedBy:       req.DecidedBy,
-		Precedence:      store.ResolvePrecedence(s.store, req.Topic, precedence),
+		DecisionContext:  context,
+		DecisionMetadata: memory.DecisionMetadata{Scope: memory.DecisionScope(req.Scope), Tags: req.Tags, ScopeID: req.ScopeId},
+		Checkout:         ProvenanceFromProto(req.Checkout),
+		Topic:            req.Topic,
+		Decision:         req.Decision,
+		Rationale:        req.Rationale,
+		Details:          req.Details,
+		References:       req.References,
+		DecidedBy:        req.DecidedBy,
+		Precedence:       store.ResolvePrecedence(s.store, req.Topic, precedence),
 	}
 	// Honour caller-supplied CreatedAt; BoltStore.SetDecision stamps time.Now()
 	// when zero, matching the existing default.
@@ -2952,6 +2953,9 @@ func decisionToProto(d *memory.Decision) *Decision {
 	}
 	return &Decision{
 		Context:    DecisionContextToProto(d.DecisionContext),
+		Scope:      string(d.Scope),
+		Tags:       d.Tags,
+		ScopeId:    d.ScopeID,
 		Checkout:   ProvenanceToProto(d.Checkout),
 		Topic:      d.Topic,
 		Decision:   d.Decision,

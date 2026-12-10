@@ -341,6 +341,9 @@ func (g *StoreAdapter) SetDecision(d *memory.Decision) error {
 	defer cancel()
 	req := &grpcapi.DecisionSetRequest{
 		Context:    grpcapi.DecisionContextToProto(d.DecisionContext),
+		Scope:      string(d.Scope),
+		Tags:       d.Tags,
+		ScopeId:    d.ScopeID,
 		Precedence: decisionPrecedence(d.Precedence),
 		Checkout:   grpcapi.ProvenanceToProto(d.Checkout),
 		Topic:      d.Topic,

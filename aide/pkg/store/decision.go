@@ -17,6 +17,9 @@ func (s *BoltStore) SetDecision(d *memory.Decision) error {
 	if err := d.Validate(d.Topic); err != nil {
 		return err
 	}
+	if err := d.ValidateMetadata(); err != nil {
+		return err
+	}
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketDecisions)
 

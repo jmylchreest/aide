@@ -224,6 +224,9 @@ message DecisionContext {
 }
 
 message Decision {
+  string scope = 11;
+  repeated string tags = 12;
+  string scope_id = 13;
   DecisionContext context = 10;
   CheckoutProvenance checkout = 9;
   string topic = 1;
@@ -239,6 +242,9 @@ message Decision {
 }
 
 message DecisionSetRequest {
+  string scope = 11;
+  repeated string tags = 12;
+  string scope_id = 13;
   DecisionContext context = 10;
   CheckoutProvenance checkout = 9;
   string topic = 1;

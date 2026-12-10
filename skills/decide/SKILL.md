@@ -10,7 +10,7 @@ triggers:
   - which option
   - trade-offs
   - pros and cons
-allowed-tools: Bash(./.aide/bin/aide decision set *)
+allowed-tools: Bash(./.aide/bin/aide decision set *) Bash(./.aide/bin/aide decision --layer=project *) Bash(./.aide/bin/aide decision --layer=personal *) Bash(./.aide/bin/aide anchor *)
 ---
 
 # Decision Mode
@@ -21,7 +21,7 @@ Formal decision-making workflow for architectural and technical choices.
 
 ## Purpose
 
-When facing a significant technical decision, this workflow guides you through structured analysis to make an informed choice that will be recorded and respected by all future sessions and agents.
+When facing a significant technical decision, this workflow guides you through structured analysis to make an informed choice that will be recorded and respected in future sessions where it applies.
 
 ## Workflow
 
@@ -124,12 +124,49 @@ Wait for explicit user approval before recording:
 
 ### Phase 6: RECORD
 
-Store the decision using the `./.aide/bin/aide decision set` CLI command via Bash:
+Record a decision when the user or team has deliberately chosen how something should work. Use the project layer for choices about the project’s features, design, or processes. Use the personal layer for defaults an individual wants their agent to follow and other developers can choose differently. Use `memorise` for experiences, findings, and feedback that inform future work.
+
+Classify a rule by whose work it governs. A merge, build, or release rule for one repository belongs to that project even when a team enforces it. A team or organisation policy can follow its members across repositories. Ask which audience the rule applies to when the wording leaves that unclear.
+
+Loom reads team policies from configured team sources. For a new or revised policy, ask the source owner where to submit it and follow their publication process. Keep the policy in that source so its audience and provenance are preserved.
+
+The current write layers are `project` and `personal`. Omitting `--layer` on `decision set` writes to the project store. A name such as `work` selects a personal store through `--personal-store=work`.
+
+| Wording | Layer and tags |
+| --- | --- |
+| “Put my worktrees under `~/worktrees`.” | Personal. Keep it available across projects. |
+| “For this project, put my worktrees under `~/worktrees/aide`.” | Personal. Add `project:<resolved-name>`. |
+| “For AIDE, use terse review notes when writing for me.” | Personal. Add `project:aide` after confirming the name. |
+| “Everyone runs `make check` before merging.” | Project. Save the shared build rule in the project store. |
+| “Maintainers verify migration notes before merging a major dependency upgrade in this repository.” | Project. The check governs this repository’s merge process. |
+| “Across our repositories, use organisation-approved models for work involving internal code.” | Team or organisation. Refer the policy to the owner of the team source. |
+| “Retry webhook deliveries for 24 hours.” | Project. Record the chosen product behaviour. |
+| “Keep the v1 API response shape until the next major release.” | Project. Record the agreed compatibility policy. |
+| “Deploy to staging and run smoke tests before promoting to production.” | Project. Record the release process. |
+
+Add a project tag when the wording explicitly limits a personal choice, such as “for this project”, “for AIDE”, or “in this repo only”. The current checkout does not imply a project boundary. Resolve “this project” with `aide anchor --json` and read `identity.projectName`. Ask if the user’s intended audience or project is unclear.
+
+Store a project decision with the usual command, or make the layer explicit with `--layer=project`:
 
 ```bash
 ./.aide/bin/aide decision set "<topic-slug>" "<decision summary>" \
   --rationale="<why this was chosen>" --by="<git-username>"
+
+./.aide/bin/aide decision --layer=project set webhook-retry-window "Retry webhook deliveries for 24 hours." \
+  --rationale="Allow temporary receiver outages without retaining deliveries indefinitely."
+
+./.aide/bin/aide decision set release-smoke-tests "Pass staging smoke tests before promoting to production." \
+  --rationale="Check migrations and service startup before exposing the release to users."
 ```
+
+Store a personal decision with `--layer=personal`:
+
+```bash
+./.aide/bin/aide decision --layer=personal set review-tone "Keep my AIDE review notes terse." \
+  --tags=project:aide,writing
+```
+
+Pass `--personal-store=ID` if the user names a store. On edits, omit `--tags` to keep existing tags. Supplying the option replaces the whole list, and `--tags=` clears it. Verify with `aide decision --layer=personal get TOPIC --format=json` and check the tags and `store_id`.
 
 **Applicability is optional.** Leave it blank by default for user-created decisions.
 Blank adds no restriction and needs no label or classification question. Respect any
@@ -143,8 +180,8 @@ only part of the work, record that boundary as freeform text or structured selec
   --context='{"applicability":{"kind":"context","any_of":[{"language":"go","paths":["services/billing/**"]}]}}'
 ```
 
-All decisions remain visible. Text, labels and repository-relative path patterns are
-guidance for the agent, not automatic file filters. Each `any_of` entry is an alternative;
+For decisions selected into the current context, applicability text, labels and
+repository-relative path patterns guide the agent. Each `any_of` entry is an alternative;
 fields within an entry apply together, every listed tool is required, and paths within
 an entry are alternatives. Use forward slashes for paths on every platform.
 
@@ -167,10 +204,10 @@ edited, only superseded by a new version whose sole change is the name.
 - Be specific: `user-auth-method` not just `auth`
 - Include scope if relevant: `payments-queue-strategy`
 
-**Verify** the decision was stored:
+**Verify** the project decision was stored:
 
 ```bash
-./.aide/bin/aide decision get "<topic-slug>"
+./.aide/bin/aide decision --layer=project get "<topic-slug>"
 ```
 
 ## Example Session
@@ -238,7 +275,7 @@ Decision recorded. Future sessions will follow this architectural choice.
 
 ## Integration
 
-Decisions stored via `./.aide/bin/aide decision set` are:
+Project decisions stored via `./.aide/bin/aide decision set` are:
 1. Persisted in the aide memory database
 2. Injected into future session contexts at startup
 3. Visible to swarm agents (they won't contradict decisions)
@@ -259,7 +296,7 @@ Decisions stored via `./.aide/bin/aide decision set` are:
 - Minor implementation details
 - Obvious choices with no trade-offs
 - Temporary/experimental code
-- Personal preferences (use memories instead)
+- Personal facts or work logs that do not direct future behaviour (use memories)
 
 ## Changing Decisions
 

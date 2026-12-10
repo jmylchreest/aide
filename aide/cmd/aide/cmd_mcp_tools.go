@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/jmylchreest/aide/aide/internal/loom"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 	"github.com/jmylchreest/aide/aide/pkg/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -58,11 +59,13 @@ type StateListInput struct {
 }
 
 type DecisionGetInput struct {
+	Local bool   `json:"local,omitempty" jsonschema:"Read only the active project store."`
 	Topic string `json:"topic" jsonschema:"Decision topic key (kebab-case), e.g., 'auth-strategy', 'testing-framework', 'db-schema'. Use decision_list first to discover available topics."`
 }
 
 type DecisionListInput struct {
-	Origin string `json:"origin,omitempty" jsonschema:"Optional. Also list decisions in force from elsewhere in the estate: 'parent' (anchor-chain ancestors), 'peer' (subscriptions), or 'all'. Omit for this project's own decisions only. A topic decided nearer always wins, so these only add topics not decided locally."`
+	Effective bool   `json:"effective,omitempty" jsonschema:"Include ranked decisions and guidance from the configured context proxy."`
+	Origin    string `json:"origin,omitempty" jsonschema:"Optional. Also list decisions in force from elsewhere in the estate: 'parent' (anchor-chain ancestors), 'peer' (subscriptions), or 'all'. Omit for this project's own decisions only. A topic decided nearer always wins, so these only add topics not decided locally."`
 }
 
 type DecisionHistoryInput struct {
@@ -374,8 +377,20 @@ use decision_adopt to copy one into this project.`,
 	}, s.handleDecisionList)
 }
 
-func (s *MCPServer) handleDecisionGet(_ context.Context, _ *mcp.CallToolRequest, input DecisionGetInput) (*mcp.CallToolResult, any, error) {
+func (s *MCPServer) handleDecisionGet(ctx context.Context, _ *mcp.CallToolRequest, input DecisionGetInput) (*mcp.CallToolResult, any, error) {
 	mcpLog.Printf("tool: decision_get topic=%s", input.Topic)
+
+	if loom.Enabled() && !input.Local {
+		rows, err := projectDecisionRows(s.dbPath, s.store().ListDecisions, true)
+		if err != nil {
+			return errorResult(fmt.Sprintf("get decision failed: %v", err)), nil, nil
+		}
+		result, _ := loadEffectiveContext(ctx, s.dbPath, input.Topic, rows)
+		if len(result.Decisions) == 0 {
+			return textResult("No decision found for topic: " + input.Topic + "\n" + result.text()), nil, nil
+		}
+		return textResult(result.text()), nil, nil
+	}
 
 	dec, err := s.store().GetDecision(input.Topic)
 	if err != nil {
@@ -404,7 +419,15 @@ func (s *MCPServer) handleDecisionHistory(_ context.Context, _ *mcp.CallToolRequ
 	return textResult(formatDecisionHistoryMarkdown(input.Topic, history)), nil, nil
 }
 
-func (s *MCPServer) handleDecisionList(_ context.Context, _ *mcp.CallToolRequest, input DecisionListInput) (*mcp.CallToolResult, any, error) {
+func (s *MCPServer) handleDecisionList(ctx context.Context, _ *mcp.CallToolRequest, input DecisionListInput) (*mcp.CallToolResult, any, error) {
+	if input.Effective {
+		rows, err := projectDecisionRows(s.dbPath, s.store().ListDecisions, true)
+		if err != nil {
+			return errorResult(fmt.Sprintf("list decisions failed: %v", err)), nil, nil
+		}
+		result, _ := loadEffectiveContext(ctx, s.dbPath, "", rows)
+		return textResult(result.text()), nil, nil
+	}
 	mcpLog.Printf("tool: decision_list origin=%s", input.Origin)
 
 	decisions, err := s.store().ListDecisions()

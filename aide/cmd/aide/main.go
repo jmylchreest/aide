@@ -71,6 +71,11 @@ func main() {
 		return
 	}
 
+	args, handled := routeLayerCommand(cmd, args, hasStoreFlag)
+	if handled {
+		return
+	}
+
 	// Determine database path from project root (walks up to .aide or .git).
 	// --store re-targets the whole invocation onto another member of the
 	// anchor chain (decision store-routing) — resolved here, at the single
@@ -110,6 +115,57 @@ func main() {
 	if err := runCommand(cmd, dbPath, args); err != nil {
 		fatal("%v", err)
 	}
+}
+
+func routeLayerCommand(cmd string, args []string, hasStoreFlag bool) ([]string, bool) {
+	if cmd == "decision" {
+		layer, rest, err := extractDecisionLayer(args)
+		if err != nil {
+			fatal("%v", err)
+		}
+		args = rest
+		if layer == "personal" {
+			if hasStoreFlag {
+				fatal("--store selects a project store. Use --personal-store for personal decisions.")
+			}
+			if err := personalDecisionCommand(args); err != nil {
+				fatal("%v", err)
+			}
+			return args, true
+		}
+		for _, arg := range decisionOptions(args) {
+			if arg == "--personal-store" || strings.HasPrefix(arg, "--personal-store=") {
+				fatal("--personal-store requires --layer=personal")
+			}
+		}
+		if layer == "project" && len(args) > 0 && args[0] == "get" {
+			if hasFlag(args, "--effective") {
+				fatal("--layer=project and --effective select different views")
+			}
+			args = append(args, "--local")
+		}
+		if layer == "project" && len(args) > 0 && (args[0] == "context" || hasFlag(args, "--effective")) {
+			fatal("--layer=project selects the project view. Omit it to show effective context.")
+		}
+	}
+
+	if cmd == "memory" {
+		layer, rest, err := extractMemoryLayer(args)
+		if err != nil {
+			fatal("%v", err)
+		}
+		args = rest
+		if layer == "personal" {
+			if hasStoreFlag {
+				fatal("--store selects a project store. Use --personal-store for personal memories.")
+			}
+			if err := personalMemoryCommand(args); err != nil {
+				fatal("%v", err)
+			}
+			return args, true
+		}
+	}
+	return args, false
 }
 
 func runCommand(cmd, dbPath string, args []string) error {

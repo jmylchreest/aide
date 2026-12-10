@@ -1,6 +1,6 @@
 # aide Makefile
 
-.PHONY: all build test clean lint fmt install install-plugin proto calibrate-tokens bench bench-smoke bench-profile
+.PHONY: all build build-loom test clean lint fmt install install-plugin proto calibrate-tokens bench bench-smoke bench-profile
 
 # Binary name
 BINARY=aide
@@ -45,10 +45,14 @@ LDFLAGS=-ldflags "-s -w \
 
 all: fmt lint test build
 
-build:
+build: build-loom
 	@echo "Building $(BINARY)..."
 	@mkdir -p $(BUILD_DIR)
 	$(GOBUILD) $(LDFLAGS) -o $(BUILD_DIR)/$(BINARY) ./cmd/aide
+
+build-loom:
+	@mkdir -p $(BUILD_DIR)
+	$(GOBUILD) -ldflags "-s -w" -o "$(BUILD_DIR)/aide-loom$(if $(filter Windows_NT,$(OS)),.exe)" ./cmd/aide-loom
 
 build-pprof:
 	@echo "Building $(BINARY) with pprof support..."

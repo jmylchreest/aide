@@ -44,10 +44,27 @@
         ]
       }
     ],
+    "InstructionsLoaded": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/claude-instructions.ts\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
     "UserPromptSubmit": [
       {
         "matcher": "*",
         "hooks": [
+          {
+            "type": "command",
+            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/claude-instructions.ts\"",
+            "timeout": 15
+          },
           {
             "type": "command",
             "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/skill-injector.ts\"",
@@ -201,6 +218,11 @@
         "hooks": [
           {
             "type": "command",
+            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/claude-instructions.ts\"",
+            "timeout": 15
+          },
+          {
+            "type": "command",
             "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/session-end.ts\"",
             "timeout": 10
           },
@@ -217,6 +239,11 @@
       {
         "matcher": "*",
         "hooks": [
+          {
+            "type": "command",
+            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/claude-instructions.ts\"",
+            "timeout": 15
+          },
           {
             "type": "command",
             "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/pre-compact.ts\"",
