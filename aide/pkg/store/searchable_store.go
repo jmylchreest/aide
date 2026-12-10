@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -45,6 +46,9 @@ type searchableStoreConfig[T any] struct {
 	SetCreatedAt func(*T, time.Time)
 	// GetAnalyzer returns the entity's analyzer field (for ClearAnalyzer).
 	GetAnalyzer func(*T) string
+
+	// Optional exact-key index, maintained in the same Bolt transaction as each row.
+	SecondaryKey func(*T) []byte
 
 	// RunMigrations runs domain-specific migrations on the BoltDB.
 	RunMigrations func(*bolt.DB) error
@@ -280,6 +284,33 @@ func (s *searchableStore[T]) Close() error {
 	return nil
 }
 
+var secondaryBucket = []byte("entries_by_key")
+
+func (s *searchableStore[T]) writeRow(tx *bolt.Tx, id, data []byte, item *T) error {
+	rows := tx.Bucket(s.cfg.BucketName)
+	if key := s.cfg.SecondaryKey; key != nil {
+		idx := tx.Bucket(secondaryBucket)
+		if prior := rows.Get(id); prior != nil {
+			var old T
+			if err := json.Unmarshal(prior, &old); err != nil {
+				return err
+			}
+			if err := idx.Delete(append(key(&old), id...)); err != nil {
+				return err
+			}
+		}
+		if item != nil {
+			if err := idx.Put(append(key(item), id...), nil); err != nil {
+				return err
+			}
+		}
+	}
+	if item == nil {
+		return rows.Delete(id)
+	}
+	return rows.Put(id, data)
+}
+
 // Add stores an entity and indexes it for search.
 func (s *searchableStore[T]) Add(item *T) error {
 	s.writeMu.Lock()
@@ -301,7 +332,7 @@ func (s *searchableStore[T]) Add(item *T) error {
 
 	id := s.cfg.GetID(item)
 	err = s.db.Update(func(tx *bolt.Tx) error {
-		return tx.Bucket(s.cfg.BucketName).Put([]byte(id), data)
+		return s.writeRow(tx, []byte(id), data, item)
 	})
 	if err != nil {
 		return err
@@ -340,7 +371,7 @@ func (s *searchableStore[T]) updateItem(item *T) error {
 		return fmt.Errorf("marshal %s: %w", s.cfg.StoreName, err)
 	}
 	if err := s.db.Update(func(tx *bolt.Tx) error {
-		return tx.Bucket(s.cfg.BucketName).Put([]byte(id), data)
+		return s.writeRow(tx, []byte(id), data, item)
 	}); err != nil {
 		return err
 	}
@@ -355,7 +386,7 @@ func (s *searchableStore[T]) Delete(id string) error {
 		return s.errSearchIndexClosed()
 	}
 	err := s.db.Update(func(tx *bolt.Tx) error {
-		return tx.Bucket(s.cfg.BucketName).Delete([]byte(id))
+		return s.writeRow(tx, []byte(id), nil, nil)
 	})
 	if err != nil {
 		return err
@@ -481,6 +512,12 @@ func (s *searchableStore[T]) replace(shouldDelete func(*T) bool, newItems []*T) 
 func (s *searchableStore[T]) replaceCount(shouldDelete func(*T) bool, newItems []*T) (int, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	return s.replaceLocked(shouldDelete, nil, newItems)
+}
+
+// replaceLocked runs under writeMu. Prefixes select exact groups from the
+// secondary index, while predicate replacements visit the primary bucket.
+func (s *searchableStore[T]) replaceLocked(shouldDelete func(*T) bool, prefixes [][]byte, newItems []*T) (int, error) {
 	if s.idx == nil {
 		return 0, s.errSearchIndexClosed()
 	}
@@ -493,21 +530,28 @@ func (s *searchableStore[T]) replaceCount(shouldDelete func(*T) bool, newItems [
 
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(s.cfg.BucketName)
-		c := b.Cursor()
-
-		for k, v := c.First(); shouldDelete != nil && k != nil; k, v = c.Next() {
-			var item T
-			if err := json.Unmarshal(v, &item); err != nil {
-				continue
-			}
-			if shouldDelete(&item) {
-				// Copy key — cursor keys are only valid for the current position.
-				deleteIDs = append(deleteIDs, string(append([]byte(nil), k...)))
+		for _, prefix := range prefixes {
+			c := tx.Bucket(secondaryBucket).Cursor()
+			for k, _ := c.Seek(prefix); bytes.HasPrefix(k, prefix); k, _ = c.Next() {
+				deleteIDs = append(deleteIDs, string(k[len(prefix):]))
 			}
 		}
+		if shouldDelete != nil {
+			c := b.Cursor()
 
+			for k, v := c.First(); k != nil; k, v = c.Next() {
+				var item T
+				if err := json.Unmarshal(v, &item); err != nil {
+					continue
+				}
+				if shouldDelete(&item) {
+					// Copy key — cursor keys are only valid for the current position.
+					deleteIDs = append(deleteIDs, string(append([]byte(nil), k...)))
+				}
+			}
+		}
 		for _, id := range deleteIDs {
-			if err := b.Delete([]byte(id)); err != nil {
+			if err := s.writeRow(tx, []byte(id), nil, nil); err != nil {
 				return err
 			}
 		}
@@ -525,7 +569,7 @@ func (s *searchableStore[T]) replaceCount(shouldDelete func(*T) bool, newItems [
 				return fmt.Errorf("marshal %s: %w", s.cfg.StoreName, err)
 			}
 			id := s.cfg.GetID(item)
-			if err := b.Put([]byte(id), data); err != nil {
+			if err := s.writeRow(tx, []byte(id), data, item); err != nil {
 				return err
 			}
 			puts = append(puts, pendingPut{id: id, doc: s.cfg.ToSearchDoc(item)})
@@ -581,6 +625,14 @@ func (s *searchableStore[T]) Clear() error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	err := s.db.Update(func(tx *bolt.Tx) error {
+		if s.cfg.SecondaryKey != nil {
+			if err := tx.DeleteBucket(secondaryBucket); err != nil {
+				return err
+			}
+			if _, err := tx.CreateBucket(secondaryBucket); err != nil {
+				return err
+			}
+		}
 		if err := tx.DeleteBucket(s.cfg.BucketName); err != nil {
 			return err
 		}

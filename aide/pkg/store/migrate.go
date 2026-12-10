@@ -28,7 +28,7 @@ var FindingsSchemaVersion uint64 = 1
 
 // SurveySchemaVersion is the current schema version for the survey store.
 // Increment this when adding new migrations to the surveyMigrations slice.
-var SurveySchemaVersion uint64 = 1
+var SurveySchemaVersion uint64 = 2
 
 // migration represents a single schema migration step.
 type migration struct {
@@ -202,6 +202,7 @@ var findingsMigrations = []migration{
 // surveyMigrations is the ordered list of all survey store schema migrations.
 var surveyMigrations = []migration{
 	{version: 1, description: "baseline survey schema stamp", migrate: func(tx *bolt.Tx) error { return nil }},
+	{version: 2, description: "index survey entries by analyzer and file", migrate: backfillSurveyFileIndex},
 }
 
 // migrationConfig holds the parameters for a migration run.

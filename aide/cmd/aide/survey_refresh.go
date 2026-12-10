@@ -11,6 +11,7 @@ import (
 
 	"github.com/jmylchreest/aide/aide/pkg/store"
 	"github.com/jmylchreest/aide/aide/pkg/survey"
+	"github.com/jmylchreest/aide/aide/pkg/surveyrun"
 )
 
 const (
@@ -18,12 +19,18 @@ const (
 	surveyQuietPeriod = 200 * time.Millisecond
 )
 
+type refreshEntryStore interface {
+	ListEntries(survey.SearchOptions) ([]*survey.Entry, error)
+	SearchEntries(string, survey.SearchOptions) ([]*survey.SearchResult, error)
+	ReplaceEntriesForFiles(string, map[string]bool, []*survey.Entry) error
+}
+
 // One worker per checkout. Indexing only enqueues a path; the worker reads
 // the latest committed index rows after yielding to foreground work.
 type surveyRefresh struct {
 	root     string
 	code     store.CodeIndexStore
-	entries  *store.SurveyStoreImpl
+	entries  refreshEntryStore
 	mu       sync.Mutex
 	lastEdit time.Time
 	pending  map[string]bool
@@ -105,15 +112,15 @@ func (q *surveyRefresh) take() []string {
 	return batch
 }
 
-func (q *surveyRefresh) inventory(ctx context.Context) {
+func (q *surveyRefresh) inventory(ctx context.Context) error {
 	// Recover missed changes, including deletions while the daemon was down.
 	infos, err := q.code.ListAllFileInfo()
 	if err != nil {
-		mcpLog.Printf("survey file inventory: %v", err)
+		return err
 	}
 	for _, info := range infos {
 		if ctx.Err() != nil {
-			return
+			return ctx.Err()
 		}
 		if survey.EntrypointPack(info.Path) != nil {
 			q.add(info.Path, false)
@@ -121,18 +128,20 @@ func (q *surveyRefresh) inventory(ctx context.Context) {
 	}
 	old, err := q.entries.ListEntries(survey.SearchOptions{Analyzer: survey.AnalyzerEntrypoints, Limit: -1})
 	if err != nil {
-		mcpLog.Printf("survey entry inventory: %v", err)
+		return err
 	}
 	for _, e := range old {
 		if ctx.Err() != nil {
-			return
+			return ctx.Err()
 		}
 		q.add(e.FilePath, false)
 	}
+	return nil
 }
 
 func (q *surveyRefresh) run(ctx context.Context) {
-	q.inventory(ctx)
+	q.add("", false)
+	backoff := surveyQuietPeriod
 	for {
 		select {
 		case <-ctx.Done():
@@ -155,26 +164,41 @@ func (q *surveyRefresh) run(ctx context.Context) {
 			if len(batch) == 0 {
 				break
 			}
-			if err := q.refresh(ctx, batch); err != nil && ctx.Err() == nil {
-				mcpLog.Printf("incremental survey: %v", err)
+			if failed, err := q.refresh(ctx, batch); err != nil && ctx.Err() == nil {
+				mcpLog.Printf("incremental survey: %v; retrying in %v", err, backoff)
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(backoff):
+				}
+				for _, path := range failed {
+					q.add(path, false)
+				}
+				backoff = min(2*backoff, 5*time.Second)
+			} else {
+				backoff = surveyQuietPeriod
 			}
 		}
 	}
 }
 
-func (q *surveyRefresh) refresh(ctx context.Context, paths []string) error {
+func (q *surveyRefresh) refresh(ctx context.Context, paths []string) ([]string, error) {
+	var failed []string
 	var errs []error
 	changes := make(map[string]bool)
 	var rows []*survey.Entry
 	for _, p := range paths {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
 		if p == "" {
-			q.inventory(ctx)
+			if err := q.inventory(ctx); err != nil {
+				failed = append(failed, p)
+				errs = append(errs, err)
+			}
 			continue
 		}
-		next, err := q.detect(p)
+		next, err := surveyrun.IndexedFileEntrypoints(q.code, p)
 		if err == nil {
 			var changed bool
 			changed, err = q.changed(p, next)
@@ -185,15 +209,21 @@ func (q *surveyRefresh) refresh(ctx context.Context, paths []string) error {
 			}
 		}
 		if err != nil {
+			failed = append(failed, p)
 			errs = append(errs, fmt.Errorf("%s: %w", p, err))
 		}
 	}
 	if len(changes) > 0 && ctx.Err() == nil {
 		if err := q.entries.ReplaceEntriesForFiles(survey.AnalyzerEntrypoints, changes, rows); err != nil {
+			for _, p := range paths {
+				if changes[p] {
+					failed = append(failed, p)
+				}
+			}
 			errs = append(errs, err)
 		}
 	}
-	return errors.Join(errs...)
+	return failed, errors.Join(errs...)
 }
 
 func (q *surveyRefresh) changed(p string, next []*survey.Entry) (bool, error) {
@@ -208,38 +238,6 @@ func (q *surveyRefresh) changed(p string, next []*survey.Entry) (bool, error) {
 		old = append(old, hit.Entry)
 	}
 	return !sameEntrypoints(next, old), nil
-}
-
-func (q *surveyRefresh) detect(path string) ([]*survey.Entry, error) {
-	pack := survey.EntrypointPack(path)
-	if pack == nil {
-		return nil, nil
-	}
-	syms, err := q.code.GetFileSymbols(path)
-	if errors.Is(err, store.ErrNotFound) {
-		// Missing symbol data on a tracked file is a read failure. Retire
-		// previous entries only after confirming the file itself is absent.
-		if _, infoErr := q.code.GetFileInfo(path); errors.Is(infoErr, store.ErrNotFound) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	if err != nil {
-		return nil, err
-	}
-	refs, err := q.code.GetFileReferences(path)
-	if err != nil {
-		return nil, err
-	}
-	symbols := make([]survey.SymbolHit, 0, len(syms))
-	for _, s := range syms {
-		symbols = append(symbols, survey.SymbolHit{Name: s.Name, Kind: s.Kind, FilePath: path, Line: s.StartLine})
-	}
-	hits := make([]survey.ReferenceHit, 0, len(refs))
-	for _, r := range refs {
-		hits = append(hits, survey.ReferenceHit{Symbol: r.SymbolName, Kind: r.Kind, FilePath: path, Line: r.Line})
-	}
-	return survey.FileEntrypoints(pack, symbols, hits), nil
 }
 
 // Generated IDs, timestamps and token estimates can change on a body-only

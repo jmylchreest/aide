@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"os"
@@ -50,6 +51,7 @@ func NewSurveyStore(dir string) (*SurveyStoreImpl, error) {
 		GetAnalyzer:  func(e *survey.Entry) string { return e.Analyzer },
 
 		RunMigrations: RunSurveyMigrations,
+		SecondaryKey:  func(e *survey.Entry) []byte { return surveyFileKey(e.Analyzer, e.FilePath) },
 	})
 	if err != nil {
 		return nil, err
@@ -250,7 +252,35 @@ func (s *SurveyStoreImpl) ReplaceEntriesForAnalyzerAndFile(analyzer, filePath st
 // Bolt transaction and search-index update. A selected path with no rows
 // removes its previous entries.
 func (s *SurveyStoreImpl) ReplaceEntriesForFiles(analyzer string, paths map[string]bool, entries []*survey.Entry) error {
-	return s.replace(func(e *survey.Entry) bool { return e.Analyzer == analyzer && paths[e.FilePath] }, entries)
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	prefixes := make([][]byte, 0, len(paths))
+	for path := range paths {
+		prefixes = append(prefixes, surveyFileKey(analyzer, path))
+	}
+	_, err := s.replaceLocked(nil, prefixes, entries)
+	return err
+}
+
+func backfillSurveyFileIndex(tx *bolt.Tx) error {
+	idx, err := tx.CreateBucket(secondaryBucket)
+	if err != nil {
+		return err
+	}
+	return tx.Bucket(BucketSurvey).ForEach(func(id, data []byte) error {
+		var entry survey.Entry
+		if err := json.Unmarshal(data, &entry); err != nil {
+			return err
+		}
+		return idx.Put(append(surveyFileKey(entry.Analyzer, entry.FilePath), id...), nil)
+	})
+}
+
+func surveyFileKey(analyzer, path string) []byte {
+	key := binary.AppendUvarint(nil, uint64(len(analyzer)))
+	key = append(key, analyzer...)
+	key = binary.AppendUvarint(key, uint64(len(path)))
+	return append(key, path...)
 }
 
 // Clear removes all survey entries.

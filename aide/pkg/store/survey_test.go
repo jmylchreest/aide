@@ -1,6 +1,8 @@
 package store
 
 import (
+	"fmt"
+	bolt "go.etcd.io/bbolt"
 	"os"
 	"testing"
 
@@ -438,5 +440,90 @@ func TestSurveyStore_ListEntriesFilePath(t *testing.T) {
 	}
 	if len(got) != 1 {
 		t.Errorf("expected 1 entry for pkg/store, got %d", len(got))
+	}
+}
+
+func TestSurveyFileIndexBackfill(t *testing.T) {
+	dir := t.TempDir()
+	ss, err := NewSurveyStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []*survey.Entry{{Analyzer: "entrypoints", FilePath: "a.go"}, {Analyzer: "entrypoints", FilePath: "a.go.old"}, {Analyzer: "modules", FilePath: "a.go"}} {
+		if err := ss.AddEntry(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ss.db.Update(func(tx *bolt.Tx) error { return tx.DeleteBucket(secondaryBucket) }); err != nil {
+		t.Fatal(err)
+	}
+	writeSurveySchemaVersion(t, ss.db, 1)
+	if err := ss.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ss, err = NewSurveyStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	if err := ss.ReplaceEntriesForFiles("entrypoints", map[string]bool{"a.go": true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := ss.ListEntries(survey.SearchOptions{})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("remaining %d, err %v", len(rows), err)
+	}
+	for _, e := range rows {
+		if e.Analyzer == "entrypoints" && e.FilePath == "a.go" {
+			t.Fatal("backfilled row survived")
+		}
+	}
+}
+
+func BenchmarkSurveyFileReplacementWithReader(b *testing.B) {
+	for _, n := range []int{100, 10000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			ss, err := NewSurveyStore(b.TempDir())
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer ss.Close()
+			rows := make([]*survey.Entry, n)
+			for i := range rows {
+				rows[i] = &survey.Entry{Analyzer: "entrypoints", FilePath: fmt.Sprintf("%d.go", i)}
+			}
+			if err := ss.ReplaceEntriesForAnalyzer("entrypoints", rows); err != nil {
+				b.Fatal(err)
+			}
+			stop := make(chan struct{})
+			done := make(chan error, 1)
+			go func() {
+				for {
+					select {
+					case <-stop:
+						done <- nil
+						return
+					default:
+					}
+					_, err := ss.SearchEntries("", survey.SearchOptions{Analyzer: "entrypoints", FilePath: "1.go", Limit: 1})
+					if err != nil {
+						done <- err
+						return
+					}
+				}
+			}()
+			defer func() {
+				close(stop)
+				if err := <-done; err != nil {
+					b.Error(err)
+				}
+			}()
+			for b.Loop() {
+				err := ss.ReplaceEntriesForFiles("entrypoints", map[string]bool{"0.go": true}, []*survey.Entry{{Analyzer: "entrypoints", FilePath: "0.go"}})
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }

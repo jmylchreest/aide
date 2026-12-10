@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/jmylchreest/aide/aide/pkg/code"
 	"github.com/jmylchreest/aide/aide/pkg/store"
 	"github.com/jmylchreest/aide/aide/pkg/survey"
+	"github.com/jmylchreest/aide/aide/pkg/surveyrun"
 )
 
 func TestSurveyRefreshIndexedEntrypoints(t *testing.T) {
@@ -46,7 +48,7 @@ func TestSurveyRefreshIndexedEntrypoints(t *testing.T) {
 		if len(paths) != 1 || paths[0] != path {
 			t.Fatalf("queued %v", paths)
 		}
-		if err := q.refresh(context.Background(), paths); err != nil {
+		if _, err := q.refresh(context.Background(), paths); err != nil {
 			t.Fatal(err)
 		}
 		es, err := ss.ListEntries(survey.SearchOptions{Analyzer: survey.AnalyzerEntrypoints})
@@ -176,4 +178,107 @@ func BenchmarkSurveyForeground(b *testing.B) {
 			}
 		})
 	}
+}
+
+func TestIndexedSurveyAgreesWithRefresh(t *testing.T) {
+	root := t.TempDir()
+	cs, err := store.NewCodeStore(filepath.Join(root, "index.db"), filepath.Join(root, "search.bleve"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	ss, err := store.NewSurveyStore(filepath.Join(root, "survey"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	paths := []string{"server.go", "another.go"}
+	for _, p := range paths {
+		refs := []*code.Reference{{SymbolName: "RegisterUserServer", Kind: "call", Line: 1}}
+		for i := range 130 {
+			refs = append(refs, &code.Reference{SymbolName: "http.HandleFunc", Kind: "call", Line: i + 2})
+		}
+		if err := cs.IndexFileBatch(p, nil, refs, time.Now(), 128); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := surveyRefresh{root: root, code: cs, entries: ss}
+	if _, err := q.refresh(context.Background(), paths); err != nil {
+		t.Fatal(err)
+	}
+	opts := survey.SearchOptions{Analyzer: survey.AnalyzerEntrypoints, Limit: -1}
+	before, err := ss.ListEntries(opts)
+	if err != nil || len(before) != 262 {
+		t.Fatalf("incremental entries %d, err %v", len(before), err)
+	}
+	result := surveyrun.Run(root, []string{opts.Analyzer}, ss, cs)
+	if result[0].Err != "" {
+		t.Fatal(result[0].Err)
+	}
+	after, err := ss.ListEntries(opts)
+	if err != nil || !sameEntrypoints(before, after) {
+		t.Fatalf("full entries %d, err %v", len(after), err)
+	}
+	if err := cs.ClearFile(paths[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.refresh(context.Background(), paths[:1]); err != nil {
+		t.Fatal(err)
+	}
+	remaining, err := ss.ListEntries(opts)
+	if err != nil || len(remaining) != 131 {
+		t.Fatalf("remaining %d, err %v", len(remaining), err)
+	}
+	for _, e := range remaining {
+		if e.FilePath != paths[1] {
+			t.Fatalf("unexpected surviving path %s", e.FilePath)
+		}
+	}
+}
+
+type failFirstReplacement struct {
+	*store.SurveyStoreImpl
+	failed bool
+}
+
+func (f *failFirstReplacement) ReplaceEntriesForFiles(a string, paths map[string]bool, rows []*survey.Entry) error {
+	if !f.failed {
+		f.failed = true
+		return errors.New("transient write failure")
+	}
+	return f.SurveyStoreImpl.ReplaceEntriesForFiles(a, paths, rows)
+}
+func TestSurveyRetriesRemovalWithoutNewEdit(t *testing.T) {
+	root := t.TempDir()
+	cs, err := store.NewCodeStore(filepath.Join(root, "index.db"), filepath.Join(root, "search.bleve"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	ss, err := store.NewSurveyStore(filepath.Join(root, "survey"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	e := &survey.Entry{Analyzer: survey.AnalyzerEntrypoints, FilePath: "gone.go", Name: "main"}
+	if err := ss.AddEntry(e); err != nil {
+		t.Fatal(err)
+	}
+	flaky := &failFirstReplacement{SurveyStoreImpl: ss}
+	q := surveyRefresh{root: root, code: cs, entries: flaky, pending: map[string]bool{}, wake: make(chan struct{}, 1)}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	done := make(chan struct{})
+	go func() { defer close(done); q.run(ctx) }()
+	defer func() { cancel(); <-done }()
+	for ctx.Err() == nil {
+		_, err := ss.GetEntry(e.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("stale row survived the transient error")
 }

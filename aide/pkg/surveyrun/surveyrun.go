@@ -7,6 +7,7 @@
 package surveyrun
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -61,17 +62,19 @@ func runOne(rootDir, name, headCommit string, surveyStore store.SurveyStore, cod
 		return storeEntries(res, surveyStore, name, headCommit, result.Entries, "")
 
 	case survey.AnalyzerEntrypoints:
-		var cs survey.CodeSearcher
-		if codeStore != nil {
-			cs = &codeSearcher{store: codeStore}
+		var result *survey.EntrypointsResult
+		var err error
+		if codeStore == nil {
+			result, err = survey.RunEntrypoints(rootDir, nil)
+		} else {
+			result, err = indexedEntrypoints(rootDir, codeStore)
 		}
-		result, err := survey.RunEntrypoints(rootDir, cs)
 		if err != nil {
 			res.Err = err.Error()
 			return res
 		}
 		note := ""
-		if cs == nil {
+		if codeStore == nil {
 			note = " (code index not available — entrypoint detection limited)"
 		}
 		return storeEntries(res, surveyStore, name, headCommit, result.Entries, note)
@@ -303,4 +306,50 @@ func (a *modulesSource) DefiningFiles(symbolName string) ([]string, error) {
 		}
 	}
 	return a.symFiles[symbolName], nil
+}
+
+// IndexedFileEntrypoints reads the same per-file grammar matches for explicit and background surveys.
+func IndexedFileEntrypoints(cs store.CodeIndexStore, path string) ([]*survey.Entry, error) {
+	pack := survey.EntrypointPack(path)
+	if pack == nil {
+		return nil, nil
+	}
+	syms, err := cs.GetFileSymbols(path)
+	if errors.Is(err, store.ErrNotFound) {
+		// Missing symbol data on a tracked file is a read failure. Retire
+		// previous entries only after confirming the file itself is absent.
+		if _, infoErr := cs.GetFileInfo(path); errors.Is(infoErr, store.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if err != nil {
+		return nil, err
+	}
+	hits, err := fileReferenceHits(cs, path)
+	if err != nil {
+		return nil, err
+	}
+	symbols := make([]survey.SymbolHit, 0, len(syms))
+	for _, s := range syms {
+		symbols = append(symbols, survey.SymbolHit{Name: s.Name, Kind: s.Kind, FilePath: path, Line: s.StartLine})
+	}
+	return survey.FileEntrypoints(pack, symbols, hits), nil
+}
+
+func indexedEntrypoints(root string, cs store.CodeIndexStore) (*survey.EntrypointsResult, error) {
+	files, err := cs.ListAllFileInfo()
+	if err != nil {
+		return nil, err
+	}
+	result := new(survey.EntrypointsResult)
+	for _, file := range files {
+		entries, err := IndexedFileEntrypoints(cs, file.Path)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", file.Path, err)
+		}
+		result.Entries = append(result.Entries, entries...)
+	}
+	survey.AnnotateEstTokens(root, result.Entries)
+	return result, nil
 }
