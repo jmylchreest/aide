@@ -194,7 +194,8 @@ func TestIndexedSurveyAgreesWithRefresh(t *testing.T) {
 	defer ss.Close()
 	paths := []string{"server.go", "another.go"}
 	for _, p := range paths {
-		refs := []*code.Reference{{SymbolName: "RegisterUserServer", Kind: "call", Line: 1}}
+		refs := make([]*code.Reference, 1, 131)
+		refs[0] = &code.Reference{SymbolName: "RegisterUserServer", Kind: "call", Line: 1}
 		for i := range 130 {
 			refs = append(refs, &code.Reference{SymbolName: "http.HandleFunc", Kind: "call", Line: i + 2})
 		}

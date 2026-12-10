@@ -2,9 +2,10 @@ package store
 
 import (
 	"fmt"
-	bolt "go.etcd.io/bbolt"
 	"os"
 	"testing"
+
+	bolt "go.etcd.io/bbolt"
 
 	"github.com/jmylchreest/aide/aide/pkg/survey"
 )
