@@ -545,6 +545,11 @@ func (s *searchableStore[T]) repairSearchLocked() error {
 	return nil
 }
 
+type pendingSearchPut struct {
+	id  string
+	doc map[string]interface{}
+}
+
 // replaceLocked runs under writeMu. Prefixes select exact groups from the
 // secondary index, while predicate replacements visit the primary bucket.
 func (s *searchableStore[T]) replaceLocked(shouldDelete func(*T) bool, prefixes [][]byte, newItems []*T) (int, error) {
@@ -554,12 +559,8 @@ func (s *searchableStore[T]) replaceLocked(shouldDelete func(*T) bool, prefixes 
 	if s.idx == nil {
 		return 0, s.errSearchIndexClosed()
 	}
-	type pendingPut struct {
-		id  string
-		doc map[string]interface{}
-	}
 	var deleteIDs []string
-	var puts []pendingPut
+	var puts []pendingSearchPut
 	var searchPending bool
 
 	err := s.db.Update(func(tx *bolt.Tx) error {
@@ -606,7 +607,7 @@ func (s *searchableStore[T]) replaceLocked(shouldDelete func(*T) bool, prefixes 
 			if err := s.writeRow(tx, []byte(id), data, item); err != nil {
 				return err
 			}
-			puts = append(puts, pendingPut{id: id, doc: s.cfg.ToSearchDoc(item)})
+			puts = append(puts, pendingSearchPut{id: id, doc: s.cfg.ToSearchDoc(item)})
 		}
 
 		// Bolt is authoritative. Record the need for a rebuild in the same
@@ -622,6 +623,22 @@ func (s *searchableStore[T]) replaceLocked(shouldDelete func(*T) bool, prefixes 
 	}
 	s.searchDirty = searchPending
 
+	if err := s.applySearchReplacement(deleteIDs, puts); err != nil {
+		return 0, err
+	}
+
+	if s.searchDirty {
+		if err := s.db.Update(func(tx *bolt.Tx) error {
+			return tx.Bucket(s.cfg.MetaBucketName).Delete(searchableIndexDirtyKey)
+		}); err != nil {
+			return 0, err
+		}
+		s.searchDirty = false
+	}
+	return len(deleteIDs), nil
+}
+
+func (s *searchableStore[T]) applySearchReplacement(deleteIDs []string, puts []pendingSearchPut) error {
 	// Commit search mutations in bounded batches. Indexing every record alone
 	// repeatedly builds FST segments and merge buffers for a single replacement.
 	const batchSize = 128
@@ -640,32 +657,21 @@ func (s *searchableStore[T]) replaceLocked(shouldDelete func(*T) bool, prefixes 
 		batch.Delete(id)
 		if batch.Size() >= batchSize {
 			if err := flush(); err != nil {
-				return 0, err
+				return err
 			}
 		}
 	}
 	for _, p := range puts {
 		if err := batch.Index(p.id, p.doc); err != nil {
-			return 0, err
+			return err
 		}
 		if batch.Size() >= batchSize {
 			if err := flush(); err != nil {
-				return 0, err
+				return err
 			}
 		}
 	}
-	if err := flush(); err != nil {
-		return 0, err
-	}
-	if s.searchDirty {
-		if err := s.db.Update(func(tx *bolt.Tx) error {
-			return tx.Bucket(s.cfg.MetaBucketName).Delete(searchableIndexDirtyKey)
-		}); err != nil {
-			return 0, err
-		}
-		s.searchDirty = false
-	}
-	return len(deleteIDs), nil
+	return flush()
 }
 
 // Clear removes all entities by deleting and recreating the BoltDB bucket
