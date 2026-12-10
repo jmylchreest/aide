@@ -24,31 +24,31 @@
     },
     "packages/aide-binary-darwin-amd64": {
       "name": "@jmylchreest/aide-binary-darwin-amd64",
-      "version": "0.2.2",
+      "version": "0.2.3",
     },
     "packages/aide-binary-darwin-arm64": {
       "name": "@jmylchreest/aide-binary-darwin-arm64",
-      "version": "0.2.2",
+      "version": "0.2.3",
     },
     "packages/aide-binary-linux-amd64": {
       "name": "@jmylchreest/aide-binary-linux-amd64",
-      "version": "0.2.2",
+      "version": "0.2.3",
     },
     "packages/aide-binary-linux-arm64": {
       "name": "@jmylchreest/aide-binary-linux-arm64",
-      "version": "0.2.2",
+      "version": "0.2.3",
     },
     "packages/aide-binary-windows-amd64": {
       "name": "@jmylchreest/aide-binary-windows-amd64",
-      "version": "0.2.2",
+      "version": "0.2.3",
     },
     "packages/aide-binary-windows-arm64": {
       "name": "@jmylchreest/aide-binary-windows-arm64",
-      "version": "0.2.2",
+      "version": "0.2.3",
     },
     "packages/opencode-plugin": {
       "name": "@jmylchreest/aide-plugin",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "bin": {
         "aide-plugin": "./src/cli/index.ts",
         "aide-wrapper": "./bin/aide-wrapper.ts",
@@ -59,12 +59,12 @@
         "which": "^7.0.0",
       },
       "optionalDependencies": {
-        "@jmylchreest/aide-binary-darwin-amd64": "0.2.2",
-        "@jmylchreest/aide-binary-darwin-arm64": "0.2.2",
-        "@jmylchreest/aide-binary-linux-amd64": "0.2.2",
-        "@jmylchreest/aide-binary-linux-arm64": "0.2.2",
-        "@jmylchreest/aide-binary-windows-amd64": "0.2.2",
-        "@jmylchreest/aide-binary-windows-arm64": "0.2.2",
+        "@jmylchreest/aide-binary-darwin-amd64": "0.2.3",
+        "@jmylchreest/aide-binary-darwin-arm64": "0.2.3",
+        "@jmylchreest/aide-binary-linux-amd64": "0.2.3",
+        "@jmylchreest/aide-binary-linux-arm64": "0.2.3",
+        "@jmylchreest/aide-binary-windows-amd64": "0.2.3",
+        "@jmylchreest/aide-binary-windows-arm64": "0.2.3",
       },
     },
   },
