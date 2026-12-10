@@ -1,6 +1,7 @@
 import {
   renderContextualDecision,
   DECISION_APPLICABILITY_GUIDANCE,
+  applicabilityLabel,
 } from "./decision-context.js";
 /**
  * Session initialization logic — platform-agnostic.
@@ -33,6 +34,7 @@ import type {
 import { DEFAULT_CONFIG, DECISION_PRECEDENCE_OVERRIDE } from "./types.js";
 import { isTruthy, isFalsy } from "../lib/hook-utils.js";
 import { anchoredRoot } from "../lib/anchor.js";
+import { debug } from "../lib/logger.js";
 
 /**
  * Ensure all .aide directories exist
@@ -358,8 +360,11 @@ export function readSessionContext(
   cwd: string,
   projectName: string,
   sessionLimit: number,
+  loomContextHash?: string,
+  alreadyInjectedPaths?: readonly string[],
 ): MemoryInjection | null {
-  return loadSessionContext(binary, cwd, projectName, sessionLimit, "context");
+  return loadSessionContext(binary, cwd, projectName, sessionLimit, "context",
+    false, false, loomContextHash, alreadyInjectedPaths);
 }
 
 function emptyMemoryInjection(): MemoryInjection {
@@ -377,6 +382,8 @@ function loadSessionContext(
   command: "init" | "context",
   shareImport = false,
   preserveMode = false,
+  loomContextHash?: string,
+  alreadyInjectedPaths?: readonly string[],
 ): MemoryInjection | null {
   const result = emptyMemoryInjection();
   if (isFalsy(process.env.AIDE_MEMORY_INJECT)) {
@@ -394,9 +401,15 @@ function loadSessionContext(
     // Add --share-import if configured or env var set
     if (shareImport) args.push("--share-import");
     if (preserveMode) args.push("--preserve-mode");
+    if (loomContextHash) args.push(`--if-loom-unchanged=${loomContextHash}`);
+    const input = alreadyInjectedPaths?.length
+      ? JSON.stringify({ already_injected: alreadyInjectedPaths })
+      : undefined;
+    if (input) args.push("--harness-context-stdin");
 
     const output = execFileSync(binary, args, {
       cwd,
+      input,
       encoding: "utf-8",
       timeout: 15000,
     }).trim();
@@ -404,6 +417,10 @@ function loadSessionContext(
     if (!output) return null;
 
     const data: SessionInitResult = JSON.parse(output);
+    if (data.not_modified) return null;
+    for (const record of data.suppressed_guidance ?? []) {
+      debug("session-context", `Loom skipped already-loaded guidance ${JSON.stringify(record.path)} (source ${JSON.stringify(record.source_id)})`);
+    }
 
     // Surface retention pruning — a silent mass deletion (e.g. first sweep
     // after a default-TTL change) must leave a user-visible trace.
@@ -431,7 +448,14 @@ function loadSessionContext(
     // fixed by the CLI (precedence desc, then ring, then topic), so the
     // rendered block is byte-identical across runs for an unchanged store.
     const renderDecision = (d: SessionInitResult["decisions"][number]) =>
+      d.assessment ??
       `${renderContextualDecision(d)}${decisionOriginSuffix(d)}`;
+    result.assessedDecisions = data.decisions.some((d) =>
+      Boolean(d.assessment),
+    );
+    result.personalContext = data.personal_context;
+    result.personalContextDiagnostics = data.personal_context_diagnostics;
+    result.loomContextHash = data.loom_context_hash;
     result.static.overridingDecisions = data.decisions
       .filter((d) => (d.precedence ?? 0) >= DECISION_PRECEDENCE_OVERRIDE)
       .map(renderDecision);
@@ -462,6 +486,18 @@ function loadSessionContext(
     }
 
     const sources: InjectedSource[] = [];
+    for (const d of [...data.decisions.filter((d) => (d.precedence ?? 0) >= DECISION_PRECEDENCE_OVERRIDE),
+      ...data.decisions.filter((d) => (d.precedence ?? 0) < DECISION_PRECEDENCE_OVERRIDE)]) {
+      sources.push({
+        kind: "decision",
+        scope: d.origin_kind === "personal" ? "global" : "project",
+        id: d.topic,
+        name: d.topic,
+        loomOrigins: d.loom_origins,
+        content:
+          renderDecision(d),
+      });
+    }
     for (const m of data.global_memories) {
       sources.push({
         kind: "memory",
@@ -484,15 +520,25 @@ function loadSessionContext(
         category: m.category,
         tags: m.tags,
         score: m.score,
+        loomOrigins: m.loom_origin ? [m.loom_origin] : undefined,
+        ranking: m.ranking,
       });
     }
-    for (const d of data.decisions) {
+    for (const record of result.personalContext ?? []) {
+      if (record.kind === "memory") continue;
       sources.push({
-        kind: "decision",
-        scope: "project",
-        id: d.topic,
-        name: d.topic,
-        content: `${d.value}${d.rationale ? ` (${d.rationale})` : ""}`,
+        kind: record.kind,
+        scope: record.scope === "project" ? "project" : "global",
+        id: record.hash ?? record.source_id,
+        name: record.source_id,
+        content: record.content,
+        loomOrigins: [{
+          source_id: record.source_id,
+          hash: record.hash ?? "",
+          scope: record.scope ?? "personal",
+          scope_id: record.scope_id,
+          weight_modifier: record.weight_modifier ?? 0,
+        }],
       });
     }
     for (const sess of data.recent_sessions) {
@@ -518,12 +564,11 @@ function loadSessionContext(
       });
     }
     result.sources = sources;
+    return result;
   } catch {
     // Older binaries lack the read-only command. Never fall back to init.
     return null;
   }
-
-  return result;
 }
 
 /**
@@ -559,6 +604,19 @@ export function formatTimeAgo(isoTimestamp: string): string {
   } catch {
     return "";
   }
+}
+
+export function formatLoomGuidance(records: NonNullable<MemoryInjection["personalContext"]>): string {
+  const lines = ["## Guidance and References", ""];
+  for (const record of records) {
+    lines.push(
+      `### ${record.kind} (${[record.source_id, record.scope, record.scope_id, applicabilityLabel(record.applicability)].filter(Boolean).join(", ")})`,
+      "",
+      record.content,
+      "",
+    );
+  }
+  return lines.join("\n");
 }
 
 /**
@@ -612,7 +670,7 @@ export function buildWelcomeContext(
   lines.push("");
 
   lines.push(
-    "When planning work that may be governed by project decisions, start with `./.aide/bin/aide decision list --origin=all --format=json` to see the current local and inherited rules.",
+    "When planning work that may be governed by project decisions, start with `./.aide/bin/aide decision context` to see the effective local and inherited rules.",
   );
   lines.push("");
 
@@ -625,6 +683,45 @@ export function buildWelcomeContext(
     "Use text search for literals/imports and direct reads for small files or when most contents matter. Follow returned read selectors for missing source; do not repeat discovery for a location already identified. Reuse sufficient current source evidence; avoid fetching unchanged bodies through both symbol and direct reads without a specific gap. Read again when needed for missing context or post-edit verification. Verify discovery candidates against current source; a current symbol-body read can supply that evidence. Empty or stale results are not proof of absence.",
   );
   lines.push("");
+
+  if (
+    memories.static.decisions.length ||
+    memories.static.overridingDecisions?.length
+  ) {
+    lines.push(DECISION_APPLICABILITY_GUIDANCE, "");
+  }
+  const overriding = memories.static.overridingDecisions ?? [];
+  if (overriding.length > 0) {
+    lines.push("## Overriding Decisions");
+    lines.push("");
+    lines.push(
+      memories.assessedDecisions
+        ? "Project rules in this section take precedence within their stated applicability. Personal defaults retain the scope stated for each default."
+        : "Within their stated applicability, these decisions take precedence over ordinary decisions and general best practice:",
+    );
+    lines.push("");
+    for (const decision of overriding) {
+      lines.push(`- ${decision}`);
+    }
+    lines.push("");
+  }
+
+  if (memories.static.decisions.length > 0) {
+    lines.push(
+      memories.assessedDecisions ? "## Decisions" : "## Project Decisions",
+    );
+    lines.push("");
+    lines.push(
+      memories.assessedDecisions
+        ? "Apply each decision within its stated scope and precedence."
+        : "Architectural decisions for this project. Follow these:",
+    );
+    lines.push("");
+    for (const decision of memories.static.decisions) {
+      lines.push(`- ${decision}`);
+    }
+    lines.push("");
+  }
 
   if (memories.static.global.length > 0) {
     lines.push("## Preferences (Global)");
@@ -640,7 +737,7 @@ export function buildWelcomeContext(
   if (memories.static.project.length > 0) {
     lines.push("## Project Context");
     lines.push("");
-    lines.push("Memories specific to this project:");
+    lines.push("Memories relevant to this project:");
     lines.push("");
     for (const mem of memories.static.project) {
       lines.push(`- ${mem}`);
@@ -654,35 +751,8 @@ export function buildWelcomeContext(
     lines.push("");
   }
 
-  if (
-    memories.static.decisions.length ||
-    memories.static.overridingDecisions?.length
-  ) {
-    lines.push(DECISION_APPLICABILITY_GUIDANCE, "");
-  }
-  const overriding = memories.static.overridingDecisions ?? [];
-  if (overriding.length > 0) {
-    lines.push("## Overriding Decisions");
-    lines.push("");
-    lines.push(
-      "Within their stated applicability, these decisions take precedence over ordinary decisions and general best practice:",
-    );
-    lines.push("");
-    for (const decision of overriding) {
-      lines.push(`- ${decision}`);
-    }
-    lines.push("");
-  }
-
-  if (memories.static.decisions.length > 0) {
-    lines.push("## Project Decisions");
-    lines.push("");
-    lines.push("Architectural decisions for this project. Follow these:");
-    lines.push("");
-    for (const decision of memories.static.decisions) {
-      lines.push(`- ${decision}`);
-    }
-    lines.push("");
+  if (memories.personalContext?.length) {
+    lines.push(formatLoomGuidance(memories.personalContext));
   }
 
   if (memories.dynamic.sessions.length > 0) {

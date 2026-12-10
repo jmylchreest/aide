@@ -80,6 +80,8 @@ vi.mock("../core/session-resume-logic.js", () => ({
 }));
 vi.mock("../core/read-tracking.js", () => ({
   recordObserveEventsBatch: m.observe,
+  loomProvenance: () => undefined,
+  loomPreviewPrivate: () => false,
   injectionBatchEvent: (input: Record<string, unknown>) => ({
     kind: "injection",
     ...input,

@@ -1,11 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,6 +16,7 @@ import (
 
 	"context"
 
+	"github.com/jmylchreest/aide/aide/internal/loom"
 	"github.com/jmylchreest/aide/aide/pkg/anchor"
 	"github.com/jmylchreest/aide/aide/pkg/code"
 	"github.com/jmylchreest/aide/aide/pkg/config"
@@ -20,6 +24,7 @@ import (
 	"github.com/jmylchreest/aide/aide/pkg/grpcapi"
 	"github.com/jmylchreest/aide/aide/pkg/grpcapi/adapter"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
+	"github.com/jmylchreest/aide/aide/pkg/personalcontext"
 	"github.com/jmylchreest/aide/aide/pkg/store"
 	"github.com/jmylchreest/aide/aide/pkg/subscription"
 	"github.com/jmylchreest/aide/aide/pkg/survey"
@@ -38,11 +43,15 @@ type SessionInitResult struct {
 	RetentionPruned map[string]int `json:"retention_pruned,omitempty"`
 
 	// Memory injection data
-	GlobalMemories        []SessionMemory   `json:"global_memories"`
-	ProjectMemories       []SessionMemory   `json:"project_memories"`
-	ProjectMemoryOverflow bool              `json:"project_memory_overflow,omitempty"`
-	Decisions             []SessionDecision `json:"decisions"`
-	RecentSessions        []*SessionGroup   `json:"recent_sessions"`
+	GlobalMemories             []SessionMemory          `json:"global_memories"`
+	ProjectMemories            []SessionMemory          `json:"project_memories"`
+	ProjectMemoryOverflow      bool                     `json:"project_memory_overflow,omitempty"`
+	Decisions                  []SessionDecision        `json:"decisions"`
+	RecentSessions             []*SessionGroup          `json:"recent_sessions"`
+	PersonalContext            []personalcontext.Record `json:"personal_context,omitempty"`
+	PersonalContextDiagnostics []string                 `json:"personal_context_diagnostics,omitempty"`
+	LoomContextHash            string                   `json:"loom_context_hash,omitempty"`
+	SuppressedGuidance         []suppressedGuidance     `json:"suppressed_guidance,omitempty"`
 
 	// Codebase Map — module entries from the survey modules analyzer,
 	// largest first, capped. Empty when the analyzer has never run.
@@ -82,19 +91,25 @@ const sessionModuleLimit = 12
 
 // SessionMemory is a memory entry for JSON output.
 type SessionMemory struct {
-	ID        string   `json:"id"`
-	Category  string   `json:"category"`
-	Content   string   `json:"content"`
-	Tags      []string `json:"tags"`
-	CreatedAt string   `json:"created_at"`
-	Score     float64  `json:"score"`
+	LoomOrigin *loomOrigin `json:"loom_origin,omitempty"`
+	Ranking    *memoryRank `json:"ranking,omitempty"`
+	ID         string      `json:"id"`
+	Category   string      `json:"category"`
+	Content    string      `json:"content"`
+	Tags       []string    `json:"tags"`
+	CreatedAt  string      `json:"created_at"`
+	Score      float64     `json:"score"`
 }
 
-// SessionDecision is a decision entry for JSON output. Origin fields are
-// set only for decisions cascaded from an ancestor store (provenance, per
-// decision terminology-axes): Origin is the ancestor's root, OriginName
-// its project identity.
+// SessionDecision is a decision entry for JSON output. Origin fields
+// identify estate decisions, or mark a row containing personal defaults only.
 type SessionDecision struct {
+	memory.DecisionMetadata
+	Details     string                     `json:"details,omitempty"`
+	DecidedBy   string                     `json:"decided_by,omitempty"`
+	References  []string                   `json:"references,omitempty"`
+	Checkout    *memory.CheckoutProvenance `json:"checkout,omitempty"`
+	LoomOrigins []loomOrigin               `json:"loom_origins,omitempty"`
 	memory.DecisionContext
 	Topic      string `json:"topic"`
 	Value      string `json:"value"`
@@ -104,8 +119,10 @@ type SessionDecision struct {
 	Origin     string `json:"origin,omitempty"`
 	OriginName string `json:"origin_name,omitempty"`
 	// OriginKind distinguishes non-local decisions: "parent" (anchor-chain
-	// cascade) or "peer" (subscription layer). Empty = local.
+	// cascade), "peer" (subscription layer), or "personal". Empty means local.
 	OriginKind string `json:"origin_kind,omitempty"`
+	// Assessment carries one ready-to-render entry for a topic with personal defaults.
+	Assessment string `json:"assessment,omitempty"`
 }
 
 func cmdSession(dbPath string, args []string) error {
@@ -136,6 +153,11 @@ Options:
     --preserve-mode     Leave the shared project mode in place
     --share-import       Import shared data from .aide/shared/ on session start
     --format=json        Output as JSON (default)
+  context:
+    --project=NAME       Project name for memory filtering
+    --session-limit=N    Number of recent sessions to include (default: 3)
+    --if-loom-unchanged=HASH  Return only an unchanged marker when Loom inputs match
+    --harness-context-stdin  Read JSON containing already_injected absolute file paths
   end:
     --session=ID         Session ID to end (required)
     --duration=MS        Session duration in milliseconds (optional)
@@ -333,19 +355,6 @@ func sessionInit(dbPath string, args []string) error {
 	return writeSessionContext(backend, args, sessionLimit, true, &result)
 }
 
-func sessionContext(dbPath string, args []string) error {
-	sessionLimit, err := parseIntFlag(args, "--session-limit=", DefaultSessionLimit)
-	if err != nil {
-		return err
-	}
-	backend, err := NewBackend(dbPath)
-	if err != nil {
-		return err
-	}
-	defer backend.Close()
-	return writeSessionContext(backend, args, sessionLimit, false, &SessionInitResult{})
-}
-
 func writeSessionContext(backend *Backend, args []string, sessionLimit int, refreshPeers bool, result *SessionInitResult) error {
 	if validateProjectRoot(backend.dbPath) {
 		sessionFetchContext(backend, parseFlag(args, "--project="), sessionLimit, refreshPeers, result)
@@ -358,6 +367,39 @@ func writeSessionContext(backend *Backend, args []string, sessionLimit int, refr
 	}
 	fmt.Println(string(out))
 	return nil
+}
+
+// sessionContext refreshes model context without resetting an active session or importing data.
+func sessionContext(dbPath string, args []string) error {
+	project := parseFlag(args, "--project=")
+	sessionLimit, err := parseIntFlag(args, "--session-limit=", DefaultSessionLimit)
+	if err != nil {
+		return err
+	}
+
+	loomInputs := readSessionLoom()
+	if hasFlag(args, "--harness-context-stdin") {
+		loomInputs, err = loomInputs.withHarnessContext(os.Stdin)
+		if err != nil {
+			return err
+		}
+	}
+	if previous := parseFlag(args, "--if-loom-unchanged="); previous != "" && previous == loomInputs.Hash {
+		return printJSON(struct {
+			NotModified bool `json:"not_modified"`
+		}{true})
+	}
+	var result SessionInitResult
+	if validateProjectRoot(dbPath) {
+		backend, err := NewBackend(dbPath)
+		if err != nil {
+			return err
+		}
+		defer backend.Close()
+		fetchSessionContext(backend, project, sessionLimit, false, &result, loomInputs)
+	}
+	sessionInitDefaults(&result)
+	return printJSON(result)
 }
 
 // autoImportShared imports shared data from sharedDir at session init under the
@@ -411,13 +453,105 @@ func autoImportShared(backend *Backend, sharedDir string) int {
 	return imported
 }
 
+type suppressedGuidance struct {
+	SourceID string `json:"source_id"`
+	Path     string `json:"path"`
+}
+
+type sessionLoom struct {
+	Disabled   bool
+	Read       personalcontext.ReadResult
+	Teams      []string
+	Hash       string
+	Suppressed []suppressedGuidance
+}
+
+func readSessionLoom() sessionLoom {
+	var snapshot sessionLoom
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("AIDE_MEMORY_INJECT"))) {
+	case "0", "false", "off", "no":
+		snapshot.Disabled = true
+	default:
+		snapshot.Read, snapshot.Teams = loom.Read()
+	}
+	// An empty collection hash means Loom is disabled. Clients can then skip
+	// the per-request refresh until the next session starts.
+	if snapshot.Read.Hash == "" {
+		return snapshot
+	}
+	// The collection hash covers records. Admission, diagnostics and the
+	// injection budget can change even when all those records stay identical.
+	snapshot.Hash = personalcontext.HashJSON(struct {
+		Collection  string
+		Diagnostics []string
+		Teams       []string
+		Budget      int
+		Scoring     memory.ScoringConfig
+	}{snapshot.Read.Hash, snapshot.Read.Diagnostics, snapshot.Teams,
+		config.Get().Memory.InjectionTokenBudget, memoryScoringConfig()})
+	return snapshot
+}
+
+// Harness evidence applies to this read only. It never changes Loom's shared
+// inventory, watcher, or snapshot used by other sessions.
+func (snapshot sessionLoom) withHarnessContext(input io.Reader) (sessionLoom, error) {
+	data, err := io.ReadAll(io.LimitReader(input, personalcontext.MaxRequest+1))
+	if err != nil {
+		return snapshot, err
+	}
+	var report struct {
+		AlreadyInjected []string `json:"already_injected"`
+	}
+	if len(data) > personalcontext.MaxRequest || json.Unmarshal(data, &report) != nil || len(report.AlreadyInjected) > 512 {
+		return snapshot, errors.New("invalid harness context report")
+	}
+	reported := make(map[string]bool, len(report.AlreadyInjected))
+	for _, path := range report.AlreadyInjected {
+		if !filepath.IsAbs(path) {
+			continue
+		}
+		resolved, err := filepath.EvalSymlinks(path)
+		if err == nil {
+			reported[personalcontext.SourceFileID(resolved)] = true
+		}
+	}
+	var kept []personalcontext.Record
+	var skipped []string
+	for _, record := range snapshot.Read.Records {
+		if (record.Kind == "guidance" || record.Kind == "reference") && reported[record.SourceFileID] {
+			snapshot.Suppressed = append(snapshot.Suppressed, suppressedGuidance{record.SourceID, record.SourcePath})
+			skipped = append(skipped, record.Hash)
+			continue
+		}
+		kept = append(kept, record)
+	}
+	if len(skipped) > 0 {
+		snapshot.Read.Records = kept
+		snapshot.Hash = personalcontext.HashJSON(struct {
+			Base    string
+			Skipped []string
+		}{snapshot.Hash, skipped})
+	}
+	return snapshot, nil
+}
+
 // sessionFetchContext gathers memories, decisions, and recent sessions.
 // When memory scoring is enabled (default), memories are sorted by computed
 // priority score (highest first). When scoring is disabled via
 // AIDE_MEMORY_SCORING_DISABLED=1, chronological ULID order is preserved.
 func sessionFetchContext(backend *Backend, project string, sessionLimit int, refreshPeers bool, result *SessionInitResult) {
+	fetchSessionContext(backend, project, sessionLimit, refreshPeers, result, readSessionLoom())
+}
+
+func fetchSessionContext(backend *Backend, project string, sessionLimit int, refreshPeers bool, result *SessionInitResult, loomInputs sessionLoom) {
+	result.LoomContextHash = loomInputs.Hash
+	result.SuppressedGuidance = loomInputs.Suppressed
 	now := time.Now()
 	cfg := memoryScoringConfig()
+
+	if project == "" {
+		project, _ = anchor.ProjectIdentity(store.ProjectRootFromDB(backend.dbPath))
+	}
 
 	// Shared token budget across global + project injected memories. Highest-
 	// scored first; once the budget is exhausted, remaining (lower-ranked)
@@ -438,6 +572,9 @@ func sessionFetchContext(backend *Backend, project string, sessionLimit int, ref
 		err := visitSessionMemories(backend, category, tag, func(page []*memory.Memory) {
 			var eligible []*memory.Memory
 			for _, m := range page {
+				if !personalcontext.AppliesToProject(m.Tags, project) {
+					continue
+				}
 				if category == "" && sessionLimit > 0 {
 					sessions.add(m)
 				}
@@ -467,16 +604,44 @@ func sessionFetchContext(backend *Backend, project string, sessionLimit int, ref
 		seen[sm.Memory.ID] = true
 		result.GlobalMemories = append(result.GlobalMemories, memoryToSession(sm.Memory, sm.Score))
 	}
+
+	result.Decisions, _ = projectDecisionRows(backend.dbPath, backend.ListDecisions, refreshPeers)
+	var contextRecords []personalcontext.Record
+	if !loomInputs.Disabled {
+		assessed, records := rankProjectContext(backend.dbPath, "", result.Decisions, loomInputs.Read, loomInputs.Teams)
+		result.Decisions = assessed.Decisions
+		result.PersonalContextDiagnostics = assessed.Diagnostics
+		contextRecords = records
+	}
+
+	var projectMems []*memory.Memory
 	if project != "" {
-		ranked, overflow := selectRanked("", "project:"+project, DefaultProjectMemoryLimit)
+		selected, overflow := selectRanked("", "", DefaultProjectMemoryLimit)
 		result.ProjectMemoryOverflow = overflow
-		for _, sm := range ranked {
-			if !bs.take(sm.Memory.Content) {
-				result.ProjectMemoryOverflow = true
+		for _, item := range selected {
+			projectMems = append(projectMems, item.Memory)
+		}
+	}
+	ranked := sessionProjectMemories(projectMems, result.GlobalMemories, contextRecords, now, cfg)
+	if len(ranked) > DefaultProjectMemoryLimit {
+		ranked = ranked[:DefaultProjectMemoryLimit]
+		result.ProjectMemoryOverflow = true
+	}
+	for _, item := range ranked {
+		if !bs.take(item.Content) {
+			result.ProjectMemoryOverflow = true
+			break
+		}
+		seen[item.ID] = true
+		result.ProjectMemories = append(result.ProjectMemories, item)
+	}
+	// Keep the reader's per-source file order after applying the existing budget.
+	for _, record := range contextRecords {
+		if record.Kind != "memory" {
+			if !bs.take(record.Content) {
 				break
 			}
-			seen[sm.Memory.ID] = true
-			result.ProjectMemories = append(result.ProjectMemories, memoryToSession(sm.Memory, sm.Score))
+			result.PersonalContext = append(result.PersonalContext, record)
 		}
 	}
 	// Keep optional history within its own allowance. Decisions are independent.
@@ -502,9 +667,123 @@ func sessionFetchContext(backend *Backend, project string, sessionLimit int, ref
 	}
 	result.RecentSessions = history
 
+	sessionFetchCodebaseMap(backend, result)
+	sessionFetchEstate(backend, result)
+}
+
+type memoryRank struct {
+	BaseScore      float64 `json:"base_score"`
+	ScopeBias      int     `json:"scope_bias"`
+	WeightModifier int     `json:"weight_modifier"`
+	EffectiveScore float64 `json:"effective_score"`
+	ScoringEnabled bool    `json:"scoring_enabled"`
+	RecencyPoints  float64 `json:"recency_points"`
+	ManualPriority bool    `json:"manual_priority"`
+}
+
+func rankMemory(m *memory.Memory, now time.Time, cfg memory.ScoringConfig, bias, modifier int) memoryRank {
+	score := memory.ScoreMemoryDetailed(m, now, cfg)
+	return memoryRank{
+		BaseScore: 100 * score.Total, ScopeBias: bias, WeightModifier: modifier,
+		EffectiveScore: 100*score.Total + float64(bias+modifier), ScoringEnabled: cfg.ScoringEnabled,
+		RecencyPoints: 100 * score.RecencyWeighted, ManualPriority: score.ManualOverride,
+	}
+}
+
+func memoryScopeBias(scope memory.DecisionScope) int {
+	switch scope {
+	case memory.DecisionScopeProject:
+		return 10
+	case memory.DecisionScopeTeam:
+		return 5
+	default:
+		return 0
+	}
+}
+
+type loomOrigin struct {
+	StoreID        string               `json:"store_id,omitempty"`
+	ProjectTags    []string             `json:"project_tags,omitempty"`
+	SourceID       string               `json:"source_id"`
+	Hash           string               `json:"hash"`
+	Scope          memory.DecisionScope `json:"scope"`
+	ScopeID        string               `json:"scope_id,omitempty"`
+	CreatedAt      string               `json:"created_at,omitempty"`
+	WeightModifier int                  `json:"weight_modifier"`
+	Precedence     *int                 `json:"precedence,omitempty"`
+}
+
+func recordOrigin(record personalcontext.Record) loomOrigin {
+	var projectTags []string
+	if record.Scope == memory.DecisionScopePersonal {
+		for _, tag := range record.Tags {
+			if strings.HasPrefix(tag, "project:") {
+				projectTags = append(projectTags, tag)
+			}
+		}
+	}
+	return loomOrigin{
+		StoreID: record.StoreID, ProjectTags: projectTags,
+		SourceID: record.SourceID, Hash: record.Hash, Scope: record.Scope, ScopeID: record.ScopeID,
+		CreatedAt: record.CreatedAt, WeightModifier: record.WeightModifier, Precedence: record.Precedence,
+	}
+}
+
+func sessionProjectMemories(native []*memory.Memory, global []SessionMemory, records []personalcontext.Record, now time.Time, cfg memory.ScoringConfig) []SessionMemory {
+	seen := make(map[string]bool)
+	for _, entry := range global {
+		seen[entry.ID] = true
+	}
+	for _, entry := range native {
+		seen[entry.ID] = true
+	}
+	var candidates []personalcontext.Record
+	for _, record := range records {
+		if record.Memory == nil || seen[record.Memory.ID] ||
+			memory.HasAnyTag(record.Memory.Tags, []string{"partial", "forget"}) {
+			continue
+		}
+		seen[record.Memory.ID] = true
+		candidates = append(candidates, record)
+	}
+	result := make([]SessionMemory, 0, len(native)+len(candidates))
+	if len(candidates) == 0 {
+		for _, scored := range scoreAndSort(native, now, cfg) {
+			result = append(result, memoryToSession(scored.Memory, scored.Score))
+		}
+		return result
+	}
+	for _, m := range native {
+		ranking := rankMemory(m, now, cfg, memoryScopeBias(memory.DecisionScopeProject), 0)
+		item := memoryToSession(m, ranking.BaseScore/100)
+		item.Ranking = &ranking
+		result = append(result, item)
+	}
+	for _, record := range candidates {
+		m := record.Memory
+		ranking := rankMemory(m, now, cfg, memoryScopeBias(record.Scope), record.WeightModifier)
+		item := memoryToSession(m, ranking.BaseScore/100)
+		origin := recordOrigin(record)
+		item.LoomOrigin, item.Ranking = &origin, &ranking
+		result = append(result, item)
+	}
+	if cfg.ScoringEnabled {
+		slices.SortStableFunc(result, func(a, b SessionMemory) int {
+			return cmp.Compare(b.Ranking.EffectiveScore, a.Ranking.EffectiveScore)
+		})
+	}
+	return result
+}
+
+func sessionProjectDecisions(backend *Backend) ([]SessionDecision, error) {
+	return projectDecisionRows(backend.dbPath, backend.ListDecisions, true)
+}
+
+func projectDecisionRows(dbPath string, list func() ([]*memory.Decision, error), refreshPeers bool) ([]SessionDecision, error) {
+	var rows []SessionDecision
 	// Own decisions first (latest per topic), then the estate cascade.
 	seenTopics := make(map[string]bool)
-	decisions, err := backend.ListDecisions()
+	decisions, err := list()
 	if err == nil {
 		latest := latestDecisionsByTopic(decisions)
 		// Ranging a map made this block reorder on every session, which is
@@ -518,32 +797,33 @@ func sessionFetchContext(backend *Backend, project string, sessionLimit int, ref
 		for _, t := range topics {
 			d := latest[t]
 			seenTopics[d.Topic] = true
-			result.Decisions = append(result.Decisions, SessionDecision{
-				DecisionContext: d.DecisionContext,
-				Topic:           d.Topic,
-				Value:           d.Decision,
-				Rationale:       d.Rationale,
-				Precedence:      d.Precedence,
-				CreatedAt:       d.CreatedAt.Format(time.RFC3339),
-			})
+			rows = append(rows, sessionDecision(d))
 		}
 	}
-	result.Decisions = append(result.Decisions, cascadeDecisions(backend.dbPath, seenTopics)...)
+	rows = append(rows, cascadeDecisions(dbPath, seenTopics)...)
 	if refreshPeers {
-		result.Decisions = append(result.Decisions, peerDecisions(backend.dbPath, seenTopics)...)
+		rows = append(rows, peerDecisions(dbPath, seenTopics)...)
 	} else {
-		result.Decisions = append(result.Decisions, collectPeerDecisions(backend.dbPath, seenTopics, subscription.CachedRoot)...)
+		rows = append(rows, collectPeerDecisions(dbPath, seenTopics, subscription.CachedRoot)...)
 	}
 
 	// Highest precedence first so guardrails lead the injected block; the
 	// ring order (local > parent > peer) is preserved within a weight, and
 	// each ring is already topic-sorted, so the result is fully deterministic.
-	sort.SliceStable(result.Decisions, func(i, j int) bool {
-		return result.Decisions[i].Precedence > result.Decisions[j].Precedence
+	sort.SliceStable(rows, func(i, j int) bool {
+		return rows[i].Precedence > rows[j].Precedence
 	})
 
-	sessionFetchCodebaseMap(backend, result)
-	sessionFetchEstate(backend, result)
+	return rows, err
+}
+
+func sessionDecision(d *memory.Decision) SessionDecision {
+	return SessionDecision{
+		DecisionContext: d.DecisionContext, DecisionMetadata: d.DecisionMetadata,
+		Topic: d.Topic, Value: d.Decision, Rationale: d.Rationale, Details: d.Details,
+		DecidedBy: d.DecidedBy, References: d.References, Checkout: d.Checkout,
+		Precedence: d.Precedence, CreatedAt: d.CreatedAt.Format(time.RFC3339Nano),
+	}
 }
 
 // latestDecisionsByTopic reduces an append-only decision list to the
@@ -591,17 +871,9 @@ func cascadeDecisions(dbPath string, seenTopics map[string]bool) []SessionDecisi
 			}
 			seenTopics[topic] = true
 			d := latest[topic]
-			out = append(out, SessionDecision{
-				DecisionContext: d.DecisionContext,
-				Topic:           d.Topic,
-				Value:           d.Decision,
-				Rationale:       d.Rationale,
-				Precedence:      d.Precedence,
-				CreatedAt:       d.CreatedAt.Format(time.RFC3339),
-				Origin:          link.Root,
-				OriginName:      name,
-				OriginKind:      "parent",
-			})
+			row := sessionDecision(d)
+			row.Origin, row.OriginName, row.OriginKind = link.Root, name, "parent"
+			out = append(out, row)
 		}
 	}
 	return out
@@ -657,17 +929,9 @@ func collectPeerDecisions(dbPath string, seenTopics map[string]bool, shareRootFo
 			}
 			seenTopics[topic] = true
 			d := latest[topic]
-			out = append(out, SessionDecision{
-				DecisionContext: d.DecisionContext,
-				Topic:           d.Topic,
-				Value:           d.Decision,
-				Rationale:       d.Rationale,
-				Precedence:      d.Precedence,
-				CreatedAt:       d.CreatedAt.Format(time.RFC3339),
-				Origin:          "peer:" + sub.Name,
-				OriginName:      sub.Name,
-				OriginKind:      "peer",
-			})
+			row := sessionDecision(d)
+			row.Origin, row.OriginName, row.OriginKind = "peer:"+sub.Name, sub.Name, "peer"
+			out = append(out, row)
 		}
 	}
 	return out
@@ -865,7 +1129,10 @@ func validateProjectRoot(dbPath string) bool {
 
 func visitSessionMemories(backend *Backend, category memory.Category, tag string, visit func([]*memory.Memory)) error {
 	const pageSize = 128
-	opts := memory.SearchOptions{Category: category, Tags: []string{tag}, Limit: pageSize}
+	opts := memory.SearchOptions{Category: category, Limit: pageSize}
+	if tag != "" {
+		opts.Tags = []string{tag}
+	}
 	for {
 		page, err := backend.Store().ListMemories(opts)
 		if err != nil {

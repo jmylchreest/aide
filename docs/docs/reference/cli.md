@@ -28,6 +28,9 @@ aide memory export --format=markdown     # Export to markdown
 | `memory reindex` | Rebuild the Bleve search index            |
 | `memory export`  | Export memories to markdown               |
 
+
+Use `aide memory --layer=personal add CONTENT` to write a user-owned fact or observation. It accepts `--category=TYPE`, `--tags=a,b`, and `--personal-store=ID`. Read it back with `aide memory --layer=personal list --format=json`. See [Loom personal memories](../features/loom.md#write-personal-memories).
+
 ## Decisions
 
 ```bash
@@ -47,6 +50,8 @@ aide decision delete auth-strategy
 | `decision history` | Show full history for a topic                      |
 | `decision delete`  | Delete a decision topic                            |
 | `decision adopt`   | Promote a subscribed peer's decision into this store (see Sync & Subscriptions) |
+
+Use `aide decision --layer=personal set TOPIC DECISION` to write a personal preference, or `aide decision --layer=personal import FILE` to import an exact decision revision. Pass `--personal-store=ID` to select a named destination. Personal `get` and `list` also accept `--personal-store=ID` and `--project=NAME` for explicit project-tag matches. See [Loom personal stores and decisions](../features/loom.md#personal-stores-and-decisions).
 
 `decision set` accepts optional `--context=JSON` with `applicability` and `supersedes`.
 Applicability can be freeform text or a structured `project`/`context` object, including

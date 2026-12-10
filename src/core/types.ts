@@ -70,6 +70,28 @@ export interface SessionState {
  */
 export const DECISION_PRECEDENCE_OVERRIDE = 100;
 
+export interface LoomOrigin {
+  store_id?: string;
+  project_tags?: string[];
+  source_id: string;
+  hash: string;
+  scope: string;
+  scope_id?: string;
+  created_at?: string;
+  weight_modifier: number;
+  precedence?: number;
+}
+
+export interface LoomMemoryRank {
+  base_score: number;
+  scope_bias: number;
+  weight_modifier: number;
+  effective_score: number;
+  scoring_enabled: boolean;
+  recency_points: number;
+  manual_priority: boolean;
+}
+
 export interface SessionInitResult {
   state_keys_deleted: number;
   stale_agents_cleaned: number;
@@ -94,6 +116,8 @@ export interface SessionInitResult {
     category: string;
     tags: string[];
     score?: number;
+    loom_origin?: LoomOrigin;
+    ranking?: LoomMemoryRank;
   }>;
   project_memories: Array<{
     id: string;
@@ -101,6 +125,8 @@ export interface SessionInitResult {
     category: string;
     tags: string[];
     score?: number;
+    loom_origin?: LoomOrigin;
+    ranking?: LoomMemoryRank;
   }>;
   project_memory_overflow?: boolean;
   decisions: Array<{
@@ -113,9 +139,26 @@ export interface SessionInitResult {
     precedence?: number;
     origin?: string;
     origin_name?: string;
-    /** "parent" (anchor-chain cascade) or "peer" (subscription layer); absent = local. */
+    /** "parent", "peer", or "personal". Absent means local. */
     origin_kind?: string;
+    assessment?: string;
+    loom_origins?: LoomOrigin[];
   }>;
+  personal_context?: Array<{
+    kind: "guidance" | "reference" | "memory";
+    scope?: string;
+    scope_id?: string;
+    applicability?: DecisionApplicability;
+    source_id: string;
+    source_path?: string;
+    hash?: string;
+    weight_modifier?: number;
+    content: string;
+  }>;
+  personal_context_diagnostics?: string[];
+  loom_context_hash?: string;
+  not_modified?: boolean;
+  suppressed_guidance?: Array<{ source_id: string; path: string }>;
   recent_sessions: Array<{
     session_id: string;
     last_at: string;
@@ -130,7 +173,7 @@ export interface SessionInitResult {
 // =============================================================================
 
 export interface InjectedSource {
-  kind: "memory" | "decision" | "session_memory" | "module";
+  kind: "memory" | "decision" | "session_memory" | "module" | "guidance" | "reference";
   scope: "global" | "project" | "session";
   id: string;
   name: string;
@@ -139,6 +182,8 @@ export interface InjectedSource {
   tags?: string[];
   sessionId?: string;
   score?: number;
+  loomOrigins?: LoomOrigin[];
+  ranking?: LoomMemoryRank;
 }
 
 export interface MemoryInjection {
@@ -161,6 +206,10 @@ export interface MemoryInjection {
   estate?: SessionInitResult["estate"];
   /** User-visible note when the retention sweep pruned records at init. */
   retentionNote?: string;
+  personalContext?: SessionInitResult["personal_context"];
+  personalContextDiagnostics?: string[];
+  loomContextHash?: string;
+  assessedDecisions?: boolean;
   sources?: InjectedSource[];
 }
 

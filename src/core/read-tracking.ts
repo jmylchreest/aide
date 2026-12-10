@@ -1,3 +1,4 @@
+import type { InjectedSource } from "./types.js";
 /**
  * Read tracking — platform-agnostic core logic.
  *
@@ -248,10 +249,13 @@ export function injectionBatchEvent(opts: {
   subtype: string;
   content: string;
   contentBoundary?: "source_text" | "appended_text";
+  redactPreview?: boolean;
   sessionId?: string;
   name?: string;
   attrs?: Record<string, string>;
 }): ObserveBatchEvent {
+  const attrs = { ...opts.attrs };
+  if (opts.redactPreview) delete attrs.content_preview;
   return {
     kind: "injection",
     name: opts.name ?? opts.source,
@@ -262,8 +266,10 @@ export function injectionBatchEvent(opts: {
     attrs: {
       source_id: opts.source,
       source_kind: opts.subtype,
-      content_preview: previewContent(opts.content, 2000),
-      ...(opts.attrs ?? {}),
+      ...attrs,
+      ...(opts.redactPreview
+        ? { content_preview_redacted: "true" }
+        : { content_preview: previewContent(opts.content, 2000) }),
       // Protect the measurement from descriptive caller metadata. The Go
       // store computes estimates with the same estimator as other stages.
       accounting_version: "1",
@@ -272,6 +278,21 @@ export function injectionBatchEvent(opts: {
       content_boundary: opts.contentBoundary ?? "source_text",
     },
   };
+}
+
+export function loomProvenance(source: InjectedSource, index: number) {
+  if (!source.loomOrigins?.length && !source.ranking) return undefined;
+  return {
+    record_id: source.id,
+    kind: source.kind,
+    position: index + 1,
+    origins: source.loomOrigins,
+    ranking: source.ranking,
+  };
+}
+
+export function loomPreviewPrivate(source: InjectedSource): boolean {
+  return source.loomOrigins?.some((origin) => origin.scope === "personal") ?? false;
 }
 
 /**
@@ -321,6 +342,7 @@ export function emitInjectionEvent(
     subtype: string;
     content: string;
     contentBoundary?: "source_text" | "appended_text";
+  redactPreview?: boolean;
     sessionId?: string;
     name?: string;
     attrs?: Record<string, string>;

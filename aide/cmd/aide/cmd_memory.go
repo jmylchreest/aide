@@ -35,7 +35,7 @@ func printMemoryUsage() {
 	fmt.Println(`aide memory - Manage memories
 
 Usage:
-  aide memory <subcommand> [arguments]
+  aide memory [--layer=project|personal] <subcommand> [arguments]
 
 Subcommands:
   add        Add a memory (writes to bbolt + search index)
@@ -49,6 +49,10 @@ Subcommands:
   export     Export memories to markdown/json
   clear      Clear all memories
   reindex    Rebuild the bleve search index from bolt data
+
+Personal memories:
+  --layer=personal add [--personal-store=ID] [--category=TYPE] [--tags=a,b] CONTENT
+  --layer=personal list [--personal-store=ID] [--project=NAME] [--format=json]
 
 Options:
   list/select/search/sessions:

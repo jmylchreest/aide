@@ -6,6 +6,11 @@ sidebar_position: 2
 
 Decisions are a specialized memory type for architectural choices that need to be enforced. They are append-only: when a new decision is set for an existing topic, it supersedes the old one. The history is preserved, but only the latest decision is injected into context.
 
+See [Scoring and ranking](./scoring-and-ranking.md#decision-precedence) for how AIDE selects decision revisions and orders them for injection.
+
+
+Record project build standards, product choices, and operational rules in the project's AIDE store with `aide decision set`. Use `aide decision --layer=personal set` for preferences that other developers are free to handle differently, such as your worktree location or the tone of your notes. Add `--tags=project:NAME` only when the preference is explicitly limited to that project. See [Loom personal stores and decisions](./loom.md#personal-stores-and-decisions) for named stores and read-back examples.
+
 ## Usage
 
 ```bash

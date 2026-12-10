@@ -229,6 +229,35 @@ describe("buildWelcomeContext decision precedence", () => {
     expect(ctx).toContain("**python-testing**");
   });
 
+  it("renders assessed decisions before memories and keeps diagnostics out of the prompt", async () => {
+    const { buildWelcomeContext } = await import("../core/session-init.js");
+    const assessment =
+      "**change-notes** (local project rule) — [Changelogs] Use fragments.\n  - Personal default only elsewhere — Use sentences.";
+    const context = buildWelcomeContext(state as never, {
+      static: { global: ["A global memory."], project: ["A project memory."], decisions: [assessment] },
+      dynamic: { sessions: [] },
+      assessedDecisions: true,
+      personalContext: [
+        {
+          kind: "guidance",
+          source_id: "agents",
+          content: "See the writing notes.",
+        },
+      ],
+      personalContextDiagnostics: [
+        'personal source "notes" reported failed results',
+      ],
+    });
+
+    expect(context).toContain(`## Decisions\n`);
+    expect(context).toContain(`- ${assessment}`);
+    expect(context).toContain(
+      "### guidance (agents)\n\nSee the writing notes.",
+    );
+    expect(context).not.toContain('personal source "notes" reported failed results');
+    expect(context.indexOf(assessment)).toBeLessThan(context.indexOf("A global memory."));
+  });
+
   it("omits the overriding block when nothing claims precedence", async () => {
     const { buildWelcomeContext } = await import("../core/session-init.js");
     const injection = {

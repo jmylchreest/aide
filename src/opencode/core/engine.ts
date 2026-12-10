@@ -71,6 +71,8 @@ import {
   recordObserveEvent,
   previewContent,
   injectionBatchEvent,
+  loomPreviewPrivate,
+  loomProvenance,
   recordObserveEventsBatch,
 } from "../../core/read-tracking.js";
 import {
@@ -103,6 +105,7 @@ const SOURCE = "opencode-engine";
 
 interface OpenCodeSessionState {
   startup?: SessionState;
+  memories?: MemoryInjection;
   welcome?: string;
   skillsContext?: string;
   agent?: string;
@@ -483,10 +486,8 @@ async function handleSessionCreated(
   }
 
   if (state.memories) {
-    session.welcome = buildWelcomeContext(
-      session.startup,
-      state.memories,
-    );
+    session.memories = state.memories;
+    session.welcome = buildWelcomeContext(session.startup, session.memories);
   }
 
   // Log startup info
@@ -939,20 +940,7 @@ function createCompactionHandler(
       }
     }
 
-    // Refresh the welcome block without running startup cleanup on an active project.
-    if (state.binary && session?.startup) {
-      const freshMemories = readSessionContext(
-        state.binary,
-        state.cwd,
-        getProjectName(state.cwd),
-        2,
-      );
-      if (freshMemories) {
-        state.memories = freshMemories;
-        session.welcome = buildWelcomeContext(session.startup, freshMemories);
-        debug(SOURCE, "Refreshed welcome context after pre-compaction summary save");
-      }
-    }
+    if (session) refreshWelcomeContext(state, session, true);
 
     if (session?.welcome) {
       output.context.push(session.welcome);
@@ -965,6 +953,28 @@ function createCompactionHandler(
 // System prompt transform (memory + skill injection)
 // =============================================================================
 
+function refreshWelcomeContext(
+  state: AideState,
+  session: OpenCodeSessionState,
+  force = false,
+): void {
+  const previousHash = session.memories?.loomContextHash;
+  if (!state.binary || !session.startup || (!force && !previousHash)) return;
+
+  const context = readSessionContext(
+    state.binary,
+    state.cwd,
+    getProjectName(state.cwd),
+    2,
+    force ? undefined : previousHash,
+  );
+  if (!context) return;
+
+  for (const diagnostic of context.personalContextDiagnostics ?? []) debug(SOURCE, diagnostic);
+  session.memories = context;
+  session.welcome = buildWelcomeContext(session.startup, context);
+}
+
 // Count the exact strings this adapter adds. These observations can recur on
 // each transform; they are neither unique source counts nor provider usage.
 function recordPreparedContext(
@@ -974,17 +984,28 @@ function recordPreparedContext(
   contents: string[],
 ): void {
   if (!state.binary || contents.length === 0) return;
+  const session = sessionId ? state.sessions.get(sessionId) : undefined;
   recordObserveEventsBatch(
     state.binary,
     state.cwd,
-    contents.map((content) => injectionBatchEvent({
-      source: `opencode-${source}`,
-      subtype: "context",
-      sessionId,
-      content,
-      contentBoundary: "appended_text",
-      attrs: { host: "opencode" },
-    })),
+    contents.map((content) => {
+      const sources = source !== "command" && content === session?.welcome
+        ? (session?.memories?.sources ?? [])
+        : [];
+      const provenance = sources.map(loomProvenance).filter((item) => item !== undefined);
+      return injectionBatchEvent({
+        source: `opencode-${source}`,
+        subtype: "context",
+        sessionId,
+        content,
+        contentBoundary: "appended_text",
+        redactPreview: sources.some(loomPreviewPrivate),
+        attrs: {
+          host: "opencode",
+          ...(provenance.length ? { loom_provenance: JSON.stringify(provenance) } : {}),
+        },
+      });
+    }),
   );
 }
 
@@ -1001,6 +1022,7 @@ function createSystemTransformHandler(
       output.system.push(...session.dependencyAdvisories);
       session.dependencyAdvisories = undefined;
     }
+    if (session) refreshWelcomeContext(state, session);
     if (session?.welcome) output.system.push(session.welcome);
 
     // Inject context pruning notes only after the first prune fires.
