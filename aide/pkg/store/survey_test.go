@@ -1,8 +1,13 @@
 package store
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"testing"
+
+	"github.com/blevesearch/bleve/v2"
+	bolt "go.etcd.io/bbolt"
 
 	"github.com/jmylchreest/aide/aide/pkg/survey"
 )
@@ -438,5 +443,148 @@ func TestSurveyStore_ListEntriesFilePath(t *testing.T) {
 	}
 	if len(got) != 1 {
 		t.Errorf("expected 1 entry for pkg/store, got %d", len(got))
+	}
+}
+
+func TestSurveyFileIndexBackfill(t *testing.T) {
+	dir := t.TempDir()
+	ss, err := NewSurveyStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []*survey.Entry{{Analyzer: "entrypoints", FilePath: "a.go"}, {Analyzer: "entrypoints", FilePath: "a.go.old"}, {Analyzer: "modules", FilePath: "a.go"}} {
+		if err := ss.AddEntry(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ss.db.Update(func(tx *bolt.Tx) error { return tx.DeleteBucket(secondaryBucket) }); err != nil {
+		t.Fatal(err)
+	}
+	writeSurveySchemaVersion(t, ss.db, 1)
+	if err := ss.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ss, err = NewSurveyStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	if err := ss.ReplaceEntriesForFiles("entrypoints", map[string]bool{"a.go": true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := ss.ListEntries(survey.SearchOptions{})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("remaining %d, err %v", len(rows), err)
+	}
+	for _, e := range rows {
+		if e.Analyzer == "entrypoints" && e.FilePath == "a.go" {
+			t.Fatal("backfilled row survived")
+		}
+	}
+}
+
+func BenchmarkSurveyFileReplacementWithReader(b *testing.B) {
+	for _, n := range []int{100, 10000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			ss, err := NewSurveyStore(b.TempDir())
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer ss.Close()
+			rows := make([]*survey.Entry, n)
+			for i := range rows {
+				rows[i] = &survey.Entry{Analyzer: "entrypoints", FilePath: fmt.Sprintf("%d.go", i)}
+			}
+			if err := ss.ReplaceEntriesForAnalyzer("entrypoints", rows); err != nil {
+				b.Fatal(err)
+			}
+			stop := make(chan struct{})
+			done := make(chan error, 1)
+			go func() {
+				for {
+					select {
+					case <-stop:
+						done <- nil
+						return
+					default:
+					}
+					_, err := ss.SearchEntries("", survey.SearchOptions{Analyzer: "entrypoints", FilePath: "1.go", Limit: 1})
+					if err != nil {
+						done <- err
+						return
+					}
+				}
+			}()
+			defer func() {
+				close(stop)
+				if err := <-done; err != nil {
+					b.Error(err)
+				}
+			}()
+			for b.Loop() {
+				err := ss.ReplaceEntriesForFiles("entrypoints", map[string]bool{"0.go": true}, []*survey.Entry{{Analyzer: "entrypoints", FilePath: "0.go"}})
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+type surveyTestIndex = bleve.Index
+
+type surveyFailingBatch struct {
+	surveyTestIndex
+}
+
+func (s surveyFailingBatch) Batch(_ *bleve.Batch) error {
+	return errors.New("survey search batch failed")
+}
+
+func TestSurveyReplacementRepairsSearchAfterCommit(t *testing.T) {
+	for _, mode := range []string{"retry", "search", "reopen"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			ss, err := NewSurveyStore(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { ss.Close() }()
+			analyzer := survey.AnalyzerEntrypoints
+			if err := ss.AddEntry(&survey.Entry{Analyzer: analyzer, FilePath: "main.go"}); err != nil {
+				t.Fatal(err)
+			}
+			paths := map[string]bool{"main.go": true}
+			idx := ss.idx
+			ss.idx = surveyFailingBatch{idx}
+			next := &survey.Entry{Analyzer: analyzer, FilePath: "main.go", Name: "replacement"}
+			err = ss.ReplaceEntriesForFiles(analyzer, paths, []*survey.Entry{next})
+			ss.idx = idx
+			if err == nil {
+				t.Fatal("expected the search batch to fail after the Bolt commit")
+			}
+			switch mode {
+			case "retry":
+				if err := ss.ReplaceEntriesForFiles(analyzer, paths, []*survey.Entry{next}); err != nil {
+					t.Fatal(err)
+				}
+			case "reopen":
+				if err := ss.Close(); err != nil {
+					t.Fatal(err)
+				}
+				reopened, err := NewSurveyStore(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ss = reopened
+			}
+			hits, err := ss.SearchEntries("", survey.SearchOptions{Analyzer: analyzer, FilePath: "main.go", Limit: 1})
+			if err != nil || len(hits) != 1 || hits[0].Entry.ID != next.ID {
+				t.Fatalf("expected replacement search hit, got %v (%v)", hits, err)
+			}
+			if count, err := ss.idx.DocCount(); err != nil || count != 1 {
+				t.Fatalf("expected only the replacement document, got %d (%v)", count, err)
+			}
+		})
 	}
 }

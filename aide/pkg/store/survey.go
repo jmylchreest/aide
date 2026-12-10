@@ -1,11 +1,14 @@
 package store
 
 import (
+	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -29,6 +32,14 @@ var (
 // backed by the generic searchableStore.
 type SurveyStoreImpl struct {
 	*searchableStore[survey.Entry]
+	entrypointRun sync.Mutex
+}
+
+// LockEntrypointRun serializes collection through publication for this checkout.
+// Code-index writers and survey readers use independent locks.
+func (s *SurveyStoreImpl) LockEntrypointRun() func() {
+	s.entrypointRun.Lock()
+	return s.entrypointRun.Unlock
 }
 
 // NewSurveyStore opens or creates a survey store at the given directory.
@@ -49,7 +60,9 @@ func NewSurveyStore(dir string) (*SurveyStoreImpl, error) {
 		SetCreatedAt: func(e *survey.Entry, t time.Time) { e.CreatedAt = t },
 		GetAnalyzer:  func(e *survey.Entry) string { return e.Analyzer },
 
-		RunMigrations: RunSurveyMigrations,
+		RunMigrations:             RunSurveyMigrations,
+		SecondaryKey:              func(e *survey.Entry) []byte { return surveyFileKey(e.Analyzer, e.FilePath) },
+		RecoverSearchReplacements: true,
 	})
 	if err != nil {
 		return nil, err
@@ -244,6 +257,68 @@ func (s *SurveyStoreImpl) ReplaceEntriesForAnalyzerAndFile(analyzer, filePath st
 	return s.replace(func(e *survey.Entry) bool {
 		return e.Analyzer == analyzer && e.FilePath == filePath
 	}, newEntries)
+}
+
+// RepairSearch completes a deferred index rebuild, including when a refresh
+// retry has no more rows to change in Bolt.
+func (s *SurveyStoreImpl) RepairSearch() error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.repairSearchLocked()
+}
+
+// EntriesForAnalyzerAndFile reads the authoritative rows for one exact group.
+func (s *SurveyStoreImpl) EntriesForAnalyzerAndFile(analyzer, path string) ([]*survey.Entry, error) {
+	prefix := surveyFileKey(analyzer, path)
+	var entries []*survey.Entry
+	err := s.db.View(func(tx *bolt.Tx) error {
+		rows := tx.Bucket(BucketSurvey)
+		cursor := tx.Bucket(secondaryBucket).Cursor()
+		for key, _ := cursor.Seek(prefix); bytes.HasPrefix(key, prefix); key, _ = cursor.Next() {
+			var entry survey.Entry
+			if err := json.Unmarshal(rows.Get(key[len(prefix):]), &entry); err != nil {
+				return err
+			}
+			entries = append(entries, &entry)
+		}
+		return nil
+	})
+	return entries, err
+}
+
+// ReplaceEntriesForFiles commits one incremental analyzer batch in a single
+// Bolt transaction and search-index update. A selected path with no rows
+// removes its previous entries.
+func (s *SurveyStoreImpl) ReplaceEntriesForFiles(analyzer string, paths map[string]bool, entries []*survey.Entry) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	prefixes := make([][]byte, 0, len(paths))
+	for path := range paths {
+		prefixes = append(prefixes, surveyFileKey(analyzer, path))
+	}
+	_, err := s.replaceLocked(nil, prefixes, entries)
+	return err
+}
+
+func backfillSurveyFileIndex(tx *bolt.Tx) error {
+	idx, err := tx.CreateBucket(secondaryBucket)
+	if err != nil {
+		return err
+	}
+	return tx.Bucket(BucketSurvey).ForEach(func(id, data []byte) error {
+		var entry survey.Entry
+		if err := json.Unmarshal(data, &entry); err != nil {
+			return err
+		}
+		return idx.Put(append(surveyFileKey(entry.Analyzer, entry.FilePath), id...), nil)
+	})
+}
+
+func surveyFileKey(analyzer, path string) []byte {
+	key := binary.AppendUvarint(nil, uint64(len(analyzer)))
+	key = append(key, analyzer...)
+	key = binary.AppendUvarint(key, uint64(len(path)))
+	return append(key, path...)
 }
 
 // Clear removes all survey entries.

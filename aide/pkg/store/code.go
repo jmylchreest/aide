@@ -48,14 +48,24 @@ var (
 	BucketCodeMeta = []byte("code_meta")
 )
 
+// SetFileChangeHandler subscribes to committed file replacements and removals.
+// The callback runs under the writer lock and must only enqueue work. An
+// empty path means the entire index was cleared.
+func (s *CodeStore) SetFileChangeHandler(fn func(string)) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	s.onFileChange = fn
+}
+
 // CodeStore provides symbol storage and search.
 type CodeStore struct {
-	writeMu     sync.RWMutex
-	indexMu     sync.Mutex
-	searchDirty bool
-	db          *bolt.DB
-	search      bleve.Index
-	dbPath      string
+	onFileChange func(string)
+	writeMu      sync.RWMutex
+	indexMu      sync.Mutex
+	searchDirty  bool
+	db           *bolt.DB
+	search       bleve.Index
+	dbPath       string
 }
 
 // CodeSearchResult represents a symbol search match with score.
@@ -844,6 +854,9 @@ func (s *CodeStore) ClearFile(filePath string) error {
 			return fmt.Errorf("failed to delete cleared symbols from search: %w", err)
 		}
 	}
+	if s.onFileChange != nil {
+		s.onFileChange(filePath)
+	}
 	return nil
 }
 
@@ -932,6 +945,9 @@ func (s *CodeStore) Clear() error {
 		return err
 	}
 	s.searchDirty = false
+	if s.onFileChange != nil {
+		s.onFileChange("")
+	}
 	return nil
 }
 

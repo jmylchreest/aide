@@ -746,9 +746,9 @@ func TestRunSurveyMigrations_AppliesPending(t *testing.T) {
 		SurveySchemaVersion = origVersion
 	}()
 
-	SurveySchemaVersion = 2
+	SurveySchemaVersion = origVersion + 1
 	surveyMigrations = append(surveyMigrations, migration{
-		version:     2,
+		version:     SurveySchemaVersion,
 		description: "add scope field to survey entries",
 		migrate: func(tx *bolt.Tx) error {
 			b := tx.Bucket(BucketSurvey)
@@ -781,8 +781,8 @@ func TestRunSurveyMigrations_AppliesPending(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSurveySchemaVersion: %v", err)
 	}
-	if v != 2 {
-		t.Errorf("expected version 2, got %d", v)
+	if v != SurveySchemaVersion {
+		t.Errorf("expected version %d, got %d", SurveySchemaVersion, v)
 	}
 
 	// Verify data was transformed.

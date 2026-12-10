@@ -321,8 +321,7 @@ func (s *MCPServer) handleSurveyStats(ctx context.Context, req *mcp.CallToolRequ
 }
 
 // surveyFreshnessLines renders one staleness line per analyzer that has
-// stored entries. Any entry works as the freshness witness — an analyzer's
-// entries are replaced wholesale, so they all share one run commit.
+// stored entries. Whole-analyzer runs share a commit across all rows.
 // Analyzers stored before run-commit stamping existed report "unknown".
 func surveyFreshnessLines(rootDir string, byAnalyzer map[string]int, listOne func(analyzer string) []*survey.Entry) []string {
 	names := make([]string, 0, len(byAnalyzer))
@@ -333,6 +332,10 @@ func surveyFreshnessLines(rootDir string, byAnalyzer map[string]int, listOne fun
 
 	var lines []string
 	for _, name := range names {
+		if name == survey.AnalyzerEntrypoints {
+			lines = append(lines, fmt.Sprintf("  %-14s per file (run_commit on each entry)", name))
+			continue
+		}
 		entries := listOne(name)
 		if len(entries) == 0 {
 			continue

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jmylchreest/aide/aide/pkg/code"
 	"github.com/jmylchreest/aide/aide/pkg/store"
@@ -34,7 +35,7 @@ func TestCmdSurveyRun_EntrypointsWithCodeIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = codeStore.AddSymbol(&code.Symbol{
+	err = codeStore.IndexFileBatch("main.go", []*code.Symbol{{
 		ID:        "sym-main-1",
 		Name:      "main",
 		Kind:      "function",
@@ -43,7 +44,7 @@ func TestCmdSurveyRun_EntrypointsWithCodeIndex(t *testing.T) {
 		StartLine: 3,
 		EndLine:   3,
 		Signature: "func main()",
-	})
+	}}, nil, time.Now(), 30)
 	if err != nil {
 		codeStore.Close()
 		t.Fatal(err)

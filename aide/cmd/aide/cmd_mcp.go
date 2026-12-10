@@ -51,6 +51,7 @@ type mcpBackend struct {
 
 // MCPServer wraps the aide store for MCP tool access.
 type MCPServer struct {
+	surveyCancel      context.CancelFunc
 	background        sync.WaitGroup
 	backgroundStopped bool
 	checkoutRoot      string
@@ -473,6 +474,7 @@ func (s *MCPServer) startCodeReconciler(dbPath string) {
 			mcpLog.Printf("startup reconcile failed: %v", err)
 			return
 		}
+		s.startSurveyRefresh()
 		if res.Removed > 0 || res.Refreshed > 0 || res.Errors > 0 {
 			mcpLog.Printf("startup reconcile: checked %d, removed %d, refreshed %d, errors %d",
 				res.Checked, res.Removed, res.Refreshed, res.Errors)
@@ -838,6 +840,9 @@ func runWatcherDeadCode(cs store.CodeIndexStore, projectRoot string) ([]*finding
 func (s *MCPServer) stopCodeWatcher() {
 	s.unifiedWatcherMu.Lock()
 	s.backgroundStopped = true
+	if s.surveyCancel != nil {
+		s.surveyCancel()
+	}
 	s.unifiedWatcherMu.Unlock()
 	s.background.Wait()
 	s.unifiedWatcherMu.Lock()
@@ -1014,6 +1019,7 @@ func (s *MCPServer) becomePrimary(dbPath string, cfg *mcpConfig) (func(), error)
 				indexer.Close()
 				return nil, fmt.Errorf("initial checkout reconciliation failed (%d files): %v", res.Errors, err)
 			}
+			child.startSurveyRefresh()
 		}
 		childCfg := *cfg
 		childCfg.codeStoreLazy = false

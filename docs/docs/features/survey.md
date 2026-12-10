@@ -6,16 +6,17 @@ sidebar_position: 5
 
 Survey discovers **what a codebase is** -- its modules, tech stack, entry points, and change hotspots. It produces structural facts, distinct from [findings](./static-analysis.md) which detect code problems.
 
-Survey data is stored in a separate BoltDB + Bleve database at `.aide/survey/` and cached until you re-run analyzers.
+Survey data is stored in a separate BoltDB + Bleve database at `.aide/survey/` and cached between runs.
 
 ## Analyzers
 
-Survey has 3 analyzers, each using a different data source:
+Survey has four analyzers, each using a different data source:
 
 | Analyzer      | Discovers                                         | Data Source                  |
 | ------------- | ------------------------------------------------- | ---------------------------- |
 | `topology`    | Modules, workspaces, build systems, tech stack    | Filesystem (project markers) |
 | `entrypoints` | main() functions, HTTP handlers, CLI roots        | Code index + file scanning   |
+| `modules`     | Groups of related files                         | Indexed definitions, references and imports |
 | `churn`       | High-change files ranked by weighted commit score | Git history (go-git)         |
 
 ### Topology
@@ -28,7 +29,11 @@ Scans the filesystem for project markers defined in language packs and the per-t
 
 ### Entrypoints
 
-Dual-mode detection:
+After code-index reconciliation, the daemon backfills entrypoints for the checkout and queues eligible files when their indexed records change. One background worker coalesces repeated paths and processes up to eight at a time, after indexing has been quiet for 200 ms, with the same pause between batches. A change to a function body preserves existing survey rows when its entrypoints and their locations stay the same.
+
+Each entrypoint’s `run_commit` records HEAD when its scan started. A full run stamps the entire result. A background update can give one file a newer stamp while other files retain theirs. The dashboard’s list view shows each file’s commit.
+
+An explicit run supports two detection modes:
 
 1. **Code index mode** (preferred): Uses tree-sitter symbol data from language pack entrypoint definitions to find `main()` functions, HTTP handler mounts, gRPC services, CLI roots (Cobra, urfave/cli), etc.
 2. **File scan fallback**: When the code index isn't available, falls back to regex-based content matching
@@ -40,12 +45,12 @@ Uses go-git (no `git` binary required) to analyze commit history. Produces a ran
 ## Running Survey
 
 ```bash
-aide survey run                          # Run all 3 analyzers
+aide survey run                          # Run all analyzers
 aide survey run --analyzer=topology      # Run specific analyzer
 aide survey run --analyzer=churn         # Just git history analysis
 ```
 
-Results are cached -- re-run to refresh after significant changes.
+Run the topology, churn, or modules analyzer when you need a fresh repository-wide view.
 
 ## Querying Results
 

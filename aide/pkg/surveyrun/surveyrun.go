@@ -7,6 +7,7 @@
 package surveyrun
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -39,18 +40,24 @@ func Run(rootDir string, analyzers []string, surveyStore store.SurveyStore, code
 	if len(analyzers) == 0 || (len(analyzers) == 1 && analyzers[0] == "") {
 		analyzers = AllAnalyzers()
 	}
-	headCommit := survey.HeadCommit(rootDir)
 
 	results := make([]Result, 0, len(analyzers))
 	for _, name := range analyzers {
-		results = append(results, runOne(rootDir, name, headCommit, surveyStore, codeStore))
+		results = append(results, runOne(rootDir, name, surveyStore, codeStore))
 	}
 	return results
 }
 
-func runOne(rootDir, name, headCommit string, surveyStore store.SurveyStore, codeStore store.CodeIndexStore) Result {
+func runOne(rootDir, name string, surveyStore store.SurveyStore, codeStore store.CodeIndexStore) Result {
 	res := Result{Analyzer: name}
 
+	if name == survey.AnalyzerEntrypoints {
+		if owner, ok := surveyStore.(interface{ LockEntrypointRun() func() }); ok {
+			unlock := owner.LockEntrypointRun()
+			defer unlock()
+		}
+	}
+	headCommit := survey.HeadCommit(rootDir)
 	switch name {
 	case survey.AnalyzerTopology:
 		result, err := survey.RunTopology(rootDir)
@@ -61,17 +68,19 @@ func runOne(rootDir, name, headCommit string, surveyStore store.SurveyStore, cod
 		return storeEntries(res, surveyStore, name, headCommit, result.Entries, "")
 
 	case survey.AnalyzerEntrypoints:
-		var cs survey.CodeSearcher
-		if codeStore != nil {
-			cs = &codeSearcher{store: codeStore}
+		var result *survey.EntrypointsResult
+		var err error
+		if codeStore == nil {
+			result, err = survey.RunEntrypoints(rootDir, nil)
+		} else {
+			result, err = indexedEntrypoints(rootDir, codeStore)
 		}
-		result, err := survey.RunEntrypoints(rootDir, cs)
 		if err != nil {
 			res.Err = err.Error()
 			return res
 		}
 		note := ""
-		if cs == nil {
+		if codeStore == nil {
 			note = " (code index not available — entrypoint detection limited)"
 		}
 		return storeEntries(res, surveyStore, name, headCommit, result.Entries, note)
@@ -123,9 +132,20 @@ func runOne(rootDir, name, headCommit string, surveyStore store.SurveyStore, cod
 // formats the display summary with the entry diff. Listing the old entries
 // first is what makes the added/removed diff possible — replace is wholesale.
 func storeEntries(res Result, surveyStore store.SurveyStore, analyzer, headCommit string, entries []*survey.Entry, note string) Result {
-	oldEntries, err := surveyStore.ListEntries(survey.SearchOptions{Analyzer: analyzer, Limit: diffListLimit})
+	limit := diffListLimit
+	if analyzer == survey.AnalyzerEntrypoints {
+		limit = -1
+	}
+	oldEntries, err := surveyStore.ListEntries(survey.SearchOptions{Analyzer: analyzer, Limit: limit})
 	if err != nil {
+		if analyzer == survey.AnalyzerEntrypoints {
+			res.Err = fmt.Sprintf("read previous entrypoints: %v", err)
+			return res
+		}
 		oldEntries = nil // diff is best-effort; storing still proceeds
+	}
+	if analyzer == survey.AnalyzerEntrypoints {
+		survey.AssignEntrypointIDs(entries, oldEntries)
 	}
 	survey.StampRunCommit(entries, headCommit)
 	if err := surveyStore.ReplaceEntriesForAnalyzer(analyzer, entries); err != nil {
@@ -303,4 +323,50 @@ func (a *modulesSource) DefiningFiles(symbolName string) ([]string, error) {
 		}
 	}
 	return a.symFiles[symbolName], nil
+}
+
+// IndexedFileEntrypoints reads the same per-file grammar matches for explicit and background surveys.
+func IndexedFileEntrypoints(cs store.CodeIndexStore, path string) ([]*survey.Entry, error) {
+	pack := survey.EntrypointPack(path)
+	if pack == nil {
+		return nil, nil
+	}
+	syms, err := cs.GetFileSymbols(path)
+	if errors.Is(err, store.ErrNotFound) {
+		// Missing symbol data on a tracked file is a read failure. Retire
+		// previous entries only after confirming the file itself is absent.
+		if _, infoErr := cs.GetFileInfo(path); errors.Is(infoErr, store.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if err != nil {
+		return nil, err
+	}
+	hits, err := fileReferenceHits(cs, path)
+	if err != nil {
+		return nil, err
+	}
+	symbols := make([]survey.SymbolHit, 0, len(syms))
+	for _, s := range syms {
+		symbols = append(symbols, survey.SymbolHit{Name: s.Name, Kind: s.Kind, FilePath: path, Line: s.StartLine})
+	}
+	return survey.FileEntrypoints(pack, symbols, hits), nil
+}
+
+func indexedEntrypoints(root string, cs store.CodeIndexStore) (*survey.EntrypointsResult, error) {
+	files, err := cs.ListAllFileInfo()
+	if err != nil {
+		return nil, err
+	}
+	result := new(survey.EntrypointsResult)
+	for _, file := range files {
+		entries, err := IndexedFileEntrypoints(cs, file.Path)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", file.Path, err)
+		}
+		result.Entries = append(result.Entries, entries...)
+	}
+	survey.AnnotateEstTokens(root, result.Entries)
+	return result, nil
 }
