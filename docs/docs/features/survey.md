@@ -31,7 +31,7 @@ Scans the filesystem for project markers defined in language packs and the per-t
 
 After code-index reconciliation, the daemon backfills entrypoints for the checkout and queues eligible files when their indexed records change. One background worker coalesces repeated paths and processes up to eight at a time, after indexing has been quiet for 200 ms, with the same pause between batches. A change to a function body preserves existing survey rows when its entrypoints and their locations stay the same.
 
-Each entrypoint’s `run_commit` records HEAD when its file’s rows were published. A full run stamps the entire result. A background update can give one file a newer stamp while other files retain theirs. The dashboard’s list view shows each file’s commit.
+Each entrypoint’s `run_commit` records HEAD when its scan started. A full run stamps the entire result. A background update can give one file a newer stamp while other files retain theirs. The dashboard’s list view shows each file’s commit.
 
 An explicit run supports two detection modes:
 

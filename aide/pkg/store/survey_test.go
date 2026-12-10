@@ -1,10 +1,12 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"testing"
 
+	"github.com/blevesearch/bleve/v2"
 	bolt "go.etcd.io/bbolt"
 
 	"github.com/jmylchreest/aide/aide/pkg/survey"
@@ -524,6 +526,64 @@ func BenchmarkSurveyFileReplacementWithReader(b *testing.B) {
 				if err != nil {
 					b.Fatal(err)
 				}
+			}
+		})
+	}
+}
+
+type surveyTestIndex = bleve.Index
+
+type surveyFailingBatch struct {
+	surveyTestIndex
+}
+
+func (s surveyFailingBatch) Batch(_ *bleve.Batch) error {
+	return errors.New("survey search batch failed")
+}
+
+func TestSurveyReplacementRepairsSearchAfterCommit(t *testing.T) {
+	for _, mode := range []string{"retry", "search", "reopen"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			ss, err := NewSurveyStore(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { ss.Close() }()
+			analyzer := survey.AnalyzerEntrypoints
+			if err := ss.AddEntry(&survey.Entry{Analyzer: analyzer, FilePath: "main.go"}); err != nil {
+				t.Fatal(err)
+			}
+			paths := map[string]bool{"main.go": true}
+			idx := ss.idx
+			ss.idx = surveyFailingBatch{idx}
+			next := &survey.Entry{Analyzer: analyzer, FilePath: "main.go", Name: "replacement"}
+			err = ss.ReplaceEntriesForFiles(analyzer, paths, []*survey.Entry{next})
+			ss.idx = idx
+			if err == nil {
+				t.Fatal("expected the search batch to fail after the Bolt commit")
+			}
+			switch mode {
+			case "retry":
+				if err := ss.ReplaceEntriesForFiles(analyzer, paths, []*survey.Entry{next}); err != nil {
+					t.Fatal(err)
+				}
+			case "reopen":
+				if err := ss.Close(); err != nil {
+					t.Fatal(err)
+				}
+				reopened, err := NewSurveyStore(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ss = reopened
+			}
+			hits, err := ss.SearchEntries("", survey.SearchOptions{Analyzer: analyzer, FilePath: "main.go", Limit: 1})
+			if err != nil || len(hits) != 1 || hits[0].Entry.ID != next.ID {
+				t.Fatalf("expected replacement search hit, got %v (%v)", hits, err)
+			}
+			if count, err := ss.idx.DocCount(); err != nil || count != 1 {
+				t.Fatalf("expected only the replacement document, got %d (%v)", count, err)
 			}
 		})
 	}

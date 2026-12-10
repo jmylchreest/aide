@@ -2,13 +2,19 @@ package survey
 
 import (
 	"bufio"
+	"cmp"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/bmatcuk/doublestar/v4"
+	"github.com/oklog/ulid/v2"
+
 	"github.com/jmylchreest/aide/aide/pkg/aideignore"
 	"github.com/jmylchreest/aide/aide/pkg/grammar"
 )
@@ -95,6 +101,45 @@ func FileEntrypoints(pack *grammar.Pack, symbols []SymbolHit, refs []ReferenceHi
 	result.processSymbols(pack, local)
 	result.processRefs(pack, local)
 	return result.Entries
+}
+
+// AssignEntrypointIDs preserves stored IDs for existing detections and derives
+// new IDs from the detector, file and occurrence. Ordering by line keeps
+// repeated calls reproducible and lets a single detection move within a file.
+func AssignEntrypointIDs(entries, previous []*Entry) {
+	identity := func(entry *Entry) string {
+		return strings.Join([]string{
+			entry.Kind, entry.FilePath, entry.Name, entry.Title,
+			entry.Metadata["language"], entry.Metadata["type"], entry.Metadata["detection"],
+		}, "\x00")
+	}
+	group := func(rows []*Entry) map[string][]*Entry {
+		groups := make(map[string][]*Entry)
+		for _, entry := range rows {
+			key := identity(entry)
+			groups[key] = append(groups[key], entry)
+		}
+		for _, entries := range groups {
+			slices.SortStableFunc(entries, func(a, b *Entry) int {
+				aLine, _ := strconv.Atoi(a.Metadata["line"])
+				bLine, _ := strconv.Atoi(b.Metadata["line"])
+				return cmp.Or(cmp.Compare(aLine, bLine), cmp.Compare(a.Detail, b.Detail), cmp.Compare(a.ID, b.ID))
+			})
+		}
+		return groups
+	}
+	old := group(previous)
+	for key, entries := range group(entries) {
+		for index, entry := range entries {
+			if prior := old[key]; index < len(prior) {
+				entry.ID = prior[index].ID
+				entry.CreatedAt = prior[index].CreatedAt
+				continue
+			}
+			digest := sha256.Sum256([]byte("entrypoints\x00" + key + "\x00" + strconv.Itoa(index)))
+			entry.ID = ulid.ULID(digest[:16]).String()
+		}
+	}
 }
 
 type fileHits struct {

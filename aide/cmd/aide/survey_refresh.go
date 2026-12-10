@@ -22,7 +22,8 @@ const (
 type refreshEntryStore interface {
 	LockEntrypointRun() func()
 	ListEntries(survey.SearchOptions) ([]*survey.Entry, error)
-	SearchEntries(string, survey.SearchOptions) ([]*survey.SearchResult, error)
+	RepairSearch() error
+	EntriesForAnalyzerAndFile(string, string) ([]*survey.Entry, error)
 	ReplaceEntriesForFiles(string, map[string]bool, []*survey.Entry) error
 }
 
@@ -186,6 +187,9 @@ func (q *surveyRefresh) run(ctx context.Context) {
 func (q *surveyRefresh) refresh(ctx context.Context, paths []string) ([]string, error) {
 	unlock := q.entries.LockEntrypointRun()
 	defer unlock()
+	if err := q.entries.RepairSearch(); err != nil {
+		return paths, err
+	}
 	head := survey.HeadCommit(q.root)
 	var failed []string
 	var errs []error
@@ -204,9 +208,10 @@ func (q *surveyRefresh) refresh(ctx context.Context, paths []string) ([]string, 
 		}
 		next, err := surveyrun.IndexedFileEntrypoints(q.code, p)
 		if err == nil {
-			var changed bool
-			changed, err = q.changed(p, next, head)
-			if err == nil && changed {
+			var old []*survey.Entry
+			old, err = q.entries.EntriesForAnalyzerAndFile(survey.AnalyzerEntrypoints, p)
+			if err == nil && entrypointsChanged(next, old, head) {
+				survey.AssignEntrypointIDs(next, old)
 				survey.AnnotateEstTokens(q.root, next)
 				changes[p] = true
 				rows = append(rows, next...)
@@ -231,25 +236,16 @@ func (q *surveyRefresh) refresh(ctx context.Context, paths []string) ([]string, 
 	return failed, errors.Join(errs...)
 }
 
-func (q *surveyRefresh) changed(p string, next []*survey.Entry, head string) (bool, error) {
-	// SearchEntries uses the exact file and analyzer keyword indexes. One
-	// extra hit is sufficient to detect a removal without loading every row.
-	hits, err := q.entries.SearchEntries("", survey.SearchOptions{Analyzer: survey.AnalyzerEntrypoints, FilePath: p, Limit: len(next) + 1})
-	if err != nil {
-		return false, err
-	}
-	old := make([]*survey.Entry, 0, len(hits))
-	for _, hit := range hits {
-		if head != "" && hit.Entry.Metadata[survey.MetaRunCommit] == "" {
-			return true, nil
+func entrypointsChanged(next, old []*survey.Entry, head string) bool {
+	for _, entry := range old {
+		if head != "" && entry.Metadata[survey.MetaRunCommit] == "" {
+			return true
 		}
-		old = append(old, hit.Entry)
 	}
-	return !sameEntrypoints(next, old), nil
+	return !sameEntrypoints(next, old)
 }
 
-// Generated IDs, timestamps and token estimates can change on a body-only
-// edit. Only the detector's output determines whether to replace rows.
+// The detector's output determines whether a file needs replacement.
 func sameEntrypoints(a, b []*survey.Entry) bool {
 	if len(a) != len(b) {
 		return false

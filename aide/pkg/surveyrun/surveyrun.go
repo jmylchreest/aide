@@ -132,9 +132,20 @@ func runOne(rootDir, name string, surveyStore store.SurveyStore, codeStore store
 // formats the display summary with the entry diff. Listing the old entries
 // first is what makes the added/removed diff possible — replace is wholesale.
 func storeEntries(res Result, surveyStore store.SurveyStore, analyzer, headCommit string, entries []*survey.Entry, note string) Result {
-	oldEntries, err := surveyStore.ListEntries(survey.SearchOptions{Analyzer: analyzer, Limit: diffListLimit})
+	limit := diffListLimit
+	if analyzer == survey.AnalyzerEntrypoints {
+		limit = -1
+	}
+	oldEntries, err := surveyStore.ListEntries(survey.SearchOptions{Analyzer: analyzer, Limit: limit})
 	if err != nil {
+		if analyzer == survey.AnalyzerEntrypoints {
+			res.Err = fmt.Sprintf("read previous entrypoints: %v", err)
+			return res
+		}
 		oldEntries = nil // diff is best-effort; storing still proceeds
+	}
+	if analyzer == survey.AnalyzerEntrypoints {
+		survey.AssignEntrypointIDs(entries, oldEntries)
 	}
 	survey.StampRunCommit(entries, headCommit)
 	if err := surveyStore.ReplaceEntriesForAnalyzer(analyzer, entries); err != nil {

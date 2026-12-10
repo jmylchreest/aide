@@ -69,8 +69,14 @@ func TestSurveyRefreshIndexedEntrypoints(t *testing.T) {
 		t.Fatal("unchanged registration was rewritten")
 	}
 	index(5)
-	if next := refresh(1)[0]; next.Metadata["line"] != "5" {
-		t.Fatal("registration did not move")
+	if next := refresh(1)[0]; next.Metadata["line"] != "5" || next.ID != first.ID {
+		t.Fatal("registration did not retain its ID when it moved")
+	}
+	if res := surveyrun.Run(root, []string{survey.AnalyzerEntrypoints}, ss, cs); res[0].Err != "" {
+		t.Fatal(res[0].Err)
+	}
+	if next := refresh(1)[0]; next.ID != first.ID || !next.CreatedAt.Equal(first.CreatedAt) {
+		t.Fatal("full run assigned a new identity to the existing registration")
 	}
 	index(0)
 	refresh(0)

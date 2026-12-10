@@ -50,6 +50,9 @@ type searchableStoreConfig[T any] struct {
 	// Optional exact-key index, maintained in the same Bolt transaction as each row.
 	SecondaryKey func(*T) []byte
 
+	// RecoverSearchReplacements records pending search work in Bolt during replacement.
+	RecoverSearchReplacements bool
+
 	// RunMigrations runs domain-specific migrations on the BoltDB.
 	RunMigrations func(*bolt.DB) error
 
@@ -62,12 +65,13 @@ type searchableStoreConfig[T any] struct {
 // It encapsulates the common CRUD, search, list, replace, clear, and close patterns
 // shared by findings and survey stores.
 type searchableStore[T any] struct {
-	writeMu    sync.RWMutex
-	db         *bolt.DB
-	idx        bleve.Index
-	dbPath     string
-	searchPath string
-	cfg        searchableStoreConfig[T]
+	searchDirty bool
+	writeMu     sync.RWMutex
+	db          *bolt.DB
+	idx         bleve.Index
+	dbPath      string
+	searchPath  string
+	cfg         searchableStoreConfig[T]
 }
 
 // newSearchableStore opens or creates a searchable store at the given directory.
@@ -131,8 +135,7 @@ func newSearchableStore[T any](cfg searchableStoreConfig[T]) (*searchableStore[T
 	}
 
 	if err := ss.ensureSearchMapping(searchPath); err != nil {
-		index.Close()
-		db.Close()
+		ss.Close()
 		return nil, fmt.Errorf("%s search mapping check failed: %w", cfg.StoreName, err)
 	}
 
@@ -166,7 +169,10 @@ func createBleveIndex(path string, buildMapping func() (mapping.IndexMapping, er
 	return bleve.New(path, indexMapping)
 }
 
-// ensureSearchMapping checks whether the search index mapping has changed and rebuilds if needed.
+var searchableIndexDirtyKey = []byte("search_rebuild_pending")
+
+// ensureSearchMapping rebuilds from Bolt if the mapping changed or a replacement
+// could not finish updating Bleve. The caller owns the write lock after startup.
 func (s *searchableStore[T]) ensureSearchMapping(searchPath string) error {
 	m, err := s.cfg.BuildIndexMapping()
 	if err != nil {
@@ -180,6 +186,7 @@ func (s *searchableStore[T]) ensureSearchMapping(searchPath string) error {
 		if b == nil {
 			return nil
 		}
+		s.searchDirty = b.Get(searchableIndexDirtyKey) != nil
 		data := b.Get([]byte("search_mapping_hash"))
 		if data != nil {
 			stored = string(data)
@@ -189,17 +196,20 @@ func (s *searchableStore[T]) ensureSearchMapping(searchPath string) error {
 		return err
 	}
 
-	if hash == stored {
+	if hash == stored && !s.searchDirty {
 		return nil
 	}
 
 	if stored != "" {
-		log.Printf("store: %s search mapping changed, rebuilding index", s.cfg.StoreName)
+		log.Printf("store: rebuilding %s search index from Bolt", s.cfg.StoreName)
 	}
 
 	// Close current index, remove, recreate.
-	if err := s.idx.Close(); err != nil {
-		return fmt.Errorf("failed to close %s search for rebuild: %w", s.cfg.StoreName, err)
+	if s.idx != nil {
+		if err := s.idx.Close(); err != nil {
+			return fmt.Errorf("failed to close %s search for rebuild: %w", s.cfg.StoreName, err)
+		}
+		s.idx = nil
 	}
 	if err := os.RemoveAll(searchPath); err != nil {
 		return fmt.Errorf("failed to remove %s search for rebuild: %w", s.cfg.StoreName, err)
@@ -246,13 +256,17 @@ func (s *searchableStore[T]) ensureSearchMapping(searchPath string) error {
 		return err
 	}
 
-	return s.db.Update(func(tx *bolt.Tx) error {
+	if err := s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(s.cfg.MetaBucketName)
-		if b == nil {
-			return fmt.Errorf("%s meta bucket not found", s.cfg.StoreName)
+		if err := b.Put([]byte("search_mapping_hash"), []byte(hash)); err != nil {
+			return err
 		}
-		return b.Put([]byte("search_mapping_hash"), []byte(hash))
-	})
+		return b.Delete(searchableIndexDirtyKey)
+	}); err != nil {
+		return err
+	}
+	s.searchDirty = false
+	return nil
 }
 
 // errSearchIndexClosed returns a formatted error for when the search index is closed.
@@ -410,7 +424,16 @@ type bleveSearchHit struct {
 // the common query construction and execution.
 func (s *searchableStore[T]) searchBleve(queryStr string, filters []query.Query, limit, defaultLimit int) ([]bleveSearchHit, error) {
 	s.writeMu.RLock()
-	defer s.writeMu.RUnlock()
+	if s.searchDirty {
+		s.writeMu.RUnlock()
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+		if err := s.repairSearchLocked(); err != nil {
+			return nil, err
+		}
+	} else {
+		defer s.writeMu.RUnlock()
+	}
 	if s.idx == nil {
 		return nil, s.errSearchIndexClosed()
 	}
@@ -515,9 +538,19 @@ func (s *searchableStore[T]) replaceCount(shouldDelete func(*T) bool, newItems [
 	return s.replaceLocked(shouldDelete, nil, newItems)
 }
 
+func (s *searchableStore[T]) repairSearchLocked() error {
+	if s.searchDirty {
+		return s.ensureSearchMapping(s.searchPath)
+	}
+	return nil
+}
+
 // replaceLocked runs under writeMu. Prefixes select exact groups from the
 // secondary index, while predicate replacements visit the primary bucket.
 func (s *searchableStore[T]) replaceLocked(shouldDelete func(*T) bool, prefixes [][]byte, newItems []*T) (int, error) {
+	if err := s.repairSearchLocked(); err != nil {
+		return 0, err
+	}
 	if s.idx == nil {
 		return 0, s.errSearchIndexClosed()
 	}
@@ -527,6 +560,7 @@ func (s *searchableStore[T]) replaceLocked(shouldDelete func(*T) bool, prefixes 
 	}
 	var deleteIDs []string
 	var puts []pendingPut
+	var searchPending bool
 
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(s.cfg.BucketName)
@@ -575,11 +609,18 @@ func (s *searchableStore[T]) replaceLocked(shouldDelete func(*T) bool, prefixes 
 			puts = append(puts, pendingPut{id: id, doc: s.cfg.ToSearchDoc(item)})
 		}
 
+		// Bolt is authoritative. Record the need for a rebuild in the same
+		// transaction, before the old IDs needed by Bleve are lost.
+		searchPending = s.cfg.RecoverSearchReplacements && (len(deleteIDs) > 0 || len(puts) > 0)
+		if searchPending {
+			return tx.Bucket(s.cfg.MetaBucketName).Put(searchableIndexDirtyKey, []byte{1})
+		}
 		return nil
 	})
 	if err != nil {
 		return 0, err
 	}
+	s.searchDirty = searchPending
 
 	// Commit search mutations in bounded batches. Indexing every record alone
 	// repeatedly builds FST segments and merge buffers for a single replacement.
@@ -615,6 +656,14 @@ func (s *searchableStore[T]) replaceLocked(shouldDelete func(*T) bool, prefixes 
 	}
 	if err := flush(); err != nil {
 		return 0, err
+	}
+	if s.searchDirty {
+		if err := s.db.Update(func(tx *bolt.Tx) error {
+			return tx.Bucket(s.cfg.MetaBucketName).Delete(searchableIndexDirtyKey)
+		}); err != nil {
+			return 0, err
+		}
+		s.searchDirty = false
 	}
 	return len(deleteIDs), nil
 }
