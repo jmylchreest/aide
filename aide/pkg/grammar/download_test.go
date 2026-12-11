@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	tree_sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
 // ---------------------------------------------------------------------------
@@ -552,7 +554,21 @@ func TestReleaseSQLGrammarLoads(t *testing.T) {
 	defer srv.Close()
 	cl := NewCompositeLoader(WithGrammarDir(t.TempDir()), WithBaseURL(srv.URL+"/{asset}"))
 	defer cl.dynamic.Close()
-	if _, err := cl.Load(t.Context(), "sql"); err != nil {
+	lang, err := cl.Load(t.Context(), "sql")
+	if err != nil {
 		t.Fatal(err)
+	}
+	parser := tree_sitter.NewParser()
+	defer parser.Close()
+	if err := parser.SetLanguage(lang); err != nil {
+		t.Fatal(err)
+	}
+	tree := parser.Parse([]byte("SELECT id FROM events WHERE id = 42;"), nil)
+	if tree == nil {
+		t.Fatal("SQL parser returned no tree")
+	}
+	defer tree.Close()
+	if root := tree.RootNode(); root.HasError() || root.NamedChildCount() == 0 {
+		t.Fatalf("unexpected SQL syntax tree: %s", root.ToSexp())
 	}
 }

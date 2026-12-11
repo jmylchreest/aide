@@ -552,7 +552,7 @@ jobs:
           # Set compiler as arrays to avoid eval with multi-word commands
           if [[ -n "${ZIG_TARGET:-}" ]]; then
             CC=(zig cc -target "${ZIG_TARGET}")
-            SHARED_FLAG="-shared"
+            SHARED_FLAGS=(-shared)
           else
             CC=(clang)
             if [[ "${OS_NAME}" == "darwin" ]]; then
@@ -561,10 +561,16 @@ jobs:
               else
                 CC=(clang -arch x86_64)
               fi
-              SHARED_FLAG="-dynamiclib"
+              SHARED_FLAGS=(-dynamiclib)
             else
-              SHARED_FLAG="-shared"
+              SHARED_FLAGS=(-shared)
             fi
+          fi
+
+          # ELF runtime lookup uses the dynamic symbol table. Omit static
+          # symbols and debug sections from the distributed libraries.
+          if [[ "${OS_NAME}" == "linux" ]]; then
+            SHARED_FLAGS+=(-Wl,--strip-all)
           fi
 
           # Grammar definitions: name|repo|c_symbol|tag|extra_src_dir
@@ -655,7 +661,7 @@ jobs:
                 continue
               }
               # Link all object files into shared library
-              "${CXX[@]}" "${SHARED_FLAG}" -fPIC *.o -o "${GRAMMAR_FILE}" 2>&1 || {
+              "${CXX[@]}" "${SHARED_FLAGS[@]}" -fPIC *.o -o "${GRAMMAR_FILE}" 2>&1 || {
                 echo "WARNING: Failed to link ${name}, skipping"
                 rm -f *.o
                 rm -rf "grammar-src/${name}" "${STAGE_DIR}"
@@ -663,7 +669,7 @@ jobs:
               }
               rm -f *.o
             else
-              "${CC[@]}" "${SHARED_FLAG}" -fPIC -O2 \
+              "${CC[@]}" "${SHARED_FLAGS[@]}" -fPIC -O2 \
                 -I "${SRC_DIR}" \
                 -I "grammar-src/${name}/src" \
                 "${SOURCES[@]}" \
