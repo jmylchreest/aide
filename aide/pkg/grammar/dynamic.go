@@ -93,8 +93,8 @@ func (dl *DynamicLoader) Load(name string) (*tree_sitter.Language, error) {
 
 	// Load the shared library
 	libPath := filepath.Join(dl.dir, entry.File)
-	if _, err := os.Stat(libPath); err != nil {
-		return nil, fmt.Errorf("grammar library not found at %s: %w", libPath, err)
+	if !dl.hasCompleteLibrary(entry) {
+		return nil, fmt.Errorf("missing or incomplete grammar library at %s: %w", libPath, &GrammarNotFoundError{Name: name})
 	}
 
 	// openAndLoadLanguage is platform-specific (dynamic_unix.go / dynamic_windows.go).
@@ -123,9 +123,10 @@ func (dl *DynamicLoader) Download(ctx context.Context, name string, pack *Pack) 
 		version = "snapshot"
 	}
 
-	// Clean up any existing installation before re-downloading.
-	if dl.manifest.get(name) != nil {
-		_ = os.RemoveAll(filepath.Join(dl.dir, name))
+	// Download and extract the archive.
+	sha256sum, hasPack, err := downloadAndExtractGrammarPack(ctx, dl.baseURL, name, version, dl.dir)
+	if err != nil {
+		return &DownloadFailedError{Name: name, Err: err}
 	}
 
 	// Evict from in-memory cache so the new library gets loaded fresh.
@@ -142,12 +143,6 @@ func (dl *DynamicLoader) Download(ctx context.Context, name string, pack *Pack) 
 	delete(dl.loaded, name)
 	delete(dl.handles, name)
 
-	// Download and extract the archive.
-	sha256sum, hasPack, err := downloadAndExtractGrammarPack(ctx, dl.baseURL, name, version, dl.dir)
-	if err != nil {
-		return &DownloadFailedError{Name: name, Err: err}
-	}
-
 	// Load pack.json into the PackRegistry if present.
 	if hasPack {
 		packDir := filepath.Join(dl.dir, name)
@@ -163,7 +158,12 @@ func (dl *DynamicLoader) Download(ctx context.Context, name string, pack *Pack) 
 	// project walk can re-index files matching this grammar. The caller
 	// (CompositeLoader.Install) clears it via MarkRescanComplete after
 	// the re-scan finishes.
+	info, err := os.Stat(filepath.Join(dl.dir, LibraryFilename(name)))
+	if err != nil {
+		return err
+	}
 	dl.manifest.set(name, &ManifestEntry{
+		BinarySize:  info.Size(),
 		Version:     version,
 		File:        LibraryFilename(name),
 		SHA256:      sha256sum,
@@ -177,6 +177,19 @@ func (dl *DynamicLoader) Download(ctx context.Context, name string, pack *Pack) 
 	return dl.manifest.save()
 }
 
+// Older installers recorded the archive checksum even when extraction silently
+// stopped at 10 MiB. Refresh those entries once before calling the native loader.
+func (dl *DynamicLoader) hasCompleteLibrary(entry *ManifestEntry) bool {
+	info, err := os.Stat(filepath.Join(dl.dir, entry.File))
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return false
+	}
+	if entry.BinarySize == 0 {
+		return info.Size() != legacyExtractionLimit
+	}
+	return info.Size() == entry.BinarySize
+}
+
 // isInstalledFresh reports whether the grammar is present in the manifest
 // and matches the loader's current version (or versioning is disabled /
 // snapshot, in which case any installed entry is considered fresh).
@@ -186,7 +199,7 @@ func (dl *DynamicLoader) isInstalledFresh(name string) bool {
 	defer dl.mu.RUnlock()
 
 	entry := dl.manifest.get(name)
-	if entry == nil {
+	if entry == nil || !dl.hasCompleteLibrary(entry) {
 		return false
 	}
 	if dl.version == "" || dl.version == "snapshot" {

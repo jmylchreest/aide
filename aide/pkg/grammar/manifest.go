@@ -17,6 +17,7 @@ type Manifest struct {
 
 // ManifestEntry describes a single installed dynamic grammar.
 type ManifestEntry struct {
+	BinarySize  int64     `json:"binary_size,omitempty"`
 	Version     string    `json:"version"`
 	File        string    `json:"file"`
 	SHA256      string    `json:"sha256"`

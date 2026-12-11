@@ -697,6 +697,19 @@ jobs:
           echo "=== Grammar build summary ==="
           ls -la dist/
 
+      - name: Set up Go for native grammar verification
+        if: matrix.os_name == 'linux' && matrix.arch == 'amd64'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: aide/go.mod
+
+      - name: Install and load packaged SQL grammar
+        if: matrix.os_name == 'linux' && matrix.arch == 'amd64'
+        working-directory: aide
+        env:
+          AIDE_TEST_SQL_ARCHIVE: ${{ github.workspace }}/dist/aide-grammar-sql-${{ steps.gversion.outputs.tag }}-linux-amd64.tar.gz
+        run: go test ./pkg/grammar -run '^TestReleaseSQLGrammarLoads$' -count=1
+
       - name: Generate grammar checksums
         working-directory: dist
         run: |

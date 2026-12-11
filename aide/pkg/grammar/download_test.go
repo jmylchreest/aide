@@ -255,7 +255,7 @@ func TestExtractTarGz(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading grammar: %v", err)
 	}
-	if string(data) != string(grammarData) {
+	if !bytes.Equal(data, grammarData) {
 		t.Errorf("grammar content mismatch")
 	}
 
@@ -374,7 +374,8 @@ func TestExtractTarGzGrammarExecutable(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestDownloadAndExtractGrammarPack(t *testing.T) {
-	grammarData := []byte("fake-grammar-binary-for-download-test")
+	// SQL parser tables exceeded the legacy installer limit.
+	grammarData := bytes.Repeat([]byte{0xab}, 13<<20)
 	packData := []byte(`{"schema_version": 1, "name": "ruby"}`)
 
 	p := CurrentPlatform()
@@ -413,7 +414,7 @@ func TestDownloadAndExtractGrammarPack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading grammar: %v", err)
 	}
-	if string(data) != string(grammarData) {
+	if !bytes.Equal(data, grammarData) {
 		t.Error("grammar content mismatch")
 	}
 
@@ -482,4 +483,76 @@ func TestDefaultGrammarURL(t *testing.T) {
 func sha256Hex(data []byte) string {
 	h := sha256.Sum256(data)
 	return hex.EncodeToString(h[:])
+}
+
+func TestOversizedGrammarPreservesInstalledLibrary(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: filepath.ToSlash(LibraryFilename("sql")), Size: maxFileSize + 1, Mode: 0755}); err != nil {
+		t.Fatal(err)
+	}
+	// The header alone must be sufficient to reject the entry.
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(buf.Bytes()) }))
+	defer srv.Close()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "sql"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	lib := filepath.Join(dir, LibraryFilename("sql"))
+	if err := os.WriteFile(lib, []byte("installed"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := downloadAndExtractGrammarPack(t.Context(), srv.URL, "sql", "snapshot", dir)
+	if err == nil || !strings.Contains(err.Error(), "exceeds maximum") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	data, err := os.ReadFile(lib)
+	if err != nil || string(data) != "installed" {
+		t.Fatalf("old library lost: %q, %v", data, err)
+	}
+}
+
+func TestLegacyTruncatedGrammarIsRefreshed(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "ruby"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, LibraryFilename("ruby"))
+	if err := os.WriteFile(path, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, legacyExtractionLimit); err != nil {
+		t.Fatal(err)
+	}
+	srv, requests := newTestArchiveServer(t, []byte("replacement"))
+	cl := NewCompositeLoader(WithGrammarDir(dir), WithBaseURL(srv.URL+"/{asset}"))
+	cl.dynamic.manifest.set("ruby", &ManifestEntry{File: LibraryFilename("ruby")})
+	_, _ = cl.Load(t.Context(), "ruby") // The replacement is a test fixture.
+	entry := cl.dynamic.manifest.get("ruby")
+	if requests.Load() != 1 || entry.BinarySize != int64(len("replacement")) || !cl.dynamic.isInstalledFresh("ruby") {
+		t.Fatalf("expected one complete replacement, got %d downloads and entry %+v", requests.Load(), entry)
+	}
+}
+
+func TestReleaseSQLGrammarLoads(t *testing.T) {
+	archive := os.Getenv("AIDE_TEST_SQL_ARCHIVE")
+	if archive == "" {
+		t.Skip("requires a packaged native SQL grammar")
+	}
+	if _, err := os.Stat(archive); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, archive)
+	}))
+	defer srv.Close()
+	cl := NewCompositeLoader(WithGrammarDir(t.TempDir()), WithBaseURL(srv.URL+"/{asset}"))
+	defer cl.dynamic.Close()
+	if _, err := cl.Load(t.Context(), "sql"); err != nil {
+		t.Fatal(err)
+	}
 }

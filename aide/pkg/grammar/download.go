@@ -30,10 +30,9 @@ const (
 	// maxArchiveSize is a safety limit for grammar pack archives (50 MiB).
 	maxArchiveSize = 50 << 20
 
-	// maxFileSize is a safety limit for individual files extracted from a
-	// grammar pack archive (10 MiB). This is lower than maxArchiveSize to
-	// prevent a single entry from consuming the entire budget.
-	maxFileSize = 10 << 20
+	// Some parser tables (including SQL) exceed the former 10 MiB limit.
+	maxFileSize           = 50 << 20
+	legacyExtractionLimit = 10 << 20
 
 	// maxArchiveEntries limits the number of entries extracted from a tar to
 	// prevent zip-bomb style attacks.
@@ -74,19 +73,35 @@ func downloadAndExtractGrammarPack(ctx context.Context, urlTemplate, name, versi
 	url := resolveDownloadURL(urlTemplate, version, assetName, name)
 
 	// Download to a temporary file.
-	tmpPath := filepath.Join(destDir, assetName+".tmp")
+	stage, err := os.MkdirTemp(destDir, ".install-")
+	if err != nil {
+		return "", false, err
+	}
+	defer os.RemoveAll(stage)
+	tmpPath := filepath.Join(stage, assetName)
 	archiveSHA, dlErr := downloadToFile(ctx, url, tmpPath)
 	if dlErr != nil {
 		return "", false, dlErr
 	}
-	defer os.Remove(tmpPath) // Clean up the temp archive after extraction.
-
-	// Extract the archive into destDir.
-	hasPack, extractErr := extractTarGz(tmpPath, destDir, name)
+	// Validate the complete archive before replacing a potentially mapped library.
+	hasPack, extractErr := extractTarGz(tmpPath, stage, name)
 	if extractErr != nil {
-		// Clean up partial extraction.
-		os.RemoveAll(grammarDir)
 		return "", false, fmt.Errorf("extracting grammar pack: %w", extractErr)
+	}
+	binary := LibraryFilename(name)
+	if info, err := os.Stat(filepath.Join(stage, binary)); err != nil || info.Size() == 0 {
+		return "", false, fmt.Errorf("archive missing nonempty %s", binary)
+	}
+	pack := filepath.Join(name, "pack.json")
+	if hasPack {
+		if err := os.Rename(filepath.Join(stage, pack), filepath.Join(destDir, pack)); err != nil {
+			return "", false, err
+		}
+	} else if err := os.Remove(filepath.Join(destDir, pack)); err != nil && !os.IsNotExist(err) {
+		return "", false, err
+	}
+	if err := os.Rename(filepath.Join(stage, binary), filepath.Join(destDir, binary)); err != nil {
+		return "", false, err
 	}
 
 	return archiveSHA, hasPack, nil
@@ -206,6 +221,9 @@ func extractTarGz(archivePath, destDir, name string) (bool, error) {
 			continue // Skip unexpected files.
 		}
 
+		if hdr.Size > maxFileSize {
+			return false, fmt.Errorf("%s is %d bytes, exceeds maximum size of %d", entryName, hdr.Size, maxFileSize)
+		}
 		destPath := filepath.Join(destDir, name, relPath)
 		if mkErr := os.MkdirAll(filepath.Dir(destPath), 0o755); mkErr != nil {
 			return false, fmt.Errorf("creating directory for %s: %w", relPath, mkErr)
@@ -216,9 +234,7 @@ func extractTarGz(archivePath, destDir, name string) (bool, error) {
 			return false, fmt.Errorf("creating %s: %w", destPath, createErr)
 		}
 
-		// Limit extraction size per file.
-		limited := io.LimitReader(tr, maxFileSize)
-		if _, copyErr := io.Copy(outFile, limited); copyErr != nil {
+		if _, copyErr := io.CopyN(outFile, tr, hdr.Size); copyErr != nil {
 			outFile.Close()
 			return false, fmt.Errorf("extracting %s: %w", relPath, copyErr)
 		}
