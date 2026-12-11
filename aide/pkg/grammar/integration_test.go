@@ -529,6 +529,15 @@ func TestIntegrationCompositeLoaderInstallFromLock(t *testing.T) {
 	if got := reqCount.Load(); got != 2 {
 		t.Errorf("expected 2 HTTP requests, got %d", got)
 	}
+	// Lock-based installs must check disk state even if the manifest has an entry.
+	if err := os.Truncate(filepath.Join(dir, LibraryFilename("ruby")), 1); err != nil {
+		t.Fatal(err)
+	}
+	repaired, err := cl.InstallFromLock(t.Context(), lf)
+	if err != nil || len(repaired) != 1 || repaired[0] != "ruby" || reqCount.Load() != 3 {
+		t.Fatalf("expected only ruby to be repaired, got %v, %d requests, %v", repaired, reqCount.Load(), err)
+	}
+
 }
 
 // ---------------------------------------------------------------------------

@@ -511,18 +511,12 @@ func (cl *CompositeLoader) GenerateLockFile() *LockFile {
 	return LockFileFromManifest(cl.dynamic.manifest)
 }
 
-// InstallFromLock installs all grammars listed in a lock file that are not
-// already present locally. Returns the names of grammars that were installed.
+// InstallFromLock installs missing, incomplete, or stale locked grammars.
 func (cl *CompositeLoader) InstallFromLock(ctx context.Context, lf *LockFile) ([]string, error) {
-	installed := make(map[string]bool)
-	for _, info := range cl.Installed() {
-		installed[info.Name] = true
-	}
-
 	var installedNames []string
 	var errs []error
 	for _, name := range lf.Names() {
-		if installed[name] {
+		if cl.builtin.Has(name) || cl.dynamic.isInstalledFresh(name) {
 			continue
 		}
 		if err := cl.Install(ctx, name); err != nil {

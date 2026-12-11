@@ -17,7 +17,7 @@
   },
   "queries": {
     "tags": "(value_definition (let_binding pattern: (value_name) @name)) @definition.function\n(type_definition (type_binding name: (type_constructor) @name)) @definition.type\n(module_definition (module_binding name: (module_name) @name)) @definition.module",
-    "refs": "(value_path (value_name) @name) @reference.call\n(type_constructor_path (type_constructor) @name) @reference.type"
+    "refs": "(application_expression function: (value_path (value_name) @name)) @reference.call\n(type_constructor_path (type_constructor) @name) @reference.type"
   },
   "complexity": {
     "func_node_types": [

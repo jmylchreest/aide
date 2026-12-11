@@ -7,14 +7,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	tree_sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
 // ---------------------------------------------------------------------------
@@ -540,35 +539,46 @@ func TestLegacyTruncatedGrammarIsRefreshed(t *testing.T) {
 	}
 }
 
-func TestReleaseSQLGrammarLoads(t *testing.T) {
-	archive := os.Getenv("AIDE_TEST_SQL_ARCHIVE")
-	if archive == "" {
-		t.Skip("requires a packaged native SQL grammar")
-	}
-	if _, err := os.Stat(archive); err != nil {
-		t.Fatal(err)
-	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.ServeFile(w, r, archive)
-	}))
-	defer srv.Close()
-	cl := NewCompositeLoader(WithGrammarDir(t.TempDir()), WithBaseURL(srv.URL+"/{asset}"))
-	defer cl.dynamic.Close()
-	lang, err := cl.Load(t.Context(), "sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	parser := tree_sitter.NewParser()
-	defer parser.Close()
-	if err := parser.SetLanguage(lang); err != nil {
-		t.Fatal(err)
-	}
-	tree := parser.Parse([]byte("SELECT id FROM events WHERE id = 42;"), nil)
-	if tree == nil {
-		t.Fatal("SQL parser returned no tree")
-	}
-	defer tree.Close()
-	if root := tree.RootNode(); root.HasError() || root.NamedChildCount() == 0 {
-		t.Fatalf("unexpected SQL syntax tree: %s", root.ToSexp())
+func TestFailedLibraryReplacementPreservesPack(t *testing.T) {
+	for _, hasPack := range []bool{false, true} {
+		for _, previousPack := range []bool{false, true} {
+			t.Run(fmt.Sprintf("previous=%v/new=%v", previousPack, hasPack), func(t *testing.T) {
+				stage, live := t.TempDir(), t.TempDir()
+				for _, root := range []string{stage, live} {
+					if err := os.Mkdir(filepath.Join(root, "ruby"), 0755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				livePack := filepath.Join(live, "ruby", "pack.json")
+				if previousPack {
+					if err := os.WriteFile(livePack, []byte("original"), 0644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if hasPack {
+					if err := os.WriteFile(filepath.Join(stage, "ruby", "pack.json"), []byte("replacement"), 0644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(filepath.Join(stage, LibraryFilename("ruby")), []byte("library"), 0755); err != nil {
+					t.Fatal(err)
+				}
+				// A directory at the target reliably rejects the final rename on all platforms.
+				if err := os.Mkdir(filepath.Join(live, LibraryFilename("ruby")), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := publishGrammarPack(stage, live, "ruby", hasPack); err == nil {
+					t.Fatal("expected library publication to fail")
+				}
+				data, err := os.ReadFile(livePack)
+				if previousPack {
+					if err != nil || string(data) != "original" {
+						t.Fatalf("original pack was lost: %q, %v", data, err)
+					}
+				} else if !os.IsNotExist(err) {
+					t.Fatalf("unexpected pack after failed install: %q, %v", data, err)
+				}
+			})
+		}
 	}
 }

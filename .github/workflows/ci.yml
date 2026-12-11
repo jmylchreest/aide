@@ -130,6 +130,34 @@ jobs:
           flags: go,aide
         continue-on-error: true
 
+  grammar-packs:
+    name: Grammar pack integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: aide/go.mod
+          cache-dependency-path: aide/go.sum
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: staging
+          key: grammar-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('aide/pkg/grammar/packs/**/pack.json', 'scripts/*grammar*.sh') }}
+      - name: Build native grammar packs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ci
+          OS_NAME: linux
+          ARCH: amd64
+          EXT: .so
+        run: bash scripts/build-grammar-packs.sh
+      - name: Verify native parsers and queries
+        working-directory: aide
+        env:
+          AIDE_TEST_GRAMMAR_DIR: ${{ github.workspace }}/dist
+          AIDE_TEST_GRAMMAR_VERSION: ci
+        run: go test ./pkg/code -run '^TestGrammarPacks$' -count=1
+
   go-web:
     name: Go Tests (aide-web)
     runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
