@@ -537,7 +537,6 @@ func TestIntegrationCompositeLoaderInstallFromLock(t *testing.T) {
 	if err != nil || len(repaired) != 1 || repaired[0] != "ruby" || reqCount.Load() != 3 {
 		t.Fatalf("expected only ruby to be repaired, got %v, %d requests, %v", repaired, reqCount.Load(), err)
 	}
-
 }
 
 // ---------------------------------------------------------------------------
