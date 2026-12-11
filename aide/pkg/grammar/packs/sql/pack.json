@@ -11,7 +11,7 @@
     ]
   },
   "queries": {
-    "tags": "(create_function_statement name: (identifier) @name) @definition.function\n(create_table_statement name: (identifier) @name) @definition.class"
+    "tags": "(create_function (keyword_function) . (object_reference name: (identifier) @name)) @definition.function\n(create_table (object_reference name: (identifier) @name)) @definition.class"
   },
   "comments": {
     "line": [

@@ -714,7 +714,7 @@ jobs:
         working-directory: aide
         env:
           AIDE_TEST_SQL_ARCHIVE: ${{ github.workspace }}/dist/aide-grammar-sql-${{ steps.gversion.outputs.tag }}-linux-amd64.tar.gz
-        run: go test ./pkg/grammar -run '^TestReleaseSQLGrammarLoads$' -count=1
+        run: go test ./pkg/grammar ./pkg/code -run '^TestReleaseSQLGrammar' -count=1
 
       - name: Generate grammar checksums
         working-directory: dist
