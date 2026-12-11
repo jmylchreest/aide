@@ -134,3 +134,43 @@ func TestDiagnosticsRecoverInterruptedCapture(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDiagnosticsRotationAfterPublish(t *testing.T) {
+	d := &Diagnostics{dir: t.TempDir()}
+	defer d.Close()
+	if _, err := d.Control(context.Background(), &DiagnosticsRequest{Action: "start"}); err != nil {
+		t.Fatal(err)
+	}
+	previous := []string{"stall-0001.trace", "stall-0002.trace", "stall-0003.trace", "stall-0004.trace"}
+	for _, name := range previous {
+		if err := os.WriteFile(filepath.Join(d.dir, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A NUL in the final filename forces the rename to fail after the trace is written.
+	if err := d.snapshot(d.active.Load(), "invalid\x00name"); err == nil {
+		t.Fatal("expected publication failure")
+	}
+	for _, name := range previous {
+		data, err := os.ReadFile(filepath.Join(d.dir, name))
+		if err != nil || string(data) != name {
+			t.Fatalf("failed publication affected %s: %v", name, err)
+		}
+	}
+	resp, err := d.Control(context.Background(), &DiagnosticsRequest{Action: "snapshot"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(d.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 4 {
+		t.Fatalf("found %d entries after retry", len(entries))
+	}
+	for i, name := range append(previous[1:], filepath.Base(resp.LastTrace)) {
+		if entries[i].Name() != name {
+			t.Fatalf("entry %d: got %q, want %q", i, entries[i].Name(), name)
+		}
+	}
+}

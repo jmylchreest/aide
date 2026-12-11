@@ -252,18 +252,19 @@ func (d *Diagnostics) snapshot(s *diagnosticsSession, operation string) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	for len(paths) >= 4 {
-		if err = os.Remove(paths[0]); err != nil {
-			return err
-		}
-		paths = paths[1:]
-	}
 	name := "stall-" + time.Now().UTC().Format("20060102T150405.000000000") + "-" + strings.ReplaceAll(strings.Trim(operation, "/"), "/", "-") + ".trace"
 	target := filepath.Join(d.dir, name)
 	if err = os.Rename(f.Name(), target); err != nil {
 		return err
 	}
 	d.lastTrace = target
+	// Prune only after the replacement is visible so a failed publish preserves history.
+	for len(paths) >= 4 {
+		if err = os.Remove(paths[0]); err != nil {
+			return err
+		}
+		paths = paths[1:]
+	}
 	log.Printf("diagnostics capture operation=%s trace=%s", operation, name)
 	return nil
 }
