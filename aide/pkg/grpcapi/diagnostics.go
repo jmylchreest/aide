@@ -53,9 +53,12 @@ func (d *Diagnostics) URL() string {
 	return ""
 }
 
-func (d *Diagnostics) Control(_ context.Context, req *DiagnosticsRequest) (*DiagnosticsResponse, error) {
+func (d *Diagnostics) Control(ctx context.Context, req *DiagnosticsRequest) (*DiagnosticsResponse, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
 	if req.Action != "start" && (req.Address != "" || req.DurationNs != 0) {
 		return nil, status.Error(codes.InvalidArgument, "address and duration apply only to start")
 	}
@@ -211,6 +214,29 @@ func (d *Diagnostics) snapshot(s *diagnosticsSession, operation string) error {
 	if err := os.MkdirAll(d.dir, 0700); err != nil {
 		return err
 	}
+	entries, err := os.ReadDir(d.dir)
+	if err != nil {
+		return err
+	}
+	// ReadDir sorts by name; the UTC timestamp sorts chronologically.
+	var paths []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		// Snapshots are serialized by the owning daemon, so existing partials
+		// were abandoned before this capture began.
+		if strings.HasPrefix(name, ".capture-") {
+			if err := os.Remove(filepath.Join(d.dir, name)); err != nil {
+				return err
+			}
+			continue
+		}
+		if strings.HasPrefix(name, "stall-") && strings.HasSuffix(name, ".trace") {
+			paths = append(paths, filepath.Join(d.dir, name))
+		}
+	}
 	f, err := os.CreateTemp(d.dir, ".capture-*")
 	if err != nil {
 		return err
@@ -225,18 +251,6 @@ func (d *Diagnostics) snapshot(s *diagnosticsSession, operation string) error {
 	}
 	if closeErr != nil {
 		return closeErr
-	}
-	entries, err := os.ReadDir(d.dir)
-	if err != nil {
-		return err
-	}
-	// ReadDir sorts by name; the UTC timestamp sorts chronologically.
-	var paths []string
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.Type().IsRegular() && strings.HasPrefix(name, "stall-") && strings.HasSuffix(name, ".trace") {
-			paths = append(paths, filepath.Join(d.dir, name))
-		}
 	}
 	for len(paths) >= 4 {
 		if err = os.Remove(paths[0]); err != nil {

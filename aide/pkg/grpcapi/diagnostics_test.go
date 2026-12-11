@@ -5,9 +5,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestDiagnosticsLifecycle(t *testing.T) {
@@ -83,5 +87,50 @@ func BenchmarkDisarmedDiagnosticsWatch(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		d.Watch("test")()
+	}
+}
+
+func TestDiagnosticsExpiredQueuedStart(t *testing.T) {
+	d := &Diagnostics{dir: t.TempDir()}
+	defer d.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	d.mu.Lock()
+	result := make(chan error, 1)
+	go func() {
+		_, err := d.Control(ctx, &DiagnosticsRequest{Action: "start"})
+		result <- err
+	}()
+	<-ctx.Done()
+	d.mu.Unlock()
+	if err := <-result; status.Code(err) != codes.DeadlineExceeded || d.URL() != "" {
+		t.Fatalf("expired start: err=%v url=%q", err, d.URL())
+	}
+}
+
+func TestDiagnosticsRecoverInterruptedCapture(t *testing.T) {
+	d := &Diagnostics{dir: t.TempDir()}
+	defer d.Close()
+	partial, err := os.CreateTemp(d.dir, ".capture-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := partial.Close(); err != nil {
+		t.Fatal(err)
+	}
+	previous := filepath.Join(d.dir, "stall-previous.trace")
+	if err := os.WriteFile(previous, []byte("previous capture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"start", "snapshot"} {
+		if _, err := d.Control(context.Background(), &DiagnosticsRequest{Action: action}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(partial.Name()); !os.IsNotExist(err) {
+		t.Fatalf("stale partial: %v", err)
+	}
+	if _, err := os.Stat(previous); err != nil {
+		t.Fatal(err)
 	}
 }
