@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -30,10 +31,9 @@ const (
 	// maxArchiveSize is a safety limit for grammar pack archives (50 MiB).
 	maxArchiveSize = 50 << 20
 
-	// maxFileSize is a safety limit for individual files extracted from a
-	// grammar pack archive (10 MiB). This is lower than maxArchiveSize to
-	// prevent a single entry from consuming the entire budget.
-	maxFileSize = 10 << 20
+	// Some parser tables (including SQL) exceed the former 10 MiB limit.
+	maxFileSize           = 50 << 20
+	legacyExtractionLimit = 10 << 20
 
 	// maxArchiveEntries limits the number of entries extracted from a tar to
 	// prevent zip-bomb style attacks.
@@ -74,22 +74,68 @@ func downloadAndExtractGrammarPack(ctx context.Context, urlTemplate, name, versi
 	url := resolveDownloadURL(urlTemplate, version, assetName, name)
 
 	// Download to a temporary file.
-	tmpPath := filepath.Join(destDir, assetName+".tmp")
+	stage, err := os.MkdirTemp(destDir, ".install-")
+	if err != nil {
+		return "", false, err
+	}
+	defer os.RemoveAll(stage)
+	tmpPath := filepath.Join(stage, assetName)
 	archiveSHA, dlErr := downloadToFile(ctx, url, tmpPath)
 	if dlErr != nil {
 		return "", false, dlErr
 	}
-	defer os.Remove(tmpPath) // Clean up the temp archive after extraction.
-
-	// Extract the archive into destDir.
-	hasPack, extractErr := extractTarGz(tmpPath, destDir, name)
+	// Validate the complete archive before replacing a potentially mapped library.
+	hasPack, extractErr := extractTarGz(tmpPath, stage, name)
 	if extractErr != nil {
-		// Clean up partial extraction.
-		os.RemoveAll(grammarDir)
 		return "", false, fmt.Errorf("extracting grammar pack: %w", extractErr)
 	}
-
+	binary := LibraryFilename(name)
+	if info, err := os.Stat(filepath.Join(stage, binary)); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return "", false, fmt.Errorf("archive missing nonempty %s", binary)
+	}
+	if err := publishGrammarPack(stage, destDir, name, hasPack); err != nil {
+		return "", false, err
+	}
 	return archiveSHA, hasPack, nil
+}
+
+// publishGrammarPack keeps the old metadata recoverable until the native
+// library replacement succeeds. Windows can refuse to replace a loaded DLL.
+func publishGrammarPack(stage, destDir, name string, hasPack bool) (err error) {
+	pack := filepath.Join(name, "pack.json")
+	livePack := filepath.Join(destDir, pack)
+	backup := filepath.Join(stage, "previous-pack.json")
+	if info, statErr := os.Lstat(livePack); statErr == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("installed metadata at %s must be a regular file", livePack)
+		}
+		if err := os.Rename(livePack, backup); err != nil {
+			return err
+		}
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, os.Rename(backup, livePack))
+			}
+		}()
+	} else if !os.IsNotExist(statErr) {
+		return statErr
+	} else if hasPack {
+		// A failed first install must not leave its new metadata behind.
+		defer func() {
+			if err != nil {
+				if removeErr := os.Remove(livePack); removeErr != nil && !os.IsNotExist(removeErr) {
+					err = errors.Join(err, removeErr)
+				}
+			}
+		}()
+	}
+	if hasPack {
+		if err := os.Rename(filepath.Join(stage, pack), livePack); err != nil {
+			return err
+		}
+	}
+	binary := LibraryFilename(name)
+	return os.Rename(filepath.Join(stage, binary), filepath.Join(destDir, binary))
 }
 
 // grammarHTTPClient is the shared retry-capable client for grammar downloads.
@@ -206,6 +252,9 @@ func extractTarGz(archivePath, destDir, name string) (bool, error) {
 			continue // Skip unexpected files.
 		}
 
+		if hdr.Size > maxFileSize {
+			return false, fmt.Errorf("%s is %d bytes, exceeds maximum size of %d", entryName, hdr.Size, maxFileSize)
+		}
 		destPath := filepath.Join(destDir, name, relPath)
 		if mkErr := os.MkdirAll(filepath.Dir(destPath), 0o755); mkErr != nil {
 			return false, fmt.Errorf("creating directory for %s: %w", relPath, mkErr)
@@ -216,9 +265,7 @@ func extractTarGz(archivePath, destDir, name string) (bool, error) {
 			return false, fmt.Errorf("creating %s: %w", destPath, createErr)
 		}
 
-		// Limit extraction size per file.
-		limited := io.LimitReader(tr, maxFileSize)
-		if _, copyErr := io.Copy(outFile, limited); copyErr != nil {
+		if _, copyErr := io.CopyN(outFile, tr, hdr.Size); copyErr != nil {
 			outFile.Close()
 			return false, fmt.Errorf("extracting %s: %w", relPath, copyErr)
 		}

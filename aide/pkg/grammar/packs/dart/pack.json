@@ -14,7 +14,7 @@
     ]
   },
   "queries": {
-    "tags": "(class_definition name: (identifier) @name) @definition.class\n(mixin_declaration name: (identifier) @name) @definition.class\n(enum_declaration name: (identifier) @name) @definition.class\n(extension_declaration name: (identifier) @name) @definition.class\n(function_signature name: (identifier) @name) @definition.function\n(method_signature name: (identifier) @name) @definition.method\n(getter_signature name: (identifier) @name) @definition.method\n(setter_signature name: (identifier) @name) @definition.method\n(constructor_signature name: (identifier) @name) @definition.method\n(type_alias name: (type_identifier) @name) @definition.type"
+    "tags": "(class_definition name: (identifier) @name) @definition.class\n(mixin_declaration (mixin) . (identifier) @name) @definition.class\n(enum_declaration name: (identifier) @name) @definition.class\n(extension_declaration name: (identifier) @name) @definition.class\n(program (function_signature name: (identifier) @name) @definition.function)\n(method_signature (function_signature name: (identifier) @name)) @definition.method\n(getter_signature name: (identifier) @name) @definition.method\n(setter_signature name: (identifier) @name) @definition.method\n(constructor_signature name: (identifier) @name) @definition.method\n(type_alias \"typedef\" . (type_identifier) @name) @definition.type"
   },
   "complexity": {
     "func_node_types": [

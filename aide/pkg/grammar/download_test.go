@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -255,7 +256,7 @@ func TestExtractTarGz(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading grammar: %v", err)
 	}
-	if string(data) != string(grammarData) {
+	if !bytes.Equal(data, grammarData) {
 		t.Errorf("grammar content mismatch")
 	}
 
@@ -374,7 +375,8 @@ func TestExtractTarGzGrammarExecutable(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestDownloadAndExtractGrammarPack(t *testing.T) {
-	grammarData := []byte("fake-grammar-binary-for-download-test")
+	// SQL parser tables exceeded the legacy installer limit.
+	grammarData := bytes.Repeat([]byte{0xab}, 13<<20)
 	packData := []byte(`{"schema_version": 1, "name": "ruby"}`)
 
 	p := CurrentPlatform()
@@ -413,7 +415,7 @@ func TestDownloadAndExtractGrammarPack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading grammar: %v", err)
 	}
-	if string(data) != string(grammarData) {
+	if !bytes.Equal(data, grammarData) {
 		t.Error("grammar content mismatch")
 	}
 
@@ -482,4 +484,101 @@ func TestDefaultGrammarURL(t *testing.T) {
 func sha256Hex(data []byte) string {
 	h := sha256.Sum256(data)
 	return hex.EncodeToString(h[:])
+}
+
+func TestOversizedGrammarPreservesInstalledLibrary(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: filepath.ToSlash(LibraryFilename("sql")), Size: maxFileSize + 1, Mode: 0755}); err != nil {
+		t.Fatal(err)
+	}
+	// The header alone must be sufficient to reject the entry.
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(buf.Bytes()) }))
+	defer srv.Close()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "sql"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	lib := filepath.Join(dir, LibraryFilename("sql"))
+	if err := os.WriteFile(lib, []byte("installed"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := downloadAndExtractGrammarPack(t.Context(), srv.URL, "sql", "snapshot", dir)
+	if err == nil || !strings.Contains(err.Error(), "exceeds maximum") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	data, err := os.ReadFile(lib)
+	if err != nil || string(data) != "installed" {
+		t.Fatalf("old library lost: %q, %v", data, err)
+	}
+}
+
+func TestLegacyTruncatedGrammarIsRefreshed(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "ruby"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, LibraryFilename("ruby"))
+	if err := os.WriteFile(path, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, legacyExtractionLimit); err != nil {
+		t.Fatal(err)
+	}
+	srv, requests := newTestArchiveServer(t, []byte("replacement"))
+	cl := NewCompositeLoader(WithGrammarDir(dir), WithBaseURL(srv.URL+"/{asset}"))
+	cl.dynamic.manifest.set("ruby", &ManifestEntry{File: LibraryFilename("ruby")})
+	_, _ = cl.Load(t.Context(), "ruby") // The replacement is a test fixture.
+	entry := cl.dynamic.manifest.get("ruby")
+	if requests.Load() != 1 || entry.BinarySize != int64(len("replacement")) || !cl.dynamic.isInstalledFresh("ruby") {
+		t.Fatalf("expected one complete replacement, got %d downloads and entry %+v", requests.Load(), entry)
+	}
+}
+
+func TestFailedLibraryReplacementPreservesPack(t *testing.T) {
+	for _, hasPack := range []bool{false, true} {
+		for _, previousPack := range []bool{false, true} {
+			t.Run(fmt.Sprintf("previous=%v/new=%v", previousPack, hasPack), func(t *testing.T) {
+				stage, live := t.TempDir(), t.TempDir()
+				for _, root := range []string{stage, live} {
+					if err := os.Mkdir(filepath.Join(root, "ruby"), 0755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				livePack := filepath.Join(live, "ruby", "pack.json")
+				if previousPack {
+					if err := os.WriteFile(livePack, []byte("original"), 0644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if hasPack {
+					if err := os.WriteFile(filepath.Join(stage, "ruby", "pack.json"), []byte("replacement"), 0644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(filepath.Join(stage, LibraryFilename("ruby")), []byte("library"), 0755); err != nil {
+					t.Fatal(err)
+				}
+				// A directory at the target reliably rejects the final rename on all platforms.
+				if err := os.Mkdir(filepath.Join(live, LibraryFilename("ruby")), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := publishGrammarPack(stage, live, "ruby", hasPack); err == nil {
+					t.Fatal("expected library publication to fail")
+				}
+				data, err := os.ReadFile(livePack)
+				if previousPack {
+					if err != nil || string(data) != "original" {
+						t.Fatalf("original pack was lost: %q, %v", data, err)
+					}
+				} else if !os.IsNotExist(err) {
+					t.Fatalf("unexpected pack after failed install: %q, %v", data, err)
+				}
+			})
+		}
+	}
 }

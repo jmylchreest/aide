@@ -14,7 +14,7 @@
     ]
   },
   "queries": {
-    "tags": "(function_declaration name: (simple_identifier) @name) @definition.function\n(class_declaration name: (type_identifier) @name) @definition.class\n(struct_declaration name: (type_identifier) @name) @definition.class\n(protocol_declaration name: (type_identifier) @name) @definition.interface\n(enum_declaration name: (type_identifier) @name) @definition.class"
+    "tags": "(function_declaration name: (simple_identifier) @name) @definition.function\n(class_declaration name: (type_identifier) @name) @definition.class\n(protocol_declaration name: (type_identifier) @name) @definition.interface"
   },
   "complexity": {
     "func_node_types": [
