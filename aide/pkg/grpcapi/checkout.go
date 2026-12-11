@@ -139,6 +139,7 @@ func (s *Server) openCheckout(c checkout.Info) (checkoutOwner, error) {
 		return checkoutOwner{}, err
 	}
 	scoped := NewServer(s.store, s.dbPath, "", s.grammarLoader)
+	scoped.Diagnostics = s.Diagnostics
 	scoped.checkoutInfo = &c
 	scoped.SetCodeStore(cs)
 	scoped.SetFindingsStore(fs)

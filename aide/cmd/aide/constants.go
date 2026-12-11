@@ -54,31 +54,6 @@ const (
 	DefaultMemoryListLimit = 50
 
 	// -------------------------------------------------------------------------
-	// Pprof debug server
-	// -------------------------------------------------------------------------
-
-	// DefaultPprofReadTimeout is the read timeout for the pprof HTTP
-	// server.
-	DefaultPprofReadTimeout = 30 * time.Second
-
-	// DefaultPprofWriteTimeout is the write timeout for the pprof HTTP
-	// server. Longer than read because profile collection can take time.
-	DefaultPprofWriteTimeout = 60 * time.Second
-
-	// DefaultPprofIdleTimeout is the idle (keep-alive) timeout for the
-	// pprof HTTP server.
-	DefaultPprofIdleTimeout = 120 * time.Second
-
-	// DefaultPprofShutdownTimeout is how long to wait for in-flight
-	// pprof requests during graceful shutdown.
-	DefaultPprofShutdownTimeout = 2 * time.Second
-
-	// DefaultPprofMaxPortRetries is the number of consecutive ports to
-	// try when the preferred pprof port is already in use. This allows
-	// multiple aide instances to coexist without port conflicts.
-	DefaultPprofMaxPortRetries = 10
-
-	// -------------------------------------------------------------------------
 	// MCP lazy-init polling
 	// -------------------------------------------------------------------------
 

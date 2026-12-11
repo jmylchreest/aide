@@ -236,9 +236,9 @@ func printResolvedConfig(cfg *config.Config) {
 	fmt.Printf("  %-17s %v\n", "store_sync", cfg.Code.StoreSync)
 	fmt.Printf("  %-17s %v\n", "respect_gitignore", cfg.Code.RespectGitignoreEnabled())
 
-	fmt.Println("\npprof")
-	fmt.Printf("  enable          %v\n", cfg.Pprof.Enable)
-	fmt.Printf("  addr            %s\n", emptyDash(cfg.Pprof.Addr))
+	fmt.Println("\ndiagnostics")
+	fmt.Printf("  auto_arm        %v\n", cfg.Diagnostics.AutoArm)
+	fmt.Printf("  addr            %s\n", emptyDash(cfg.Diagnostics.Addr))
 
 	fmt.Println("\ngrammar")
 	fmt.Printf("  url             %s\n", emptyDash(cfg.Grammar.URL))

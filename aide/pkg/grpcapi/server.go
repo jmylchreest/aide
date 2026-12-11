@@ -109,7 +109,7 @@ type Server struct {
 	findingsRunner *findings.Runner
 	mcpTools       []*StatusMCPTool
 	toolCountFunc  func() map[string]int64
-	pprofURLFunc   func() string
+	Diagnostics    *Diagnostics
 
 	// codeReconciler, when non-nil, is invoked before project-wide code
 	// analyzers run so the analyzer doesn't operate on stale index entries.
@@ -121,6 +121,7 @@ type Server struct {
 // NewServer creates a new gRPC server.
 func NewServer(st store.Store, dbPath, socketPath string, loader grammar.Loader) *Server {
 	return &Server{
+		Diagnostics:   &Diagnostics{dir: filepath.Join(store.ProjectRootFromDB(dbPath), ".aide", "_logs", "diagnostics")},
 		store:         st,
 		observeBus:    eventbus.New[*observe.Event](256),
 		instinctBus:   eventbus.New[*instinct.Proposal](64),
@@ -267,13 +268,6 @@ func (s *Server) SetToolCountFunc(f func() map[string]int64) {
 	s.toolCountFunc = f
 }
 
-// SetPprofURLFunc sets the function used to retrieve the pprof server URL.
-func (s *Server) SetPprofURLFunc(f func() string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pprofURLFunc = f
-}
-
 // Start starts the gRPC server on a Unix socket.
 func (s *Server) Start() error {
 	// Ensure socket directory exists
@@ -295,7 +289,8 @@ func (s *Server) Start() error {
 
 	// Registered on a local first: Start runs in its own goroutine, so a
 	// half-registered server must never be visible to Stop.
-	srv := grpc.NewServer()
+	srv := grpc.NewServer(grpc.UnaryInterceptor(s.Diagnostics.intercept))
+	RegisterDiagnosticsServiceServer(srv, s.Diagnostics)
 
 	// Register all services with separate implementations
 	RegisterMemoryServiceServer(srv, &memoryServiceImpl{store: s.store})
@@ -2530,7 +2525,7 @@ func (s *statusServiceImpl) GetStatus(ctx context.Context, req *StatusRequest) (
 		tools = append(tools, &StatusMCPTool{Name: tool.Name, Category: tool.Category, ExecutionCount: tool.ExecutionCount})
 	}
 	countFunc := s.server.toolCountFunc
-	pprofFunc := s.server.pprofURLFunc
+
 	s.server.mu.RUnlock()
 
 	// Get tool execution counts
@@ -2546,18 +2541,12 @@ func (s *statusServiceImpl) GetStatus(ctx context.Context, req *StatusRequest) (
 		}
 	}
 
-	// Get pprof URL if available
-	var pprofURL string
-	if pprofFunc != nil {
-		pprofURL = pprofFunc()
-	}
-
 	resp := &StatusResponse{
 		Version:       version.String(),
 		Uptime:        formatHumanDuration(time.Since(srv.startTime)),
 		ServerRunning: true,
 		McpTools:      tools,
-		PprofUrl:      pprofURL,
+		PprofUrl:      s.server.Diagnostics.URL(),
 	}
 
 	// Get stores via thread-safe getters

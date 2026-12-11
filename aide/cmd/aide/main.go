@@ -208,6 +208,8 @@ func runCommand(cmd, dbPath string, args []string) error {
 		return cmdConfig(dbPath, args)
 	case "maintenance":
 		return cmdMaintenance(dbPath, args)
+	case "diagnostics":
+		return cmdDiagnostics(dbPath, args)
 	case "status":
 		return cmdStatus(dbPath, args)
 	case "grammar":
@@ -258,6 +260,7 @@ Commands:
   maintenance Compact bolt stores to reclaim disk (compact)
   mcp        Start MCP server (for Claude Code plugin integration)
   grammar    Manage tree-sitter language grammars (list, install, remove, scan)
+  diagnostics  Start, inspect, snapshot or stop daemon diagnostics
   status     Show aide internal status (watcher, stores, analysers)
   dashboard  Manage aide-web dashboard (run, download, upgrade)
   upgrade    Check for updates and upgrade to latest version
@@ -275,8 +278,8 @@ Environment:
   AIDE_INDEX_WORKERS=N    Parallel parser workers for code indexing (default: NumCPU, max 32)
   AIDE_CODE_STORE_DISABLE=1  Disable code store entirely
   AIDE_CODE_STORE_SYNC=1  Force synchronous code store init (default: lazy)
-  AIDE_PPROF_ENABLE=1     Enable pprof profiling server
-  AIDE_PPROF_ADDR         pprof server address (default: localhost:6060)
+  AIDE_DIAGNOSTICS_AUTO_ARM=1   Arm flight recording and pprof on daemon startup
+  AIDE_DIAGNOSTICS_ADDR         Loopback listening address (default 127.0.0.1:0)
 
 Examples:
   # Memories

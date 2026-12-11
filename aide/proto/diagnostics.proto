@@ -1,0 +1,20 @@
+syntax = "proto3";
+package aidememory;
+option go_package = "github.com/jmylchreest/aide/aide/pkg/grpcapi";
+
+// Local control of the project daemon's profiling session.
+service DiagnosticsService {
+  rpc Control(DiagnosticsRequest) returns (DiagnosticsResponse);
+}
+message DiagnosticsRequest {
+  string action = 1;
+  string address = 2;
+  int64 duration_ns = 3;
+}
+message DiagnosticsResponse {
+  bool armed = 1;
+  string pprof_url = 2;
+  int64 pid = 3;
+  string expires_at = 4;
+  string last_trace = 5;
+}

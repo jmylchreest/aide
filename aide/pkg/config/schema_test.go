@@ -32,7 +32,7 @@ func TestSchemaKinds(t *testing.T) {
 		// Nested scalars across several sections.
 		{"code.watch", KindBool},
 		{"code.watch_paths", KindString},
-		{"pprof.enable", KindBool},
+		{"diagnostics.auto_arm", KindBool},
 		{"grammar.url", KindString},
 		{"blueprints.registries", KindStringSlice},
 		{"memory.scoring_enabled", KindBool},

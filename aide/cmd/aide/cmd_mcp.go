@@ -150,6 +150,11 @@ func (s *MCPServer) toolCountMiddleware() mcp.Middleware {
 			if method == "tools/call" {
 				if params, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok {
 					s.incrementToolCount(params.Name)
+					if owner := s.grpcServer.Load(); owner != nil {
+						if _, known := mcpToolTaxonomy[params.Name]; known {
+							defer owner.Diagnostics.Watch(params.Name)()
+						}
+					}
 				}
 			}
 			return next(ctx, method, req)
@@ -974,7 +979,13 @@ func (s *MCPServer) becomePrimary(dbPath string, cfg *mcpConfig) (func(), error)
 	// learn its tool list.
 	grpcServer.SetMCPTools(mcpToolList())
 	grpcServer.SetToolCountFunc(s.getToolCounts)
-	grpcServer.SetPprofURLFunc(pprofURL)
+	diag := grpcServer.Diagnostics
+	if config.Get().Diagnostics.AutoArm {
+		if _, startErr := diag.Control(context.Background(), &grpcapi.DiagnosticsRequest{Action: "start"}); startErr != nil {
+			mcpLog.Printf("auto-arm diagnostics: %v", startErr)
+		}
+	}
+	cleanups = append(cleanups, diag.Close)
 	mcpLog.Printf("gRPC socket: %s", socketPath)
 
 	if err = store.ArchiveLegacyFindings(dbPath, st); err != nil {
@@ -1191,11 +1202,6 @@ func cmdMCP(dbPath string, args []string) error {
 
 	startTime := time.Now()
 
-	if config.Get().Pprof.Enable {
-		initPprof()
-		defer stopPprof()
-	}
-
 	mcpLog.Printf("aide MCP server starting")
 	mcpLog.Printf("version: %s", version.String())
 	mcpLog.Printf("database: %s", dbPath)
@@ -1331,8 +1337,8 @@ Environment Variables:
   AIDE_INDEX_WORKERS=N      Parallel parser workers for code indexing (default: NumCPU, max 32)
   AIDE_CODE_STORE_DISABLE=1 Disable code store entirely
   AIDE_CODE_STORE_SYNC=1    Force synchronous code store init (default: lazy)
-  AIDE_PPROF_ENABLE=1       Enable pprof profiling (requires -tags pprof build)
-  AIDE_PPROF_ADDR           pprof server address (default: localhost:6060)
+  AIDE_DIAGNOSTICS_AUTO_ARM=1   Arm flight recording and pprof on daemon startup
+  AIDE_DIAGNOSTICS_ADDR         Loopback listening address (default 127.0.0.1:0)
 
 The MCP server communicates over stdio using JSON-RPC protocol.
 It is typically started by Claude Code via the plugin configuration.
