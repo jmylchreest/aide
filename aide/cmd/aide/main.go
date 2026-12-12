@@ -80,14 +80,23 @@ func main() {
 	// --store re-targets the whole invocation onto another member of the
 	// anchor chain (decision store-routing) — resolved here, at the single
 	// dbPath seam, so every subcommand routes uniformly.
-	projectRoot, hasMarker := findProjectRoot()
+	resolved := resolveAnchor("")
 	if hasStoreFlag {
-		target, err := resolveStoreTarget(resolveAnchor(""), storeSelector)
+		target, err := resolveStoreTarget(resolved, storeSelector)
 		if err != nil {
 			fatal("%v", err)
 		}
-		projectRoot, hasMarker = target, true
+		resolved.Root, resolved.HasMarker = target, true
 	}
+	// Doctor must see missing files and invalid config before normal startup
+	// creates directories or refreshes the binary link.
+	if cmd == "doctor" {
+		if err := cmdDoctor(resolved, args, os.Stdout); err != nil {
+			fatal("%v", err)
+		}
+		return
+	}
+	projectRoot, hasMarker := resolved.Root, resolved.HasMarker
 	if _, err := config.Load(projectRoot); err != nil {
 		fmt.Fprintf(os.Stderr, "aide: warning: config load failed: %v\n", err)
 	}
@@ -261,6 +270,7 @@ Commands:
   mcp        Start MCP server (for Claude Code plugin integration)
   grammar    Manage tree-sitter language grammars (list, install, remove, scan)
   diagnostics  Start, inspect, snapshot or stop daemon diagnostics
+  doctor     Diagnose installation and project health (--json, --fix)
   status     Show aide internal status (watcher, stores, analysers)
   dashboard  Manage aide-web dashboard (run, download, upgrade)
   upgrade    Check for updates and upgrade to latest version

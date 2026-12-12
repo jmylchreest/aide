@@ -41,6 +41,17 @@ func RootFor(project, cwd string) string {
 // per-worktree Git metadata. The file survives moves and branch changes, and
 // disappears with Git's registration on removal. Non-Git projects use .aide.
 func Resolve(project, path string) (Info, error) {
+	return resolve(project, path, true)
+}
+
+// Lookup resolves a previously registered checkout without creating its
+// identity, local directory or ignore file. A missing ID returns os.ErrNotExist
+// wrapped in a PathError.
+func Lookup(project, path string) (Info, error) {
+	return resolve(project, path, false)
+}
+
+func resolve(project, path string, create bool) (Info, error) {
 	// go-git's upward discovery also accepts missing paths. Never let a stale
 	// worktree directory silently discover its parent's repository instead.
 	stat, err := os.Stat(path)
@@ -69,14 +80,21 @@ func Resolve(project, path string) (Info, error) {
 	markerDir := admin
 	if markerDir == "" {
 		markerDir = filepath.Join(root, ".aide", "local")
-		if err := EnsureIgnoredDir(markerDir); err != nil {
+	}
+	idPath := filepath.Join(markerDir, "aide-checkout-id")
+	var id string
+	if create {
+		if admin == "" {
+			if err := EnsureIgnoredDir(markerDir); err != nil {
+				return Info{}, err
+			}
+		} else if err := os.MkdirAll(markerDir, 0700); err != nil {
 			return Info{}, err
 		}
+		id, err = identity(idPath)
+	} else {
+		id, err = readIdentity(idPath)
 	}
-	if err := os.MkdirAll(markerDir, 0700); err != nil {
-		return Info{}, err
-	}
-	id, err := identity(filepath.Join(markerDir, "aide-checkout-id"))
 	if err != nil {
 		return Info{}, err
 	}
@@ -219,15 +237,21 @@ func locate(path string) (root, admin, common string, err error) {
 
 func validID(id string) bool { b, e := hex.DecodeString(id); return e == nil && len(b) == 16 }
 
-func identity(path string) (string, error) {
-	if data, err := os.ReadFile(path); err == nil {
-		id := strings.TrimSpace(string(data))
-		if !validID(id) {
-			return "", fmt.Errorf("invalid checkout identity at %s", path)
-		}
-		return id, nil
-	} else if !os.IsNotExist(err) {
+func readIdentity(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
 		return "", err
+	}
+	id := strings.TrimSpace(string(data))
+	if !validID(id) {
+		return "", fmt.Errorf("invalid checkout identity at %s", path)
+	}
+	return id, nil
+}
+
+func identity(path string) (string, error) {
+	if id, err := readIdentity(path); !os.IsNotExist(err) {
+		return id, err
 	}
 	var value [16]byte
 	if _, err := rand.Read(value[:]); err != nil {
@@ -253,13 +277,5 @@ func identity(path string) (string, error) {
 	if err = os.Link(tmp.Name(), path); err != nil && !os.IsExist(err) {
 		return "", err
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	id = strings.TrimSpace(string(data))
-	if !validID(id) {
-		return "", fmt.Errorf("invalid checkout identity at %s", path)
-	}
-	return id, nil
+	return readIdentity(path)
 }
