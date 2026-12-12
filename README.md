@@ -232,7 +232,7 @@ Add to `~/.claude/settings.json`:
 ```bash
 git clone https://github.com/jmylchreest/aide && cd aide
 
-# Build (requires Go 1.25+ and Bun)
+# Build (requires Go 1.27.5+ and Bun)
 cd aide && go build -o ../bin/aide ./cmd/aide && cd ..
 bun install && bun run build
 
