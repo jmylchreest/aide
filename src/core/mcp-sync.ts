@@ -26,6 +26,7 @@ import {
 import { join, dirname } from "path";
 import { homedir } from "os";
 import * as TOML from "smol-toml";
+import { getCodexGlobalConfigDir } from "../lib/codex-home.js";
 import { anchoredRoot } from "../lib/anchor.js";
 import { configRecord, getGlobalConfigPath, nativeMcpServers } from "../lib/opencode-config.js";
 
@@ -211,7 +212,7 @@ function getAssistantReadPaths(
   }
   if (platform === "codex") {
     return scope === "user"
-      ? [join(homedir(), ".codex", "config.toml")]
+      ? [join(getCodexGlobalConfigDir(), "config.toml")]
       : [join(cwd, ".codex", "config.toml")];
   }
   return [];
@@ -234,7 +235,7 @@ function getAssistantWritePaths(
   }
   if (platform === "codex") {
     return scope === "user"
-      ? [join(homedir(), ".codex", "config.toml")]
+      ? [join(getCodexGlobalConfigDir(), "config.toml")]
       : [join(cwd, ".codex", "config.toml")];
   }
   return [];

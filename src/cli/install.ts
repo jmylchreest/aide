@@ -20,6 +20,7 @@ import {
   getGlobalConfigPath,
   getProjectConfigPath,
   isAideConfigured,
+  isAidePluginEntry,
   pluginSpec,
   readConfig,
   writeConfig,
@@ -27,7 +28,8 @@ import {
 import { installCodex, isCodexConfigured } from "./codex-config.js";
 import { execFileSync } from "child_process";
 import { existsSync } from "fs";
-import { dirname, join } from "path";
+import { dirname, join, resolve } from "path";
+import { openCodeVersion } from "./status.js";
 import {
   compareVersions,
   getBaseVersion,
@@ -42,6 +44,7 @@ import {
 export interface InstallFlags {
   project?: boolean;
   noMcp?: boolean;
+  pluginPath?: string;
   platform?: "opencode" | "codex";
 }
 
@@ -117,6 +120,21 @@ function printBinaryStatus(status: BinaryStatus): void {
   }
 }
 
+// OpenCode V1 loads a file, while V2 resolves the package entry point.
+export function localPlugin(path: string, hostVersion = openCodeVersion()) {
+  const root = resolve(path);
+  const dir = isAidePluginEntry(root) ? root : join(root, "packages", "opencode-plugin");
+  const entry = join(dir, "src", "opencode", "index.ts");
+  const cli = join(dir, "src", "cli", "index.ts");
+  if (!isAidePluginEntry(dir) || !existsSync(entry) || !existsSync(cli) ||
+      !existsSync(join(dir, "bin", "aide-wrapper.ts"))) {
+    throw new Error(`No built Aide plugin at ${root}. Run bun run copy-src in packages/opencode-plugin.`);
+  }
+  const major = hostVersion?.match(/(\d+)\.\d+\.\d+/)?.[1];
+  if (!major) throw new Error("Cannot determine OpenCode version. Check opencode --version.");
+  return { dir, entry: major === "1" ? entry : dir, command: ["bun", cli, "mcp"] };
+}
+
 async function installOpenCode(flags: InstallFlags): Promise<void> {
   const configPath = flags.project
     ? getProjectConfigPath()
@@ -129,14 +147,16 @@ async function installOpenCode(flags: InstallFlags): Promise<void> {
   // gets pinned, so `bunx @jmylchreest/aide-plugin@latest install` is the
   // upgrade action for both the plugin and the MCP server.
   const version = getRunningPluginVersion();
-  const spec = pluginSpec(version);
+  const local = flags.pluginPath ? localPlugin(flags.pluginPath) : undefined;
+  const spec = local?.entry ?? pluginSpec(version);
 
   const existing = readConfig(configPath);
   const configDirectory = dirname(configPath);
   const before = isAideConfigured(existing, configDirectory);
   const pinnedBefore = configuredPluginVersion(existing, configDirectory);
-  const pluginNeedsRepin = before.plugin && pinnedBefore !== (version ?? "");
-  const updated = addAideToConfig(existing, { noMcp: flags.noMcp, version, configDirectory });
+  const target = local ? `local:${local.dir}` : version ?? "";
+  const pluginNeedsRepin = before.plugin && pinnedBefore !== target;
+  const updated = addAideToConfig(existing, { noMcp: flags.noMcp, version, configDirectory, local });
   const mcpNeedsUpdate = before.mcp && JSON.stringify(existing.mcp) !== JSON.stringify(updated.mcp);
 
   if (JSON.stringify(existing) === JSON.stringify(updated)) {
@@ -172,6 +192,10 @@ async function installOpenCode(flags: InstallFlags): Promise<void> {
   }
 
   console.log("");
+  if (local) {
+    console.log(`Local build: ${local.dir}. Restart OpenCode to load changes.`);
+    return;
+  }
   const status = await checkBinaryStatus();
   printBinaryStatus(status);
 

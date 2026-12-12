@@ -43,6 +43,7 @@ describe("syncMcpServers", () => {
   let projectDir: string;
 
   beforeEach(() => {
+    vi.stubEnv("CODEX_HOME", undefined);
     projectDir = mkdtempSync(join(tmpdir(), "aide-mcp-project-"));
     tempHome = mkdtempSync(join(tmpdir(), "aide-mcp-home-"));
     const configHome = join(tempHome, "xdg-config");

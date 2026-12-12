@@ -17,6 +17,7 @@ import {
 } from "fs";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
+import { getCodexGlobalConfigDir } from "../lib/codex-home.js";
 import { homedir } from "os";
 import * as TOML from "smol-toml";
 import whichSync from "which";
@@ -107,9 +108,7 @@ function resolvePluginCommand(): { bin: string; hookPrefix: string; mcpCommand: 
 // Config paths
 // =============================================================================
 
-export function getCodexGlobalConfigDir(): string {
-  return join(homedir(), ".codex");
-}
+export { getCodexGlobalConfigDir };
 
 export function getCodexProjectConfigDir(cwd?: string): string {
   return join(cwd || process.cwd(), ".codex");

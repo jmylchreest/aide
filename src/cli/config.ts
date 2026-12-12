@@ -212,10 +212,15 @@ function repinPlugin<T extends LegacyPluginEntry | NativePluginEntry>(
  */
 export function addAideToConfig(
   config: OpenCodeConfig,
-  options: { noMcp?: boolean; version?: string | null; configDirectory?: string } = {},
+  options: {
+    noMcp?: boolean;
+    version?: string | null;
+    configDirectory?: string;
+    local?: { entry: string; command: string[] };
+  } = {},
 ): OpenCodeConfig {
   const result = { ...config };
-  const spec = pluginSpec(options.version);
+  const spec = options.local?.entry ?? pluginSpec(options.version);
 
   // Ensure schema
   if (!result.$schema) {
@@ -241,7 +246,7 @@ export function addAideToConfig(
   }
 
   if (!options.noMcp) {
-    const command = mcpCommand(options.version);
+    const command = options.local?.command ?? mcpCommand(options.version);
     const mcp = { ...config.mcp };
     const legacy = mcp.aide;
     const servers = nativeMcpServers(mcp.servers);
