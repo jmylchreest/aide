@@ -47,7 +47,7 @@ type Config struct {
 	IndexWorkers int `koanf:"index_workers"`
 
 	Code        CodeConfig        `koanf:"code"`
-	Pprof       PprofConfig       `koanf:"pprof"`
+	Diagnostics DiagnosticsConfig `koanf:"diagnostics"`
 	Grammar     GrammarConfig     `koanf:"grammar"`
 	Share       ShareConfig       `koanf:"share"`
 	Memory      MemoryConfig      `koanf:"memory"`
@@ -238,10 +238,10 @@ func (c CodeConfig) RespectGitignoreEnabled() bool {
 	return resolveBool(c.RespectGitignore, true)
 }
 
-// PprofConfig groups pprof http server tunables (AIDE_PPROF_*).
-type PprofConfig struct {
-	Enable bool   `koanf:"enable"`
-	Addr   string `koanf:"addr"`
+// DiagnosticsConfig controls daemon profiling at startup.
+type DiagnosticsConfig struct {
+	AutoArm bool   `koanf:"auto_arm"`
+	Addr    string `koanf:"addr"`
 }
 
 // GrammarConfig groups grammar-download tunables (AIDE_GRAMMAR_*).
@@ -431,7 +431,8 @@ func (c CodeConfig) WatchDelayDuration(fallback time.Duration) time.Duration {
 // rewritten as <section>.<rest_with_underscores_kept>.
 var envSections = map[string]struct{}{
 	"code":        {},
-	"pprof":       {},
+	"diagnostics": {},
+	"pprof":       {}, // Recognize retired keys for the migration notice.
 	"grammar":     {},
 	"share":       {},
 	"memory":      {},
@@ -619,6 +620,9 @@ func Load(projectRoot string) (*Config, error) {
 		return nil, err
 	}
 
+	if k.Exists("pprof.enable") || k.Exists("pprof.addr") {
+		fmt.Fprintln(os.Stderr, "AIDE: pprof.enable/addr and AIDE_PPROF_ENABLE/ADDR are retired; remove them. To start the flight recorder and pprof together, set diagnostics.auto_arm=true (AIDE_DIAGNOSTICS_AUTO_ARM=1), optionally with diagnostics.addr (AIDE_DIAGNOSTICS_ADDR).")
+	}
 	cfg := &Config{}
 	if err := k.Unmarshal("", cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal config: %w", err)

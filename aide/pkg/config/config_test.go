@@ -35,8 +35,8 @@ func TestEnvToKey(t *testing.T) {
 		{"AIDE_CODE_WATCH_DELAY", "code.watch_delay"},
 		{"AIDE_CODE_STORE_DISABLE", "code.store_disable"},
 		{"AIDE_CODE_STORE_SYNC", "code.store_sync"},
-		{"AIDE_PPROF_ENABLE", "pprof.enable"},
-		{"AIDE_PPROF_ADDR", "pprof.addr"},
+		{"AIDE_DIAGNOSTICS_AUTO_ARM", "diagnostics.auto_arm"},
+		{"AIDE_DIAGNOSTICS_ADDR", "diagnostics.addr"},
 		{"AIDE_GRAMMAR_URL", "grammar.url"},
 		{"AIDE_GRAMMAR_AUTO_DOWNLOAD", "grammar.auto_download"},
 		{"AIDE_SHARE_AUTO_IMPORT", "share.auto_import"},
@@ -60,8 +60,8 @@ func TestLoad_FromEnv(t *testing.T) {
 	t.Setenv("AIDE_CODE_WATCH", "1")
 	t.Setenv("AIDE_CODE_WATCH_PATHS", "src,pkg")
 	t.Setenv("AIDE_CODE_WATCH_DELAY", "500ms")
-	t.Setenv("AIDE_PPROF_ENABLE", "1")
-	t.Setenv("AIDE_PPROF_ADDR", ":6060")
+	t.Setenv("AIDE_DIAGNOSTICS_AUTO_ARM", "1")
+	t.Setenv("AIDE_DIAGNOSTICS_ADDR", ":6060")
 	t.Setenv("AIDE_INDEX_NON_VCS", "1")
 	t.Setenv("AIDE_GRAMMAR_AUTO_DOWNLOAD", "yes")
 	t.Setenv("AIDE_MEMORY_SCORING_ENABLED", "0")
@@ -91,8 +91,8 @@ func TestLoad_FromEnv(t *testing.T) {
 	if got := cfg.Code.WatchDelayDuration(0); got.String() != "500ms" {
 		t.Errorf("WatchDelayDuration = %v", got)
 	}
-	if !cfg.Pprof.Enable || cfg.Pprof.Addr != ":6060" {
-		t.Errorf("Pprof = %+v", cfg.Pprof)
+	if !cfg.Diagnostics.AutoArm || cfg.Diagnostics.Addr != ":6060" {
+		t.Errorf("Pprof = %+v", cfg.Diagnostics)
 	}
 	if !cfg.IndexNonVCS {
 		t.Error("IndexNonVCS not set")
@@ -417,5 +417,18 @@ func TestLoad_GlobalLayerPrecedence(t *testing.T) {
 	}
 	if cfg.Mode != "env-mode" {
 		t.Errorf("env over files: Mode = %q, want env-mode", cfg.Mode)
+	}
+}
+
+func TestRetiredPprofSettingsDoNotArmDiagnostics(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("AIDE_PPROF_ENABLE", "1")
+	t.Setenv("AIDE_PPROF_ADDR", "127.0.0.1:6060")
+	cfg, err := Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Diagnostics.AutoArm || cfg.Diagnostics.Addr != "" {
+		t.Fatalf("retired settings affected diagnostics: %+v", cfg.Diagnostics)
 	}
 }

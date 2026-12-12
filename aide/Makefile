@@ -54,11 +54,6 @@ build-loom:
 	@mkdir -p $(BUILD_DIR)
 	$(GOBUILD) -ldflags "-s -w" -o "$(BUILD_DIR)/aide-loom$(if $(filter Windows_NT,$(OS)),.exe)" ./cmd/aide-loom
 
-build-pprof:
-	@echo "Building $(BINARY) with pprof support..."
-	@mkdir -p $(BUILD_DIR)
-	$(GOBUILD) -tags pprof $(LDFLAGS) -o $(BUILD_DIR)/$(BINARY) ./cmd/aide
-
 build-all: build-linux build-darwin build-windows
 
 build-linux:
@@ -178,7 +173,6 @@ help:
 	@echo ""
 	@echo "Usage:"
 	@echo "  make build        Build binary for current platform"
-	@echo "  make build-pprof  Build with pprof profiling support"
 	@echo "  make build-all    Build for all platforms"
 	@echo "  make test         Run tests"
 	@echo "  make test-coverage Run tests with coverage report"

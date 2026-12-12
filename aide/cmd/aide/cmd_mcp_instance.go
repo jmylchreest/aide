@@ -115,7 +115,10 @@ func (s *MCPServer) handleInstanceInfo(ctx context.Context, req *mcp.CallToolReq
 		PID:             os.Getpid(),
 		PPID:            os.Getppid(),
 		StartedAt:       version.StartTime,
-		PprofURL:        pprofURL(),
+	}
+
+	if owner := s.grpcServer.Load(); owner != nil {
+		info.PprofURL = owner.Diagnostics.URL()
 	}
 
 	if c, err := store.CheckoutInfo(s.dbPath, s.sourceRoot()); err == nil {

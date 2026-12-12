@@ -7,7 +7,7 @@
 #   make release-push VERSION=1.2.0  Bump to specific, commit, tag, and push
 #   make hooks                       Install git hooks (lefthook)
 
-.PHONY: release release-push build build-pprof build-web test test-ts test-go lint check-version check-release-needed hooks hooks-check bench bench-smoke
+.PHONY: release release-push build build-web test test-ts test-go lint check-version check-release-needed hooks hooks-check bench bench-smoke
 
 VERSION_FILES = package.json .claude-plugin/plugin.json .claude-plugin/marketplace.json .codex-plugin/plugin.json packages/opencode-plugin/package.json $(wildcard packages/aide-binary-*/package.json)
 
@@ -118,9 +118,6 @@ hooks-check:
 # Delegate to aide/ Makefile for Go targets
 build: hooks-check
 	$(MAKE) -C aide build
-
-build-pprof:
-	$(MAKE) -C aide build-pprof
 
 test: hooks-check test-go test-ts
 
