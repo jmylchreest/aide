@@ -442,12 +442,13 @@ binary link, memory and code index files, and MCP health and version. A missing
 daemon is normal outside a session. Store checks report file presence and size.
 Use `aide status` for live watcher and index statistics.
 
-Doctor looks for Codex SessionStart hooks, OpenCode MCP entries and enabled
+Doctor looks for Codex SessionStart hooks, enabled OpenCode MCP entries and enabled
 Claude Code plugins in user and project JSON files. These entries describe
 configuration only. A running assistant can be using different settings.
 Reports include local paths. Review them before sharing.
 
-Without `--fix`, doctor leaves the project untouched, including on first use.
+If an explicit project root is invalid, doctor reports an error and skips the
+fallback directory. Without `--fix`, doctor leaves the project untouched, including on first use.
 With `--fix`, it can create the link and its parent directories in a resolved
 project. It preserves existing files and links, leaves assistant configuration
 alone and never restarts sessions. Review a stale link before replacing it.

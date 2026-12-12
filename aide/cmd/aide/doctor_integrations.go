@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -30,7 +31,7 @@ func (r *doctorReport) integrations(source string) {
 	}
 	r.registration("codex", "SessionStart hook", codexHook,
 		filepath.Join(codex, "hooks.json"), filepath.Join(source, ".codex", "hooks.json"))
-	r.registration("opencode", "MCP entry", openCodeMCP,
+	r.registration("opencode", "enabled MCP entry", openCodeMCP,
 		filepath.Join(xdg, "opencode", "opencode.json"), filepath.Join(source, "opencode.json"))
 	r.registration("claude", "enabled plugin", claudePlugin,
 		filepath.Join(claude, "settings.json"), filepath.Join(source, ".claude", "settings.json"), filepath.Join(source, ".claude", "settings.local.json"))
@@ -79,6 +80,10 @@ func (r *doctorReport) registration(id, kind string, matches func(map[string]any
 	r.add(id, "ok", "Found "+kind+" in "+strings.Join(found, ", "), "")
 }
 
+// Recognise the global executable, bunx package and quoted development
+// launcher. A reference to aide-plugin in another command is insufficient.
+var codexSessionStart = regexp.MustCompile(`(?:^|[/\\ \t"'])(?:aide-plugin(?:@[^ \t"']+)?|src[/\\]cli[/\\]index\.ts)["']?\s+hook\s+session-start(?:\s|$)`)
+
 func codexHook(obj map[string]any) bool {
 	hooks, _ := obj["hooks"].(map[string]any)
 	groups, _ := hooks["SessionStart"].([]any)
@@ -88,7 +93,7 @@ func codexHook(obj map[string]any) bool {
 		for _, entry := range commands {
 			h, _ := entry.(map[string]any)
 			cmd, _ := h["command"].(string)
-			if strings.Contains(cmd, "aide-plugin") || strings.Contains(cmd, "index.ts hook session-start") {
+			if codexSessionStart.MatchString(cmd) {
 				return true
 			}
 		}
@@ -99,7 +104,13 @@ func codexHook(obj map[string]any) bool {
 func openCodeMCP(obj map[string]any) bool {
 	mcp, _ := obj["mcp"].(map[string]any)
 	servers, _ := mcp["servers"].(map[string]any)
-	return mcp["aide"] != nil || servers["aide"] != nil
+	for _, entries := range []map[string]any{mcp, servers} {
+		entry, ok := entries["aide"].(map[string]any)
+		if ok && entry["enabled"] != false && entry["disabled"] != true {
+			return true
+		}
+	}
+	return false
 }
 
 func claudePlugin(obj map[string]any) bool {
