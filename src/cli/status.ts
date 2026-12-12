@@ -15,6 +15,7 @@ import {
 } from "./config.js";
 import {
   isCodexConfigured,
+  isCodexPluginManaged,
   getCodexConfigTomlPath,
   getCodexHooksJsonPath,
 } from "./codex-config.js";
@@ -99,16 +100,23 @@ function showOpenCodeStatus(): void {
   showOpenCodeConfig(projectPath, running);
 }
 
+function describeCodexMcp(registered: boolean, managed: boolean, project = false): string {
+  if (!managed) return registered ? "registered" : "not found";
+  if (registered) return "plugin-managed (duplicate in config.toml)";
+  return project ? "using user plugin" : "plugin-managed";
+}
+
 function showCodexStatus(): void {
   console.log("aide plugin status (Codex CLI)\n");
 
+  const managed = isCodexPluginManaged();
   const userConfig = getCodexConfigTomlPath("user");
   const userHooks = getCodexHooksJsonPath("user");
   const userStatus = isCodexConfigured("user");
 
   console.log(`User config:  ${userConfig}`);
   console.log(`User hooks:   ${userHooks}`);
-  console.log(`  mcp:   ${userStatus.mcp ? "registered" : "not found"}`);
+  console.log(`  mcp:   ${describeCodexMcp(userStatus.mcp, managed)}`);
   console.log(`  hooks: ${userStatus.hooks ? "registered" : "not found"}`);
 
   console.log();
@@ -119,7 +127,7 @@ function showCodexStatus(): void {
 
   console.log(`Project config: ${projectConfig}`);
   console.log(`Project hooks:  ${projectHooks}`);
-  console.log(`  mcp:   ${projectStatus.mcp ? "registered" : "not found"}`);
+  console.log(`  mcp:   ${describeCodexMcp(projectStatus.mcp, managed, true)}`);
   console.log(`  hooks: ${projectStatus.hooks ? "registered" : "not found"}`);
 }
 
