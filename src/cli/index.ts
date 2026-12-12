@@ -10,35 +10,51 @@
  *   aide-plugin hook <name>                            # Dispatch hook (Codex CLI)
  */
 
+import { parseArgs } from "node:util";
 import { dispatchHook, listHooks } from "./hook.js";
 
 const args = process.argv.slice(2);
 const command = args[0];
 
-type Platform = "opencode" | "codex";
-
-function detectPlatform(): Platform {
-  const idx = args.indexOf("--platform");
-  if (idx !== -1 && args[idx + 1]) {
-    const val = args[idx + 1] as string;
-    if (val === "codex" || val === "opencode") return val;
-    console.error(`Unknown platform: ${val}. Use "opencode" or "codex".`);
-    process.exit(1);
+function parseConfigFlags() {
+  const { values, positionals } = parseArgs({
+    args: args.slice(1),
+    allowPositionals: true,
+    options: {
+      platform: { type: "string", multiple: true },
+      project: { type: "boolean" },
+      "no-mcp": { type: "boolean" },
+      "plugin-path": { type: "string" },
+    },
+  });
+  if (positionals.length + (values.platform?.length ?? 0) > 1) {
+    throw new Error(
+      "Specify one platform, either positionally or with --platform.",
+    );
   }
-
-  // Positional form: `install codex`, `status opencode`
-  if (["install", "uninstall", "status"].includes(command ?? "")) {
-    const pos = args[1];
-    if (pos && !pos.startsWith("-")) {
-      if (pos === "codex" || pos === "opencode") return pos;
-      console.error(`Unknown platform: ${pos}. Use "opencode" or "codex".`);
-      process.exit(1);
-    }
+  const platform =
+    values.platform?.[0] ??
+    positionals[0] ??
+    (process.env.CODEX_HOME || process.env.CODEX_SANDBOX_TYPE
+      ? "codex"
+      : "opencode");
+  if (platform !== "opencode" && platform !== "codex") {
+    throw new Error('Use "opencode" or "codex" as the platform.');
   }
-
-  if (process.env.CODEX_HOME || process.env.CODEX_SANDBOX_TYPE) return "codex";
-
-  return "opencode";
+  const pluginPath = values["plugin-path"];
+  const noMcp = values["no-mcp"];
+  if (
+    (pluginPath !== undefined || noMcp) &&
+    (command !== "install" || platform !== "opencode")
+  ) {
+    throw new Error(
+      "--plugin-path and --no-mcp are only supported by install opencode.",
+    );
+  }
+  if (pluginPath !== undefined && !pluginPath.trim()) {
+    throw new Error("--plugin-path requires a directory.");
+  }
+  return { platform, project: values.project, noMcp, pluginPath } as const;
 }
 
 function printUsage(): void {
@@ -56,7 +72,8 @@ Options:
   --platform codex|opencode   Target platform (also accepted positionally,
                               e.g. \`install codex\`; auto-detected if omitted)
   --project                   Apply to project-level config instead of global
-  --no-mcp                    Skip MCP server registration (plugin only)
+  --no-mcp                    Skip MCP registration (OpenCode install)
+  --plugin-path <directory>   Use a local Aide build (OpenCode install)
 
 Available hooks:
   ${listHooks().join(", ")}
@@ -69,21 +86,23 @@ Examples:
 }
 
 async function main(): Promise<void> {
-  const flags = {
-    project: args.includes("--project"),
-    noMcp: args.includes("--no-mcp"),
-    platform: detectPlatform(),
-  };
+  if (
+    ["install", "uninstall", "status"].includes(command ?? "") &&
+    args.slice(1).some((arg) => arg === "--help" || arg === "-h")
+  ) {
+    printUsage();
+    return;
+  }
 
   switch (command) {
     case "install":
-      await (await import("./install.js")).install(flags);
+      await (await import("./install.js")).install(parseConfigFlags());
       break;
     case "uninstall":
-      await (await import("./uninstall.js")).uninstall(flags);
+      await (await import("./uninstall.js")).uninstall(parseConfigFlags());
       break;
     case "status":
-      await (await import("./status.js")).status(flags);
+      await (await import("./status.js")).status(parseConfigFlags());
       break;
     case "mcp":
       await (await import("./mcp.js")).mcp(args.slice(1));

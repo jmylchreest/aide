@@ -43,6 +43,7 @@ describe("syncMcpServers", () => {
   let projectDir: string;
 
   beforeEach(() => {
+    vi.stubEnv("CODEX_HOME", undefined);
     projectDir = mkdtempSync(join(tmpdir(), "aide-mcp-project-"));
     tempHome = mkdtempSync(join(tmpdir(), "aide-mcp-home-"));
     const configHome = join(tempHome, "xdg-config");
@@ -57,6 +58,26 @@ describe("syncMcpServers", () => {
     vi.unstubAllEnvs();
     rmSync(projectDir, { recursive: true, force: true });
     rmSync(tempHome, { recursive: true, force: true });
+  });
+
+  it("does not propagate deletions or overwrite a broken CODEX_HOME config", async () => {
+    const { syncMcpServers } = await import("../core/mcp-sync.js");
+    const dir = join(tempHome, "custom");
+    mkdirSync(dir);
+    vi.stubEnv("CODEX_HOME", dir);
+    const path = join(dir, "config.toml");
+    writeFileSync(path, '[mcp_servers.example]\ncommand = "example"\n');
+    syncMcpServers("codex", projectDir);
+    const canonical = join(tempHome, ".aide", "config", "mcp.json");
+    const journal = join(tempHome, ".aide", "config", "mcp-sync.journal.json");
+    const original = readFileSync(canonical, "utf8");
+    expect(JSON.parse(original).mcpServers.example.command).toBe("example");
+    const snapshot = readFileSync(journal, "utf8");
+    writeFileSync(path, "[broken");
+    expect(syncMcpServers("codex", projectDir).user.modified).toBe(false);
+    expect(readFileSync(path, "utf8")).toBe("[broken");
+    expect(readFileSync(canonical, "utf8")).toBe(original);
+    expect(readFileSync(journal, "utf8")).toBe(snapshot);
   });
 
   it("preserves native and mixed OpenCode MCP entries and settings when importing a server", async () => {

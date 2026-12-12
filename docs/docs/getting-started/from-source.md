@@ -133,7 +133,17 @@ claude --plugin-dir /path/to/aide
 ### OpenCode
 
 ```bash
-bunx @jmylchreest/aide-plugin@latest install --plugin-path /path/to/aide
+# From the checkout root, with opencode on PATH
+(cd packages/opencode-plugin && bun run copy-src)
+bun src/cli/index.ts install opencode --project --plugin-path .
+```
+
+Repeat the copy step after editing source and restart OpenCode. The installer
+selects the entry file for V1 or the package directory for V2 and points MCP
+at the same local build. To return to a release, run:
+
+```bash
+bunx @jmylchreest/aide-plugin@latest install opencode --project
 ```
 
 :::note

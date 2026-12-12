@@ -99,7 +99,7 @@ export function isAidePluginEntry(
  * plugin package directory (V2 loads directories) or to a file inside it
  * (V1 loads files). Returns the package directory, or null.
  */
-function localAidePluginPath(entry: string, configDirectory?: string): string | null {
+export function localAidePluginPath(entry: string, configDirectory?: string): string | null {
   let path = entry;
   try {
     if (entry.startsWith("file:")) path = fileURLToPath(entry);
@@ -212,10 +212,15 @@ function repinPlugin<T extends LegacyPluginEntry | NativePluginEntry>(
  */
 export function addAideToConfig(
   config: OpenCodeConfig,
-  options: { noMcp?: boolean; version?: string | null; configDirectory?: string } = {},
+  options: {
+    noMcp?: boolean;
+    version?: string | null;
+    configDirectory?: string;
+    local?: { entry: string; command: string[] };
+  } = {},
 ): OpenCodeConfig {
   const result = { ...config };
-  const spec = pluginSpec(options.version);
+  const spec = options.local?.entry ?? pluginSpec(options.version);
 
   // Ensure schema
   if (!result.$schema) {
@@ -241,7 +246,7 @@ export function addAideToConfig(
   }
 
   if (!options.noMcp) {
-    const command = mcpCommand(options.version);
+    const command = options.local?.command ?? mcpCommand(options.version);
     const mcp = { ...config.mcp };
     const legacy = mcp.aide;
     const servers = nativeMcpServers(mcp.servers);

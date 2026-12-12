@@ -26,6 +26,7 @@ import {
 import { join, dirname } from "path";
 import { homedir } from "os";
 import * as TOML from "smol-toml";
+import { getCodexGlobalConfigDir } from "../lib/codex-home.js";
 import { anchoredRoot } from "../lib/anchor.js";
 import { configRecord, getGlobalConfigPath, nativeMcpServers } from "../lib/opencode-config.js";
 
@@ -211,7 +212,7 @@ function getAssistantReadPaths(
   }
   if (platform === "codex") {
     return scope === "user"
-      ? [join(homedir(), ".codex", "config.toml")]
+      ? [join(getCodexGlobalConfigDir(), "config.toml")]
       : [join(cwd, ".codex", "config.toml")];
   }
   return [];
@@ -234,7 +235,7 @@ function getAssistantWritePaths(
   }
   if (platform === "codex") {
     return scope === "user"
-      ? [join(homedir(), ".codex", "config.toml")]
+      ? [join(getCodexGlobalConfigDir(), "config.toml")]
       : [join(cwd, ".codex", "config.toml")];
   }
   return [];
@@ -400,7 +401,7 @@ function readOpenCodeConfig(path: string): Record<string, CanonicalMcpServer> | 
  * KEY = "value"
  * ```
  */
-function readCodexConfig(path: string): Record<string, CanonicalMcpServer> {
+function readCodexConfig(path: string): Record<string, CanonicalMcpServer> | undefined {
   if (!existsSync(path)) return {};
 
   try {
@@ -410,14 +411,11 @@ function readCodexConfig(path: string): Record<string, CanonicalMcpServer> {
     const mcpServers = raw.mcp_servers as
       | Record<string, Record<string, unknown>>
       | undefined;
-    if (
-      typeof mcpServers !== "object" ||
-      mcpServers === null ||
-      Array.isArray(mcpServers)
-    )
-      return {};
+    if (mcpServers === undefined) return {};
+    if (!configRecord(mcpServers)) return undefined;
 
     for (const [name, def] of Object.entries(mcpServers)) {
+      if (!configRecord(def)) return undefined;
       const hasUrl = typeof def.url === "string";
       const isRemote = hasUrl;
 
@@ -436,7 +434,7 @@ function readCodexConfig(path: string): Record<string, CanonicalMcpServer> {
 
     return servers;
   } catch {
-    return {};
+    return undefined;
   }
 }
 
@@ -628,7 +626,7 @@ function updateOpenCodeEntry(
 function writeCodexConfig(
   path: string,
   servers: Record<string, CanonicalMcpServer>,
-): void {
+): boolean {
   const dir = dirname(path);
   if (!existsSync(dir)) {
     mkdirSync(dir, { recursive: true });
@@ -643,7 +641,7 @@ function writeCodexConfig(
         unknown
       >;
     } catch {
-      // Start fresh
+      return false;
     }
   }
 
@@ -671,6 +669,7 @@ function writeCodexConfig(
     path,
     TOML.stringify(existing as Record<string, unknown>) + "\n",
   );
+  return true;
 }
 
 /**
@@ -684,7 +683,7 @@ function writeAssistantConfig(
 ): boolean {
   if (platform === "opencode") return writeOpenCodeConfig(path, servers, previousCanonical);
   if (platform === "claude-code") writeClaudeConfig(path, servers);
-  else if (platform === "codex") writeCodexConfig(path, servers);
+  else if (platform === "codex") return writeCodexConfig(path, servers);
   return true;
 }
 

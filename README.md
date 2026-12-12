@@ -240,7 +240,8 @@ bun install && bun run build
 claude --plugin-dir /path/to/aide
 
 # OpenCode
-bunx @jmylchreest/aide-plugin@latest install --project
+(cd packages/opencode-plugin && bun run copy-src)
+bun src/cli/index.ts install opencode --project --plugin-path .
 ```
 
 ## Troubleshooting

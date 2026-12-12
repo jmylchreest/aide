@@ -39,12 +39,14 @@ describe("Codex TOML MCP sync", () => {
   let projectDir: string;
 
   beforeEach(() => {
+    vi.stubEnv("CODEX_HOME", undefined);
     projectDir = mkdtempSync(join(tmpdir(), "aide-codex-project-"));
     tempHome = mkdtempSync(join(tmpdir(), "aide-codex-home-"));
     resetModules();
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     rmSync(projectDir, { recursive: true, force: true });
     rmSync(tempHome, { recursive: true, force: true });
   });
@@ -282,12 +284,14 @@ describe("Codex config generator", () => {
   let projectDir: string;
 
   beforeEach(() => {
+    vi.stubEnv("CODEX_HOME", undefined);
     projectDir = mkdtempSync(join(tmpdir(), "aide-codex-gen-"));
     tempHome = mkdtempSync(join(tmpdir(), "aide-codex-gen-home-"));
     resetModules();
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     rmSync(projectDir, { recursive: true, force: true });
     rmSync(tempHome, { recursive: true, force: true });
   });
