@@ -14,15 +14,19 @@ const GROUP_BUCKET_MS = 5000;
 
 interface InjectionGroup {
   key: string;
-  firstTimestamp: string;
-  lastTimestamp: string;
   source: string;
   sessionId?: string;
   totalTokens: number;
   items: ObserveEventItem[];
 }
 
-function groupInjections(events: ObserveEventItem[]): InjectionGroup[] {
+function injectionScore(event: ObserveEventItem): number {
+  const raw = event.attrs?.score_at_injection?.trim();
+  const score = raw ? Number(raw) : NaN;
+  return Number.isFinite(score) ? score : -Infinity;
+}
+
+function groupInjections(events: ObserveEventItem[], sort: string): InjectionGroup[] {
   const map = new Map<string, InjectionGroup>();
   for (const ev of events) {
     const t = new Date(ev.timestamp).getTime();
@@ -34,13 +38,9 @@ function groupInjections(events: ObserveEventItem[]): InjectionGroup[] {
     if (existing) {
       existing.items.push(ev);
       existing.totalTokens += ev.tokens ?? 0;
-      if (ev.timestamp < existing.firstTimestamp) existing.firstTimestamp = ev.timestamp;
-      if (ev.timestamp > existing.lastTimestamp) existing.lastTimestamp = ev.timestamp;
     } else {
       map.set(key, {
         key,
-        firstTimestamp: ev.timestamp,
-        lastTimestamp: ev.timestamp,
         source,
         sessionId: ev.session_id,
         totalTokens: ev.tokens ?? 0,
@@ -48,9 +48,20 @@ function groupInjections(events: ObserveEventItem[]): InjectionGroup[] {
       });
     }
   }
-  return Array.from(map.values()).sort((a, b) =>
-    a.lastTimestamp > b.lastTimestamp ? -1 : 1,
-  );
+  const direction = sort === "oldest" ? 1 : -1;
+  const compare = (a: ObserveEventItem, b: ObserveEventItem) => {
+    if (sort === "score") {
+      const byScore = injectionScore(b) - injectionScore(a);
+      if (byScore) return byScore;
+    }
+    const aTime = Date.parse(a.timestamp);
+    const bTime = Date.parse(b.timestamp);
+    const invalidOrder = Number(Number.isNaN(aTime)) - Number(Number.isNaN(bTime));
+    return invalidOrder || direction * (aTime - bTime || a.id.localeCompare(b.id));
+  };
+  const groups = Array.from(map.values());
+  for (const group of groups) group.items.sort(compare);
+  return groups.sort((a, b) => compare(a.items[0], b.items[0]));
 }
 
 const SOURCE_OPTIONS = [
@@ -82,6 +93,7 @@ const NEXT_CALLS_WINDOW = 10;
 export function InjectionLogPage() {
   const { project } = useParams<{ project: string }>();
 
+  const [sort, setSort] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
   const [sessionFilter, setSessionFilter] = useState("");
   const [textQuery, setTextQuery] = useState("");
@@ -132,7 +144,7 @@ export function InjectionLogPage() {
     [filtered, selectedID],
   );
 
-  const groups = useMemo(() => groupInjections(filtered), [filtered]);
+  const groups = useMemo(() => groupInjections(filtered, sort), [filtered, sort]);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const toggleGroup = useCallback((key: string) => {
     setCollapsed((m) => ({ ...m, [key]: !m[key] }));
@@ -153,6 +165,15 @@ export function InjectionLogPage() {
         onQueryChange={setTextQuery}
         placeholder="Filter by name, session, content preview, source id..."
         dropdowns={[
+          {
+            value: sort,
+            onChange: setSort,
+            placeholder: "Received · newest first",
+            options: [
+              { value: "oldest", label: "Received · oldest first" },
+              { value: "score", label: "Injection score · highest first" },
+            ],
+          },
           {
             value: sourceFilter,
             onChange: setSourceFilter,
@@ -201,7 +222,7 @@ export function InjectionLogPage() {
                       <ChevronDown className="w-3 h-3 text-aide-text-dim shrink-0" />
                     )}
                     <span className="text-[0.6rem] text-aide-text-dim tabular-nums shrink-0">
-                      {formatTimestamp(group.firstTimestamp)}
+                      {formatTimestamp(group.items[0].timestamp)}
                     </span>
                     <PathLabel path={group.source} className="text-xs text-aide-text flex-1 basis-full sm:basis-0" />
                     {group.sessionId && (
@@ -257,6 +278,9 @@ export function InjectionLogPage() {
                             <span className={`text-[0.6rem] rounded px-1.5 py-0.5 shrink-0 ${colourClass}`}>
                               {source}
                             </span>
+                            <time dateTime={ev.timestamp} title={formatTimestamp(ev.timestamp)} className="text-[0.6rem] text-aide-text-dim tabular-nums shrink-0">
+                              {formatTimestamp(ev.timestamp).split(" ").at(1) ?? ev.timestamp}
+                            </time>
                             <span title={ev.name} className="text-xs text-aide-text font-mono truncate min-w-0 flex-1">
                               {ev.name || <em className="text-aide-text-dim">(unnamed)</em>}
                             </span>
