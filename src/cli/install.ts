@@ -20,14 +20,14 @@ import {
   getGlobalConfigPath,
   getProjectConfigPath,
   isAideConfigured,
-  isAidePluginEntry,
+  localAidePluginPath,
   pluginSpec,
   readConfig,
   writeConfig,
 } from "./config.js";
 import { installCodex, isCodexConfigured } from "./codex-config.js";
 import { execFileSync } from "child_process";
-import { existsSync } from "fs";
+import { existsSync, statSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { openCodeVersion } from "./status.js";
 import {
@@ -123,15 +123,20 @@ function printBinaryStatus(status: BinaryStatus): void {
 // OpenCode V1 loads a file, while V2 resolves the package entry point.
 export function localPlugin(path: string, hostVersion = openCodeVersion()) {
   const root = resolve(path);
-  const dir = isAidePluginEntry(root) ? root : join(root, "packages", "opencode-plugin");
+  const dir = localAidePluginPath(root) === root
+    ? root
+    : join(root, "packages", "opencode-plugin");
   const entry = join(dir, "src", "opencode", "index.ts");
   const cli = join(dir, "src", "cli", "index.ts");
-  if (!isAidePluginEntry(dir) || !existsSync(entry) || !existsSync(cli) ||
-      !existsSync(join(dir, "bin", "aide-wrapper.ts"))) {
+  const required = [entry, cli, join(dir, "bin", "aide-wrapper.ts")];
+  if (localAidePluginPath(dir) !== dir ||
+      !required.every((file) => statSync(file, { throwIfNoEntry: false })?.isFile())) {
     throw new Error(`No built Aide plugin at ${root}. Run bun run copy-src in packages/opencode-plugin.`);
   }
   const major = hostVersion?.match(/(\d+)\.\d+\.\d+/)?.[1];
-  if (!major) throw new Error("Cannot determine OpenCode version. Check opencode --version.");
+  if (major !== "1" && major !== "2") {
+    throw new Error("Expected OpenCode V1 or V2. Check opencode --version.");
+  }
   return { dir, entry: major === "1" ? entry : dir, command: ["bun", cli, "mcp"] };
 }
 
@@ -172,7 +177,9 @@ async function installOpenCode(flags: InstallFlags): Promise<void> {
     if (!before.plugin && after.plugin) {
       console.log(`  + Added "${spec}" to plugin array`);
     } else if (pluginNeedsRepin) {
-      const was = pinnedBefore ? `v${pinnedBefore}` : "unpinned";
+      const was = pinnedBefore?.startsWith("local:")
+        ? pinnedBefore
+        : pinnedBefore ? `v${pinnedBefore}` : "unpinned";
       console.log(`  ~ Re-pinned plugin to ${spec} (was ${was})`);
     } else {
       console.log(`  = Plugin already registered (${spec})`);

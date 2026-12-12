@@ -99,7 +99,7 @@ export function isAidePluginEntry(
  * plugin package directory (V2 loads directories) or to a file inside it
  * (V1 loads files). Returns the package directory, or null.
  */
-function localAidePluginPath(entry: string, configDirectory?: string): string | null {
+export function localAidePluginPath(entry: string, configDirectory?: string): string | null {
   let path = entry;
   try {
     if (entry.startsWith("file:")) path = fileURLToPath(entry);
