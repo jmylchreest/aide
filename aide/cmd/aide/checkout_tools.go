@@ -43,7 +43,7 @@ func addCheckoutTool[In checkoutArguments, Out any](s *MCPServer, tool *mcp.Tool
 			result, _, toolErr := checkoutToolError(err)
 			return result, zero, toolErr
 		}
-		scoped, release, err := s.checkoutView(ctx, c.Root)
+		scoped, release, err := s.checkoutView(ctx, c.Root, tool.Name == "findings_list")
 		if err != nil {
 			return nil, zero, err
 		}

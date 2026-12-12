@@ -2,14 +2,19 @@ package grpcapi
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	git "github.com/go-git/go-git/v5"
+	"github.com/jmylchreest/aide/aide/pkg/checkout"
 	"github.com/jmylchreest/aide/aide/pkg/code"
+	"github.com/jmylchreest/aide/aide/pkg/findings"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -94,5 +99,88 @@ func TestCheckoutRouting(t *testing.T) {
 	syms, err := scoped.GetCodeStore().SearchSymbols("MainOnly", code.SearchOptions{})
 	if err != nil || len(syms) != 1 {
 		t.Fatalf("legacy main routing: %v %v", syms, err)
+	}
+}
+
+func TestStoredFindingsAvailableDuringCheckoutStartup(t *testing.T) {
+	root, wt := checkoutRoots(t)
+	srv := newCodeServiceFixture(t, root).server
+	started := make(chan struct{})
+	unblock := make(chan struct{})
+	var calls atomic.Int32
+	if err := srv.EnableCheckouts(root, func(*Server, checkout.Info) (func(), error) {
+		if calls.Add(1) == 1 {
+			close(started)
+		}
+		<-unblock
+		return nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.closeCheckouts()
+	defer close(unblock)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	scoped, release, err := srv.AcquireStoredFindingsCheckout(ctx, wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = scoped.GetFindingsStore().AddFinding(&findings.Finding{Analyzer: "test", Title: "persisted finding"})
+	release()
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	routed := metadata.NewIncomingContext(ctx, metadata.Pairs(checkoutRootKey, wt))
+	list, err := (&findingsServiceImpl{server: srv}).List(routed, &FindingListRequest{})
+	if err != nil || len(list.GetFindings()) != 1 || list.Findings[0].Title != "persisted finding" {
+		t.Fatalf("list during startup: %v, %v", list, err)
+	}
+	cancelled, stop := context.WithCancel(ctx)
+	stop()
+	if _, release, err := srv.AcquireCheckout(cancelled, wt); err == nil {
+		release()
+		t.Fatal("code checkout became available before reconciliation")
+	} else if !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("started %d reconciliations", calls.Load())
+	}
+}
+
+func TestCheckoutStartupRetriesFailures(t *testing.T) {
+	root, wt := checkoutRoots(t)
+	srv := newCodeServiceFixture(t, root).server
+	var calls atomic.Int32
+	var stopped atomic.Bool
+	transient := errors.New("transient reconciliation error")
+	if err := srv.EnableCheckouts(root, func(*Server, checkout.Info) (func(), error) {
+		if calls.Add(1) == 1 {
+			return nil, transient
+		}
+		return func() { stopped.Store(true) }, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.closeCheckouts()
+	if _, release, err := srv.AcquireCheckout(t.Context(), wt); err == nil {
+		release()
+		t.Fatal("startup should have failed")
+	} else if !errors.Is(err, transient) {
+		t.Fatal(err)
+	}
+	_, release, err := srv.AcquireCheckout(t.Context(), wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	srv.closeCheckouts()
+	if calls.Load() != 2 || !stopped.Load() {
+		t.Fatal("expected retry and watcher shutdown")
 	}
 }

@@ -22,6 +22,11 @@ import (
 
 func checkoutArgumentFixture(t *testing.T) (*MCPServer, string, string) {
 	t.Helper()
+	return checkoutArgumentFixtureWithGate(t, nil)
+}
+
+func checkoutArgumentFixtureWithGate(t *testing.T, startupGate <-chan struct{}) (*MCPServer, string, string) {
+	t.Helper()
 	s, cs, root := retrievalFixture(t)
 	if _, err := git.PlainInit(root, false); err != nil {
 		t.Fatal(err)
@@ -48,15 +53,30 @@ func checkoutArgumentFixture(t *testing.T) (*MCPServer, string, string) {
 	if err := shared.AddMemory(&memory.Memory{Content: "RepositorySharedMemory", Category: "learning"}); err != nil {
 		t.Fatal(err)
 	}
+	// The finding belongs to an earlier run and is already on disk before
+	// this daemon opens the checkout for the first time.
+	c, err := store.CheckoutInfo(s.dbPath, wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := store.NewCheckoutFindingsStore(filepath.Join(store.CheckoutDir(s.dbPath, c), "findings"), shared, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = fs.AddFinding(&findings.Finding{Analyzer: "test", Title: "OtherFinding", FilePath: "same.go"})
+	fs.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
 	primary := grpcapi.NewServer(shared, s.dbPath, "", s.grammarLoader)
 	primary.SetCodeStore(cs)
 	if err := primary.EnableCheckouts(root, func(scoped *grpcapi.Server, c checkout.Info) (func(), error) {
+		if startupGate != nil {
+			<-startupGate
+		}
 		idx := NewIndexerFromStore(scoped.GetCodeStore(), s.grammarLoader, c.Root)
 		defer idx.Close()
 		if _, err := idx.Reconcile(); err != nil {
-			return nil, err
-		}
-		if err := scoped.GetFindingsStore().AddFinding(&findings.Finding{Analyzer: "test", Title: "OtherFinding", FilePath: "same.go"}); err != nil {
 			return nil, err
 		}
 		if err := scoped.GetSurveyStore().AddEntry(&survey.Entry{Analyzer: "test", Kind: "module", Name: "OtherModule", Title: "OtherModule", FilePath: "same.go"}); err != nil {
@@ -257,5 +277,35 @@ func TestCheckoutHintValidation(t *testing.T) {
 		if _, err := canonicalCheckoutFile(filepath.Join(dangling, "file.go")); err == nil {
 			t.Fatal("dangling parent symlink accepted")
 		}
+	}
+}
+
+func TestMCPFindingsListDuringColdCheckoutReconciliation(t *testing.T) {
+	unblock := make(chan struct{})
+	s, _, wt := checkoutArgumentFixtureWithGate(t, unblock)
+	defer close(unblock)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := s.server.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ss.Close() })
+	client, err := mcp.NewClient(&mcp.Implementation{Name: "findings-reader", Version: "1"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close() })
+	result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "findings_list", Arguments: map[string]any{"checkout_root": wt}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError || len(result.Content) == 0 {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+	text, ok := result.Content[0].(*mcp.TextContent)
+	if !ok || !strings.Contains(text.Text, "OtherFinding") {
+		t.Fatalf("missing stored finding: %+v", result.Content)
 	}
 }

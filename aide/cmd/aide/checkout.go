@@ -43,10 +43,10 @@ func (s *MCPServer) requestCheckout(ctx context.Context, req *mcp.CallToolReques
 	if err != nil {
 		return nil, nil, err
 	}
-	return s.checkoutView(ctx, c.Root)
+	return s.checkoutView(ctx, c.Root, false)
 }
 
-func (s *MCPServer) checkoutView(ctx context.Context, root string) (*MCPServer, func(), error) {
+func (s *MCPServer) checkoutView(ctx context.Context, root string, storedFindingsOnly bool) (*MCPServer, func(), error) {
 	if root == s.sourceRoot() {
 		return s, func() {}, nil
 	}
@@ -55,7 +55,11 @@ func (s *MCPServer) checkoutView(ctx context.Context, root string) (*MCPServer, 
 	view.checkoutRoot = root
 	view.grammarLoader = s.grammarLoader
 	if primary := s.grpcSrv(); primary != nil {
-		scoped, release, err := primary.AcquireCheckout(ctx, root)
+		acquire := primary.AcquireCheckout
+		if storedFindingsOnly {
+			acquire = primary.AcquireStoredFindingsCheckout
+		}
+		scoped, release, err := acquire(ctx, root)
 		if err != nil {
 			return nil, nil, err
 		}
