@@ -21,6 +21,7 @@ func doctorFixture(t *testing.T) string {
 	t.Setenv("CODEX_HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("AIDE_PROJECT_ROOT", "")
 	t.Setenv("AIDE_FORCE_INIT", "0")
 	t.Setenv("AIDE_INDEX_WORKERS", "1")
 	t.Setenv("AIDE_CODE_STORE_ENABLED", "1")
@@ -50,7 +51,7 @@ func assertDoctorCheck(t *testing.T, r doctorReport, id, level string) {
 func TestDoctorReadOnly(t *testing.T) {
 	root := doctorFixture(t)
 	var out bytes.Buffer
-	if err := cmdDoctor(root, true, []string{"--json"}, &out); err != nil {
+	if err := cmdDoctor(anchorInfo{Root: root, HasMarker: true}, []string{"--json"}, &out); err != nil {
 		t.Fatal(err)
 	}
 	var report doctorReport
@@ -73,7 +74,7 @@ func TestDoctorFixGuardrails(t *testing.T) {
 	root := doctorFixture(t)
 	for _, args := range [][]string{{"--fix", "--help"}, {"--fix", "--typo"}, {"--fix", "--json"}} {
 		var out bytes.Buffer
-		err := cmdDoctor(root, false, args, &out)
+		err := cmdDoctor(anchorInfo{Root: root}, args, &out)
 		if (err == nil) != (args[1] == "--help") {
 			t.Fatalf("%v: %v", args, err)
 		}
@@ -114,7 +115,7 @@ func TestDoctorInvalidConfig(t *testing.T) {
 	root := doctorFixture(t)
 	doctorWrite(t, config.FilePath(root), `{"secret-value":`)
 	var out bytes.Buffer
-	if err := cmdDoctor(root, true, []string{"--json", "--fix"}, &out); err == nil {
+	if err := cmdDoctor(anchorInfo{Root: root, HasMarker: true}, []string{"--json", "--fix"}, &out); err == nil {
 		t.Fatal("invalid config accepted")
 	}
 	if !json.Valid(out.Bytes()) || strings.Contains(out.String(), "secret-value") {
@@ -148,4 +149,130 @@ func TestDoctorLiveDaemon(t *testing.T) {
 	r := diagnose(store.ProjectRootFromDB(db), true, false)
 	assertDoctorCheck(t, r, "memory", "ok")
 	assertDoctorCheck(t, r, "daemon", "ok")
+}
+
+func TestDoctorRejectsFallbackProject(t *testing.T) {
+	root := doctorFixture(t)
+	t.Setenv("AIDE_PROJECT_ROOT", filepath.Join(root, "missing"))
+	fallback := anchorInfo{Root: root, HasMarker: true, Source: "walk"}
+	for _, args := range [][]string{{"--json"}, {"--json", "--fix"}} {
+		var out bytes.Buffer
+		if err := cmdDoctor(fallback, args, &out); err == nil {
+			t.Fatal("accepted fallback project")
+		}
+		var r doctorReport
+		if err := json.Unmarshal(out.Bytes(), &r); err != nil {
+			t.Fatal(err)
+		}
+		assertDoctorCheck(t, r, "project", "error")
+		if _, err := os.Stat(filepath.Join(root, ".aide")); !os.IsNotExist(err) {
+			t.Fatal("wrote into fallback project")
+		}
+	}
+}
+
+func TestDoctorRegistrationEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		want    bool
+	}{
+		{"aide-plugin hook session-start", true},
+		{"bunx -y @jmylchreest/aide-plugin@0.2.4 hook session-start", true},
+		{`bun "/path with spaces/src/cli/index.ts" hook session-start`, true},
+		{`bun "C:\repo\src\cli\index.ts" hook session-start`, true},
+		{"other-aide-plugin hook session-start", false},
+		{"echo aide-plugin", false},
+		{"aide-plugin hook session-end", false},
+	} {
+		if got := codexSessionStart.MatchString(tc.command); got != tc.want {
+			t.Errorf("command %q matched = %v", tc.command, got)
+		}
+	}
+	for _, tc := range []struct {
+		data string
+		want bool
+	}{
+		{`{"mcp":{"aide":false}}`, false},
+		{`{"mcp":{"aide":{"enabled":false}}}`, false},
+		{`{"mcp":{"servers":{"aide":{"disabled":true}}}}`, false},
+		{`{"mcp":{"aide":{"enabled":true}}}`, true},
+		{`{"mcp":{"aide":{"enabled":false},"servers":{"aide":{"disabled":false}}}}`, true},
+	} {
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(tc.data), &obj); err != nil {
+			t.Fatal(err)
+		}
+		if got := openCodeMCP(obj); got != tc.want {
+			t.Errorf("config %s matched = %v", tc.data, got)
+		}
+	}
+}
+
+func TestDoctorEntryPointSkipsNormalStartup(t *testing.T) {
+	root := doctorFixture(t)
+	dir := filepath.Join(root, ".aide")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("AIDE_CODE_STORE_ENABLED", "0")
+	old := os.Args
+	defer func() { os.Args = old }()
+	os.Args = []string{"aide", "--project-root", root, "doctor", "--store=self"}
+	text := captureStdout(t, main)
+	for _, want := range []string{root, "Bun unavailable", "aide doctor --fix", "Code store disabled", "0 errors"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in %s", want, text)
+		}
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("normal startup ran: %v, %v", entries, err)
+	}
+}
+
+func TestDoctorDamagedProject(t *testing.T) {
+	root := doctorFixture(t)
+	doctorWrite(t, filepath.Join(root, legacyDBName), "")
+	doctorWrite(t, filepath.Join(root, ".aide", "local", "aide-checkout-id"), "broken")
+	if runtime.GOOS != "windows" {
+		path := filepath.Join(root, ".aide", "bin", "aide")
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("missing", path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := diagnose(root, true, true)
+	assertDoctorCheck(t, r, "memory", "warning")
+	assertDoctorCheck(t, r, "index", "error")
+	if runtime.GOOS != "windows" {
+		assertDoctorCheck(t, r, "binary", "warning")
+		if target, err := os.Readlink(filepath.Join(root, ".aide", "bin", "aide")); err != nil || target != "missing" {
+			t.Fatal("doctor changed an existing link")
+		}
+	}
+}
+
+func TestDoctorDefaultConfigPaths(t *testing.T) {
+	root := doctorFixture(t)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"CODEX_HOME", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"} {
+		t.Setenv(key, "")
+	}
+	doctorWrite(t, filepath.Join(home, ".codex", "hooks.json"), `{"hooks":`)
+	doctorWrite(t, filepath.Join(home, ".config", "opencode", "opencode.json"), `{"mcp":{"aide":{"enabled":true}}}`)
+	doctorWrite(t, filepath.Join(home, ".claude", "settings.json"), `{"enabledPlugins":{"aide@aide":false}}`)
+	doctorWrite(t, filepath.Join(root, ".codex", "hooks.json"), `{"hooks":{"SessionStart":[{"hooks":[{"command":"other"}]}]}}`)
+	r := diagnose(root, true, false)
+	assertDoctorCheck(t, r, "codex", "warning")
+	assertDoctorCheck(t, r, "opencode", "ok")
+	for _, c := range r.Checks {
+		if (c.ID == "claude" || c.ID == "codex") && c.Level == "ok" {
+			t.Fatalf("unexpected registration: %+v", c)
+		}
+	}
 }

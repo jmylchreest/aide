@@ -81,25 +81,22 @@ func main() {
 	// anchor chain (decision store-routing) — resolved here, at the single
 	// dbPath seam, so every subcommand routes uniformly.
 	resolved := resolveAnchor("")
-	projectRoot, hasMarker := resolved.Root, resolved.HasMarker
 	if hasStoreFlag {
 		target, err := resolveStoreTarget(resolved, storeSelector)
 		if err != nil {
 			fatal("%v", err)
 		}
-		projectRoot, hasMarker = target, true
+		resolved.Root, resolved.HasMarker = target, true
 	}
 	// Doctor must see missing files and invalid config before normal startup
 	// creates directories or refreshes the binary link.
 	if cmd == "doctor" {
-		if os.Getenv("AIDE_PROJECT_ROOT") != "" && resolved.Source != "env" && hasFlag(args, "--fix") {
-			fatal("aide doctor: refusing to repair a fallback project after an invalid root override")
-		}
-		if err := cmdDoctor(projectRoot, hasMarker, args, os.Stdout); err != nil {
+		if err := cmdDoctor(resolved, args, os.Stdout); err != nil {
 			fatal("%v", err)
 		}
 		return
 	}
+	projectRoot, hasMarker := resolved.Root, resolved.HasMarker
 	if _, err := config.Load(projectRoot); err != nil {
 		fmt.Fprintf(os.Stderr, "aide: warning: config load failed: %v\n", err)
 	}

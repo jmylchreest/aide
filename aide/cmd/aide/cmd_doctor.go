@@ -53,7 +53,7 @@ func (r *doctorReport) add(id, level, msg, action string) {
 	}
 }
 
-func cmdDoctor(root string, marked bool, args []string, out io.Writer) error {
+func cmdDoctor(project anchorInfo, args []string, out io.Writer) error {
 	var asJSON, fix bool
 	for _, arg := range args {
 		switch arg {
@@ -68,7 +68,16 @@ func cmdDoctor(root string, marked bool, args []string, out io.Writer) error {
 			return fmt.Errorf("unknown doctor option %q (see aide doctor --help)", arg)
 		}
 	}
-	r := diagnose(root, marked, fix)
+	var r doctorReport
+	if os.Getenv("AIDE_PROJECT_ROOT") != "" && project.Source != "env" {
+		// Other commands can fall back to the current project. A diagnostic
+		// report or repair targeting the wrong project would be misleading.
+		r.Version = version.Short()
+		r.Project = os.Getenv("AIDE_PROJECT_ROOT")
+		r.add("project", "error", "Invalid project root override", "Check --project-root or unset AIDE_PROJECT_ROOT.")
+	} else {
+		r = diagnose(project.Root, project.HasMarker, fix)
+	}
 	if asJSON {
 		if err := json.NewEncoder(out).Encode(r); err != nil {
 			return err
