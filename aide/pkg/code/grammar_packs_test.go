@@ -97,6 +97,11 @@ func TestGrammarPacks(t *testing.T) {
 		options = append(options, grammar.WithBaseURL(server.URL+"/{asset}"), grammar.WithVersion(version))
 	}
 	loader := grammar.NewCompositeLoader(options...)
+	t.Cleanup(func() {
+		if err := loader.Close(); err != nil {
+			t.Errorf("close grammar loader: %v", err)
+		}
+	})
 	parser := NewParser(loader)
 	defer parser.Close()
 	builtins := grammar.NewBuiltinRegistry()
