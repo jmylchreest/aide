@@ -109,7 +109,7 @@ def child_environment(root):
         "AIDE_CODE_WATCH": "false", "AIDE_CODE_WATCH_PATHS": "",
         "AIDE_INDEX_NON_VCS": "false", "AIDE_GRAMMAR_AUTO_DOWNLOAD": "0",
         "AIDE_CLEANUP_ENABLED": "false", "AIDE_MAINTENANCE_COMPACT_ON_EXIT": "false",
-        "AIDE_PPROF_ENABLE": "false",
+        "AIDE_DIAGNOSTICS_AUTO_ARM": "false",
     }
 
 

@@ -2,6 +2,7 @@ package grpcapi
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -172,5 +173,59 @@ func TestDiagnosticsRotationAfterPublish(t *testing.T) {
 		if entries[i].Name() != name {
 			t.Fatalf("entry %d: got %q, want %q", i, entries[i].Name(), name)
 		}
+	}
+}
+
+func TestPublishTracePersistentPruneFailure(t *testing.T) {
+	for _, count := range []int{maxRetainedTraces, maxRetainedTraces + 1} {
+		t.Run(fmt.Sprintf("%d existing", count), func(t *testing.T) {
+			dir := t.TempDir()
+			var previous []string
+			for i := 0; i < count; i++ {
+				path := filepath.Join(dir, fmt.Sprintf("stall-%d.trace", i))
+				if err := os.WriteFile(path, []byte("previous"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				previous = append(previous, path)
+			}
+			// Simulate an oldest path that became undeletable after ReadDir.
+			// A nonempty directory makes Remove fail even when tests run as root.
+			oldest := previous[0]
+			if err := os.Remove(oldest); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(oldest, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(oldest, "held"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			temp := filepath.Join(dir, ".capture-test")
+			for i := 0; i < 3; i++ {
+				if err := os.WriteFile(temp, []byte("new"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				target := filepath.Join(dir, fmt.Sprintf("stall-new-%d.trace", i))
+				if err := publishTrace(temp, target, previous); err == nil {
+					t.Fatal("expected prune failure")
+				}
+				if _, err := os.Stat(target); !os.IsNotExist(err) {
+					t.Fatalf("unexpected published trace: %v", err)
+				}
+			}
+			if err := os.Remove(filepath.Join(oldest, "held")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(temp, []byte("new"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := publishTrace(temp, filepath.Join(dir, "stall-recovered.trace"), previous); err != nil {
+				t.Fatal(err)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil || len(entries) != maxRetainedTraces {
+				t.Fatalf("after recovery: %v, %v", entries, err)
+			}
+		})
 	}
 }

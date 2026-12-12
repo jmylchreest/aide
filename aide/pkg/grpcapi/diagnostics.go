@@ -2,6 +2,7 @@ package grpcapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -24,6 +25,7 @@ import (
 )
 
 const stallThreshold = 1500 * time.Millisecond
+const maxRetainedTraces = 4
 
 type diagnosticsSession struct {
 	listener       net.Listener
@@ -254,18 +256,33 @@ func (d *Diagnostics) snapshot(s *diagnosticsSession, operation string) error {
 	}
 	name := "stall-" + time.Now().UTC().Format("20060102T150405.000000000") + "-" + strings.ReplaceAll(strings.Trim(operation, "/"), "/", "-") + ".trace"
 	target := filepath.Join(d.dir, name)
-	if err = os.Rename(f.Name(), target); err != nil {
+	if err := publishTrace(f.Name(), target, paths); err != nil {
 		return err
 	}
 	d.lastTrace = target
-	// Prune only after the replacement is visible so a failed publish preserves history.
-	for len(paths) >= 4 {
-		if err = os.Remove(paths[0]); err != nil {
-			return err
-		}
-		paths = paths[1:]
-	}
 	log.Printf("diagnostics capture operation=%s trace=%s", operation, name)
+	return nil
+}
+
+// previous is sorted oldest first. Preserve the last four good captures if
+// publication fails, including when recovering from an interrupted rotation.
+func publishTrace(temp, target string, previous []string) error {
+	for len(previous) > maxRetainedTraces {
+		if err := os.Remove(previous[0]); err != nil {
+			return fmt.Errorf("prune excess trace: %w", err)
+		}
+		previous = previous[1:]
+	}
+	if err := os.Rename(temp, target); err != nil {
+		return err
+	}
+	if len(previous) == maxRetainedTraces {
+		if err := os.Remove(previous[0]); err != nil {
+			// If rollback also fails, the next attempt must clear the excess
+			// above before it can publish another trace.
+			return errors.Join(fmt.Errorf("rotate oldest trace: %w", err), os.Remove(target))
+		}
+	}
 	return nil
 }
 
