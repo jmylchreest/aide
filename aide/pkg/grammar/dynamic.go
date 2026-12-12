@@ -2,14 +2,16 @@ package grammar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
-	"github.com/rogpeppe/go-internal/lockedfile"
+	"github.com/gofrs/flock"
 
 	tree_sitter "github.com/tree-sitter/go-tree-sitter"
 )
@@ -122,28 +124,33 @@ func (dl *DynamicLoader) Download(ctx context.Context, name string, pack *Pack) 
 
 // Keep this lock outside the directory that Remove deletes. All loaders sharing
 // the cache must lock the same file until the library, metadata and manifest agree.
-func (dl *DynamicLoader) lockGrammar(name string) (func(), error) {
+func (dl *DynamicLoader) lockGrammar(ctx context.Context, name string) (*flock.Flock, error) {
 	if !filepath.IsLocal(name) || filepath.Base(name) != name || strings.ContainsAny(name, "/\\") || strings.HasPrefix(name, ".") {
 		return nil, fmt.Errorf("invalid grammar name %q", name)
 	}
 	if err := os.MkdirAll(dl.dir, 0o755); err != nil {
 		return nil, err
 	}
-	return lockedfile.MutexAt(filepath.Join(dl.dir, ".grammar-"+name+".lock")).Lock()
+	lock := flock.New(filepath.Join(dl.dir, ".grammar-"+name+".lock"))
+	if _, err := lock.TryLockContext(ctx, 10*time.Millisecond); err != nil {
+		return nil, err
+	}
+	return lock, nil
 }
 
 func (dl *DynamicLoader) install(ctx context.Context, name string, pack *Pack, force bool) (bool, error) {
-	dl.mu.Lock()
-	defer dl.mu.Unlock()
-	unlock, err := dl.lockGrammar(name)
+	lock, err := dl.lockGrammar(ctx, name)
 	if err != nil {
-		// Read-only consumers may reuse a complete, current installation.
-		if !force && os.IsPermission(err) && dl.manifest.load() == nil && dl.isInstalledFreshLocked(name) {
+		if ctx.Err() != nil {
+			return false, &DownloadFailedError{Name: name, Err: ctx.Err()}
+		}
+		// Older read-only caches may lack a lock file but still have a usable grammar.
+		if !force && (os.IsPermission(err) || errors.Is(err, syscall.EROFS)) && dl.manifest.load() == nil && dl.isInstalledFresh(name) {
 			return false, nil
 		}
 		return false, err
 	}
-	defer unlock()
+	defer lock.Close()
 	if err := ctx.Err(); err != nil {
 		return false, &DownloadFailedError{Name: name, Err: err}
 	}
@@ -151,17 +158,17 @@ func (dl *DynamicLoader) install(ctx context.Context, name string, pack *Pack, f
 		if err := dl.manifest.load(); err != nil {
 			return false, err
 		}
-		if dl.isInstalledFreshLocked(name) {
+		if dl.isInstalledFresh(name) {
 			return false, nil
 		}
 	}
-	if err := dl.downloadLocked(ctx, name, pack); err != nil {
+	if err := dl.downloadUnderGrammarLock(ctx, name, pack); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
-func (dl *DynamicLoader) downloadLocked(ctx context.Context, name string, pack *Pack) error {
+func (dl *DynamicLoader) downloadUnderGrammarLock(ctx context.Context, name string, pack *Pack) error {
 	// Determine version — prefer loader-level version (from aide release),
 	// then "snapshot" as a safe fallback.
 	version := dl.version
@@ -174,6 +181,9 @@ func (dl *DynamicLoader) downloadLocked(ctx context.Context, name string, pack *
 	if err != nil {
 		return &DownloadFailedError{Name: name, Err: err}
 	}
+
+	dl.mu.Lock()
+	defer dl.mu.Unlock()
 
 	// Evict from in-memory cache so the new library gets loaded fresh.
 	// Do NOT close the old handle here: another goroutine may still hold its
@@ -238,14 +248,6 @@ func (dl *DynamicLoader) hasCompleteLibrary(entry *ManifestEntry) bool {
 // snapshot, in which case any installed entry is considered fresh).
 // Used by CompositeLoader.Install to short-circuit redundant downloads.
 func (dl *DynamicLoader) isInstalledFresh(name string) bool {
-	dl.mu.RLock()
-	defer dl.mu.RUnlock()
-
-	return dl.isInstalledFreshLocked(name)
-}
-
-func (dl *DynamicLoader) isInstalledFreshLocked(name string) bool {
-
 	entry := dl.manifest.get(name)
 	if entry == nil || !dl.hasCompleteLibrary(entry) {
 		return false
@@ -306,14 +308,13 @@ func (dl *DynamicLoader) Close() error {
 
 // Remove deletes a grammar's shared library, pack data, and manifest entry.
 func (dl *DynamicLoader) Remove(name string) error {
-	dl.mu.Lock()
-	defer dl.mu.Unlock()
-
-	unlock, err := dl.lockGrammar(name)
+	lock, err := dl.lockGrammar(context.Background(), name)
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer lock.Close()
+	dl.mu.Lock()
+	defer dl.mu.Unlock()
 
 	// Retire (don't close) the library handle if loaded: an in-flight parse
 	// may still hold its TSLanguage pointer even though we're removing the

@@ -432,28 +432,33 @@ func (cl *CompositeLoader) Installed() []GrammarInfo {
 // If the grammar is already installed and matches the current version,
 // Install is a no-op and does not fire the callback.
 func (cl *CompositeLoader) Install(ctx context.Context, name string) error {
+	_, err := cl.install(ctx, name)
+	return err
+}
+
+func (cl *CompositeLoader) install(ctx context.Context, name string) (bool, error) {
 	// Don't download built-in grammars
 	if cl.builtin.Has(name) {
-		return nil
+		return false, nil
 	}
 
 	pack := DefaultPackRegistry().Get(name)
 	if pack == nil {
-		return &GrammarNotFoundError{Name: name}
+		return false, &GrammarNotFoundError{Name: name}
 	}
 	if !pack.HasParser() {
-		return &GrammarMetadataOnlyError{Name: name}
+		return false, &GrammarMetadataOnlyError{Name: name}
 	}
 
 	installed, err := cl.dynamic.install(ctx, name, pack, false)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if installed && cl.onInstall != nil {
 		cl.onInstall(name)
 	}
 
-	return nil
+	return installed, nil
 }
 
 // Remove deletes a grammar from the local cache.
@@ -503,15 +508,15 @@ func (cl *CompositeLoader) InstallFromLock(ctx context.Context, lf *LockFile) ([
 	var installedNames []string
 	var errs []error
 	for _, name := range lf.Names() {
-		if cl.builtin.Has(name) || cl.dynamic.isInstalledFresh(name) {
-			continue
-		}
-		if err := cl.Install(ctx, name); err != nil {
+		installed, err := cl.install(ctx, name)
+		if err != nil {
 			// Record the failure but continue installing remaining grammars.
 			errs = append(errs, fmt.Errorf("installing %s: %w", name, err))
 			continue
 		}
-		installedNames = append(installedNames, name)
+		if installed {
+			installedNames = append(installedNames, name)
+		}
 	}
 	if len(errs) > 0 {
 		return installedNames, fmt.Errorf("%d grammar(s) failed to install: %w", len(errs), errors.Join(errs...))
