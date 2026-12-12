@@ -21,7 +21,7 @@ aide diagnostics stop
 
 Starting arms the Go flight recorder and prints the daemon PID and pprof URL. The default bind address is `127.0.0.1:0`, which lets the OS choose a free port. Use `--addr 127.0.0.1:6070` to request a particular port. A failed bind leaves diagnostics disarmed. Repeating start reports the existing session and its original expiry.
 
-While armed, a daemon RPC or recognized MCP tool call still running after 1.5 seconds triggers a trace snapshot. A cooldown limits automatic snapshots to one per minute. Use `snapshot` to save the recent execution timeline manually. Inspect a snapshot with `go tool trace <file>`. The daemon retains the latest four captures under `.aide/_logs/diagnostics/`, with a 32 MiB limit per file. Review traces locally before sharing them.
+While armed, a unary application RPC, a streaming code-index request, or a recognized MCP tool call still running after 1.5 seconds triggers a trace snapshot. Long-lived subscription streams are exempt. A cooldown limits automatic snapshots to one per minute. Use `snapshot` to save the recent execution timeline manually. Inspect a snapshot with `go tool trace <file>`. The daemon retains the latest four captures under `.aide/_logs/diagnostics/`, with a 32 MiB limit per file. Review traces locally before sharing them.
 
 Stopping the session or reaching its expiry closes the listener and disarms the recorder. For startup profiling, set `diagnostics.auto_arm=true` in AIDE config or `AIDE_DIAGNOSTICS_AUTO_ARM=1` in the daemon environment. Set a preferred loopback address with `diagnostics.addr` or `AIDE_DIAGNOSTICS_ADDR`. Environment values take precedence over the file, and an explicit start address overrides both.
 

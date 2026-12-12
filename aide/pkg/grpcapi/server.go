@@ -1434,6 +1434,8 @@ func (s *codeServiceImpl) Reconcile(ctx context.Context, req *CodeReconcileReque
 }
 
 func (s *codeServiceImpl) Index(req *CodeIndexRequest, stream grpc.ServerStreamingServer[CodeIndexEvent]) error {
+	// Index is a finite streaming RPC and bypasses the unary watchdog.
+	defer s.server.Diagnostics.Watch(CodeService_Index_FullMethodName)()
 	scoped, release, err := s.server.checkoutFor(stream.Context())
 	if err != nil {
 		return err

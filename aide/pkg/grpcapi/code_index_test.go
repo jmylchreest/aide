@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jmylchreest/aide/aide/pkg/code"
 	"github.com/jmylchreest/aide/aide/pkg/config"
@@ -59,7 +61,7 @@ func newCodeServiceFixture(t *testing.T, projDir string) *codeServiceImpl {
 	t.Cleanup(func() { cs.Close() })
 
 	loader := grammar.NewCompositeLoader()
-	srv := &Server{dbPath: dbPath, grammarLoader: loader}
+	srv := NewServer(nil, dbPath, "", loader)
 	srv.SetCodeStore(cs)
 	return &codeServiceImpl{server: srv, parser: code.NewParser(loader)}
 }
@@ -256,5 +258,45 @@ func TestCodeIndex_WorkerPoolMatchesSerial(t *testing.T) {
 	}
 	if parallelSyms != serialSyms {
 		t.Errorf("workers=4 SymbolsIndexed (%d) differs from workers=1 (%d)", parallelSyms, serialSyms)
+	}
+}
+
+func TestDiagnosticsCapturesPendingCodeIndex(t *testing.T) {
+	root := t.TempDir()
+	writeGoFile(t, filepath.Join(root, "a.go"), "package a\n")
+	svc := newCodeServiceFixture(t, root)
+	d := svc.server.Diagnostics
+	defer d.Close()
+	if _, err := d.Control(t.Context(), &DiagnosticsRequest{Action: "start"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Keep the real handler in its first progress send until the watchdog fires.
+	stream := &fakeIndexStream{ctx: t.Context()}
+	stream.onSend = func(event *CodeIndexEvent) {
+		if event.GetProgress() == nil {
+			return
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			status, err := d.Control(t.Context(), &DiagnosticsRequest{Action: "status"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status.LastTrace != "" {
+				if !strings.HasSuffix(status.LastTrace, "-aidememory.CodeService-Index.trace") {
+					t.Fatalf("unexpected capture %q", status.LastTrace)
+				}
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal("pending CodeService.Index did not trigger a capture")
+	}
+	if err := svc.Index(&CodeIndexRequest{Paths: []string{"a.go"}}, stream); err != nil {
+		t.Fatal(err)
+	}
+	if len(stream.events) != 2 || stream.events[0].GetProgress() == nil || stream.events[1].GetSummary() == nil {
+		t.Fatalf("unexpected index events: %v", stream.events)
 	}
 }
