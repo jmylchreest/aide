@@ -220,3 +220,25 @@ func TestMayExistPreservesUncertainRegistrations(t *testing.T) {
 		t.Fatal("different identity protects old checkout")
 	}
 }
+
+func TestLookupDoesNotRegisterCheckouts(t *testing.T) {
+	root, wt := fixture(t)
+	standalone := t.TempDir()
+	for _, tc := range [][2]string{{root, root}, {root, wt}, {standalone, standalone}} {
+		project, path := tc[0], tc[1]
+		if _, err := Lookup(project, path); !os.IsNotExist(err) {
+			t.Fatalf("fresh checkout %s: %v", path, err)
+		}
+		if _, err := os.Stat(filepath.Join(standalone, ".aide")); path == standalone && !os.IsNotExist(err) {
+			t.Fatal("lookup created local metadata")
+		}
+		registered, err := Resolve(project, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := Lookup(project, path)
+		if err != nil || got != registered {
+			t.Fatalf("lookup = %+v, %v, want %+v", got, err, registered)
+		}
+	}
+}
