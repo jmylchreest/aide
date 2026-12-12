@@ -205,7 +205,7 @@ func TestCompositeLoaderInstallBuiltinNoop(t *testing.T) {
 }
 
 func TestCompositeLoaderInstallUnknown(t *testing.T) {
-	cl := NewCompositeLoader(WithAutoDownload(false))
+	cl := NewCompositeLoader(WithAutoDownload(false), WithGrammarDir(t.TempDir()))
 
 	err := cl.Install(context.Background(), "nonexistent-lang")
 	if err == nil {

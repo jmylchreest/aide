@@ -1823,3 +1823,36 @@ func TestInstallFromReadOnlyCache(t *testing.T) {
 		t.Fatalf("got %d downloads, want 1", requests.Load())
 	}
 }
+
+func TestGeneratedLockFileReusesCachedCustomGrammar(t *testing.T) {
+	const name = "project-toml"
+	dir := t.TempDir()
+	library := LibraryFilename(name)
+	path := filepath.Join(dir, library)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("custom grammar fixture")
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+	setTestEntry(t, newManifestStore(dir), name, &ManifestEntry{File: library, BinarySize: int64(len(data)), CSymbol: "tree_sitter_toml", Version: "v1.0.0"})
+	loader := func() *CompositeLoader { return NewCompositeLoader(WithGrammarDir(dir), WithVersion("v1.0.0")) }
+	lf := loader().GenerateLockFile()
+	if lf.Grammars[name] == nil {
+		t.Fatal("custom grammar missing from generated lockfile")
+	}
+	fresh := loader()
+	names, err := fresh.InstallFromLock(t.Context(), lf)
+	if err != nil || len(names) != 0 {
+		t.Fatalf("replaying complete cache: installed %v, err %v", names, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	_, err = fresh.InstallFromLock(t.Context(), lf)
+	var missing *GrammarNotFoundError
+	if !errors.As(err, &missing) {
+		t.Fatalf("replaying incomplete cache: got %v, want missing grammar", err)
+	}
+}

@@ -442,15 +442,7 @@ func (cl *CompositeLoader) install(ctx context.Context, name string) (bool, erro
 		return false, nil
 	}
 
-	pack := DefaultPackRegistry().Get(name)
-	if pack == nil {
-		return false, &GrammarNotFoundError{Name: name}
-	}
-	if !pack.HasParser() {
-		return false, &GrammarMetadataOnlyError{Name: name}
-	}
-
-	installed, err := cl.dynamic.install(ctx, name, pack, false)
+	installed, err := cl.dynamic.install(ctx, name, nil, false)
 	if err != nil {
 		return false, err
 	}

@@ -161,6 +161,15 @@ func (dl *DynamicLoader) install(ctx context.Context, name string, pack *Pack, f
 		if dl.isInstalledFresh(name) {
 			return false, nil
 		}
+		// The manifest may contain a custom grammar that has no download
+		// definition in this process. Only resolve the pack for a cache miss.
+		pack = DefaultPackRegistry().Get(name)
+		if pack == nil {
+			return false, &GrammarNotFoundError{Name: name}
+		}
+		if !pack.HasParser() {
+			return false, &GrammarMetadataOnlyError{Name: name}
+		}
 	}
 	if err := dl.downloadUnderGrammarLock(ctx, name, pack); err != nil {
 		return false, err
