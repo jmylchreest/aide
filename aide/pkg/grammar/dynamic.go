@@ -2,11 +2,16 @@ package grammar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
+
+	"github.com/gofrs/flock"
 
 	tree_sitter "github.com/tree-sitter/go-tree-sitter"
 )
@@ -113,9 +118,66 @@ func (dl *DynamicLoader) Load(name string) (*tree_sitter.Language, error) {
 // language metadata. If a grammar is already installed, it is replaced.
 // The Pack must have CSymbol set; SourceRepo is informational.
 func (dl *DynamicLoader) Download(ctx context.Context, name string, pack *Pack) error {
-	dl.mu.Lock()
-	defer dl.mu.Unlock()
+	_, err := dl.install(ctx, name, pack, true)
+	return err
+}
 
+// Keep this lock outside the directory that Remove deletes. All loaders sharing
+// the cache must lock the same file until the library, metadata and manifest agree.
+func (dl *DynamicLoader) lockGrammar(ctx context.Context, name string) (*flock.Flock, error) {
+	if !filepath.IsLocal(name) || filepath.Base(name) != name || strings.ContainsAny(name, "/\\") || strings.HasPrefix(name, ".") {
+		return nil, fmt.Errorf("invalid grammar name %q", name)
+	}
+	if err := os.MkdirAll(dl.dir, 0o755); err != nil {
+		return nil, err
+	}
+	lock := flock.New(filepath.Join(dl.dir, ".grammar-"+name+".lock"))
+	if _, err := lock.TryLockContext(ctx, 10*time.Millisecond); err != nil {
+		return nil, err
+	}
+	return lock, nil
+}
+
+func (dl *DynamicLoader) install(ctx context.Context, name string, pack *Pack, force bool) (bool, error) {
+	lock, err := dl.lockGrammar(ctx, name)
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, &DownloadFailedError{Name: name, Err: ctx.Err()}
+		}
+		// Older read-only caches may lack a lock file but still have a usable grammar.
+		if !force && (os.IsPermission(err) || errors.Is(err, syscall.EROFS)) && dl.manifest.load() == nil && dl.isInstalledFresh(name) {
+			return false, nil
+		}
+		return false, err
+	}
+	defer lock.Close()
+	if err := ctx.Err(); err != nil {
+		return false, &DownloadFailedError{Name: name, Err: err}
+	}
+	if !force {
+		if err := dl.manifest.load(); err != nil {
+			return false, err
+		}
+		if dl.isInstalledFresh(name) {
+			return false, nil
+		}
+		// The manifest may contain a custom grammar that has no download
+		// definition in this process. Only resolve the pack for a cache miss.
+		pack = DefaultPackRegistry().Get(name)
+		if pack == nil {
+			return false, &GrammarNotFoundError{Name: name}
+		}
+		if !pack.HasParser() {
+			return false, &GrammarMetadataOnlyError{Name: name}
+		}
+	}
+	if err := dl.downloadUnderGrammarLock(ctx, name, pack); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (dl *DynamicLoader) downloadUnderGrammarLock(ctx context.Context, name string, pack *Pack) error {
 	// Determine version — prefer loader-level version (from aide release),
 	// then "snapshot" as a safe fallback.
 	version := dl.version
@@ -128,6 +190,9 @@ func (dl *DynamicLoader) Download(ctx context.Context, name string, pack *Pack) 
 	if err != nil {
 		return &DownloadFailedError{Name: name, Err: err}
 	}
+
+	dl.mu.Lock()
+	defer dl.mu.Unlock()
 
 	// Evict from in-memory cache so the new library gets loaded fresh.
 	// Do NOT close the old handle here: another goroutine may still hold its
@@ -162,7 +227,7 @@ func (dl *DynamicLoader) Download(ctx context.Context, name string, pack *Pack) 
 	if err != nil {
 		return err
 	}
-	dl.manifest.set(name, &ManifestEntry{
+	return dl.manifest.set(name, &ManifestEntry{
 		BinarySize:  info.Size(),
 		Version:     version,
 		File:        LibraryFilename(name),
@@ -171,10 +236,7 @@ func (dl *DynamicLoader) Download(ctx context.Context, name string, pack *Pack) 
 		HasPack:     hasPack,
 		InstalledAt: time.Now(),
 		NeedsRescan: true,
-	})
-	dl.manifest.setAideVersion(dl.version)
-
-	return dl.manifest.save()
+	}, dl.version)
 }
 
 // Older installers recorded the archive checksum even when extraction silently
@@ -195,9 +257,6 @@ func (dl *DynamicLoader) hasCompleteLibrary(entry *ManifestEntry) bool {
 // snapshot, in which case any installed entry is considered fresh).
 // Used by CompositeLoader.Install to short-circuit redundant downloads.
 func (dl *DynamicLoader) isInstalledFresh(name string) bool {
-	dl.mu.RLock()
-	defer dl.mu.RUnlock()
-
 	entry := dl.manifest.get(name)
 	if entry == nil || !dl.hasCompleteLibrary(entry) {
 		return false
@@ -258,6 +317,11 @@ func (dl *DynamicLoader) Close() error {
 
 // Remove deletes a grammar's shared library, pack data, and manifest entry.
 func (dl *DynamicLoader) Remove(name string) error {
+	lock, err := dl.lockGrammar(context.Background(), name)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	dl.mu.Lock()
 	defer dl.mu.Unlock()
 
@@ -272,9 +336,10 @@ func (dl *DynamicLoader) Remove(name string) error {
 
 	// Remove the grammar subdirectory (contains library + pack.json).
 	grammarDir := filepath.Join(dl.dir, name)
-	_ = os.RemoveAll(grammarDir)
+	if err := os.RemoveAll(grammarDir); err != nil {
+		return err
+	}
 
 	// Remove from manifest
-	dl.manifest.remove(name)
-	return dl.manifest.save()
+	return dl.manifest.remove(name)
 }

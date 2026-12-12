@@ -1652,3 +1652,207 @@ func TestIntegrationInstallIdempotent(t *testing.T) {
 		t.Errorf("second Install fired callback; count = %d, want 1", got)
 	}
 }
+
+func TestIndependentLoadersPreserveGrammarInstalls(t *testing.T) {
+	dir := t.TempDir()
+	server, _ := newTestArchiveServer(t, []byte("grammar"))
+	loader := func() *CompositeLoader {
+		return NewCompositeLoader(WithGrammarDir(dir), WithBaseURL(server.URL+"/{asset}"), WithVersion("snapshot"))
+	}
+	first, second := loader(), loader()
+	if err := first.Install(t.Context(), "bash"); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Install(t.Context(), "ruby"); err != nil {
+		t.Fatal(err)
+	}
+	first.MarkRescanComplete("bash")
+	entries := loader().dynamic.manifest.entries()
+	if entries["bash"] == nil || entries["ruby"] == nil {
+		t.Fatalf("expected both installs on reopen, got %v", entries)
+	}
+	if entries["bash"].NeedsRescan {
+		t.Error("bash rescan completion was lost")
+	}
+}
+
+func TestIndependentLoadersInstallSameGrammar(t *testing.T) {
+	dir := t.TempDir()
+	binary := []byte("same grammar")
+	server, requests := newTestArchiveServer(t, binary)
+	newLoader := func() *CompositeLoader {
+		return NewCompositeLoader(WithGrammarDir(dir), WithBaseURL(server.URL+"/{asset}"), WithVersion("snapshot"))
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for range 2 {
+		loader := newLoader()
+		go func() { <-start; results <- loader.Install(t.Context(), "ruby") }()
+	}
+	close(start)
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("got %d downloads, want one", requests.Load())
+	}
+	entry := newLoader().dynamic.manifest.get("ruby")
+	if entry == nil || !entry.HasPack || entry.BinarySize != int64(len(binary)) {
+		t.Fatalf("invalid manifest entry: %+v", entry)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, entry.File))
+	if err != nil || !bytes.Equal(binary, data) {
+		t.Fatalf("invalid library: %q, %v", data, err)
+	}
+	data, err = os.ReadFile(filepath.Join(dir, "ruby", "pack.json"))
+	var pack Pack
+	if err != nil || json.Unmarshal(data, &pack) != nil || pack.CSymbol != entry.CSymbol {
+		t.Fatalf("invalid pack metadata: %s, %v", data, err)
+	}
+}
+
+func TestRemoveDuringIndependentInstall(t *testing.T) {
+	dir := t.TempDir()
+	entered, resume := make(chan struct{}), make(chan struct{})
+	archive := makeGrammarArchive(t, "ruby", []byte("test library"))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-resume
+		_, _ = w.Write(archive)
+	}))
+	defer server.Close()
+	loader := NewCompositeLoader(WithGrammarDir(dir), WithBaseURL(server.URL+"/{asset}"))
+	remover := NewDynamicLoader(dir)
+	installDone, removeDone := make(chan error, 1), make(chan error, 1)
+	go func() { installDone <- loader.Install(t.Context(), "ruby") }()
+	select {
+	case <-entered:
+	case err := <-installDone:
+		t.Fatalf("install finished before download: %v", err)
+	}
+	go func() { removeDone <- remover.Remove("ruby") }()
+	close(resume)
+	if err := <-installDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-removeDone; err != nil {
+		t.Fatal(err)
+	}
+	if entry := NewDynamicLoader(dir).manifest.get("ruby"); entry != nil {
+		t.Fatalf("removed grammar still recorded: %+v", entry)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ruby")); !os.IsNotExist(err) {
+		t.Fatalf("expected removed directory, got %v", err)
+	}
+}
+
+func TestInstallDeadlineWhileOtherLoaderHoldsLock(t *testing.T) {
+	dir := t.TempDir()
+	holder := NewDynamicLoader(dir)
+	lock, err := holder.lockGrammar(t.Context(), "ruby")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	waiter := NewCompositeLoader(WithGrammarDir(dir))
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- waiter.Install(ctx, "ruby") }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("install returned %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("install waited past its deadline for another loader's lock")
+	}
+}
+
+func TestInstallFromLockReportsNewInstallsOnly(t *testing.T) {
+	dir := t.TempDir()
+	server, requests := newTestArchiveServer(t, []byte("library"))
+	loader := func() *CompositeLoader {
+		return NewCompositeLoader(WithGrammarDir(dir), WithBaseURL(server.URL+"/{asset}"))
+	}
+	first, second := loader(), loader()
+	if err := first.Install(t.Context(), "ruby"); err != nil {
+		t.Fatal(err)
+	}
+	names, err := second.InstallFromLock(t.Context(), &LockFile{Grammars: map[string]*LockEntry{"ruby": {}, "php": {}}})
+	if err != nil || len(names) != 1 || names[0] != "php" || requests.Load() != 2 {
+		t.Fatalf("installed %v, downloads %d, err %v", names, requests.Load(), err)
+	}
+}
+
+func TestInstallFromReadOnlyCache(t *testing.T) {
+	dir := t.TempDir()
+	server, requests := newTestArchiveServer(t, []byte("library"))
+	loader := func() *CompositeLoader {
+		return NewCompositeLoader(WithGrammarDir(dir), WithBaseURL(server.URL+"/{asset}"))
+	}
+	if err := loader().Install(t.Context(), "ruby"); err != nil {
+		t.Fatal(err)
+	}
+	// Older caches contain the manifest and library but no per-grammar lock.
+	if err := os.Remove(filepath.Join(dir, ".grammar-ruby.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0755) })
+	probe, err := os.CreateTemp(dir, "probe")
+	if err == nil {
+		probe.Close()
+		t.Skip("filesystem permits writes despite mode 0555")
+	}
+	if !os.IsPermission(err) {
+		t.Fatal(err)
+	}
+	reader := loader()
+	if err := reader.Install(t.Context(), "ruby"); err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.Install(t.Context(), "php"); err == nil {
+		t.Fatal("missing grammar succeeded on read-only cache")
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("got %d downloads, want 1", requests.Load())
+	}
+}
+
+func TestGeneratedLockFileReusesCachedCustomGrammar(t *testing.T) {
+	const name = "project-toml"
+	dir := t.TempDir()
+	library := LibraryFilename(name)
+	path := filepath.Join(dir, library)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("custom grammar fixture")
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+	setTestEntry(t, newManifestStore(dir), name, &ManifestEntry{File: library, BinarySize: int64(len(data)), CSymbol: "tree_sitter_toml", Version: "v1.0.0"})
+	loader := func() *CompositeLoader { return NewCompositeLoader(WithGrammarDir(dir), WithVersion("v1.0.0")) }
+	lf := loader().GenerateLockFile()
+	if lf.Grammars[name] == nil {
+		t.Fatal("custom grammar missing from generated lockfile")
+	}
+	fresh := loader()
+	names, err := fresh.InstallFromLock(t.Context(), lf)
+	if err != nil || len(names) != 0 {
+		t.Fatalf("replaying complete cache: installed %v, err %v", names, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	_, err = fresh.InstallFromLock(t.Context(), lf)
+	var missing *GrammarNotFoundError
+	if !errors.As(err, &missing) {
+		t.Fatalf("replaying incomplete cache: got %v, want missing grammar", err)
+	}
+}

@@ -26,9 +26,71 @@ func (s *Server) AcquireCheckout(ctx context.Context, root string) (*Server, fun
 	return s.checkoutFor(metadata.NewIncomingContext(ctx, metadata.Pairs(checkoutRootKey, root)))
 }
 
+// AcquireStoredFindingsCheckout opens the same checkout stores without waiting
+// for code reconciliation. The caller must only read stored findings.
+func (s *Server) AcquireStoredFindingsCheckout(ctx context.Context, root string) (*Server, func(), error) {
+	return s.routeCheckout(metadata.NewIncomingContext(ctx, metadata.Pairs(checkoutRootKey, root)), false)
+}
+
 type checkoutOwner struct {
-	server *Server
-	stop   func()
+	server  *Server
+	startup *checkoutStartup
+	stop    func()
+}
+
+// Store handles are usable before the initial index scan and watcher startup
+// finish. Code-dependent requests share an attempt; failed attempts can retry.
+type checkoutStartup struct {
+	mu      sync.Mutex
+	open    func() (func(), error)
+	current *checkoutAttempt
+}
+
+type checkoutAttempt struct {
+	done chan struct{}
+	stop func()
+	err  error
+}
+
+func (s *checkoutStartup) start() *checkoutAttempt {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if a := s.current; a != nil {
+		select {
+		case <-a.done:
+			if a.err == nil {
+				return a
+			}
+		default:
+			return a
+		}
+	}
+	a := &checkoutAttempt{done: make(chan struct{})}
+	s.current = a
+	go func() {
+		a.stop, a.err = s.open()
+		close(a.done)
+	}()
+	return a
+}
+
+func (a *checkoutAttempt) wait(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-a.done:
+		return a.err
+	}
+}
+
+// The manager holds its exclusive lock, so no new attempt can start.
+func (s *checkoutStartup) close() {
+	if a := s.current; a != nil {
+		<-a.done
+		if a.stop != nil {
+			a.stop()
+		}
+	}
 }
 
 // One manager belongs to the elected memory database owner. Its read lock is
@@ -63,6 +125,10 @@ func (s *Server) EnableCheckouts(root string, onOpen func(*Server, checkout.Info
 }
 
 func (s *Server) checkoutFor(ctx context.Context) (*Server, func(), error) {
+	return s.routeCheckout(ctx, true)
+}
+
+func (s *Server) routeCheckout(ctx context.Context, waitForIndex bool) (*Server, func(), error) {
 	m := s.checkouts
 	if m == nil {
 		return s, func() {}, nil
@@ -86,7 +152,27 @@ func (s *Server) checkoutFor(ctx context.Context) (*Server, func(), error) {
 	m.mu.RLock()
 	if owner, ok := m.owners[c.ID]; ok && !m.closed {
 		if owner.server.SourceRoot() == c.Root {
-			return owner.server, m.mu.RUnlock, nil
+			if owner.startup == nil {
+				return owner.server, m.mu.RUnlock, nil
+			}
+			attempt := owner.startup.start()
+			if !waitForIndex {
+				return owner.server, m.mu.RUnlock, nil
+			}
+			select {
+			case <-attempt.done:
+				if attempt.err == nil {
+					return owner.server, m.mu.RUnlock, nil
+				}
+			default:
+			}
+			// Wait without pinning other checkouts. Revalidate the owner
+			// after startup in case it moved or was closed in the meantime.
+			m.mu.RUnlock()
+			if err := attempt.wait(ctx); err != nil {
+				return nil, nil, fmt.Errorf("open checkout %s: %w", c.ID, err)
+			}
+			return s.routeCheckout(ctx, waitForIndex)
 		}
 		if owner.server == s {
 			m.mu.RUnlock()
@@ -115,7 +201,7 @@ func (s *Server) checkoutFor(ctx context.Context) (*Server, func(), error) {
 	}
 	m.mu.Unlock()
 	// Reacquire through the lookup so shutdown cannot race the returned handle.
-	return s.checkoutFor(ctx)
+	return s.routeCheckout(ctx, waitForIndex)
 }
 
 func (s *Server) openCheckout(c checkout.Info) (checkoutOwner, error) {
@@ -151,19 +237,13 @@ func (s *Server) openCheckout(c checkout.Info) (checkoutOwner, error) {
 			break
 		}
 	}
-	var stop func()
-	if s.checkouts.onOpen != nil {
-		stop, err = s.checkouts.onOpen(scoped, c)
+	var startup *checkoutStartup
+	if onOpen := s.checkouts.onOpen; onOpen != nil {
+		startup = &checkoutStartup{open: func() (func(), error) { return onOpen(scoped, c) }}
 	}
-	if err != nil {
-		ss.Close()
-		fs.Close()
-		cs.Close()
-		return checkoutOwner{}, fmt.Errorf("open checkout %s: %w", c.ID, err)
-	}
-	return checkoutOwner{server: scoped, stop: func() {
-		if stop != nil {
-			stop()
+	return checkoutOwner{server: scoped, startup: startup, stop: func() {
+		if startup != nil {
+			startup.close()
 		}
 		ss.Close()
 		fs.Close()

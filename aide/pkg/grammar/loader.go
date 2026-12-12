@@ -432,36 +432,25 @@ func (cl *CompositeLoader) Installed() []GrammarInfo {
 // If the grammar is already installed and matches the current version,
 // Install is a no-op and does not fire the callback.
 func (cl *CompositeLoader) Install(ctx context.Context, name string) error {
+	_, err := cl.install(ctx, name)
+	return err
+}
+
+func (cl *CompositeLoader) install(ctx context.Context, name string) (bool, error) {
 	// Don't download built-in grammars
 	if cl.builtin.Has(name) {
-		return nil
+		return false, nil
 	}
 
-	pack := DefaultPackRegistry().Get(name)
-	if pack == nil {
-		return &GrammarNotFoundError{Name: name}
+	installed, err := cl.dynamic.install(ctx, name, nil, false)
+	if err != nil {
+		return false, err
 	}
-	if !pack.HasParser() {
-		return &GrammarMetadataOnlyError{Name: name}
-	}
-
-	// Idempotency: skip re-download if the grammar is already installed at
-	// the current version. Stale entries still fall through to Download so
-	// they get refreshed.
-	if cl.dynamic.isInstalledFresh(name) {
-		return nil
-	}
-
-	if err := cl.dynamic.Download(ctx, name, pack); err != nil {
-		return err
-	}
-
-	// Fire the install callback (e.g. to trigger re-indexing of matching files).
-	if cl.onInstall != nil {
+	if installed && cl.onInstall != nil {
 		cl.onInstall(name)
 	}
 
-	return nil
+	return installed, nil
 }
 
 // Remove deletes a grammar from the local cache.
@@ -489,12 +478,7 @@ func (cl *CompositeLoader) GrammarsNeedingRescan() []string {
 // MarkRescanComplete clears the NeedsRescan flag for a grammar in the
 // manifest and persists the change to disk.
 func (cl *CompositeLoader) MarkRescanComplete(name string) {
-	cl.dynamic.manifest.mu.Lock()
-	if entry, ok := cl.dynamic.manifest.data.Grammars[name]; ok {
-		entry.NeedsRescan = false
-	}
-	cl.dynamic.manifest.mu.Unlock()
-	_ = cl.dynamic.manifest.save()
+	_ = cl.dynamic.manifest.markRescanComplete(name)
 }
 
 // SetOnInstall sets or replaces the callback fired after a grammar is newly
@@ -516,15 +500,15 @@ func (cl *CompositeLoader) InstallFromLock(ctx context.Context, lf *LockFile) ([
 	var installedNames []string
 	var errs []error
 	for _, name := range lf.Names() {
-		if cl.builtin.Has(name) || cl.dynamic.isInstalledFresh(name) {
-			continue
-		}
-		if err := cl.Install(ctx, name); err != nil {
+		installed, err := cl.install(ctx, name)
+		if err != nil {
 			// Record the failure but continue installing remaining grammars.
 			errs = append(errs, fmt.Errorf("installing %s: %w", name, err))
 			continue
 		}
-		installedNames = append(installedNames, name)
+		if installed {
+			installedNames = append(installedNames, name)
+		}
 	}
 	if len(errs) > 0 {
 		return installedNames, fmt.Errorf("%d grammar(s) failed to install: %w", len(errs), errors.Join(errs...))

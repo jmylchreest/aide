@@ -17,25 +17,20 @@ func TestManifestStoreRoundTrip(t *testing.T) {
 	ms := newManifestStore(dir)
 
 	// Set entries
-	ms.set("ruby", &ManifestEntry{
+	setTestEntry(t, ms, "ruby", &ManifestEntry{
 		Version:     "v0.23.1",
 		File:        "libtree-sitter-ruby.so",
 		SHA256:      "abc123",
 		CSymbol:     "tree_sitter_ruby",
 		InstalledAt: time.Now().Truncate(time.Second),
 	})
-	ms.set("php", &ManifestEntry{
+	setTestEntry(t, ms, "php", &ManifestEntry{
 		Version:     "v0.24.0",
 		File:        "libtree-sitter-php.so",
 		SHA256:      "def456",
 		CSymbol:     "tree_sitter_php",
 		InstalledAt: time.Now().Truncate(time.Second),
 	})
-
-	// Save
-	if err := ms.save(); err != nil {
-		t.Fatalf("save: %v", err)
-	}
 
 	// Verify file exists
 	if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err != nil {
@@ -95,10 +90,12 @@ func TestManifestStoreGetMissing(t *testing.T) {
 
 func TestManifestStoreRemove(t *testing.T) {
 	ms := newManifestStore(t.TempDir())
-	ms.set("ruby", &ManifestEntry{Version: "v1"})
-	ms.set("php", &ManifestEntry{Version: "v1"})
+	setTestEntry(t, ms, "ruby", &ManifestEntry{Version: "v1"})
+	setTestEntry(t, ms, "php", &ManifestEntry{Version: "v1"})
 
-	ms.remove("ruby")
+	if err := ms.remove("ruby"); err != nil {
+		t.Fatal(err)
+	}
 
 	if ms.get("ruby") != nil {
 		t.Error("ruby should be nil after remove")
@@ -110,8 +107,8 @@ func TestManifestStoreRemove(t *testing.T) {
 
 func TestManifestStoreEntries(t *testing.T) {
 	ms := newManifestStore(t.TempDir())
-	ms.set("a", &ManifestEntry{Version: "v1"})
-	ms.set("b", &ManifestEntry{Version: "v2"})
+	setTestEntry(t, ms, "a", &ManifestEntry{Version: "v1"})
+	setTestEntry(t, ms, "b", &ManifestEntry{Version: "v2"})
 
 	entries := ms.entries()
 	if len(entries) != 2 {
@@ -127,8 +124,8 @@ func TestManifestStoreEntries(t *testing.T) {
 
 func TestManifestStoreOverwrite(t *testing.T) {
 	ms := newManifestStore(t.TempDir())
-	ms.set("ruby", &ManifestEntry{Version: "v1"})
-	ms.set("ruby", &ManifestEntry{Version: "v2"})
+	setTestEntry(t, ms, "ruby", &ManifestEntry{Version: "v1"})
+	setTestEntry(t, ms, "ruby", &ManifestEntry{Version: "v2"})
 
 	got := ms.get("ruby")
 	if got == nil || got.Version != "v2" {
@@ -139,11 +136,7 @@ func TestManifestStoreOverwrite(t *testing.T) {
 func TestManifestStoreSaveCreatesDir(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "does", "not", "exist")
 	ms := newManifestStore(dir)
-	ms.set("test", &ManifestEntry{Version: "v1"})
-
-	if err := ms.save(); err != nil {
-		t.Fatalf("save should create missing directories: %v", err)
-	}
+	setTestEntry(t, ms, "test", &ManifestEntry{Version: "v1"})
 
 	if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err != nil {
 		t.Errorf("manifest.json not found: %v", err)
@@ -159,20 +152,16 @@ func TestManifestStoreNeedsRescanRoundTrip(t *testing.T) {
 	ms := newManifestStore(dir)
 
 	// Set an entry with NeedsRescan=true.
-	ms.set("ruby", &ManifestEntry{
+	setTestEntry(t, ms, "ruby", &ManifestEntry{
 		Version:     "v1.0.0",
 		File:        "ruby/grammar.so",
 		NeedsRescan: true,
 	})
 	// Set another entry without NeedsRescan (false/omitted).
-	ms.set("php", &ManifestEntry{
+	setTestEntry(t, ms, "php", &ManifestEntry{
 		Version: "v1.0.0",
 		File:    "php/grammar.so",
 	})
-
-	if err := ms.save(); err != nil {
-		t.Fatalf("save: %v", err)
-	}
 
 	// Reload from disk.
 	ms2 := newManifestStore(dir)
@@ -201,23 +190,14 @@ func TestManifestStoreNeedsRescanClearAndPersist(t *testing.T) {
 	dir := t.TempDir()
 	ms := newManifestStore(dir)
 
-	ms.set("ruby", &ManifestEntry{
+	setTestEntry(t, ms, "ruby", &ManifestEntry{
 		Version:     "v1.0.0",
 		File:        "ruby/grammar.so",
 		NeedsRescan: true,
 	})
-	if err := ms.save(); err != nil {
-		t.Fatalf("save: %v", err)
-	}
 
-	// Clear NeedsRescan by modifying the entry directly (simulating MarkRescanComplete).
-	ms.mu.Lock()
-	if entry, ok := ms.data.Grammars["ruby"]; ok {
-		entry.NeedsRescan = false
-	}
-	ms.mu.Unlock()
-	if err := ms.save(); err != nil {
-		t.Fatalf("save after clear: %v", err)
+	if err := ms.markRescanComplete("ruby"); err != nil {
+		t.Fatal(err)
 	}
 
 	// Reload.
@@ -240,13 +220,10 @@ func TestManifestStoreNeedsRescanOmittedInJSON(t *testing.T) {
 	ms := newManifestStore(dir)
 
 	// Entry with NeedsRescan=false should use omitempty → field absent from JSON.
-	ms.set("ruby", &ManifestEntry{
+	setTestEntry(t, ms, "ruby", &ManifestEntry{
 		Version: "v1.0.0",
 		File:    "ruby/grammar.so",
 	})
-	if err := ms.save(); err != nil {
-		t.Fatalf("save: %v", err)
-	}
 
 	// Read the raw JSON and verify "needs_rescan" is not present.
 	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
@@ -260,14 +237,11 @@ func TestManifestStoreNeedsRescanOmittedInJSON(t *testing.T) {
 	}
 
 	// Now set NeedsRescan=true and verify it IS present.
-	ms.set("ruby", &ManifestEntry{
+	setTestEntry(t, ms, "ruby", &ManifestEntry{
 		Version:     "v1.0.0",
 		File:        "ruby/grammar.so",
 		NeedsRescan: true,
 	})
-	if err := ms.save(); err != nil {
-		t.Fatalf("save: %v", err)
-	}
 
 	data, err = os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if err != nil {
@@ -283,11 +257,11 @@ func TestManifestStoreEntriesDefensiveCopyPreservesNeedsRescan(t *testing.T) {
 	dir := t.TempDir()
 	ms := newManifestStore(dir)
 
-	ms.set("ruby", &ManifestEntry{
+	setTestEntry(t, ms, "ruby", &ManifestEntry{
 		Version:     "v1.0.0",
 		NeedsRescan: true,
 	})
-	ms.set("php", &ManifestEntry{
+	setTestEntry(t, ms, "php", &ManifestEntry{
 		Version:     "v1.0.0",
 		NeedsRescan: false,
 	})
@@ -307,5 +281,41 @@ func TestManifestStoreEntriesDefensiveCopyPreservesNeedsRescan(t *testing.T) {
 	original := ms.get("ruby")
 	if !original.NeedsRescan {
 		t.Error("mutating entries() copy should not affect original")
+	}
+}
+
+func setTestEntry(t *testing.T, ms *manifestStore, name string, entry *ManifestEntry) {
+	t.Helper()
+	if err := ms.set(name, entry, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestManifestConcurrentWriters(t *testing.T) {
+	dir := t.TempDir()
+	names := []string{"ruby", "bash", "lua", "php"}
+	start := make(chan struct{})
+	results := make(chan error, len(names))
+	for _, name := range names {
+		store := newManifestStore(dir)
+		go func() {
+			<-start
+			results <- store.set(name, &ManifestEntry{File: LibraryFilename(name)}, "snapshot")
+		}()
+	}
+	close(start)
+	for range names {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	reopened := newManifestStore(dir)
+	if err := reopened.load(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if reopened.get(name) == nil {
+			t.Errorf("missing %s after concurrent installs", name)
+		}
 	}
 }

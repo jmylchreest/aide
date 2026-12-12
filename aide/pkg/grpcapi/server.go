@@ -1967,7 +1967,7 @@ func (s *findingsServiceImpl) Search(ctx context.Context, req *FindingSearchRequ
 }
 
 func (s *findingsServiceImpl) List(ctx context.Context, req *FindingListRequest) (*FindingSearchResponse, error) {
-	scoped, release, routeErr := s.server.checkoutFor(ctx)
+	scoped, release, routeErr := s.server.routeCheckout(ctx, false)
 	if routeErr != nil {
 		return nil, routeErr
 	}

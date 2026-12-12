@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/rogpeppe/go-internal/lockedfile"
 )
 
 // Manifest tracks installed dynamic grammars in the grammar cache directory.
@@ -53,48 +55,62 @@ func (ms *manifestStore) load() error {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 
-	data, err := os.ReadFile(ms.manifestPath())
-	if err != nil {
-		if os.IsNotExist(err) {
-			ms.data = &Manifest{
-				Grammars: make(map[string]*ManifestEntry),
-			}
-			return nil
-		}
-		return err
+	m, err := ms.read()
+	if err == nil {
+		ms.data = m
 	}
-
-	var m Manifest
-	if err := json.Unmarshal(data, &m); err != nil {
-		return err
-	}
-	if m.Grammars == nil {
-		m.Grammars = make(map[string]*ManifestEntry)
-	}
-	ms.data = &m
-	return nil
+	return err
 }
 
-// save writes the manifest to disk atomically (write-tmp-then-rename).
-func (ms *manifestStore) save() error {
+func (ms *manifestStore) read() (*Manifest, error) {
+	m := &Manifest{Grammars: make(map[string]*ManifestEntry)}
+	data, err := os.ReadFile(ms.manifestPath())
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	if err == nil {
+		if err := json.Unmarshal(data, m); err != nil {
+			return nil, err
+		}
+		if m.Grammars == nil {
+			m.Grammars = make(map[string]*ManifestEntry)
+		}
+	}
+	return m, nil
+}
+
+// Checkouts and standalone commands can share a grammar directory. Lock a
+// separate file so replacing manifest.json leaves the lock identity intact.
+func (ms *manifestStore) update(change func(*Manifest)) error {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
-
 	if err := os.MkdirAll(ms.dir, 0o755); err != nil {
 		return err
 	}
-
-	data, err := json.MarshalIndent(ms.data, "", "  ")
+	path := ms.manifestPath()
+	unlock, err := lockedfile.MutexAt(path + ".lock").Lock()
 	if err != nil {
 		return err
 	}
-
-	// Write to a temporary file first, then rename for atomicity.
-	tmpPath := ms.manifestPath() + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
+	defer unlock()
+	m, err := ms.read()
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmpPath, ms.manifestPath())
+	change(m)
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	ms.data = m
+	return nil
 }
 
 // get returns the manifest entry for a grammar, or nil if not installed.
@@ -105,26 +121,25 @@ func (ms *manifestStore) get(name string) *ManifestEntry {
 }
 
 // set adds or updates a grammar entry in the manifest.
-func (ms *manifestStore) set(name string, entry *ManifestEntry) {
-	ms.mu.Lock()
-	defer ms.mu.Unlock()
-	ms.data.Grammars[name] = entry
+func (ms *manifestStore) set(name string, entry *ManifestEntry, aideVersion string) error {
+	return ms.update(func(m *Manifest) {
+		m.Grammars[name] = entry
+		if aideVersion != "" {
+			m.AideVersion = aideVersion
+		}
+	})
 }
 
-// setAideVersion records the aide version that last modified the manifest.
-func (ms *manifestStore) setAideVersion(v string) {
-	ms.mu.Lock()
-	defer ms.mu.Unlock()
-	if v != "" {
-		ms.data.AideVersion = v
-	}
+func (ms *manifestStore) remove(name string) error {
+	return ms.update(func(m *Manifest) { delete(m.Grammars, name) })
 }
 
-// remove deletes a grammar entry from the manifest.
-func (ms *manifestStore) remove(name string) {
-	ms.mu.Lock()
-	defer ms.mu.Unlock()
-	delete(ms.data.Grammars, name)
+func (ms *manifestStore) markRescanComplete(name string) error {
+	return ms.update(func(m *Manifest) {
+		if entry := m.Grammars[name]; entry != nil {
+			entry.NeedsRescan = false
+		}
+	})
 }
 
 // entries returns all manifest entries. Returns a copy of the map with

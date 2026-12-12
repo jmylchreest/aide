@@ -112,14 +112,14 @@ func TestLockFileNames(t *testing.T) {
 
 func TestLockFileFromManifest(t *testing.T) {
 	ms := newManifestStore(t.TempDir())
-	ms.set("ruby", &ManifestEntry{
+	setTestEntry(t, ms, "ruby", &ManifestEntry{
 		Version:     "v0.23.1",
 		File:        "libtree-sitter-ruby.so",
 		SHA256:      "abc123",
 		CSymbol:     "tree_sitter_ruby",
 		InstalledAt: time.Now(),
 	})
-	ms.set("php", &ManifestEntry{
+	setTestEntry(t, ms, "php", &ManifestEntry{
 		Version:     "v0.24.0",
 		File:        "libtree-sitter-php.so",
 		SHA256:      "def456",
