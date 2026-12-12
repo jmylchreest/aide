@@ -273,6 +273,13 @@ func NewCompositeLoader(opts ...CompositeLoaderOption) *CompositeLoader {
 	return cl
 }
 
+// Close releases the shared libraries owned by the loader. Call it after all
+// users of its languages have stopped and closed their parsers. The loader
+// must not be used after Close.
+func (cl *CompositeLoader) Close() error {
+	return cl.dynamic.Close()
+}
+
 // Load returns the Language for the given name.
 func (cl *CompositeLoader) Load(ctx context.Context, name string) (*tree_sitter.Language, error) {
 	// Early check: metadata-only packs have no parser and can never be loaded.
