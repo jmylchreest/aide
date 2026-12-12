@@ -758,12 +758,10 @@ jobs:
           retention-days: 1
           compression-level: 0
 
-  # Only advertise a GitHub release after all npm packages are available.
-  # Otherwise marketplace updates look successful while npm stays on an old runtime.
   release:
     name: Release
     runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
-    needs: [prepare, build, build-web, build-grammars, build-npm, build-per-arch-packages, publish-npm]
+    needs: [prepare, build, build-web, build-grammars, build-npm, build-per-arch-packages]
     if: needs.prepare.outputs.is_release == 'true' && needs.prepare.outputs.recover_npm != 'true'
     permissions:
       contents: write
@@ -819,7 +817,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Publish to npm after all builds succeed, before announcing the GitHub release.
+  # The npm installer can download a binary from GitHub when its optional
+  # platform dependency is unavailable. Publish those assets before npm.
   # Publishes 7 packages in lockstep: 1 main + 6 per-arch optional deps.
   # Order matters: per-arch packages must exist before the main package's
   # optionalDependencies resolve. Use --tag latest so users on @latest
@@ -832,19 +831,38 @@ jobs:
     concurrency:
       group: aide-npm-publish
       cancel-in-progress: false
-    needs: [prepare, build, build-web, build-grammars, build-npm, build-per-arch-packages, recover-npm]
+    needs: [prepare, release, recover-npm]
     if: >-
       !cancelled() && needs.prepare.outputs.is_release == 'true' &&
       ((needs.prepare.outputs.recover_npm == 'true' && needs.recover-npm.result == 'success') ||
-       (needs.prepare.outputs.recover_npm != 'true' && needs.build.result == 'success' &&
-        needs.build-web.result == 'success' && needs.build-grammars.result == 'success' &&
-        needs.build-npm.result == 'success' && needs.build-per-arch-packages.result == 'success'))
+       (needs.prepare.outputs.recover_npm != 'true' && needs.release.result == 'success'))
     permissions:
       contents: read
       id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Verify published GitHub binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.version_tag }}
+        run: |
+          set -euo pipefail
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets |
+            jq -e '
+              . as $release
+              | (($release.isDraft or $release.isPrerelease) | not)
+                and ([
+                  "aide-darwin-amd64", "aide-darwin-arm64",
+                  "aide-linux-amd64", "aide-linux-arm64",
+                  "aide-windows-amd64.exe", "aide-windows-arm64.exe",
+                  "checksums.txt"
+                ] - [$release.assets[] | select(.state == "uploaded" and .size > 0) | .name] | length == 0)
+            ' >/dev/null || {
+              echo "::error::The stable GitHub release $RELEASE_TAG or its binary assets are missing."
+              exit 1
+            }
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
