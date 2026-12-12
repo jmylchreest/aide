@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/rogpeppe/go-internal/lockedfile"
 
 	tree_sitter "github.com/tree-sitter/go-tree-sitter"
 )
@@ -113,9 +116,52 @@ func (dl *DynamicLoader) Load(name string) (*tree_sitter.Language, error) {
 // language metadata. If a grammar is already installed, it is replaced.
 // The Pack must have CSymbol set; SourceRepo is informational.
 func (dl *DynamicLoader) Download(ctx context.Context, name string, pack *Pack) error {
+	_, err := dl.install(ctx, name, pack, true)
+	return err
+}
+
+// Keep this lock outside the directory that Remove deletes. All loaders sharing
+// the cache must lock the same file until the library, metadata and manifest agree.
+func (dl *DynamicLoader) lockGrammar(name string) (func(), error) {
+	if !filepath.IsLocal(name) || filepath.Base(name) != name || strings.ContainsAny(name, "/\\") || strings.HasPrefix(name, ".") {
+		return nil, fmt.Errorf("invalid grammar name %q", name)
+	}
+	if err := os.MkdirAll(dl.dir, 0o755); err != nil {
+		return nil, err
+	}
+	return lockedfile.MutexAt(filepath.Join(dl.dir, ".grammar-"+name+".lock")).Lock()
+}
+
+func (dl *DynamicLoader) install(ctx context.Context, name string, pack *Pack, force bool) (bool, error) {
 	dl.mu.Lock()
 	defer dl.mu.Unlock()
+	unlock, err := dl.lockGrammar(name)
+	if err != nil {
+		// Read-only consumers may reuse a complete, current installation.
+		if !force && os.IsPermission(err) && dl.manifest.load() == nil && dl.isInstalledFreshLocked(name) {
+			return false, nil
+		}
+		return false, err
+	}
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return false, &DownloadFailedError{Name: name, Err: err}
+	}
+	if !force {
+		if err := dl.manifest.load(); err != nil {
+			return false, err
+		}
+		if dl.isInstalledFreshLocked(name) {
+			return false, nil
+		}
+	}
+	if err := dl.downloadLocked(ctx, name, pack); err != nil {
+		return false, err
+	}
+	return true, nil
+}
 
+func (dl *DynamicLoader) downloadLocked(ctx context.Context, name string, pack *Pack) error {
 	// Determine version — prefer loader-level version (from aide release),
 	// then "snapshot" as a safe fallback.
 	version := dl.version
@@ -195,6 +241,11 @@ func (dl *DynamicLoader) isInstalledFresh(name string) bool {
 	dl.mu.RLock()
 	defer dl.mu.RUnlock()
 
+	return dl.isInstalledFreshLocked(name)
+}
+
+func (dl *DynamicLoader) isInstalledFreshLocked(name string) bool {
+
 	entry := dl.manifest.get(name)
 	if entry == nil || !dl.hasCompleteLibrary(entry) {
 		return false
@@ -258,6 +309,12 @@ func (dl *DynamicLoader) Remove(name string) error {
 	dl.mu.Lock()
 	defer dl.mu.Unlock()
 
+	unlock, err := dl.lockGrammar(name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	// Retire (don't close) the library handle if loaded: an in-flight parse
 	// may still hold its TSLanguage pointer even though we're removing the
 	// grammar from disk. Close() reclaims it at shutdown.
@@ -269,7 +326,9 @@ func (dl *DynamicLoader) Remove(name string) error {
 
 	// Remove the grammar subdirectory (contains library + pack.json).
 	grammarDir := filepath.Join(dl.dir, name)
-	_ = os.RemoveAll(grammarDir)
+	if err := os.RemoveAll(grammarDir); err != nil {
+		return err
+	}
 
 	// Remove from manifest
 	return dl.manifest.remove(name)

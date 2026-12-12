@@ -1675,3 +1675,75 @@ func TestIndependentLoadersPreserveGrammarInstalls(t *testing.T) {
 		t.Error("bash rescan completion was lost")
 	}
 }
+
+func TestIndependentLoadersInstallSameGrammar(t *testing.T) {
+	dir := t.TempDir()
+	binary := []byte("same grammar")
+	server, requests := newTestArchiveServer(t, binary)
+	newLoader := func() *CompositeLoader {
+		return NewCompositeLoader(WithGrammarDir(dir), WithBaseURL(server.URL+"/{asset}"), WithVersion("snapshot"))
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for range 2 {
+		loader := newLoader()
+		go func() { <-start; results <- loader.Install(t.Context(), "ruby") }()
+	}
+	close(start)
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("got %d downloads, want one", requests.Load())
+	}
+	entry := newLoader().dynamic.manifest.get("ruby")
+	if entry == nil || !entry.HasPack || entry.BinarySize != int64(len(binary)) {
+		t.Fatalf("invalid manifest entry: %+v", entry)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, entry.File))
+	if err != nil || !bytes.Equal(binary, data) {
+		t.Fatalf("invalid library: %q, %v", data, err)
+	}
+	data, err = os.ReadFile(filepath.Join(dir, "ruby", "pack.json"))
+	var pack Pack
+	if err != nil || json.Unmarshal(data, &pack) != nil || pack.CSymbol != entry.CSymbol {
+		t.Fatalf("invalid pack metadata: %s, %v", data, err)
+	}
+}
+
+func TestRemoveDuringIndependentInstall(t *testing.T) {
+	dir := t.TempDir()
+	entered, resume := make(chan struct{}), make(chan struct{})
+	archive := makeGrammarArchive(t, "ruby", []byte("test library"))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-resume
+		_, _ = w.Write(archive)
+	}))
+	defer server.Close()
+	loader := NewCompositeLoader(WithGrammarDir(dir), WithBaseURL(server.URL+"/{asset}"))
+	remover := NewDynamicLoader(dir)
+	installDone, removeDone := make(chan error, 1), make(chan error, 1)
+	go func() { installDone <- loader.Install(t.Context(), "ruby") }()
+	select {
+	case <-entered:
+	case err := <-installDone:
+		t.Fatalf("install finished before download: %v", err)
+	}
+	go func() { removeDone <- remover.Remove("ruby") }()
+	close(resume)
+	if err := <-installDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-removeDone; err != nil {
+		t.Fatal(err)
+	}
+	if entry := NewDynamicLoader(dir).manifest.get("ruby"); entry != nil {
+		t.Fatalf("removed grammar still recorded: %+v", entry)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ruby")); !os.IsNotExist(err) {
+		t.Fatalf("expected removed directory, got %v", err)
+	}
+}

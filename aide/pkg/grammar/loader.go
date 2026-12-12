@@ -445,19 +445,11 @@ func (cl *CompositeLoader) Install(ctx context.Context, name string) error {
 		return &GrammarMetadataOnlyError{Name: name}
 	}
 
-	// Idempotency: skip re-download if the grammar is already installed at
-	// the current version. Stale entries still fall through to Download so
-	// they get refreshed.
-	if cl.dynamic.isInstalledFresh(name) {
-		return nil
-	}
-
-	if err := cl.dynamic.Download(ctx, name, pack); err != nil {
+	installed, err := cl.dynamic.install(ctx, name, pack, false)
+	if err != nil {
 		return err
 	}
-
-	// Fire the install callback (e.g. to trigger re-indexing of matching files).
-	if cl.onInstall != nil {
+	if installed && cl.onInstall != nil {
 		cl.onInstall(name)
 	}
 
