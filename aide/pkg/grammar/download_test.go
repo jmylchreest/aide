@@ -531,7 +531,7 @@ func TestLegacyTruncatedGrammarIsRefreshed(t *testing.T) {
 	}
 	srv, requests := newTestArchiveServer(t, []byte("replacement"))
 	cl := NewCompositeLoader(WithGrammarDir(dir), WithBaseURL(srv.URL+"/{asset}"))
-	cl.dynamic.manifest.set("ruby", &ManifestEntry{File: LibraryFilename("ruby")})
+	setTestEntry(t, cl.dynamic.manifest, "ruby", &ManifestEntry{File: LibraryFilename("ruby")})
 	_, _ = cl.Load(t.Context(), "ruby") // The replacement is a test fixture.
 	entry := cl.dynamic.manifest.get("ruby")
 	if requests.Load() != 1 || entry.BinarySize != int64(len("replacement")) || !cl.dynamic.isInstalledFresh("ruby") {

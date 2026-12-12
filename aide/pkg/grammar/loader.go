@@ -489,12 +489,7 @@ func (cl *CompositeLoader) GrammarsNeedingRescan() []string {
 // MarkRescanComplete clears the NeedsRescan flag for a grammar in the
 // manifest and persists the change to disk.
 func (cl *CompositeLoader) MarkRescanComplete(name string) {
-	cl.dynamic.manifest.mu.Lock()
-	if entry, ok := cl.dynamic.manifest.data.Grammars[name]; ok {
-		entry.NeedsRescan = false
-	}
-	cl.dynamic.manifest.mu.Unlock()
-	_ = cl.dynamic.manifest.save()
+	_ = cl.dynamic.manifest.markRescanComplete(name)
 }
 
 // SetOnInstall sets or replaces the callback fired after a grammar is newly

@@ -576,17 +576,17 @@ func TestGrammarsNeedingRescan(t *testing.T) {
 	)
 
 	// Manually set up manifest entries — one needing rescan, one not.
-	cl.dynamic.manifest.set("ruby", &ManifestEntry{
+	setTestEntry(t, cl.dynamic.manifest, "ruby", &ManifestEntry{
 		Version:     "v1.0.0",
 		File:        "ruby/grammar.so",
 		NeedsRescan: true,
 	})
-	cl.dynamic.manifest.set("php", &ManifestEntry{
+	setTestEntry(t, cl.dynamic.manifest, "php", &ManifestEntry{
 		Version:     "v1.0.0",
 		File:        "php/grammar.so",
 		NeedsRescan: false,
 	})
-	cl.dynamic.manifest.set("lua", &ManifestEntry{
+	setTestEntry(t, cl.dynamic.manifest, "lua", &ManifestEntry{
 		Version:     "v1.0.0",
 		File:        "lua/grammar.so",
 		NeedsRescan: true,
@@ -618,7 +618,7 @@ func TestMarkRescanComplete(t *testing.T) {
 	)
 
 	// Set up a grammar that needs rescan.
-	cl.dynamic.manifest.set("ruby", &ManifestEntry{
+	setTestEntry(t, cl.dynamic.manifest, "ruby", &ManifestEntry{
 		Version:     "v1.0.0",
 		File:        "ruby/grammar.so",
 		NeedsRescan: true,
@@ -655,12 +655,11 @@ func TestMarkRescanCompletePersists(t *testing.T) {
 		WithAutoDownload(false),
 		WithGrammarDir(dir),
 	)
-	cl.dynamic.manifest.set("ruby", &ManifestEntry{
+	setTestEntry(t, cl.dynamic.manifest, "ruby", &ManifestEntry{
 		Version:     "v1.0.0",
 		File:        "ruby/grammar.so",
 		NeedsRescan: true,
 	})
-	_ = cl.dynamic.manifest.save()
 
 	// Mark rescan complete — this should persist.
 	cl.MarkRescanComplete("ruby")

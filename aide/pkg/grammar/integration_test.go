@@ -1652,3 +1652,26 @@ func TestIntegrationInstallIdempotent(t *testing.T) {
 		t.Errorf("second Install fired callback; count = %d, want 1", got)
 	}
 }
+
+func TestIndependentLoadersPreserveGrammarInstalls(t *testing.T) {
+	dir := t.TempDir()
+	server, _ := newTestArchiveServer(t, []byte("grammar"))
+	loader := func() *CompositeLoader {
+		return NewCompositeLoader(WithGrammarDir(dir), WithBaseURL(server.URL+"/{asset}"), WithVersion("snapshot"))
+	}
+	first, second := loader(), loader()
+	if err := first.Install(t.Context(), "bash"); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Install(t.Context(), "ruby"); err != nil {
+		t.Fatal(err)
+	}
+	first.MarkRescanComplete("bash")
+	entries := loader().dynamic.manifest.entries()
+	if entries["bash"] == nil || entries["ruby"] == nil {
+		t.Fatalf("expected both installs on reopen, got %v", entries)
+	}
+	if entries["bash"].NeedsRescan {
+		t.Error("bash rescan completion was lost")
+	}
+}

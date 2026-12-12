@@ -162,7 +162,7 @@ func (dl *DynamicLoader) Download(ctx context.Context, name string, pack *Pack) 
 	if err != nil {
 		return err
 	}
-	dl.manifest.set(name, &ManifestEntry{
+	return dl.manifest.set(name, &ManifestEntry{
 		BinarySize:  info.Size(),
 		Version:     version,
 		File:        LibraryFilename(name),
@@ -171,10 +171,7 @@ func (dl *DynamicLoader) Download(ctx context.Context, name string, pack *Pack) 
 		HasPack:     hasPack,
 		InstalledAt: time.Now(),
 		NeedsRescan: true,
-	})
-	dl.manifest.setAideVersion(dl.version)
-
-	return dl.manifest.save()
+	}, dl.version)
 }
 
 // Older installers recorded the archive checksum even when extraction silently
@@ -275,6 +272,5 @@ func (dl *DynamicLoader) Remove(name string) error {
 	_ = os.RemoveAll(grammarDir)
 
 	// Remove from manifest
-	dl.manifest.remove(name)
-	return dl.manifest.save()
+	return dl.manifest.remove(name)
 }
