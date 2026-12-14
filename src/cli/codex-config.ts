@@ -17,6 +17,7 @@ import {
 } from "fs";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
+import { getCodexGlobalConfigDir } from "../lib/codex-home.js";
 import { homedir } from "os";
 import * as TOML from "smol-toml";
 import whichSync from "which";
@@ -107,9 +108,7 @@ function resolvePluginCommand(): { bin: string; hookPrefix: string; mcpCommand: 
 // Config paths
 // =============================================================================
 
-export function getCodexGlobalConfigDir(): string {
-  return join(homedir(), ".codex");
-}
+export { getCodexGlobalConfigDir };
 
 export function getCodexProjectConfigDir(cwd?: string): string {
   return join(cwd || process.cwd(), ".codex");
@@ -153,9 +152,15 @@ interface CodexTomlConfig {
 function readCodexToml(path: string): CodexTomlConfig {
   if (!existsSync(path)) return {};
   try {
-    return TOML.parse(readFileSync(path, "utf-8")) as CodexTomlConfig;
-  } catch {
-    return {};
+    const config = TOML.parse(readFileSync(path, "utf-8"));
+    for (const key of ["features", "plugins", "mcp_servers"]) {
+      if (key in config && !isTable(config[key])) {
+        throw new Error(`Expected a table for ${key}`);
+      }
+    }
+    return config as CodexTomlConfig;
+  } catch (cause) {
+    throw new Error(`Cannot read Codex configuration at ${path}`, { cause });
   }
 }
 
@@ -187,6 +192,55 @@ interface CodexHookMatcher {
 
 interface CodexHooksJson {
   hooks: Record<string, CodexHookMatcher[]>;
+}
+
+function isTable(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+// Parse both Codex files before changing either. An unreadable file must
+// never be treated as a fresh profile or echoed back with private values.
+function readCodexHooks(path: string): CodexHooksJson {
+  if (!existsSync(path)) return { hooks: {} };
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf-8"));
+    if (!isTable(parsed)) throw new Error("Expected an object");
+    if (!("hooks" in parsed)) return { ...parsed, hooks: {} };
+    if (!isTable(parsed.hooks)) throw new Error("Expected a hooks object");
+    for (const groups of Object.values(parsed.hooks)) {
+      if (!Array.isArray(groups)) throw new Error("Invalid hook groups");
+      for (const group of groups) {
+        if (!isTable(group) || !Array.isArray(group.hooks)) {
+          throw new Error("Invalid hook group");
+        }
+        for (const hook of group.hooks) {
+          if (!isTable(hook) || ("command" in hook && typeof hook.command !== "string")) {
+            throw new Error("Invalid hook entry");
+          }
+        }
+      }
+    }
+    return parsed as unknown as CodexHooksJson;
+  } catch (cause) {
+    throw new Error(`Cannot read Codex hooks at ${path}`, { cause });
+  }
+}
+
+// Matchers can include commands from several plugins. Only drop groups
+// that became empty because we removed an Aide command.
+function removeAideHooks(config: CodexHooksJson): boolean {
+  let changed = false;
+  for (const [event, groups] of Object.entries(config.hooks)) {
+    const remaining = groups.flatMap((group) => {
+      const hooks = group.hooks.filter((hook) => !isAideHookCommand(hook.command));
+      if (hooks.length === group.hooks.length) return [group];
+      changed = true;
+      return hooks.length ? [{ ...group, hooks }] : [];
+    });
+    if (groups.length && !remaining.length) delete config.hooks[event];
+    else config.hooks[event] = remaining;
+  }
+  return changed;
 }
 
 export function generateHooksJson(hookPrefix: string): CodexHooksJson {
@@ -614,63 +668,37 @@ export function installCodex(scope: "user" | "project"): {
     }
   }
 
-  if (configChanged) {
-    writeCodexToml(configPath, config);
-    configWritten = true;
-  }
-
-  let existingHooks: CodexHooksJson | null = null;
-  if (existsSync(hooksPath)) {
-    try {
-      existingHooks = JSON.parse(
-        readFileSync(hooksPath, "utf-8"),
-      ) as CodexHooksJson;
-    } catch {
-      // Overwrite corrupt file
-    }
-  }
+  const existingHooks = readCodexHooks(hooksPath);
 
   // If any existing aide hook command no longer runs, strip all aide hooks
   // so the block below regenerates them with the freshly resolved prefix.
   let hooksRepaired = false;
-  if (existingHooks?.hooks) {
-    // Repair the launcher in place so custom matchers and timeouts survive.
-    if (resolved.mcpCommand !== AIDE_PLUGIN_BIN_NAME) {
-      for (const matcher of Object.values(existingHooks.hooks).flat()) {
-        for (const hook of matcher.hooks ?? []) {
-          if (hook.command?.startsWith("aide-plugin hook ")) {
-            hook.command = hook.command.replace("aide-plugin hook", () => resolved.hookPrefix);
-            hooksRepaired = true;
-          }
-        }
-      }
-    }
-    const aideCommands = Object.values(existingHooks.hooks)
-      .flat()
-      .flatMap((m) => m.hooks ?? [])
-      .map((h) => h.command)
-      .filter(isAideHookCommand);
-    if (
-      aideCommands.length > 0 &&
-      aideCommands.some((c) => !isHookCommandRunnable(c))
-    ) {
-      hooksRepaired = true;
-      for (const [event, matchers] of Object.entries(existingHooks.hooks)) {
-        existingHooks.hooks[event] = matchers
-          .map((m) => ({
-            ...m,
-            hooks: m.hooks?.filter((h) => !isAideHookCommand(h.command)),
-          }))
-          .filter((m) => m.hooks?.length);
-        if (existingHooks.hooks[event].length === 0) {
-          delete existingHooks.hooks[event];
+  // Repair the launcher in place so custom matchers and timeouts survive.
+  if (resolved.mcpCommand !== AIDE_PLUGIN_BIN_NAME) {
+    for (const matcher of Object.values(existingHooks.hooks).flat()) {
+      for (const hook of matcher.hooks ?? []) {
+        if (hook.command?.startsWith("aide-plugin hook ")) {
+          hook.command = hook.command.replace("aide-plugin hook", () => resolved.hookPrefix);
+          hooksRepaired = true;
         }
       }
     }
   }
+  const aideCommands = Object.values(existingHooks.hooks)
+    .flat()
+    .flatMap((m) => m.hooks ?? [])
+    .map((h) => h.command)
+    .filter(isAideHookCommand);
+  if (
+    aideCommands.length > 0 &&
+    aideCommands.some((c) => !isHookCommandRunnable(c))
+  ) {
+    hooksRepaired = true;
+    removeAideHooks(existingHooks);
+  }
 
   const hasAideHook = (event: string) =>
-    existingHooks?.hooks?.[event]?.some((m) =>
+    existingHooks.hooks[event]?.some((m) =>
       m.hooks?.some((h) => isAideHookCommand(h.command)),
     ) ?? false;
   const missingEvents = Object.entries(
@@ -681,7 +709,7 @@ export function installCodex(scope: "user" | "project"): {
   // groups leaves their observation handlers blocking forever. Upgrade only
   // aide's observation entries and preserve commands, matchers and user hooks.
   let backgroundHooksChanged = false;
-  for (const matchers of Object.values(existingHooks?.hooks ?? {})) {
+  for (const matchers of Object.values(existingHooks.hooks)) {
     for (const matcher of matchers) {
       for (const hook of matcher.hooks ?? []) {
         const name = hook.command?.trim().split(/\s+/).at(-1) ?? "";
@@ -695,28 +723,19 @@ export function installCodex(scope: "user" | "project"): {
     }
   }
 
+  if (configChanged) {
+    writeCodexToml(configPath, config);
+    configWritten = true;
+  }
+
   if (missingEvents.length > 0 || backgroundHooksChanged || hooksRepaired) {
     const dir = dirname(hooksPath);
     mkdirSync(dir, { recursive: true });
 
-    if (existingHooks?.hooks) {
-      // Upgrade missing lifecycle groups without replacing user edits or
-      // duplicating aide hooks already present in other events.
-      for (const [event, matchers] of missingEvents) {
-        if (!existingHooks.hooks[event]) {
-          existingHooks.hooks[event] = matchers;
-        } else {
-          // Append aide matchers to existing event
-          existingHooks.hooks[event].push(...matchers);
-        }
-      }
-      writeFileSync(hooksPath, JSON.stringify(existingHooks, null, 2) + "\n");
-    } else {
-      writeFileSync(
-        hooksPath,
-        JSON.stringify(generateHooksJson(resolved.hookPrefix), null, 2) + "\n",
-      );
+    for (const [event, matchers] of missingEvents) {
+      (existingHooks.hooks[event] ??= []).push(...matchers);
     }
+    writeFileSync(hooksPath, JSON.stringify(existingHooks, null, 2) + "\n");
     hooksWritten = true;
   }
 
@@ -749,7 +768,8 @@ export function uninstallCodex(scope: "user" | "project"): {
   const configPath = getCodexConfigTomlPath(scope);
   const hooksPath = getCodexHooksJsonPath(scope);
   let configRemoved = false;
-  let hooksRemoved = false;
+
+  const hooks = readCodexHooks(hooksPath);
 
   // Remove aide MCP server from config.toml
   if (existsSync(configPath)) {
@@ -771,35 +791,9 @@ export function uninstallCodex(scope: "user" | "project"): {
     }
   }
 
-  // Remove aide hooks from hooks.json
-  if (existsSync(hooksPath)) {
-    try {
-      const hooks = JSON.parse(
-        readFileSync(hooksPath, "utf-8"),
-      ) as CodexHooksJson;
-
-      if (hooks.hooks) {
-        let changed = false;
-        for (const [event, matchers] of Object.entries(hooks.hooks)) {
-          const filtered = matchers.filter(
-            (m) => !m.hooks?.some((h) => isAideHookCommand(h.command)),
-          );
-          if (filtered.length !== matchers.length) {
-            hooks.hooks[event] = filtered;
-            changed = true;
-          }
-          if (hooks.hooks[event].length === 0) {
-            delete hooks.hooks[event];
-          }
-        }
-        if (changed) {
-          writeFileSync(hooksPath, JSON.stringify(hooks, null, 2) + "\n");
-          hooksRemoved = true;
-        }
-      }
-    } catch {
-      // Leave corrupt file alone
-    }
+  const hooksRemoved = removeAideHooks(hooks);
+  if (hooksRemoved) {
+    writeFileSync(hooksPath, JSON.stringify(hooks, null, 2) + "\n");
   }
 
   const skillsRemoved = uninstallCodexSkills(scope);
@@ -821,20 +815,9 @@ export function isCodexConfigured(scope: "user" | "project"): {
     mcp = MCP_SERVER_NAME in mcpServers;
   }
 
-  let hooks = false;
-  if (existsSync(hooksPath)) {
-    try {
-      const hooksJson = JSON.parse(
-        readFileSync(hooksPath, "utf-8"),
-      ) as CodexHooksJson;
-      hooks =
-        hooksJson.hooks?.SessionStart?.some((m) =>
-          m.hooks?.some((h) => isAideHookCommand(h.command)),
-        ) ?? false;
-    } catch {
-      // Corrupt file
-    }
-  }
+  const hooks = readCodexHooks(hooksPath).hooks.SessionStart?.some((group) =>
+    group.hooks.some((hook) => isAideHookCommand(hook.command)),
+  ) ?? false;
 
   return { mcp, hooks };
 }

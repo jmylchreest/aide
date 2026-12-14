@@ -63,11 +63,13 @@ function showOpenCodeConfig(path: string, running: string | null): void {
  * Installed OpenCode version and API generation. aide supports both: V1
  * (1.x, `server` hooks) and V2 (2.x, `Plugin.define` domains).
  */
+export function openCodeVersion(): string | null {
+  const r = spawnSync("opencode", ["--version"], { encoding: "utf8", timeout: 10000 });
+  return r.status === 0 ? r.stdout : null;
+}
+
 export function describeOpenCodeHost(
-  run: () => string | null = () => {
-    const r = spawnSync("opencode", ["--version"], { encoding: "utf8", timeout: 10000 });
-    return r.status === 0 ? r.stdout : null;
-  },
+  run: () => string | null = openCodeVersion,
 ): string {
   const out = run();
   const match = out?.match(/(\d+)\.(\d+)\.(\d+)[^\s]*/);

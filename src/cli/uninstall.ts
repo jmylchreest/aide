@@ -62,12 +62,18 @@ async function uninstallFromCodex(flags: UninstallFlags): Promise<void> {
     console.log("\nUninstallation complete.");
   }
 
-  if (isCodexPluginManaged()) {
-    console.log(
-      "\nNote: the aide Codex plugin is still installed (MCP server + skills).",
-    );
-    console.log("Remove it with: codex plugin remove aide@aide");
+  // The user profile is only needed for an advisory after project removal.
+  try {
+    if (!isCodexPluginManaged()) return;
+  } catch {
+    console.warn("Could not check whether the Codex plugin is still installed.");
+    return;
   }
+
+  console.log(
+    "\nNote: the aide Codex plugin is still installed (MCP server + skills).",
+  );
+  console.log("Remove it with: codex plugin remove aide@aide");
 }
 
 export async function uninstall(flags: UninstallFlags): Promise<void> {
