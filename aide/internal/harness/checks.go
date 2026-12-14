@@ -1,0 +1,249 @@
+// Package harness reads assistant configuration without loading a plugin,
+// executing launcher commands or assuming a running session uses those settings.
+package harness
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/jmylchreest/aide/aide/pkg/anchor"
+	"github.com/jmylchreest/aide/aide/pkg/doctor"
+	"github.com/pelletier/go-toml/v2"
+)
+
+type object = map[string]any
+
+type settings struct {
+	layer, path string
+	data        object
+}
+
+type assessment struct {
+	name    string
+	inspect func([]settings) doctor.Result
+}
+
+// Checks declares independent harnesses. Each settings snapshot is shared
+// only within the current run, even when several checks examine the same file.
+func Checks(source, host string) ([]doctor.Check, error) {
+	var checks []doctor.Check
+	for _, provider := range []struct {
+		name  string
+		tests []assessment
+	}{
+		{"codex", []assessment{{"hooks", codexHooks}, {"mcp", codexMCP}}},
+		{"opencode", []assessment{{"plugin", openPlugin}, {"mcp", openMCP}}},
+		{"claude", []assessment{{"plugin", claudePlugin}}},
+	} {
+		name := provider.name
+		if host != "all" && host != name {
+			continue
+		}
+		id := name + ".settings"
+		checks = append(checks, doctor.Check{ID: id, Description: "Read " + name + " user and project settings", Run: func(context.Context, doctor.Inputs) doctor.Result { return snapshot(source, name) }})
+		for _, test := range provider.tests {
+			checks = append(checks, doctor.Check{ID: name + "." + test.name, Description: "Inspect " + name + " " + test.name + " registration", Requires: []string{id}, Run: func(_ context.Context, in doctor.Inputs) doctor.Result {
+				r := test.inspect(in[id].Evidence.([]settings))
+				if in[id].Level == doctor.Warning && r.Level != doctor.Warning {
+					r.Level = doctor.Info
+					r.Message += " (incomplete settings)"
+				}
+				if r.Fields == nil {
+					r.Fields = map[string]string{}
+				}
+				r.Fields["harness"] = name
+				return r
+			}})
+		}
+	}
+	if len(checks) == 0 {
+		return nil, fmt.Errorf("unknown harness %q", host)
+	}
+	return checks, nil
+}
+
+func configDir(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func candidates(source, name string) []settings {
+	home, _ := os.UserHomeDir()
+	var paths []settings
+	add := func(layer, dir string) {
+		switch name {
+		case "codex":
+			for _, file := range []string{"config.toml", "hooks.json"} {
+				paths = append(paths, settings{layer: layer, path: filepath.Join(dir, file)})
+			}
+		case "opencode":
+			paths = append(paths, settings{layer: layer, path: filepath.Join(dir, "opencode.json")})
+		case "claude":
+			paths = append(paths, settings{layer: layer, path: filepath.Join(dir, "settings.json")})
+			if layer != "user" {
+				paths = append(paths, settings{layer: layer + ".local", path: filepath.Join(dir, "settings.local.json")})
+			}
+		}
+	}
+	if home != "" {
+		switch name {
+		case "codex":
+			add("user", configDir("CODEX_HOME", filepath.Join(home, ".codex")))
+		case "opencode":
+			add("user", filepath.Join(configDir("XDG_CONFIG_HOME", filepath.Join(home, ".config")), "opencode"))
+		case "claude":
+			add("user", configDir("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude")))
+		}
+	}
+	project := func(layer, dir string) {
+		if dir == "" {
+			return
+		}
+		if name != "opencode" {
+			dir = filepath.Join(dir, "."+name)
+		}
+		add(layer, dir)
+	}
+	project("project", source)
+	// The installer writes relative to cwd. Never import an unrelated cwd
+	// when the caller directs doctor at another project.
+	if cwd, err := os.Getwd(); err == nil && source != "" && anchor.RealPath(cwd) != anchor.RealPath(source) && anchor.Contains(source, anchor.RealPath(cwd)) {
+		project("cwd", cwd)
+	}
+	return paths
+}
+
+func snapshot(source, name string) doctor.Result {
+	var files []settings
+	var seen []os.FileInfo
+	var failed []string
+	fields := map[string]string{"harness": name}
+	if _, err := os.UserHomeDir(); err != nil {
+		failed = append(failed, "user home")
+	}
+	for _, s := range candidates(source, name) {
+		st, err := os.Stat(s.path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err == nil && slices.ContainsFunc(seen, func(prev os.FileInfo) bool { return os.SameFile(st, prev) }) {
+			continue
+		}
+		fields[s.layer+"."+filepath.Base(s.path)] = s.path
+		if err != nil || !st.Mode().IsRegular() {
+			failed = append(failed, s.path)
+			continue
+		}
+		seen = append(seen, st)
+		data, ok := readSettings(s.path)
+		if !ok {
+			failed = append(failed, s.path)
+			continue
+		}
+		s.data = data
+		files = append(files, s)
+	}
+	r := doctor.Result{Level: doctor.Info, Message: fmt.Sprintf("Read %d settings files", len(files)), Evidence: files, Fields: fields}
+	if len(failed) > 0 {
+		r.Level = doctor.Warning
+		r.Message = "Cannot inspect " + strings.Join(failed, ", ")
+		r.Action = "Check syntax, size and permissions."
+	}
+	return r
+}
+
+func readSettings(path string) (object, bool) {
+	const limit = 4 << 20
+	st, err := os.Stat(path)
+	if err != nil || !st.Mode().IsRegular() || st.Size() > limit {
+		return nil, false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(b) > limit {
+		return nil, false
+	}
+	var obj object
+	if filepath.Ext(path) == ".toml" {
+		err = toml.Unmarshal(b, &obj)
+	} else {
+		err = json.Unmarshal(b, &obj)
+	}
+	return obj, err == nil && obj != nil
+}
+
+func table(v any) object { m, _ := v.(object); return m }
+func array(v any) []any  { a, _ := v.([]any); return a }
+func text(v any) string  { s, _ := v.(string); return s }
+
+// Record only normalized states, never raw settings, commands or arguments.
+type observations map[string]string
+
+func (o observations) result(kind string) doctor.Result {
+	r := doctor.Result{Level: doctor.Info, Message: "No " + kind + " detected", Fields: o}
+	if len(o) == 0 {
+		return r
+	}
+	labels := make([]string, 0, len(o))
+	var first string
+	conflict := false
+	for layer, value := range o {
+		labels = append(labels, layer+" "+value)
+		if first == "" {
+			first = value
+		}
+		if first != value {
+			conflict = true
+		}
+	}
+	slices.Sort(labels)
+	r.Message = kind + " (" + strings.Join(labels, ", ") + ")"
+	switch {
+	case conflict:
+		r.Level = doctor.Warning
+		r.Action = "Review conflicting settings and launcher versions."
+	case first == "disabled":
+		r.Level = doctor.Info
+	case first == "invalid":
+		r.Level = doctor.Warning
+		r.Action = "Check the registration format."
+	default:
+		r.Level = doctor.OK
+	}
+	return r
+}
+
+func claudePlugin(files []settings) doctor.Result {
+	o := observations{}
+	for _, s := range files {
+		for key, enabled := range table(s.data["enabledPlugins"]) {
+			if strings.HasPrefix(key, "aide@") {
+				o[s.layer] = toggle(enabled)
+			}
+		}
+	}
+	return o.result("Claude Code plugin")
+}
+
+func toggle(v any) string {
+	switch v {
+	case true:
+		return "enabled"
+	case false:
+		return "disabled"
+	default:
+		return "invalid"
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/jmylchreest/aide/aide/internal/version"
@@ -29,7 +30,8 @@ func main() {
 	// flag name is deliberately distinct from `--project` (which several
 	// subcommands use as a project *name* / memory-scope tag).
 	rawArgs := os.Args[1:]
-	if override, rest, ok := extractProjectRootFlag(rawArgs); ok {
+	override, rest, explicitRoot := extractProjectRootFlag(rawArgs)
+	if explicitRoot {
 		_ = os.Setenv("AIDE_PROJECT_ROOT", override)
 		rawArgs = rest
 	}
@@ -91,6 +93,9 @@ func main() {
 	// Doctor must see missing files and invalid config before normal startup
 	// creates directories or refreshes the binary link.
 	if cmd == "doctor" {
+		if explicitRoot && override == "" {
+			resolved.Source = "invalid"
+		}
 		if err := cmdDoctor(resolved, args, os.Stdout); err != nil {
 			fatal("%v", err)
 		}
@@ -450,8 +455,8 @@ func ensureBinSymlink(projectRoot string) {
 		return
 	}
 
-	binDir := filepath.Join(projectRoot, ".aide", "bin")
-	link := filepath.Join(binDir, "aide")
+	link := filepath.Join(projectRoot, projectBinaryPath(runtime.GOOS))
+	binDir := filepath.Dir(link)
 
 	// Check if symlink already points to the right target.
 	if _, err := os.Readlink(link); err == nil {
@@ -468,11 +473,8 @@ func ensureBinSymlink(projectRoot string) {
 		return
 	}
 
-	// Remove any non-symlink file that might be in the way.
-	if info, err := os.Lstat(link); err == nil && info.Mode()&os.ModeSymlink == 0 {
-		os.Remove(link)
-	}
-
+	// A regular file may be a user-installed executable, especially on
+	// Windows where creating symlinks can require additional permissions.
 	// Create the symlink. Silently ignore errors (e.g. Windows without
 	// developer mode, or read-only filesystems).
 	_ = os.Symlink(self, link)

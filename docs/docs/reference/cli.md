@@ -429,33 +429,63 @@ These joins are computed from retained project evidence when reading token stats
 
 ## Doctor
 
-Run from the checkout you want to diagnose.
+Run `aide doctor` from the checkout you want to inspect. It checks the
+invoking CLI, Bun, project configuration, the binary link, store files, the
+shared MCP primary and assistant settings. Checks run before normal startup
+so inspecting a fresh checkout does not create a database or checkout ID.
 
 ```bash
-aide doctor                     # Read-only checks and suggested actions
-aide doctor --json              # One JSON report on stdout
-aide doctor --fix               # Create a missing .aide/bin/aide link
+aide doctor --list                    # Available checks, prerequisites and fixes
+aide doctor --harness codex           # Shared checks plus Codex
+aide doctor --check opencode.mcp      # One check and its prerequisites
+aide doctor --check binary --json     # Inspect the link and available repair
+aide doctor --check binary --fix      # Create and verify a missing link
 ```
 
-Doctor checks Bun on PATH, Aide configuration, the selected project, the local
-binary link, memory and code index files, and MCP health and version. A missing
-daemon is normal outside a session. Store checks report file presence and size.
-Use `aide status` for live watcher and index statistics.
+### Interpreting results
 
-Doctor looks for Codex SessionStart hooks, enabled OpenCode MCP entries and enabled
-Claude Code plugins in user and project JSON files. These entries describe
-configuration only. A running assistant can be using different settings.
-Reports include local paths. Review them before sharing.
+The default harness selection is `all`. Use `--harness claude`, `codex` or
+`opencode` to narrow the report. Doctor inspects user settings, the checkout
+and the current directory when nested inside it. It respects
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `XDG_CONFIG_HOME`. The same file
+reached through multiple paths counts once.
 
-If an explicit project root is invalid, doctor reports an error and skips the
-fallback directory. Without `--fix`, doctor leaves the project untouched, including on first use.
-With `--fix`, it can create the link and its parent directories in a resolved
-project. It preserves existing files and links, leaves assistant configuration
-alone and never restarts sessions. Review a stale link before replacing it.
+- Codex checks include marketplace and direct MCP ownership, SessionStart
+  hooks and their feature flag. Review duplicate registrations before
+  changing either file.
+- OpenCode plugin and MCP checks are separate. A plugin-only install can be
+  intentional. MCP sync can copy a server registration into a profile that
+  lacks the plugin. Compare user and project pins if they differ.
+- Claude Code checks compare the plugin flags in user, project and local
+  settings. Conflicting observations warrant checking the active profile.
 
-The JSON report contains `version`, `project`, `errors`, `warnings` and `checks`.
-Each check has an `id`, `level`, `message` and optional `action`. Levels are
-`ok`, `info`, `fixed`, `warning` and `error`. Errors exit 1. Warnings alone exit 0.
+Settings describe configuration. They cannot prove that a session loaded a
+plugin. Doctor reads JSON settings and Codex TOML without running launchers.
+It reports unreadable files, including unsupported JSON with comments.
+The daemon check identifies the shared primary, which can differ from both
+the invoking CLI and a harness's pinned version. Review launchers before
+restarting sessions because the first session may become primary.
+
+Store checks cover file presence and size. Use `aide status` for live
+watcher and index statistics. A missing daemon is normal between sessions.
+
+### Repair and automation
+
+`--fix` enables only the missing project binary link repair. It can create
+parent directories and the link at `.aide/bin/aide` (`aide.exe` on Windows).
+It preserves existing files and links, leaves assistant settings alone and
+never restarts sessions. An invalid explicit project root prevents fallback
+repair. The runner checks the link again before reporting success.
+
+`--json` emits one report with `schema_version` (1), `version`, `project`,
+`checkout` when available, `errors`, `warnings` and `checks`. Each finding
+has a stable `id`, `level`, `message` and optional `fields`, `action` and
+`fix`. Fields can include paths, settings layers and observed versions.
+Review paths before sharing. An `action` gives manual advice. A `fix` names
+an available automatic repair. Use `--list --json` for the check catalog.
+
+Levels are `ok`, `info`, `fixed`, `skipped`, `warning` and `error`. A failed
+prerequisite skips dependent checks. Errors exit 1. Warnings alone exit 0.
 
 ## Status
 
