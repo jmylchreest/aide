@@ -23,7 +23,7 @@ import {
   mkdirSync,
   statSync,
 } from "fs";
-import { join, dirname } from "path";
+import { join, dirname, resolve } from "path";
 import { homedir } from "os";
 import * as TOML from "smol-toml";
 import { getCodexGlobalConfigDir } from "../lib/codex-home.js";
@@ -802,6 +802,28 @@ interface McpSource {
   path: string;
   servers: Record<string, CanonicalMcpServer>;
   mtime: number;
+  requirePriorPresence?: boolean;
+}
+
+function sameLocation(a: string, b: string): boolean {
+  if (resolve(a) === resolve(b)) return true;
+  const left = statSync(a, { throwIfNoEntry: false });
+  if (!left) return false;
+  const right = statSync(b, { throwIfNoEntry: false });
+  return left.dev === right?.dev && left.ino === right.ino;
+}
+
+function codexScopesOverlap(cwd: string): boolean {
+  const user = getCodexGlobalConfigDir();
+  const project = join(cwd, ".codex");
+  // Check directories before either scope can create a missing config file.
+  try {
+    return sameLocation(user, project) ||
+      sameLocation(join(user, "config.toml"), join(project, "config.toml"));
+  } catch {
+    // An inaccessible path cannot be ruled out as an alias.
+    return true;
+  }
 }
 
 /**
@@ -830,6 +852,8 @@ function gatherSources(scope: McpScope, cwd: string): McpSource[] | undefined {
         path: p,
         servers,
         mtime: getFileMtime(p),
+        // Switching CODEX_HOME can introduce a newer, unrelated profile.
+        requirePriorPresence: platform === "codex" && scope === "user",
       });
     }
   }
@@ -907,7 +931,7 @@ function updateJournalAndResolve(
   for (const serverName of preExistingServers) {
     const sourceMap = journal.servers[serverName];
     for (const source of sources) {
-      if (!sourceMap[source.path]) {
+      if (!source.requirePriorPresence && !sourceMap[source.path]) {
         // This source has never been tracked for this server.
         // If the file exists (mtime > 0), record its absence.
         if (source.mtime > 0) {
@@ -968,7 +992,6 @@ function updateJournalAndResolve(
     }
   }
 
-  writeJournal(jrnlPath, journal);
   return { resolved, journal };
 }
 
@@ -999,6 +1022,10 @@ function syncScope(
     modified: false,
     serverNames: [],
   };
+
+  // Every assistant reads Codex settings. An ambiguous file could transfer
+  // server commands and credentials between scopes in either direction.
+  if (codexScopesOverlap(cwd)) return result;
 
   const aidePath =
     scope === "user" ? aideUserMcpPath() : aideProjectMcpPath(cwd);
@@ -1071,9 +1098,25 @@ function syncScope(
     if ((assistantChanged || (platform === "opencode" && aideChanged)) &&
         writeAssistantConfig(platform, p, assistantServers, aideServers)) {
       result.modified = true;
+      if (platform === "codex" && scope === "user") {
+        // Remember additions immediately so a deletion before the next
+        // session counts as a removal from this specific profile.
+        const mtime = getFileMtime(p);
+        const ts = new Date().toISOString();
+        for (const [name, server] of Object.entries(assistantServers)) {
+          if (existingAssistant[name]) continue;
+          journal.servers[name][p] = {
+            present: true,
+            mtime,
+            ts,
+            configHash: serverConfigHash(server),
+          };
+        }
+      }
     }
   }
 
+  writeJournal(jrnlPath, journal);
   result.serversWritten = Object.keys(assistantServers).length;
   result.serverNames = Object.keys(assistantServers);
 

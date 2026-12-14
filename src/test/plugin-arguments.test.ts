@@ -145,3 +145,19 @@ it("preserves other commands in a shared Codex hook group on uninstall", () => {
     { hooks: [userHook] },
   ]);
 });
+
+it("finishes project uninstall when the user plugin check fails", () => {
+  const user = join(home, "custom");
+  const project = join(home, ".codex");
+  mkdirSync(user);
+  mkdirSync(project);
+  writeFileSync(join(user, "config.toml"), "[broken-private");
+  const config = join(project, "config.toml");
+  writeFileSync(config, '[mcp_servers.aide]\ncommand = "aide"\n');
+  const result = run("uninstall", "codex", "--project");
+  expect(result.status).toBe(0);
+  expect(result.stderr).toContain("Could not check");
+  expect(result.stderr).not.toContain("private");
+  expect(readFileSync(config, "utf8")).not.toContain("mcp_servers.aide");
+  expect(readFileSync(join(user, "config.toml"), "utf8")).toBe("[broken-private");
+});
