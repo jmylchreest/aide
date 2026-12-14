@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jmylchreest/aide/go-doctor"
+	"github.com/jmylchreest/aide/aide/pkg/doctor"
 )
 
 func ExampleRegistry_Run() {

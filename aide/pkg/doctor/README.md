@@ -1,8 +1,8 @@
-# go-doctor
+# Doctor
 
-A dependency-free Go module for component-owned diagnostics and verified repairs.
-Import `github.com/jmylchreest/aide/go-doctor` as `doctor`. The module can be
-built independently of AIDE with Go 1.22 or later.
+A standalone Go package for component-owned diagnostics and verified repairs.
+The implementation imports only the Go standard library. It lives in the
+existing AIDE module and has no dependencies on the host application.
 
 Each component returns one or more `doctor.Check` values. Assemble them once
 with `doctor.New(checks...)`. The registry rejects duplicate names, missing
@@ -36,4 +36,4 @@ See [the executable example](doctor_test.go) for a complete check and fix.
 - Callbacks run synchronously and must honor context cancellation. A canceled
   run can return partial findings. Operations already completed stay applied.
 
-Run `GOWORK=off go test -race ./...` in this directory to test in isolation.
+Run `go test -race ./pkg/doctor` from the aide module.
