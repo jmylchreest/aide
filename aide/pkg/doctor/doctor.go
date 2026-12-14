@@ -182,6 +182,8 @@ func (r *Registry) selectChecks(opts Options) (map[string]bool, error) {
 // and cancellation return an error. Diagnostic failures are reported in-band.
 // Repairs are sequential and are not rolled back on later failures.
 func (r *Registry) Run(ctx context.Context, opts Options) ([]Finding, error) {
+	// Do not consult a caller-owned slice after validating repair permissions.
+	opts.Apply = slices.Clone(opts.Apply)
 	selected, err := r.selectChecks(opts)
 	if err != nil {
 		return nil, err
@@ -233,7 +235,10 @@ func evaluate(ctx context.Context, c Check, results Inputs, apply bool) Finding 
 		return f
 	}
 	if ctx.Err() != nil {
-		return f
+		return Finding{ID: c.ID, Result: Result{
+			Level: Error, Message: "Repair applied but verification canceled",
+			Action: "Run the check again before retrying the repair.",
+		}}
 	}
 	after := c.Run(ctx, inputs)
 	if after.Level != OK {
