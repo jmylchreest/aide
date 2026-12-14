@@ -34,6 +34,7 @@ See [the executable example](doctor_test.go) for a complete check and fix.
   same prerequisite snapshot. Collect the mutable observation in that check.
   Only an `OK` result becomes `fixed`. Later checks see the verified evidence.
 - Callbacks run synchronously and must honor context cancellation. A canceled
-  run can return partial findings. Operations already completed stay applied.
+  run can return partial findings. Operations already completed stay applied. If cancellation prevents
+  verification, the finding reports an error and recommends a fresh check.
 
 Run `go test -race ./pkg/doctor` from the aide module.

@@ -138,3 +138,74 @@ func TestRepair(t *testing.T) {
 		})
 	}
 }
+
+// A callback can share the caller's options slice. Changing it after
+// validation must never redirect an authorized repair to another resource.
+func TestApplySelectionIsFrozen(t *testing.T) {
+	opts := doctor.Options{Apply: []string{"first"}}
+	var writes []string
+	check := func(id string) doctor.Check {
+		ready := false
+		return doctor.Check{
+			ID: id,
+			Run: func(context.Context, doctor.Inputs) doctor.Result {
+				opts.Apply[0] = "second"
+				if ready {
+					return doctor.Result{Level: doctor.OK}
+				}
+				return doctor.Result{Level: doctor.Warning, Repairable: true}
+			},
+			Fix: &doctor.Fix{
+				Description: "create " + id,
+				Apply: func(context.Context, doctor.Inputs, doctor.Result) error {
+					writes = append(writes, id)
+					ready = true
+					return nil
+				},
+			},
+		}
+	}
+	r, err := doctor.New(check("first"), check("second"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := r.Run(context.Background(), opts)
+	if err != nil || len(writes) != 1 || writes[0] != "first" || report[1].Level != doctor.Warning {
+		t.Fatalf("writes %v, report %+v, error %v", writes, report, err)
+	}
+}
+
+func TestCancellationAfterApply(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r, err := doctor.New(doctor.Check{
+		ID: "test",
+		Run: func(context.Context, doctor.Inputs) doctor.Result {
+			return doctor.Result{Level: doctor.Warning, Message: "missing", Repairable: true}
+		},
+		Fix: &doctor.Fix{Description: "create", Apply: func(context.Context, doctor.Inputs, doctor.Result) error {
+			cancel()
+			return nil
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := r.Run(ctx, doctor.Options{Apply: []string{"test"}})
+	if !errors.Is(err, context.Canceled) || len(report) != 1 || report[0].Level != doctor.Error || report[0].Fix != "" || report[0].Message == "missing" {
+		t.Fatalf("expected unverified repair, got %+v, %v", report, err)
+	}
+}
+
+func TestCheckCannotDeclareItselfFixed(t *testing.T) {
+	r, err := doctor.New(doctor.Check{ID: "test", Run: func(context.Context, doctor.Inputs) doctor.Result {
+		return doctor.Result{Level: doctor.Fixed}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := r.Run(context.Background(), doctor.Options{})
+	if err != nil || report[0].Level != doctor.Error {
+		t.Fatal(report, err)
+	}
+}
