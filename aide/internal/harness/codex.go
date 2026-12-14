@@ -15,93 +15,162 @@ var codexSessionStart = regexp.MustCompile(`^\s*(?:["']?(?:[^\s"']*[/\\])?aide-p
 func codexHooks(files []settings) doctor.Result {
 	o := observations{}
 	count := 0
-	disabled := false
 	for _, s := range files {
-		features := table(s.data["features"])
-		flag := features["hooks"]
-		if flag == nil {
-			flag = features["codex_hooks"]
-		}
-		if flag != nil {
-			o[s.layer+".feature"] = toggle(flag)
-			disabled = disabled || flag == false
-		}
-		hooks := table(s.data["hooks"])
-		for _, group := range array(hooks["SessionStart"]) {
-			for _, entry := range array(table(group)["hooks"]) {
-				if codexSessionStart.MatchString(text(table(entry)["command"])) {
-					count++
-					o[s.layer+".hook"] = "enabled"
-				}
+		switch filepath.Base(s.path) {
+		case "config.toml":
+			if invalidTable(s.data, "features") {
+				o[s.layer+".feature"] = "invalid"
+				continue
 			}
+			features := table(s.data["features"])
+			flag := features["hooks"]
+			if flag == nil {
+				flag = features["codex_hooks"]
+			}
+			if flag != nil {
+				o[s.layer+".feature"] = toggle(flag)
+			}
+		case "hooks.json":
+			n, valid := sessionStarts(s.data)
+			if !valid {
+				o[s.layer+".hook"] = "invalid"
+			} else if n > 0 {
+				o[s.layer+".hook"] = "enabled"
+			}
+			count += n
 		}
 	}
 	r := o.result("Codex SessionStart")
 	switch {
+	case o.has("invalid"):
+		r.Level = doctor.Warning
+		r.Action = "Check the Codex hooks feature and SessionStart group format."
 	case count > 1:
 		r.Level = doctor.Warning
 		r.Action = "Check for duplicate SessionStart hooks."
 	case count == 0:
-		r.Level = doctor.Info
-		r.Message = "No Aide SessionStart hook detected"
-	case disabled:
+		if r.Level != doctor.Warning {
+			r.Level = doctor.Info
+			r.Message = "No Aide SessionStart hook detected"
+		}
+	case o.has("disabled"):
 		r.Level = doctor.Warning
 		r.Action = "Check the Codex hooks feature before relying on registered hooks."
 	}
 	return r
 }
 
+func sessionStarts(data object) (int, bool) {
+	if invalidTable(data, "hooks") {
+		return 0, false
+	}
+	groups, present := table(data["hooks"])["SessionStart"]
+	if !present {
+		return 0, true
+	}
+	if array(groups) == nil {
+		return 0, false
+	}
+	count := 0
+	for _, group := range array(groups) {
+		entries := array(table(group)["hooks"])
+		if entries == nil {
+			return 0, false
+		}
+		for _, entry := range entries {
+			hook := table(entry)
+			if hook == nil {
+				return 0, false
+			}
+			if hook["type"] != nil && hook["type"] != "command" {
+				continue
+			}
+			command, valid := hook["command"].(string)
+			if !valid {
+				return 0, false
+			}
+			if codexSessionStart.MatchString(command) {
+				count++
+			}
+		}
+	}
+	return count, true
+}
+
+func serverState(entry object, enabled string) string {
+	if entry == nil {
+		return "invalid"
+	}
+	if v, ok := entry["enabled"]; ok && v != true {
+		return toggle(v)
+	}
+	return enabled
+}
+
+// Development mode keeps the plugin for skills but disables its MCP server
+// before installing a direct local launcher. Check both switches.
+func pluginServer(value any) string {
+	plugin := table(value)
+	state := serverState(plugin, "plugin-managed")
+	if state != "plugin-managed" {
+		return state
+	}
+	if invalidTable(plugin, "mcp_servers") {
+		return "invalid"
+	}
+	if entry, ok := table(plugin["mcp_servers"])["aide"]; ok {
+		return serverState(table(entry), state)
+	}
+	return state
+}
+
 func codexMCP(files []settings) doctor.Result {
 	o := observations{}
-	managed, direct := false, false
 	for _, s := range files {
-		if filepath.Ext(s.path) != ".toml" {
+		if filepath.Base(s.path) != "config.toml" {
 			continue
 		}
 		if s.layer == "user" {
+			if invalidTable(s.data, "plugins") {
+				o["user.plugin"] = "invalid"
+			}
 			for key, value := range table(s.data["plugins"]) {
-				if !strings.HasPrefix(key, "aide@") {
-					continue
+				if strings.HasPrefix(key, "aide@") {
+					o.record("user.plugin", pluginServer(value))
 				}
-				if table(value) == nil {
-					o["user.plugin"] = "invalid"
-					continue
-				}
-				if table(value)["enabled"] == false {
-					o["user.plugin"] = "disabled"
-					continue
-				}
-				managed = true
 			}
 		}
+		if invalidTable(s.data, "mcp_servers") {
+			o[s.layer+".mcp"] = "invalid"
+		}
 		if entry, ok := table(s.data["mcp_servers"])["aide"]; ok {
-			state := "direct"
-			switch {
-			case table(entry) == nil:
+			state := serverState(table(entry), "direct")
+			if state == "direct" && text(table(entry)["command"]) == "" && text(table(entry)["url"]) == "" {
 				state = "invalid"
-			case table(entry)["enabled"] == false:
-				state = "disabled"
-			default:
-				direct = true
 			}
 			o[s.layer+".mcp"] = state
 		}
 	}
-	if managed {
-		o["user.plugin"] = "plugin-managed"
-	}
 	r := o.result("Codex MCP")
-	if managed && direct {
+	switch {
+	case o.has("invalid"), o.has("conflict"):
+		r.Level = doctor.Warning
+		r.Action = "Check the Codex plugin and MCP registration format and enablement."
+	case o.has("plugin-managed") && o.has("direct"):
 		r.Level = doctor.Warning
 		r.Action = "Review the duplicate direct MCP registration before running the Codex installer."
-	} else if direct || managed {
-		r.Level = doctor.OK
-		r.Action = ""
-		for _, state := range o {
-			if state == "invalid" {
-				r.Level = doctor.Warning
-				r.Action = "Check the registration format."
+	case o["user.plugin"] == "disabled" && o.has("direct"):
+		// A disabled marketplace server is compatible with a direct install,
+		// provided the direct registrations agree across layers.
+		direct := observations{}
+		for key, value := range o {
+			if key != "user.plugin" {
+				direct[key] = value
 			}
+		}
+		if !direct.has("disabled") {
+			r.Level = doctor.OK
+			r.Action = ""
 		}
 	}
 	return r

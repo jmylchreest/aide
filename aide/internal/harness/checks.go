@@ -68,15 +68,31 @@ func Checks(source, host string) ([]doctor.Check, error) {
 	return checks, nil
 }
 
-func configDir(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
+func userDir(name string) string {
+	home, _ := os.UserHomeDir()
+	configDir := func(key, fallback string) string {
+		if value := os.Getenv(key); value != "" {
+			return value
+		}
+		if home == "" {
+			return ""
+		}
+		return filepath.Join(home, fallback)
 	}
-	return fallback
+	switch name {
+	case "codex":
+		return configDir("CODEX_HOME", ".codex")
+	case "opencode":
+		if dir := configDir("XDG_CONFIG_HOME", ".config"); dir != "" {
+			return filepath.Join(dir, "opencode")
+		}
+	case "claude":
+		return configDir("CLAUDE_CONFIG_DIR", ".claude")
+	}
+	return ""
 }
 
-func candidates(source, name string) []settings {
-	home, _ := os.UserHomeDir()
+func candidates(source, name, user string) []settings {
 	var paths []settings
 	add := func(layer, dir string) {
 		switch name {
@@ -93,15 +109,8 @@ func candidates(source, name string) []settings {
 			}
 		}
 	}
-	if home != "" {
-		switch name {
-		case "codex":
-			add("user", configDir("CODEX_HOME", filepath.Join(home, ".codex")))
-		case "opencode":
-			add("user", filepath.Join(configDir("XDG_CONFIG_HOME", filepath.Join(home, ".config")), "opencode"))
-		case "claude":
-			add("user", configDir("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude")))
-		}
+	if user != "" {
+		add("user", user)
 	}
 	project := func(layer, dir string) {
 		if dir == "" {
@@ -115,10 +124,33 @@ func candidates(source, name string) []settings {
 	project("project", source)
 	// The installer writes relative to cwd. Never import an unrelated cwd
 	// when the caller directs doctor at another project.
-	if cwd, err := os.Getwd(); err == nil && source != "" && anchor.RealPath(cwd) != anchor.RealPath(source) && anchor.Contains(source, anchor.RealPath(cwd)) {
+	if cwd, err := os.Getwd(); err == nil && nestedDirectory(source, cwd) {
 		project("cwd", cwd)
 	}
 	return paths
+}
+
+// A parent store can contain independent repositories. Only include the
+// installer directory if walking up reaches the checkout before another VCS.
+func nestedDirectory(source, cwd string) bool {
+	if source == "" {
+		return false
+	}
+	root, dir := anchor.RealPath(source), anchor.RealPath(cwd)
+	if root == dir || !anchor.Contains(root, dir) {
+		return false
+	}
+	for dir != root {
+		if marker, _ := anchor.ClassifyDir(dir); marker != "" && marker != ".aide" {
+			return false
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
+	return true
 }
 
 func snapshot(source, name string) doctor.Result {
@@ -126,13 +158,17 @@ func snapshot(source, name string) doctor.Result {
 	var seen []os.FileInfo
 	var failed []string
 	fields := map[string]string{"harness": name}
-	if _, err := os.UserHomeDir(); err != nil {
+	user := userDir(name)
+	if user == "" {
 		failed = append(failed, "user home")
 	}
-	for _, s := range candidates(source, name) {
+	for _, s := range candidates(source, name, user) {
 		st, err := os.Stat(s.path)
 		if os.IsNotExist(err) {
-			continue
+			// A dangling settings link is a broken registration, not a missing profile.
+			if _, linkErr := os.Lstat(s.path); os.IsNotExist(linkErr) {
+				continue
+			}
 		}
 		if err == nil && slices.ContainsFunc(seen, func(prev os.FileInfo) bool { return os.SameFile(st, prev) }) {
 			continue
@@ -191,6 +227,29 @@ func text(v any) string  { s, _ := v.(string); return s }
 // Record only normalized states, never raw settings, commands or arguments.
 type observations map[string]string
 
+// Preserve disagreements even when multiple entries share a layer.
+// Never expose marketplace names or rely on Go map iteration order.
+func (o observations) record(key, state string) {
+	if previous, ok := o[key]; ok && state != previous {
+		state = "conflict"
+	}
+	o[key] = state
+}
+
+func (o observations) has(state string) bool {
+	for _, value := range o {
+		if value == state {
+			return true
+		}
+	}
+	return false
+}
+
+func invalidTable(o object, key string) bool {
+	v, ok := o[key]
+	return ok && table(v) == nil
+}
+
 func (o observations) result(kind string) doctor.Result {
 	r := doctor.Result{Level: doctor.Info, Message: "No " + kind + " detected", Fields: o}
 	if len(o) == 0 {
@@ -211,7 +270,7 @@ func (o observations) result(kind string) doctor.Result {
 	slices.Sort(labels)
 	r.Message = kind + " (" + strings.Join(labels, ", ") + ")"
 	switch {
-	case conflict:
+	case conflict || first == "conflict":
 		r.Level = doctor.Warning
 		r.Action = "Review conflicting settings and launcher versions."
 	case first == "disabled":
@@ -228,9 +287,12 @@ func (o observations) result(kind string) doctor.Result {
 func claudePlugin(files []settings) doctor.Result {
 	o := observations{}
 	for _, s := range files {
+		if invalidTable(s.data, "enabledPlugins") {
+			o[s.layer] = "invalid"
+		}
 		for key, enabled := range table(s.data["enabledPlugins"]) {
 			if strings.HasPrefix(key, "aide@") {
-				o[s.layer] = toggle(enabled)
+				o.record(s.layer, toggle(enabled))
 			}
 		}
 	}

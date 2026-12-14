@@ -32,6 +32,7 @@ func TestDoctorRegistrationEvidence(t *testing.T) {
 		data string
 		want bool
 	}{
+		{`{"mcp":{"servers":{"enabled":{},"aide":{"enabled":true}}}}`, true},
 		{`{"mcp":{"aide":false}}`, false},
 		{`{"mcp":{"aide":{"enabled":false}}}`, false},
 		{`{"mcp":{"servers":{"aide":{"disabled":true}}}}`, false},
@@ -53,6 +54,7 @@ func TestDoctorRegistrationEvidence(t *testing.T) {
 		}
 	}
 }
+
 func TestHarnessEvidence(t *testing.T) {
 	root := t.TempDir()
 	nested := filepath.Join(root, "nested")
@@ -127,6 +129,8 @@ func TestOpenCodePartialInstall(t *testing.T) {
 		body        string
 		plugin, mcp doctor.Level
 	}{
+		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"command":"bunx"}}}`, doctor.OK, doctor.Warning},
+		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"command":[]}}}`, doctor.OK, doctor.Warning},
 		{`{"plugin":[["@jmylchreest/aide-plugin@0.2.5",{}]]}`, doctor.OK, doctor.Info},
 		{`{"mcp":{"aide":{"enabled":true}}}`, doctor.Info, doctor.Warning},
 		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"enabled":true},"servers":{"aide":{"disabled":true}}}}`, doctor.OK, doctor.Warning},
@@ -139,5 +143,98 @@ func TestOpenCodePartialInstall(t *testing.T) {
 		if openPlugin(files).Level != tc.plugin || openMCP(files).Level != tc.mcp {
 			t.Fatal(tc.body)
 		}
+	}
+}
+
+func TestConflictingRegistrations(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		check func([]settings) doctor.Result
+		body  string
+		want  doctor.Level
+	}{
+		{"dev disables marketplace MCP only", codexMCP, `{"plugins":{"aide@aide":{"enabled":true,"mcp_servers":{"aide":{"enabled":false}}}},"mcp_servers":{"aide":{"command":"bun"}}}`, doctor.OK},
+		{"disabled nested MCP", codexMCP, `{"plugins":{"aide@aide":{"mcp_servers":{"aide":{"enabled":false}}}}}`, doctor.Info},
+		{"invalid MCP flag", codexMCP, `{"mcp_servers":{"aide":{"command":"aide","enabled":"false"}}}`, doctor.Warning},
+		{"two Claude marketplaces", claudePlugin, `{"enabledPlugins":{"aide@a":true,"aide@b":false}}`, doctor.Warning},
+		{"two OpenCode versions", openPlugin, `{"plugin":["@jmylchreest/aide-plugin@1.0.0","@jmylchreest/aide-plugin@2.0.0"]}`, doctor.Warning},
+		{"invalid OpenCode flag", openMCP, `{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"enabled":"false"}}}`, doctor.Warning},
+		{"invalid Codex groups", codexHooks, `{"hooks":{"SessionStart":{}}}`, doctor.Warning},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var obj object
+			if err := json.Unmarshal([]byte(tc.body), &obj); err != nil {
+				t.Fatal(err)
+			}
+			path := "config.toml"
+			if tc.name == "invalid Codex groups" {
+				path = "hooks.json"
+			}
+			result := tc.check([]settings{{layer: "user", path: path, data: obj}})
+			if result.Level != tc.want {
+				t.Errorf("got %+v, want %v", result, tc.want)
+			}
+		})
+	}
+}
+
+func TestCodexDirectConflict(t *testing.T) {
+	files := []settings{
+		{layer: "user", path: "config.toml", data: object{"mcp_servers": object{"aide": object{"command": "aide"}}}},
+		{layer: "project", path: "config.toml", data: object{"mcp_servers": object{"aide": object{"enabled": false}}}},
+	}
+	if got := codexMCP(files); got.Level != doctor.Warning {
+		t.Fatal(got)
+	}
+}
+
+func TestBrokenSettingsSymlink(t *testing.T) {
+	user := t.TempDir()
+	t.Setenv("CODEX_HOME", user)
+	if err := os.Symlink("missing", filepath.Join(user, "hooks.json")); err != nil {
+		t.Skip(err)
+	}
+	if got := snapshot(t.TempDir(), "codex"); got.Level != doctor.Warning {
+		t.Fatal(got)
+	}
+}
+
+func TestLocalPluginEntry(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"@jmylchreest/aide-plugin"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !localPlugin(dir, dir) || localPlugin("./missing.ts", dir) {
+		t.Fatal("check both the entry and manifest")
+	}
+}
+
+func TestExplicitUserConfigWithoutHome(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+	dir := t.TempDir()
+	t.Setenv("CODEX_HOME", dir)
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[features]\nhooks=true"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result := snapshot("", "codex")
+	if result.Level != doctor.Info || len(result.Evidence.([]settings)) != 1 {
+		t.Fatal(result)
+	}
+}
+
+func TestParentExcludesNestedRepository(t *testing.T) {
+	root := t.TempDir()
+	child := filepath.Join(root, "child")
+	if err := os.MkdirAll(filepath.Join(child, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(child)
+	if err := os.WriteFile("opencode.json", []byte(`{"plugin":["@jmylchreest/aide-plugin"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if files := snapshot(root, "opencode").Evidence.([]settings); len(files) != 0 {
+		t.Fatal("read nested repository settings")
 	}
 }
