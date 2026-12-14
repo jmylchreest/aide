@@ -81,7 +81,7 @@ func cmdDoctor(project anchorInfo, args []string, out io.Writer) error {
 	if fix {
 		opts.Apply = []string{"binary"}
 	}
-	if project.Source == "invalid" || os.Getenv("AIDE_PROJECT_ROOT") != "" && project.Source != "env" {
+	if !list && (project.Source == "invalid" || os.Getenv("AIDE_PROJECT_ROOT") != "" && project.Source != "env") {
 		invalid := doctor.Finding{ID: "project", Result: doctor.Result{
 			Level: doctor.Error, Message: "Invalid project root override",
 			Action: "Check --project-root or unset AIDE_PROJECT_ROOT.",
@@ -91,8 +91,11 @@ func cmdDoctor(project anchorInfo, args []string, out io.Writer) error {
 			Checks: []doctor.Finding{invalid},
 		})
 	}
-	db := computeDBPath(project.Root)
-	source := store.CheckoutRoot(db)
+	var db, source string
+	if !list {
+		db = computeDBPath(project.Root)
+		source = store.CheckoutRoot(db)
+	}
 	registry, err := doctorRegistry(project, db, source, *host)
 	if err != nil {
 		return err

@@ -29,7 +29,17 @@ func DoctorCheck(db string) doctor.Check {
 			ctx, cancel := context.WithTimeout(ctx, time.Second)
 			defer cancel()
 			if health, err := client.Health.Check(ctx, &HealthCheckRequest{}); err == nil && health.Healthy {
-				return primaryHealth(health)
+				r := primaryHealth(health)
+				if health.DbPath != "" && health.DbPath != db {
+					expected, err := os.Stat(db)
+					actual, otherErr := os.Stat(health.DbPath)
+					if err != nil || otherErr != nil || !os.SameFile(expected, actual) {
+						r.Level = doctor.Warning
+						r.Message += " reports a different database path"
+						r.Action = "Check the selected project and legacy memory store before restarting sessions."
+					}
+				}
+				return r
 			}
 		}
 		return doctor.Result{Level: doctor.Warning, Message: "MCP health check failed", Action: "Check the socket and permissions before restarting any sessions."}

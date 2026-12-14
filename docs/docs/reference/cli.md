@@ -446,7 +446,7 @@ aide doctor --check binary --fix      # Create and verify a missing link
 
 The default harness selection is `all`. Use `--harness claude`, `codex` or
 `opencode` to narrow the report. Doctor inspects user settings, the checkout
-and the current directory when nested inside it. It respects
+and the current directory when nested inside the same repository. It respects
 `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `XDG_CONFIG_HOME`. The same file
 reached through multiple paths counts once.
 
@@ -463,7 +463,8 @@ Settings describe configuration. They cannot prove that a session loaded a
 plugin. Doctor reads JSON settings and Codex TOML without running launchers.
 It reports unreadable files, including unsupported JSON with comments.
 The daemon check identifies the shared primary, which can differ from both
-the invoking CLI and a harness's pinned version. Review launchers before
+the invoking CLI and a harness's pinned version. It also warns if the primary
+reports a different database from the selected store. Review launchers before
 restarting sessions because the first session may become primary.
 
 Store checks cover file presence and size. Use `aide status` for live

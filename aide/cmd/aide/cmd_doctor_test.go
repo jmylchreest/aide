@@ -324,3 +324,28 @@ func TestDoctorEmptyOverride(t *testing.T) {
 		}
 	}
 }
+
+func TestDoctorListWithInvalidOverride(t *testing.T) {
+	root := doctorFixture(t)
+	t.Setenv("AIDE_PROJECT_ROOT", filepath.Join(root, "missing"))
+	var out bytes.Buffer
+	if err := cmdDoctor(anchorInfo{Source: "invalid"}, []string{"--list"}, &out); err != nil || !strings.Contains(out.String(), "binary") {
+		t.Fatalf("list: %v %s", err, out.String())
+	}
+}
+
+func TestDoctorOtherDatabase(t *testing.T) {
+	doctorFixture(t)
+	db := startDaemonForTest(t)
+	root := store.ProjectRootFromDB(db)
+	// Both file names share a socket. A legacy store appearing after startup
+	// changes which database the CLI selects.
+	doctorWrite(t, filepath.Join(root, legacyDBName), "legacy")
+	assertDoctorCheck(t, diagnose(root, false), "daemon", "warning")
+}
+
+func TestDoctorConfigErrorInNamedDirectory(t *testing.T) {
+	root := filepath.Join(doctorFixture(t), "no such file")
+	doctorWrite(t, filepath.Join(root, ".aide", "config", "aide.json", "child"), "")
+	assertDoctorCheck(t, diagnose(root, false), "config", "error")
+}
