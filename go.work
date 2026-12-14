@@ -3,4 +3,5 @@ go 1.27.5
 use (
 	./aide
 	./aide-web
+	./go-doctor
 )
