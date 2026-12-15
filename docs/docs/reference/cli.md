@@ -451,11 +451,14 @@ and the current directory when nested inside the same repository. It respects
 reached through multiple paths counts once.
 
 - Codex checks include marketplace and direct MCP ownership, SessionStart
-  hooks and their feature flag. Review duplicate registrations before
-  changing either file.
+  hooks and their feature flag. Doctor warns when direct `bunx` or `npx`
+  launchers specify different AIDE versions across settings layers.
+  Review duplicate registrations before changing either file.
 - OpenCode plugin and MCP checks are separate. A plugin-only install can be
   intentional. MCP sync can copy a server registration into a profile that
-  lacks the plugin. Compare user and project pins if they differ.
+  lacks the plugin. Enabled local servers need a command. Doctor compares
+  package specs as written, including version ranges, and resolves local
+  builds to their package directories.
 - Claude Code checks compare the plugin flags in user, project and local
   settings. Conflicting observations warrant checking the active profile.
 
