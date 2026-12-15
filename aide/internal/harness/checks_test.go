@@ -44,7 +44,7 @@ func TestDoctorRegistrationEvidence(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := false
-		for _, state := range openEntries(table(obj["mcp"])) {
+		for _, state := range openEntries(table(obj["mcp"]), "", pinSet{}) {
 			if state != "disabled" && state != "invalid" {
 				got = true
 			}
@@ -131,6 +131,10 @@ func TestOpenCodePartialInstall(t *testing.T) {
 	}{
 		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"command":"bunx"}}}`, doctor.OK, doctor.Warning},
 		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"command":[]}}}`, doctor.OK, doctor.Warning},
+		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"type":"local","enabled":true}}}`, doctor.OK, doctor.Warning},
+		{`{"plugins":["@jmylchreest/aide-plugin"],"mcp":{"servers":{"aide":{"type":"local","disabled":false}}}}`, doctor.OK, doctor.Warning},
+		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"type":"local","enabled":false}}}`, doctor.OK, doctor.Info},
+		{`{"plugins":["@jmylchreest/aide-plugin"],"mcp":{"servers":{"aide":{"type":"remote","url":"https://example.org"}}}}`, doctor.OK, doctor.OK},
 		{`{"plugin":[["@jmylchreest/aide-plugin@0.2.5",{}]]}`, doctor.OK, doctor.Info},
 		{`{"mcp":{"aide":{"enabled":true}}}`, doctor.Info, doctor.Warning},
 		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"enabled":true},"servers":{"aide":{"disabled":true}}}}`, doctor.OK, doctor.Warning},
@@ -188,6 +192,118 @@ func TestCodexDirectConflict(t *testing.T) {
 	}
 }
 
+func TestCodexDirectPins(t *testing.T) {
+	config := func(layer, body string) settings {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "config.toml")
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		data, ok := readSettings(path)
+		if !ok {
+			t.Fatal("could not read test config")
+		}
+		return settings{layer: layer, path: path, data: data}
+	}
+	const direct = `[mcp_servers.aide]
+command = "bunx"
+args = ["-y", "@jmylchreest/aide-plugin@0.2.4", "mcp"]
+`
+	const dev = `[plugins."aide@aide".mcp_servers.aide]
+enabled = false
+`
+	newer := strings.ReplaceAll(direct, "0.2.4", "0.2.5")
+	for _, tc := range []struct {
+		name, user, project string
+		want                doctor.Level
+	}{
+		{"different releases", direct, newer, doctor.Warning},
+		{"dev with different releases", dev + direct, newer, doctor.Warning},
+		{"same release", dev + direct, strings.ReplaceAll(direct, "bunx", "npx"), doctor.OK},
+		{"unknown launcher", direct, strings.ReplaceAll(newer, "bunx", "private-launcher"), doctor.OK},
+		{"another package", direct, strings.ReplaceAll(newer, "-y", "private-launcher"), doctor.OK},
+		{"no explicit pin", direct, strings.ReplaceAll(newer, "@0.2.5", ""), doctor.OK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := codexMCP([]settings{config("user", tc.user), config("project", tc.project)})
+			if r.Level != tc.want || r.Fields["user.mcp"] != "direct" || r.Fields["project.mcp"] != "direct" {
+				t.Fatalf("got %+v, want %s with both direct registrations", r, tc.want)
+			}
+			assertPrivatePins(t, r, "private-launcher")
+		})
+	}
+}
+
+func assertPrivatePins(t *testing.T, r doctor.Result, private string) {
+	t.Helper()
+	data, err := json.Marshal(r)
+	if err != nil || strings.Contains(string(data), private) || strings.Contains(string(data), aidePackage) {
+		t.Fatalf("unexpected report %s: %v", data, err)
+	}
+}
+
+func TestOpenCodeCustomPins(t *testing.T) {
+	for _, tc := range []struct {
+		spec string
+		want doctor.Level
+	}{
+		{"^1.0.0", doctor.OK},
+		{"^2.0.0", doctor.Warning},
+	} {
+		cmd := []any{"bunx", "-y", aidePackage + "@" + tc.spec, "mcp"}
+		user := settings{layer: "user", data: object{
+			"plugin": []any{aidePackage + "@^1.0.0"},
+			"mcp":    object{"aide": object{"type": "local", "command": cmd}},
+		}}
+		r := openMCP([]settings{user})
+		if r.Level != tc.want {
+			t.Errorf("got %+v for %s, want %s", r, tc.spec, tc.want)
+		}
+		assertPrivatePins(t, r, "^")
+		project := settings{layer: "project", data: object{"plugins": []any{object{"package": aidePackage + "@" + tc.spec}}}}
+		if got := openPlugin([]settings{user, project}); got.Level != tc.want {
+			t.Errorf("plugin layers: got %+v, want %s", got, tc.want)
+		}
+	}
+}
+
+func TestOpenCodeLocalBuilds(t *testing.T) {
+	root := t.TempDir()
+	for _, build := range []string{"build-a", "build-b"} {
+		for file, body := range map[string]string{
+			"package.json":          `{"name":"@jmylchreest/aide-plugin"}`,
+			"src/opencode/index.ts": "",
+			"src/cli/index.ts":      "",
+		} {
+			path := filepath.Join(root, build, file)
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	check := func(plugin, build string, want doctor.Level) {
+		t.Helper()
+		cmd := []any{"bun", filepath.Join(root, build, "src/cli/index.ts"), "mcp"}
+		files := []settings{{layer: "project", path: filepath.Join(root, "opencode.json"), data: object{
+			"plugin": []any{plugin},
+			"mcp":    object{"servers": object{"aide": object{"type": "local", "command": cmd}}},
+		}}}
+		r := openMCP(files)
+		if r.Level != want {
+			t.Errorf("got %+v for %s and %s, want %s", r, plugin, build, want)
+		}
+		assertPrivatePins(t, r, "build-")
+	}
+	check("./build-a/src/opencode/index.ts", "build-a", doctor.OK)
+	check("./build-a", "build-b", doctor.Warning)
+	if err := os.Symlink(filepath.Join(root, "build-a"), filepath.Join(root, "alias")); err == nil {
+		check("./alias", "build-a", doctor.OK)
+	}
+}
+
 func TestBrokenSettingsSymlink(t *testing.T) {
 	user := t.TempDir()
 	t.Setenv("CODEX_HOME", user)
@@ -204,7 +320,7 @@ func TestLocalPluginEntry(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"@jmylchreest/aide-plugin"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if !localPlugin(dir, dir) || localPlugin("./missing.ts", dir) {
+	if localPluginRoot(dir, dir) == "" || localPluginRoot("./missing.ts", dir) != "" {
 		t.Fatal("check both the entry and manifest")
 	}
 }

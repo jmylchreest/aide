@@ -224,6 +224,35 @@ func table(v any) object { m, _ := v.(object); return m }
 func array(v any) []any  { a, _ := v.([]any); return a }
 func text(v any) string  { s, _ := v.(string); return s }
 
+const aidePackage = "@jmylchreest/aide-plugin"
+
+// Compare full package specs and resolved roots privately. Findings only
+// contain normalized labels, never the keys of this set.
+type pinSet map[string]struct{}
+
+// Recognize the package operand of a bunx/npx MCP launcher without
+// evaluating commands or searching arbitrary arguments for package names.
+func launcherPackage(command string, args []any) string {
+	switch filepath.Base(command) {
+	case "bunx", "npx", "bunx.exe", "bunx.cmd", "npx.exe", "npx.cmd":
+	default:
+		return ""
+	}
+	if len(args) < 2 || args[len(args)-1] != "mcp" {
+		return ""
+	}
+	for _, arg := range args[:len(args)-2] {
+		if !strings.HasPrefix(text(arg), "-") {
+			return "" // Another package or script precedes the Aide argument.
+		}
+	}
+	spec := text(args[len(args)-2])
+	if spec == aidePackage || strings.HasPrefix(spec, aidePackage+"@") {
+		return spec
+	}
+	return ""
+}
+
 // Record only normalized states, never raw settings, commands or arguments.
 type observations map[string]string
 

@@ -124,8 +124,23 @@ func pluginServer(value any) string {
 	return state
 }
 
+func (pins pinSet) codexServer(entry object) string {
+	if state := serverState(entry, "direct"); state != "direct" {
+		return state
+	}
+	command := text(entry["command"])
+	if command == "" && text(entry["url"]) == "" {
+		return "invalid"
+	}
+	if spec := launcherPackage(command, array(entry["args"])); spec != "" && spec != aidePackage {
+		pins[spec] = struct{}{}
+	}
+	return "direct"
+}
+
 func codexMCP(files []settings) doctor.Result {
 	o := observations{}
+	pins := pinSet{}
 	for _, s := range files {
 		if filepath.Base(s.path) != "config.toml" {
 			continue
@@ -144,11 +159,7 @@ func codexMCP(files []settings) doctor.Result {
 			o[s.layer+".mcp"] = "invalid"
 		}
 		if entry, ok := table(s.data["mcp_servers"])["aide"]; ok {
-			state := serverState(table(entry), "direct")
-			if state == "direct" && text(table(entry)["command"]) == "" && text(table(entry)["url"]) == "" {
-				state = "invalid"
-			}
-			o[s.layer+".mcp"] = state
+			o[s.layer+".mcp"] = pins.codexServer(table(entry))
 		}
 	}
 	r := o.result("Codex MCP")
@@ -159,6 +170,9 @@ func codexMCP(files []settings) doctor.Result {
 	case o.has("plugin-managed") && o.has("direct"):
 		r.Level = doctor.Warning
 		r.Action = "Review the duplicate direct MCP registration before running the Codex installer."
+	case len(pins) > 1:
+		r.Level = doctor.Warning
+		r.Action = "Compare the Codex MCP package pins across settings layers."
 	case o["user.plugin"] == "disabled" && o.has("direct"):
 		// A disabled marketplace server is compatible with a direct install,
 		// provided the direct registrations agree across layers.

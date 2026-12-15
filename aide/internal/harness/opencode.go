@@ -11,30 +11,34 @@ import (
 	"github.com/jmylchreest/aide/aide/pkg/doctor"
 )
 
-const aidePackage = "@jmylchreest/aide-plugin"
-
 var release = regexp.MustCompile(`^(?:latest|[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9a-zA-Z.+-]+)?)$`)
 
-func pin(spec string) string {
+func (pins pinSet) openCodePin(spec, dir string) string {
 	if spec == aidePackage {
+		pins[spec] = struct{}{}
 		return "unpinned"
 	}
 	if v, ok := strings.CutPrefix(spec, aidePackage+"@"); ok {
+		pins[spec] = struct{}{}
 		if release.MatchString(v) {
 			return v
 		}
 		return "custom"
+	}
+	if root := localPluginRoot(spec, dir); root != "" {
+		pins[root] = struct{}{}
+		return "local"
 	}
 	return ""
 }
 
 // The installer accepts V1 entry files and V2 package roots. Recognize a
 // local install by its package manifest without importing any plugin code.
-func localPlugin(spec, dir string) bool {
+func localPluginRoot(spec, dir string) string {
 	if strings.HasPrefix(spec, "file:") {
 		u, err := url.Parse(spec)
 		if err != nil || u.Host != "" {
-			return false
+			return ""
 		}
 		spec = filepath.FromSlash(u.Path)
 		if len(spec) > 1 && filepath.VolumeName(spec[1:]) != "" {
@@ -46,25 +50,32 @@ func localPlugin(spec, dir string) bool {
 		spec = filepath.Join(dir, spec)
 	}
 	if !filepath.IsAbs(spec) {
-		return false
+		return ""
+	}
+	spec, err := filepath.EvalSymlinks(spec)
+	if err != nil {
+		return ""
 	}
 	st, err := os.Stat(spec)
 	if err != nil || (!st.IsDir() && !st.Mode().IsRegular()) {
-		return false
+		return ""
 	}
 	if !st.IsDir() {
 		spec = filepath.Dir(spec)
 	}
 	for range 5 {
 		if obj, ok := readSettings(filepath.Join(spec, "package.json")); ok {
-			return obj["name"] == aidePackage
+			if obj["name"] == aidePackage {
+				return spec
+			}
+			break
 		}
 		spec = filepath.Dir(spec)
 	}
-	return false
+	return ""
 }
 
-func pluginPins(files []settings) observations {
+func pluginPins(files []settings, pins pinSet) observations {
 	o := observations{}
 	for _, s := range files {
 		for _, key := range []string{"plugin", "plugins"} {
@@ -79,11 +90,7 @@ func pluginPins(files []settings) observations {
 				if obj := table(entry); obj != nil {
 					spec = text(obj["package"])
 				}
-				version := pin(spec)
-				if version == "" && localPlugin(spec, filepath.Dir(s.path)) {
-					version = "local"
-				}
-				if version != "" {
+				if version := pins.openCodePin(spec, filepath.Dir(s.path)); version != "" {
 					o.record(s.layer+"."+key, version)
 				}
 			}
@@ -93,7 +100,13 @@ func pluginPins(files []settings) observations {
 }
 
 func openPlugin(files []settings) doctor.Result {
-	return pluginPins(files).result("OpenCode plugin")
+	pins := pinSet{}
+	r := pluginPins(files, pins).result("OpenCode plugin")
+	if len(pins) > 1 {
+		r.Level = doctor.Warning
+		r.Action = "Compare the OpenCode plugin pins and local builds across settings."
+	}
+	return r
 }
 
 func invalidSwitch(entry object, key string) bool {
@@ -102,10 +115,28 @@ func invalidSwitch(entry object, key string) bool {
 }
 
 func validCommand(cmd []any) bool {
-	return len(cmd) > 0 && text(cmd[0]) != "" && !slices.ContainsFunc(cmd, func(v any) bool { _, ok := v.(string); return !ok })
+	return len(cmd) > 0 && strings.TrimSpace(text(cmd[0])) != "" && !slices.ContainsFunc(cmd, func(v any) bool { _, ok := v.(string); return !ok })
 }
 
-func openEntries(mcp object) observations {
+func openLauncher(cmd []any, dir string, pins pinSet) string {
+	if len(cmd) == 0 {
+		return "enabled"
+	}
+	if spec := launcherPackage(text(cmd[0]), cmd[1:]); spec != "" {
+		return pins.openCodePin(spec, dir)
+	}
+	if len(cmd) == 3 && cmd[0] == "bun" && cmd[2] == "mcp" && strings.HasSuffix(filepath.ToSlash(text(cmd[1])), "/src/cli/index.ts") {
+		root := localPluginRoot(text(cmd[1]), dir)
+		if root == "" {
+			return "invalid"
+		}
+		pins[root] = struct{}{}
+		return "local"
+	}
+	return "enabled"
+}
+
+func openEntries(mcp object, dir string, pins pinSet) observations {
 	entries := observations{}
 	for _, key := range []string{"legacy", "native"} {
 		servers := mcp
@@ -128,18 +159,10 @@ func openEntries(mcp object) observations {
 			entries[key] = "invalid"
 		case value == false || entry["enabled"] == false || entry["disabled"] == true:
 			entries[key] = "disabled"
-		case entry == nil || hasCommand && !validCommand(cmd):
+		case entry == nil || (hasCommand || entry["type"] == "local") && !validCommand(cmd):
 			entries[key] = "invalid"
 		default:
-			entries[key] = "enabled"
-
-			if len(cmd) >= 3 && text(cmd[len(cmd)-1]) == "mcp" {
-				if v := pin(text(cmd[len(cmd)-2])); v != "" && (text(cmd[0]) == "bunx" || text(cmd[0]) == "npx") {
-					entries[key] = v
-				} else if text(cmd[0]) == "bun" && strings.HasSuffix(filepath.ToSlash(text(cmd[1])), "/src/cli/index.ts") {
-					entries[key] = "local"
-				}
-			}
+			entries[key] = openLauncher(cmd, dir, pins)
 		}
 	}
 	return entries
@@ -147,31 +170,31 @@ func openEntries(mcp object) observations {
 
 func openMCP(files []settings) doctor.Result {
 	o := observations{}
+	pins := pinSet{}
 	for _, s := range files {
 		if invalidTable(s.data, "mcp") {
 			o[s.layer] = "invalid"
 		}
-		for key, value := range openEntries(table(s.data["mcp"])) {
+		for key, value := range openEntries(table(s.data["mcp"]), filepath.Dir(s.path), pins) {
 			o[s.layer+"."+key] = value
 		}
 	}
 	r := o.result("OpenCode MCP")
+	if o.has("invalid") {
+		r.Action = "Check the OpenCode MCP registration. Enabled local servers need a non-empty command array."
+	}
 	if r.Level != doctor.OK {
 		return r
 	}
-	plugins := pluginPins(files)
+	plugins := pluginPins(files, pins)
 	if len(plugins) == 0 {
 		r.Level = doctor.Warning
 		r.Action = "MCP is registered without a detected plugin. Check whether another harness synced this entry."
 		return r
 	}
-	for _, v := range o {
-		for _, p := range plugins {
-			if v != "enabled" && v != p {
-				r.Level = doctor.Warning
-				r.Action = "Compare the OpenCode plugin and MCP pins before restarting sessions."
-			}
-		}
+	if len(pins) > 1 || plugins.has("invalid") || plugins.has("conflict") {
+		r.Level = doctor.Warning
+		r.Action = "Compare the OpenCode plugin and MCP pins or local builds before restarting sessions."
 	}
 	return r
 }
