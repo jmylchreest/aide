@@ -427,6 +427,70 @@ These joins are computed from retained project evidence when reading token stats
 
 `accounting.model_usage` separately reports captured host counters, grouped by host/source/model with availability counted for each field. CLI `token stats --details` and web Accounting expose the breakdown; Overview links to it compactly. These are partial observations, not full session totals, billing or savings. See [Model usage accounting](./model-usage.md) for host differences, collection limits and verification steps.
 
+## Doctor
+
+Run `aide doctor` from the checkout you want to inspect. It checks the
+invoking CLI, Bun, project configuration, the binary link, store files, the
+shared MCP primary and assistant settings. Checks run before normal startup
+so inspecting a fresh checkout does not create a database or checkout ID.
+
+```bash
+aide doctor --list                    # Available checks, prerequisites and fixes
+aide doctor --harness codex           # Shared checks plus Codex
+aide doctor --check opencode.mcp      # One check and its prerequisites
+aide doctor --check binary --json     # Inspect the link and available repair
+aide doctor --check binary --fix      # Create and verify a missing link
+```
+
+### Interpreting results
+
+The default harness selection is `all`. Use `--harness claude`, `codex` or
+`opencode` to narrow the report. Doctor inspects user settings, the checkout
+and the current directory when nested inside the same repository. It respects
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `XDG_CONFIG_HOME`. The same file
+reached through multiple paths counts once.
+
+- Codex checks include marketplace and direct MCP ownership, SessionStart
+  hooks and their feature flag. Doctor warns when direct `bunx` or `npx`
+  launchers specify different AIDE versions across settings layers.
+  Review duplicate registrations before changing either file.
+- OpenCode plugin and MCP checks are separate. A plugin-only install can be
+  intentional. MCP sync can copy a server registration into a profile that
+  lacks the plugin. Enabled local servers need a command. Doctor compares
+  package specs as written, including version ranges, and resolves local
+  builds to their package directories.
+- Claude Code checks compare the plugin flags in user, project and local
+  settings. Conflicting observations warrant checking the active profile.
+
+Settings describe configuration. They cannot prove that a session loaded a
+plugin. Doctor reads JSON settings and Codex TOML without running launchers.
+It reports unreadable files, including unsupported JSON with comments.
+The daemon check identifies the shared primary, which can differ from both
+the invoking CLI and a harness's pinned version. It also warns if the primary
+reports a different database from the selected store. Review launchers before
+restarting sessions because the first session may become primary.
+
+Store checks cover file presence and size. Use `aide status` for live
+watcher and index statistics. A missing daemon is normal between sessions.
+
+### Repair and automation
+
+`--fix` enables only the missing project binary link repair. It can create
+parent directories and the link at `.aide/bin/aide` (`aide.exe` on Windows).
+It preserves existing files and links, leaves assistant settings alone and
+never restarts sessions. An invalid explicit project root prevents fallback
+repair. The runner checks the link again before reporting success.
+
+`--json` emits one report with `schema_version` (1), `version`, `project`,
+`checkout` when available, `errors`, `warnings` and `checks`. Each finding
+has a stable `id`, `level`, `message` and optional `fields`, `action` and
+`fix`. Fields can include paths, settings layers and observed versions.
+Review paths before sharing. An `action` gives manual advice. A `fix` names
+an available automatic repair. Use `--list --json` for the check catalog.
+
+Levels are `ok`, `info`, `fixed`, `skipped`, `warning` and `error`. A failed
+prerequisite skips dependent checks. Errors exit 1. Warnings alone exit 0.
+
 ## Status
 
 ```bash
