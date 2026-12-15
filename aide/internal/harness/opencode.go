@@ -161,6 +161,8 @@ func openEntries(mcp object, dir string, pins pinSet) observations {
 			entries[key] = "invalid"
 		case value == false || entry["enabled"] == false || entry["disabled"] == true:
 			entries[key] = "disabled"
+		case entry["type"] == "remote" && strings.TrimSpace(text(entry["url"])) == "":
+			entries[key] = "invalid"
 		case entry == nil || (hasCommand || entry["type"] == "local") && !validCommand(cmd):
 			entries[key] = "invalid"
 		default:
@@ -183,7 +185,7 @@ func openMCP(files []settings) doctor.Result {
 	}
 	r := o.result("OpenCode MCP")
 	if o.has("invalid") {
-		r.Action = "Check the OpenCode MCP registration. Enabled local servers need a non-empty command array."
+		r.Action = "Check the OpenCode MCP registration. Enabled local servers need a command array and remote servers need a URL."
 	}
 	if r.Level != doctor.OK {
 		return r
