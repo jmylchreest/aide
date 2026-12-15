@@ -284,23 +284,26 @@ func TestOpenCodeLocalBuilds(t *testing.T) {
 			}
 		}
 	}
-	check := func(plugin, build string, want doctor.Level) {
+	check := func(launcher, plugin, build string, want doctor.Level) {
 		t.Helper()
-		cmd := []any{"bun", filepath.Join(root, build, "src/cli/index.ts"), "mcp"}
+		cmd := []any{launcher, filepath.Join(root, build, "src/cli/index.ts"), "mcp"}
 		files := []settings{{layer: "project", path: filepath.Join(root, "opencode.json"), data: object{
 			"plugin": []any{plugin},
 			"mcp":    object{"servers": object{"aide": object{"type": "local", "command": cmd}}},
 		}}}
 		r := openMCP(files)
 		if r.Level != want {
-			t.Errorf("got %+v for %s and %s, want %s", r, plugin, build, want)
+			t.Errorf("launcher %q, plugin %q and build %q: got %+v, want %s", launcher, plugin, build, r, want)
 		}
 		assertPrivatePins(t, r, "build-")
 	}
-	check("./build-a/src/opencode/index.ts", "build-a", doctor.OK)
-	check("./build-a", "build-b", doctor.Warning)
+	for _, launcher := range []string{"bun", filepath.Join(root, "bin", "bun"), "bun.exe", filepath.Join(root, "Bun Install", "bun.exe")} {
+		check(launcher, "./build-a/src/opencode/index.ts", "build-a", doctor.OK)
+		check(launcher, "./build-a", "build-b", doctor.Warning)
+	}
+	check("other-bun", "./build-a", "build-b", doctor.OK)
 	if err := os.Symlink(filepath.Join(root, "build-a"), filepath.Join(root, "alias")); err == nil {
-		check("./alias", "build-a", doctor.OK)
+		check("bun", "./alias", "build-a", doctor.OK)
 	}
 }
 

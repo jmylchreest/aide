@@ -125,7 +125,9 @@ func openLauncher(cmd []any, dir string, pins pinSet) string {
 	if spec := launcherPackage(text(cmd[0]), cmd[1:]); spec != "" {
 		return pins.openCodePin(spec, dir)
 	}
-	if len(cmd) == 3 && cmd[0] == "bun" && cmd[2] == "mcp" && strings.HasSuffix(filepath.ToSlash(text(cmd[1])), "/src/cli/index.ts") {
+	exe := filepath.Base(text(cmd[0]))
+	if len(cmd) == 3 && (exe == "bun" || exe == "bun.exe") && cmd[2] == "mcp" &&
+		strings.HasSuffix(filepath.ToSlash(text(cmd[1])), "/src/cli/index.ts") {
 		root := localPluginRoot(text(cmd[1]), dir)
 		if root == "" {
 			return "invalid"
