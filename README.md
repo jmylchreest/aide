@@ -34,7 +34,7 @@ The Codex plugin provides the MCP server and skills (invoke with `$<name>` or `/
 
 The Go binary ships as a per-platform npm package, so it lands on disk with the install (older setups fall back to downloading it on first run). Skills become available immediately.
 
-Install pins the exact version in `opencode.json`; re-run it with `@latest` to upgrade. See [OpenCode setup](docs/docs/getting-started/opencode.md) for why the pin matters.
+Install pins the exact version in `opencode.json`; re-run it with `@latest` to upgrade. See [OpenCode setup](docs/manual/getting-started/opencode.md) for why the pin matters.
 
 ## What You Get
 
@@ -58,7 +58,7 @@ Install pins the exact version in `opencode.json`; re-run it with `@latest` to u
 Survey this codebase and help me understand its structure.
 ```
 
-AIDE indexes symbols, discovers modules, tech stack, entry points, and git churn hotspots, then presents the big picture. [Full guide](docs/docs/getting-started/existing-project.md)
+AIDE indexes symbols, discovers modules, tech stack, entry points, and git churn hotspots, then presents the big picture. [Full guide](docs/manual/getting-started/existing-project.md)
 
 ### New project — set up guardrails:
 
@@ -75,7 +75,7 @@ Then refine with the decide skill for project-specific choices:
 Help me decide on the auth strategy and database schema for this project.
 ```
 
-Blueprints cover language idioms, tooling, CI/CD, and common pitfalls. The decide skill handles project-specific architectural choices. Both persist across every future session. [Full guide](docs/docs/getting-started/new-project.md)
+Blueprints cover language idioms, tooling, CI/CD, and common pitfalls. The decide skill handles project-specific architectural choices. Both persist across every future session. [Full guide](docs/manual/getting-started/new-project.md)
 
 ### Record a personal preference
 
@@ -86,7 +86,7 @@ aide decision --layer=personal set worktree-location "Put my worktrees under ~/w
 aide decision --layer=personal get worktree-location --format=json
 ```
 
-Use `aide decision set` for rules the project expects other developers to follow. See the [Loom guide](docs/docs/features/loom.md) for named stores, project-specific personal preferences, and injection provenance.
+Use `aide decision set` for rules the project expects other developers to follow. See the [Loom guide](docs/manual/features/loom.md) for named stores, project-specific personal preferences, and injection provenance.
 
 ### Share decisions with your team:
 
@@ -99,7 +99,7 @@ git add .aide/shared && git commit -m "share: team decisions"
 
 Teammates who add `AIDE_SHARE_AUTO_IMPORT=1` to `.claude/settings.json` get them imported automatically at session start. Decisions are append-only per topic (new ones supersede, history kept); memories merge by ULID (newer edits win).
 
-**Teammates without AIDE can still use the folder.** Each `.aide/shared/decisions/*.md` and `.aide/shared/memories/*.md` is self-contained markdown with structured frontmatter — any AI assistant can ingest them as context. A short `DECISIONS.md` / `MEMORIES.md` explainer is written alongside the exports to document the format. [Full guide](docs/docs/reference/storage.md#import-conflict-resolution)
+**Teammates without AIDE can still use the folder.** Each `.aide/shared/decisions/*.md` and `.aide/shared/memories/*.md` is self-contained markdown with structured frontmatter — any AI assistant can ingest them as context. A short `DECISIONS.md` / `MEMORIES.md` explainer is written alongside the exports to document the format. [Full guide](docs/manual/reference/storage.md#import-conflict-resolution)
 
 ## Skills
 
@@ -239,7 +239,7 @@ bun src/cli/index.ts install opencode --project --plugin-path .
 ## Troubleshooting
 
 Run `aide doctor` in the project for read-only checks and suggested next steps.
-Use `aide doctor --json` for automation. [Doctor reference](docs/docs/reference/cli.md#doctor)
+Use `aide doctor --json` for automation. [Doctor reference](docs/manual/reference/cli.md#doctor)
 
 ```bash
 aide version                              # Check binary

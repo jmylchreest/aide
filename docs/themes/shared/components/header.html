@@ -1,4 +1,4 @@
-<header><div class="signature"><a id="brand" href="{{ base_path }}" aria-label="AIDE home"><span class="wordmark" aria-hidden="true"></span></a><button id="version" popovertarget="editions">v{% if manual_version %}{{ manual_version }}{% else %}LATEST{% endif %}</button></div>
+<header><div class="signature"><a id="brand" href="{{ base_path }}" aria-label="AIDE home"><span class="wordmark" aria-hidden="true"></span></a><button id="version" popovertarget="editions" title="Change documentation version">{% if manual_version == "next" %}Next{% elif manual_version %}v{{ manual_version }}{% else %}vLATEST{% endif %}</button></div>
 <div class="finder">
 <button id="open-search" aria-label="Search documentation" popovertarget="search-panel"><svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>Search documentation</span><kbd>/</kbd></button>
 </div>
@@ -18,7 +18,12 @@
 <a id="desk-cli" href="{{ base_path }}docs/v/{% if manual_version %}{{ manual_version }}{% else %}LATEST{% endif %}/reference/cli/">CLI reference <span>→</span></a>
 <a href="https://github.com/jmylchreest/aide">GitHub <span>↗</span></a>
 </div>
-<div id="editions" popover aria-label="Documentation versions"></div>
+<div id="editions" popover aria-label="Documentation versions">
+{% for v in manual_versions %}{% if v.label == "next" %}<a href="{{ v.url }}"{% if v.current %} aria-current="page"{% endif %}>Development</a>{% endif %}{% endfor %}
+{% for v in manual_versions %}{% if v.label != "next" %}
+<a href="{{ v.url }}"{% if v.current %} aria-current="page"{% elif not manual_version and v.label == "LATEST" %} aria-current="true"{% endif %}{% if v.overview %} data-overview{% endif %}>v{{ v.label }}{% if v.label == "LATEST" %}<small>Latest</small>{% elif v.overview %}<small>Overview</small>{% endif %}</a>
+{% endif %}{% endfor %}
+</div>
 <div id="search-panel" popover>
  <div class="search-line"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="text" inputmode="search" id="query" aria-label="Search documentation" autocomplete="off" placeholder="Search documentation" autofocus><button popovertarget="search-panel" popovertargetaction="hide" aria-label="Close search"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
  <div id="scope" role="status"></div><div id="hits"></div>

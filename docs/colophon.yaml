@@ -1,13 +1,21 @@
+# Run bun run build here. site.ts prepares the Colophon project in .site/
+# (or .preview/<theme>/ for bun run console and bun run lens).
 sites:
   - id: aide
     title: AIDE
-    description: Design decisions, code navigation, token tracking and project memory for coding agents across harnesses.
+    home_seo:
+      title: AIDE · Code navigation, design checks and memory for coding agents
+      type: WebSite
+    description: Help your coding agent trace calls, check changes against design decisions and remember project context in Claude Code, Codex CLI and OpenCode.
     base_url: "{env:SITE_URL:-https://jmylchreest.github.io/aide}"
     theme: console
     search: {mode: lexical, fuzzy: true}
     documentation:
+      # Edit chapters in ./manual. site.ts stages revisions in the same
+      # relative directory and fills versions from Git tags plus next.
       directory: manual
-      versions: VERSIONS
+      versions: []
+# Standalone pages such as the Dashboard and legal notices.
 sources:
   - id: pages
     driver: md-dir

@@ -2,6 +2,8 @@
 type: page
 slug: legal/privacy
 title: Privacy Policy
+seo:
+  type: WebPage
 description: "How AIDE handles your data without telemetry and stores state locally."
 ---
 

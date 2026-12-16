@@ -1,3 +1,5 @@
+const slug = location.pathname.slice(docs.length).replace(/\/$/, "");
+
 // Build the sidebar from the current edition, including chapters absent in older releases.
 function navigation(pages) {
   const rail = document.createElement("div");

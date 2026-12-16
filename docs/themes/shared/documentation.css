@@ -42,7 +42,7 @@
   padding: 7px;
   max-height: min(400px, 70dvh);
 }
-#editions button {
+#editions a {
   display: flex;
   gap: 12px;
   align-items: center;
@@ -52,11 +52,11 @@
   font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
-#editions button[aria-pressed="true"]::after {
+#editions a[aria-current]::after {
   content: "✓";
   margin-left: auto;
 }
-#editions button:is(:hover, :focus-visible, [aria-pressed="true"]),
+#editions a:is(:hover, :focus-visible, [aria-current]),
 #hits a:is(:hover, :focus-visible) {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 9%, transparent);
