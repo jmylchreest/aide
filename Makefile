@@ -86,15 +86,12 @@ release: check-version check-release-needed test-ts
 	else \
 		echo "No blueprint files changed since $${LAST_TAG:-the beginning}"; \
 	fi
-	@echo "Snapshotting docs for v$(VERSION)..."
-	@cd docs && bun install --frozen-lockfile && bun run docusaurus docs:version $(VERSION)
 	@echo "Syncing bun.lock..."
 	@bun install
 	@echo ""
 	@git diff --stat
 	@echo ""
-	@git add $(VERSION_FILES) bun.lock aide/pkg/blueprint/blueprints/ \
-		docs/versions.json docs/versioned_docs/ docs/versioned_sidebars/
+	@git add $(VERSION_FILES) bun.lock aide/pkg/blueprint/blueprints/
 	@git commit -m "release: v$(VERSION)"
 	@git tag -a "v$(VERSION)" -m "v$(VERSION)"
 	@echo ""

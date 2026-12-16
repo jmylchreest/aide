@@ -34,7 +34,7 @@ body.site-type {
   letter-spacing: var(--spacing);
   overflow-wrap: anywhere;
 }
-.site-type :is(article, .web-start) :is(code, pre, kbd, samp) {
+.site-type :is(article, .web-start, .outcome) :is(code, pre, kbd, samp) {
   font-family: var(--code-face), monospace;
 }
 .site-type .lead {

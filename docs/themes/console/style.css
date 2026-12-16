@@ -285,9 +285,22 @@ body.console {
   margin: 0;
 }
 
+@media (max-width: 849px) {
+  .console .outcome {
+    /* Leave room for the rotated lower corner and the case shadow. */
+    padding-top: clamp(44px, 11vw, 54px);
+  }
+}
+
 @media (min-width: 850px) {
+  .console .hero {
+    min-height: min(760px, 100svh - 90px);
+  }
+  .console .lead {
+    padding-top: clamp(38px, 6svh, 76px);
+  }
   .console .right {
-    translate: -8% clamp(-100px, calc(19vw - 33vh), 0px);
+    translate: -8% clamp(-70px, 12vw - 178px, 26px);
   }
   .console[data-placement="original"] .right {
     translate: none;

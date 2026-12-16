@@ -1,0 +1,244 @@
+@font-face {
+  font-family: "AIDE Dots Round";
+  font-weight: 300;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsRound-Light.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Round";
+  font-weight: 400;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsRound-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Round";
+  font-weight: 500;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsRound-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Round";
+  font-weight: 600;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsRound-SemiBold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Round";
+  font-weight: 700;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsRound-Bold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Soft";
+  font-weight: 300;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsSoft-Light.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Soft";
+  font-weight: 400;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsSoft-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Soft";
+  font-weight: 500;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsSoft-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Soft";
+  font-weight: 600;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsSoft-SemiBold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Soft";
+  font-weight: 700;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsSoft-Bold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Square";
+  font-weight: 300;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsSquare-Light.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Square";
+  font-weight: 400;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsSquare-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Square";
+  font-weight: 500;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsSquare-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Square";
+  font-weight: 600;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsSquare-SemiBold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Square";
+  font-weight: 700;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsSquare-Bold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Crisp";
+  font-weight: 300;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsCrisp-Light.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Crisp";
+  font-weight: 400;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsCrisp-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Crisp";
+  font-weight: 500;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsCrisp-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Crisp";
+  font-weight: 600;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsCrisp-SemiBold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Crisp";
+  font-weight: 700;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsCrisp-Bold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Split";
+  font-weight: 300;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsSplit-Light.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Split";
+  font-weight: 400;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsSplit-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Split";
+  font-weight: 500;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsSplit-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Split";
+  font-weight: 600;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsSplit-SemiBold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Split";
+  font-weight: 700;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsSplit-Bold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Chisel";
+  font-weight: 300;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsChisel-Light.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Chisel";
+  font-weight: 400;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsChisel-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Chisel";
+  font-weight: 500;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsChisel-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Chisel";
+  font-weight: 600;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsChisel-SemiBold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Chisel";
+  font-weight: 700;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsChisel-Bold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Flare";
+  font-weight: 300;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsFlare-Light.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Flare";
+  font-weight: 400;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsFlare-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Flare";
+  font-weight: 500;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsFlare-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Flare";
+  font-weight: 600;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsFlare-SemiBold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "AIDE Dots Flare";
+  font-weight: 700;
+  font-display: swap;
+  src: url("./woff2/AIDEDotsFlare-Bold.woff2") format("woff2");
+}

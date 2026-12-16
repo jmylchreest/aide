@@ -269,7 +269,7 @@ em {
   display: grid;
   grid-template-columns: 20% 55% 17%;
   gap: 4%;
-  margin: 52px 0;
+  margin: 20px 0 52px;
   align-items: start;
 }
 .chapters,
@@ -589,13 +589,15 @@ article :is(ul, ol) {
   padding-left: 1.35em;
   margin: 1em 0 1.6em;
 }
-article :is(code, kbd, samp, pre) {
+article :is(code, kbd, samp, pre),
+.outcome code {
   font-family: "JetBrains Mono", ui-monospace, monospace;
   font-size: 0.85em;
   font-variant-ligatures: none;
   letter-spacing: normal;
 }
-article :is(code, kbd, samp) {
+article :is(code, kbd, samp),
+.outcome code {
   background: color-mix(in srgb, var(--ink) 7%, transparent);
   padding: 0.08em 0.28em;
   border-radius: 4px;
@@ -885,10 +887,6 @@ article details[open] summary {
   }
   .hero .actions .solid {
     padding: 0 14px;
-  }
-  .console .outcome {
-    margin-top: clamp(36px, 9vw, 54px);
-    padding-top: 12px;
   }
   .lens .hero .topic-list {
     display: none;

@@ -1,7 +1,4 @@
----
-title: Retrieval experiments
-description: Evaluate retrieval correctness, model usage and aide work with reproducible evidence.
----
+# Retrieval experiments
 
 The retrieval experiment checks whether prescribed aide tool sequences return the
 expected source evidence and how much text they produce. It uses temporary projects

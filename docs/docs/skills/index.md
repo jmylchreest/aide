@@ -1,9 +1,3 @@
----
-sidebar_label: Overview
-sidebar_position: 1
-title: Skills
----
-
 # Skills
 
 Skills are markdown files that inject context, instructions, and workflows into your AI session when triggered by keywords. They're the primary way AIDE extends your assistant's capabilities.
@@ -48,18 +42,24 @@ Skills fall into several categories:
 
 Skills are discovered from multiple locations. Higher priority sources override lower ones:
 
-1. **Project-local** `.aide/skills/` — Project-specific overrides
-2. **Project-local** `skills/` — Alternative project location
-3. **Plugin-bundled** `skills/` — Ships with AIDE
-4. **Global** `~/.aide/skills/` — User-wide custom skills
+1. **Project-local** `.aide/skills/`\
+   Project-specific overrides
+2. **Project-local** `skills/`\
+   Alternative project location
+3. **Plugin-bundled** `skills/`\
+   Ships with AIDE
+4. **Global** `~/.aide/skills/`\
+   User-wide custom skills
 
 This means you can override any built-in skill by creating a file with the same name in your project's `.aide/skills/` directory.
 
 ## Hot Reloading
 
-Skills are **automatically reloaded** when files change. Edit a skill file and it takes effect immediately — no restart needed.
+Skills are **automatically reloaded** when files change. Edit a skill file and it takes effect immediately without a restart.
 
 ## Next Steps
 
-- [Built-in Skills](./built-in.md) — Full reference of all 24 built-in skills
-- [Custom Skills](./custom.md) — Create your own project-specific skills
+- [Built-in Skills](./built-in.md)\
+  Full reference of all 24 built-in skills
+- [Custom Skills](./custom.md)\
+  Create your own project-specific skills

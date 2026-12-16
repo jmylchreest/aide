@@ -1,9 +1,3 @@
----
-sidebar_label: CLI Reference
-sidebar_position: 4
-title: CLI Reference
----
-
 # CLI Reference
 
 Full command reference for the `aide` binary.
@@ -88,7 +82,7 @@ to also list rules that are in force here but stored elsewhere in the estate:
 | `peer`   | Subscribed peers                              |
 | `all`    | Both                                          |
 
-These are additive and never shadow local decisions — a topic decided nearer
+These are additive and never shadow local decisions. A topic decided nearer
 always wins (local > parent > peer), matching what `session init` injects. An
 `ORIGIN` column appears when a non-local row is present. Inherited entries are
 read-only from here; use `decision adopt` to copy one into this store.
@@ -130,9 +124,9 @@ aide message ack <id> --agent=executor-1
 
 ```bash
 aide state set mode autopilot
-aide state set mode eco --agent=worker-1
+aide state set stage review --agent=worker-1
 aide state init-bounded pending '{}' --agent=usage-queue --max-agent-entries=32 --json
-aide state get mode --agent=worker-1
+aide state get stage --agent=worker-1
 aide state list
 aide state clear --agent=worker-1
 ```
@@ -151,7 +145,7 @@ one transaction. Invalid or overflowing counters produce an error without
 changing the stored value. An older daemon that lacks this operation must be
 restarted after upgrading; the client never falls back to separate reads and writes.
 
-`state init-bounded` requires `--agent` and `--max-agent-entries` (1–4096).
+`state init-bounded` requires `--agent` and `--max-agent-entries` (1 to 4096).
 An existing key in that namespace is returned unchanged, even at capacity;
 creating another key at capacity fails. The lookup, count, and insertion share
 one transaction. Older daemons reject this operation without falling back to
@@ -257,17 +251,17 @@ aide grammar scan --json                 # JSON output
 
 ## Share
 
+Use [decision sharing with Lefthook](../features/decisions.md#sharing-via-git) to automate this workflow.
+
 ```bash
-aide share export                        # Export decisions + memories to .aide/shared/
-aide share export --decisions            # Decisions only
-aide share import                        # Import from .aide/shared/
-aide share import --dry-run              # Preview import
+aide share show --json                   # Inspect the sharing policy and counts
+aide share export                        # Export according to project policy
+aide share export --decisions            # Export project decisions only
+aide share import --decisions --dry-run  # Preview incoming revisions
+aide share import                        # Import according to project policy
 ```
 
-| Command        | Description                                      |
-| -------------- | ------------------------------------------------ |
-| `share export` | Export decisions and memories to `.aide/shared/` |
-| `share import` | Import from `.aide/shared/`                      |
+The default directory is `.aide/shared/`. Decisions are enabled by default. Memory sharing is opt-in. Set `share.auto_import` to `true` in `.aide/config/aide.json` to import at session start.
 
 ## Sync & Subscriptions
 
@@ -279,7 +273,7 @@ aide decision adopt api-style --from=platform-team  # Promote a peer decision lo
 ```
 
 A failing subscription is reported and skipped, the rest still sync, and
-the command exits non-zero if any failed — CI can use it as a red light.
+the command exits non-zero if any failed. CI can use it as a red light.
 
 Subscriptions name peer context sources in `.aide/config/aide.json`:
 
@@ -294,7 +288,7 @@ Subscriptions name peer context sources in `.aide/config/aide.json`:
 (local `path` subscriptions are read in place). Peer records form a
 **read-only layer**: their decisions appear in session context labeled
 `from peer <name>`, at the lowest precedence (local > ancestors > peers),
-and are **never re-exported** — you only publish records you authored or
+and are **never re-exported**. You only publish records you authored or
 explicitly adopted. Only decisions cross project boundaries; memories and
 state never do. `aide decision adopt TOPIC [--from=PEER]` is the promotion
 verb: it copies the peer's current decision into the local store as a new
@@ -306,18 +300,18 @@ subscriptions, silently serving the stale cache when offline; session-end
 publishing gets 10 seconds.
 
 A subscription with `"publish": true` is two-way: `aide sync` also writes
-this project's own decisions into it — fetch, reset to the remote head,
-apply records, commit, push, retrying on a push race. Write-once record
+this project's own decisions into it. It fetches, resets to the remote head,
+applies records, commits and pushes, retrying on a push race. Write-once record
 files named by identity make concurrent publishers safe: colliding paths
 are structurally impossible, so no merge machinery is needed. Publishing
 respects the `share.decisions.export_filter` policy and never includes
-memories. An empty repository works as a starting point — the first
+memories. An empty repository works as a starting point. The first
 publish bootstraps it.
 
 No external scheduler is needed in either direction: the session
 lifecycle is the clock. Session **start** refreshes stale subscription
 caches (reads); session **end** publishes publish-enabled subscriptions
-(writes) — decisions are only ever made inside sessions, so the session
+(writes). Decisions are only ever made inside sessions, so the session
 ending is the publish event. Both are bounded and offline-silent; an
 unreachable remote never blocks startup or teardown, and unpublished
 records simply ship at the next session end. `aide sync` remains the
@@ -336,7 +330,7 @@ project's anchor chain: `parent` (nearest container), `top` (outermost
 ancestor), or an explicit chain-member path. Hard errors, never silent
 fallback: the estate root has no parent, non-chain paths are rejected
 (unrelated stores are `--project-root`'s job), and the target must already
-have a `.aide` store — a write never bootstraps another project's store.
+have a `.aide` store. A write never bootstraps another project's store.
 
 ## Decision Cascade
 
@@ -344,7 +338,7 @@ Sessions in a project with ancestors (see `aide anchor`) inherit ancestor
 decisions into their injected context, nearest-wins: a topic decided
 locally shadows every ancestor version. Inherited entries are labeled
 `inherited from parent <name>` with an override hint. Reads go through the
-ancestor's daemon socket when live, else a short read-only open — never a
+ancestor's daemon socket when live, else a short read-only open, never a
 writable open of another project's store. CLI/MCP `decision get` remains
 store-local (placement is physical); the cascade is a context-injection
 feature. Subscribed peers layer in below ancestors (see Sync &
@@ -360,10 +354,10 @@ aide anchor --cwd=/path/to/dir           # Probe from another directory
 
 A read-only resolution probe: prints the project root aide would use, which
 marker decided it (`.git` directory/worktree/submodule, `.aide`, env
-override), the project identity, and the anchor chain — the project itself
+override), the project identity, and the anchor chain, including the project itself
 plus VCS-evidenced parent scopes (a submodule's superproject, ancestor
 repositories that contain it). It never creates `.aide/` and exits 0 even
-when no marker is found, so it is safe to run anywhere — the "what would
+when no marker is found, so it is safe to run anywhere. Use it as a "what would
 happen?" command for worktree, submodule, and nested-repo layouts.
 
 The `--json` payload is the contract consumed by the hook layer (persisted
@@ -409,7 +403,7 @@ For a recognised simple `rg`/`grep` command, exit code 1 remains a search observ
 
 The default CLI reports window counts; `token stats --details` explains conditional comparisons, and JSON/web Details expose the sequence and source identities. Reports retain at most 64 windows, 256 source versions per window and 64 displayed steps; step limits do not truncate measured window totals. Open windows can change as later calls arrive. A later observed reset or unknown-continuity epoch is a boundary marker, not proof of complete collection. Retention and unsupported host/shell paths still limit coverage. An observation that no full-file result appears in selected records is not a measured avoided call. Cache expiry alone does not split windows, and comparisons are never multiplied by subsequent turns.
 
-In aide-web, **Telemetry → Tokens** opens on an Overview with headline estimates and a compact recorded-activity chart. Details contains tool/source breakdowns and event evidence; Accounting contains collection diagnostics, measurement methods and historical estimates. Date/session filters apply across all three views. Headline totals and the activity chart are aggregated centrally over every selected event, independently of the recent-events page size. Chart gaps mean no measured data; activity is not a savings or context-budget burndown. Host and server results are selectable, never added together. Historical estimates remain separately labelled.
+In the Dashboard, **Telemetry → Tokens** opens on an Overview with headline estimates and a compact recorded-activity chart. Details contains tool/source breakdowns and event evidence; Accounting contains collection diagnostics, measurement methods and historical estimates. Date/session filters apply across all three views. Headline totals and the activity chart are aggregated centrally over every selected event, independently of the recent-events page size. Chart gaps mean no measured data; activity is not a savings or context-budget burndown. Host and server results are selectable, never added together. Historical estimates remain separately labelled.
 
 Accounting also shows small before/after bars for each transformation boundary. Details holds the context-window table and per-event recovery paths. The Overview remains compact. Each paired result counts once, without multiplying by subsequent turns or cache reuse.
 
@@ -506,7 +500,21 @@ The server line (and `serverState` in `--json`) has three states:
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `running`               | Connected to the daemon over `.aide/aide.sock`                                                                                                                                                                              |
 | `not-running`           | No daemon socket; store sections are read directly from disk                                                                                                                                                                |
-| `unreachable-sandboxed` | A daemon socket exists but this shell's sandbox denies `connect()` (e.g. Codex sandboxed execs). The daemon is likely running but unverifiable, so direct store reads are skipped — they would stall on the daemon's locks |
+| `unreachable-sandboxed` | A daemon socket exists but this shell's sandbox denies `connect()` (e.g. Codex sandboxed execs). The daemon is likely running but unverifiable, so direct store reads are skipped because they would stall on the daemon's locks |
+
+## Dashboard
+
+Run `aide dashboard` (or `aide dash`) to open the [project dashboard](../features/status-dashboard.md) in your browser. AIDE downloads the executable if needed. The default address is `127.0.0.1:8080`.
+
+```bash
+aide dashboard                         # Start and open the dashboard
+aide dashboard --port 8080 --open      # Set both defaults explicitly
+aide dashboard --port 3000             # Use another port
+aide dashboard --open=false            # Start without opening a browser
+aide dashboard download                # Download without starting
+aide dashboard version                 # Show the installed version
+aide dashboard upgrade                 # Update the dashboard
+```
 
 ## Other Commands
 

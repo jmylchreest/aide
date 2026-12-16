@@ -34,10 +34,10 @@ versions.splice(boundary, versions.length, ...legacy);
 const editions = ["next", ...versions.toReversed()];
 const preview = task === "serve";
 const config = read("colophon.yaml");
-const ports = { relay: 8482, lens: 8483, console: 8484 };
+const ports = { lens: 8483, console: 8484 };
 const theme = process.argv[3] || config.match(/^    theme: (.+)$/m)?.[1];
 if (!theme || !Object.hasOwn(ports, theme))
-  throw Error("Choose lens, console or relay");
+  throw Error("Choose console or lens");
 const port = ports[theme as keyof typeof ports];
 const root = preview ? ".preview/" + theme : ".site";
 const destination = root + "/themes/" + theme;
@@ -45,10 +45,8 @@ mkdirSync(root, { recursive: true });
 for (const dir of ["themes", "content", "manual", "public"])
   rmSync(root + "/" + dir, { recursive: true, force: true });
 cpSync("content", root + "/content", { recursive: true });
-const sources =
-  theme === "relay" ? ["themes/relay"] : ["theme-common", "themes/" + theme];
-if (preview && theme !== "relay")
-  sources.push("preview-fonts", "preview-tools");
+const sources = ["theme-common", "themes/" + theme];
+if (preview) sources.push("preview-fonts", "preview-tools");
 const font = "../contrib/fonts/woff2/AIDEDotsSquare-Regular.woff2";
 function stage(file: string, target: string) {
   const input = readFileSync(file);
@@ -79,21 +77,19 @@ function stageThemes() {
     }))
       stage(source + "/" + file, destination + "/" + file);
   }
-  if (theme !== "relay") {
-    stage(font, destination + "/AIDEDotsSquare-Regular.woff2");
-    stage(
-      dirname(font) + "/AIDEDotsSoft-Bold.woff2",
-      destination + "/AIDEDotsSoft-Bold.woff2",
-    );
-    if (preview) {
-      for (const file of new Bun.Glob("AIDEDots*-Bold.woff2").scanSync(
-        dirname(font),
-      ))
-        stage(dirname(font) + "/" + file, destination + "/" + file);
-    }
-    for (const file of prismFiles)
-      stage("../contrib/fonts/" + file, destination + "/" + file);
+  stage(font, destination + "/AIDEDotsSquare-Regular.woff2");
+  stage(
+    dirname(font) + "/AIDEDotsSoft-Bold.woff2",
+    destination + "/AIDEDotsSoft-Bold.woff2",
+  );
+  if (preview) {
+    for (const file of new Bun.Glob("AIDEDots*-Bold.woff2").scanSync(
+      dirname(font),
+    ))
+      stage(dirname(font) + "/" + file, destination + "/" + file);
   }
+  for (const file of prismFiles)
+    stage("../contrib/fonts/" + file, destination + "/" + file);
 }
 stageThemes();
 writeFileSync(
@@ -148,6 +144,17 @@ function alignExamples(markdown: string) {
 // manual and its search index. Keep command options and Markdown rules intact.
 function legacyProse(markdown: string) {
   return markdown
+    // Per-agent state is independent of the global execution mode.
+    .replaceAll("aide state set mode eco --agent=worker-1", "aide state set stage review --agent=worker-1")
+    .replaceAll("aide state get mode --agent=worker-1", "aide state get stage --agent=worker-1")
+    // Preserve command separators such as "git diff -- path" in examples.
+    .split(/(^```[^\n]*\n[\s\S]*?^```[ \t]*$)/gm)
+    .map((part, index) => (index % 2 ? part : normaliseProse(part)))
+    .join("");
+}
+
+function normaliseProse(markdown: string) {
+  return markdown
     .replaceAll("| — |", "| None |")
     .replaceAll("**–20", "**-20")
     .replaceAll("–", " to ")
@@ -185,10 +192,15 @@ function editionSource(release: string) {
       { maxBuffer: 64 * 1024 * 1024 },
     );
     execFileSync("tar", ["-xf", "-", "-C", source], { input: archive });
+    // Pin corrections to one release so later development edits cannot leak back.
+    const errata = "errata/" + release;
+    if (existsSync(errata)) cpSync(errata, source, { recursive: true });
   }
   const current = new Map<string, string>();
   for (const path of new Bun.Glob("**/*.md").scanSync({ cwd: source })) {
     const slug = page(path);
+    // The sidebar already lists every reference chapter, including newer ones.
+    if (slug === "reference") continue;
     if (!files.has(slug)) files.set(slug, path.replaceAll("\\", "/"));
     if (current.has(slug))
       throw Error("Duplicate page " + slug + " in " + release);
@@ -286,10 +298,9 @@ if (preview) {
       }, 140);
     });
   }
-  if (theme !== "relay")
-    watch("../contrib/fonts", (_, file) => {
-      if (file && prismFiles.includes(file)) stageThemes();
-    });
+  watch("../contrib/fonts", (_, file) => {
+    if (file && prismFiles.includes(file)) stageThemes();
+  });
   for (const signal of ["SIGINT", "SIGTERM"] as const)
     process.on(signal, () => server.kill());
   process.exit(await server.exited);
@@ -329,21 +340,31 @@ for (const [release, slugs] of pages) {
   const articles = JSON.parse(read(published + "manifest.json"));
   if (articles.length !== slugs.size)
     throw Error("Unexpected page count for " + release);
+  const aliases =
+    release === manifest.latest ? [release + "/", ""] : [release + "/"];
   for (const slug of slugs) {
     const suffix = slug ? slug + "/" : "";
     const file = published + suffix + "index.html";
     if (!existsSync(file)) throw Error("Missing " + file);
-    for (const prefix of release === manifest.latest
-      ? [release + "/", ""]
-      : [release + "/"]) {
+    for (const prefix of aliases) {
       if (!prefix && !suffix) continue;
-      const alias = output + "/docs/" + prefix + suffix;
-      const url = relative(alias, published + suffix) + "/";
-      mkdirSync(alias, { recursive: true });
-      writeFileSync(
-        alias + "index.html",
-        `<!doctype html><html lang="en"><meta charset="utf-8"><title>AIDE manual</title><meta name="robots" content="noindex"><script>location.replace("${url}"+location.search+location.hash)</script><meta http-equiv="refresh" content="0;url=${url}"><a href="${url}">Open manual</a></html>`,
-      );
+      redirect(output + "/docs/" + prefix + suffix, published + suffix);
     }
   }
+  if (slugs.has("reference/architecture")) {
+    for (const prefix of [...aliases, "v/" + release + "/"])
+      redirect(
+        output + "/docs/" + prefix + "reference/",
+        published + "reference/architecture/",
+      );
+  }
+}
+
+function redirect(alias: string, destination: string) {
+  const url = relative(alias, destination) + "/";
+  mkdirSync(alias, { recursive: true });
+  writeFileSync(
+    alias + "index.html",
+    `<!doctype html><html lang="en"><meta charset="utf-8"><title>AIDE manual</title><meta name="robots" content="noindex"><script>location.replace("${url}"+location.search+location.hash)</script><meta http-equiv="refresh" content="0;url=${url}"><a href="${url}">Open manual</a></html>`,
+  );
 }

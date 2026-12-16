@@ -1,12 +1,8 @@
----
-sidebar_label: Hooks
-sidebar_position: 6
-title: Hooks
----
-
 # Hooks
 
-AIDE uses lifecycle hooks to integrate with AI assistants. Hooks fire at specific points during a session, handling state management, skill injection, quality guards, and more.
+Hooks let AIDE respond when your harness starts a session, receives a prompt, runs a tool or tries to stop. For example, AIDE can supply project decisions before the agent starts work and point out unfinished tasks before the turn ends.
+
+The table uses command hook names. Your harness may expose a different event for the same step or omit it entirely.
 
 For event payloads, handler mappings, and guidance on adding or upgrading an adapter, see [Adding or Upgrading a Harness](harness-integration.md).
 
@@ -21,7 +17,7 @@ For event payloads, handler mappings, and guidance on adding or upgrading an ada
 | `PostToolUse`      | After tool execution      | Update HUD, check for AI comment bloat                |
 | `SubagentStart`    | Agent spawned             | Track active agents, inject memories                  |
 | `SubagentStop`     | Agent finished            | Agent cleanup, update tracking                        |
-| `Stop`             | Conversation ends         | Persist state, capture session summary, agent cleanup |
+| `Stop`             | Agent tries to end a turn | Check for unfinished work and request another turn if needed |
 | `PreCompact`       | Before context compaction | Preserve state snapshot before summarization          |
 
 ## Hook Details
@@ -30,11 +26,16 @@ For event payloads, handler mappings, and guidance on adding or upgrading an ada
 
 Fires once at the beginning of every conversation. Responsible for:
 
-1. **Initializing the aide binary** — Downloads if missing, starts MCP server
-2. **Injecting memories** — Global memories (`scope:global`), project memories (`project:<name>`), recent session summaries
-3. **Injecting decisions** — All current project decisions
-4. **Setting initial state** — Mode, session ID, agent tracking
-5. **MCP sync** — Synchronize server configurations across assistants (opt-out with `AIDE_MCP_SYNC=0`)
+1. **Initializing the aide binary**\
+   Downloads if missing, starts MCP server
+2. **Injecting memories**\
+   Global memories (`scope:global`), project memories (`project:<name>`), recent session summaries
+3. **Injecting decisions**\
+   All current project decisions
+4. **Setting initial state**\
+   Mode, session ID, agent tracking
+5. **MCP sync**\
+   Synchronize server configurations across assistants (opt-out with `AIDE_MCP_SYNC=0`)
 
 ### UserPromptSubmit
 
@@ -48,20 +49,25 @@ Fires on every user message. The skill matcher scans the message against all kno
 
 Fires before every tool execution. Handles:
 
-- **Tool tracking** — Records which tools are used per session
-- **Write guard** — Blocks the `Write` tool from overwriting existing files (forces `Edit` instead)
-- **Tool enforcement** — In swarm mode, restricts read-only agents from using write tools
+- **Tool tracking**\
+  Records which tools are used per session
+- **Write guard**\
+  Blocks the `Write` tool from overwriting existing files (forces `Edit` instead)
+- **Tool enforcement**\
+  In swarm mode, restricts read-only agents from using write tools
 
 ### PostToolUse
 
 Fires after every tool execution. Handles:
 
-- **HUD update** — Refreshes the Claude Code status line
-- **Comment checker** — Detects excessive AI-generated comments in code output
+- **HUD update**\
+  Refreshes the status line where supported
+- **Comment checker**\
+  Detects excessive AI-generated comments in code output
 
 ### SubagentStart / SubagentStop
 
-Fire when agents are spawned or finish (swarm mode). These hooks:
+When the harness reports subagent events, AIDE can perform these tasks.
 
 - Track active agent count
 - Inject memories and decisions into new agents
@@ -69,15 +75,13 @@ Fire when agents are spawned or finish (swarm mode). These hooks:
 
 ### Stop
 
-Fires when a conversation ends. Captures:
+When the harness tries to stop, the [Autopilot](../modes/autopilot.md) hook can return a request to continue. The agent receives a summary of unfinished tasks or a checklist asking it to verify the work and run applicable tests. The harness decides how to handle the request.
 
-- **Session summary** — Automatically generated if the session had meaningful activity (files modified, tools used, git commits)
-- **State persistence** — Final state snapshot
-- **Agent cleanup** — Removes per-agent state
+The hook skips a repeated stop when the harness signals that a stop hook is already active. Session summaries and cleanup run through separate handlers.
 
 ### PreCompact
 
-Fires before Claude Code's context compaction (summarization). Preserves a state snapshot that includes current mode, active tasks, and key decisions, ensuring this information survives summarization.
+Before the harness summarises the conversation, AIDE can preserve context for the next turn. The available events depend on the adapter.
 
 ## Quality Guards
 
@@ -130,4 +134,4 @@ Hooks are registered in `~/.codex/hooks.json` (generated by `aide-plugin install
 - `PreCompact` suspends context comparisons; `PostCompact` establishes the completed reset. These hooks use the actor identity supplied by the host.
 - Cleanup currently runs in the `Stop` hook. Codex also exposes `SubagentStop` and `SessionEnd`, which aide does not currently register in its generated Codex configuration.
 - Existing installations need their hooks refreshed after upgrading: rerun `aide-plugin install --platform codex`, or `./aide-dev-toggle.sh dev` for a local development checkout, then restart Codex.
-- Hooks run inside Codex's sandbox, which denies socket `connect()` by default. When a daemon socket exists but is unreachable, aide fails fast with a sandbox-denial error instead of stalling into the hook timeout; hooks that need the daemon (e.g. tool-call observation) are silently skipped. To enable them, allow sandbox network access — see [Sandboxed Shells and the aide Daemon](../getting-started/codex.md#sandboxed-shells-and-the-aide-daemon)
+- Hooks run inside Codex's sandbox, which denies socket `connect()` by default. When a daemon socket exists but is unreachable, aide fails fast with a sandbox-denial error instead of stalling into the hook timeout; hooks that need the daemon (e.g. tool-call observation) are silently skipped. To enable them, allow sandbox network access. See [Sandboxed Shells and the aide Daemon](../getting-started/codex.md#sandboxed-shells-and-the-aide-daemon)

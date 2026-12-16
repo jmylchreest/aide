@@ -1,10 +1,6 @@
----
-sidebar_position: 5
----
-
 # Codebase Survey
 
-Survey discovers **what a codebase is** -- its modules, tech stack, entry points, and change hotspots. It produces structural facts, distinct from [findings](./static-analysis.md) which detect code problems.
+Survey identifies the codebase’s modules, tech stack, entry points, and change hotspots. It produces structural facts, distinct from [findings](./static-analysis.md) which detect code problems.
 
 Survey data is stored in a separate BoltDB + Bleve database at `.aide/survey/` and cached between runs.
 
@@ -121,4 +117,4 @@ Use `/aide:survey` to explore codebase structure interactively. The skill runs a
 ## Prerequisites
 
 - **Code index** (for entrypoints + call graph): Run `aide code index` first
-- **Git history** (for churn): Must be a git repository. Uses go-git directly -- no `git` binary needed
+- **Git history** (for churn): Must be a git repository. Uses go-git directly without requiring the `git` binary

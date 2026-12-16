@@ -1,7 +1,3 @@
----
-sidebar_position: 3
----
-
 # Blueprints
 
 Blueprints are portable bundles of decisions for languages, teams, or personal preferences. Instead of manually recording decisions one by one, `aide blueprint import` seeds your project's decision store from a blueprint in a single command.
@@ -22,7 +18,7 @@ aide blueprint import --detect
 aide blueprint show go
 ```
 
-Once imported, blueprint decisions work exactly like any other decision — they are injected into every session context and enforced by all agents.
+Once imported, blueprint decisions work exactly like any other decision. They are injected into every session context and enforced by all agents.
 
 ## How It Works
 
@@ -40,9 +36,12 @@ A blueprint is a JSON file containing a list of decisions with topic, rationale,
 
 For example, a project containing `go.mod` and `.github/workflows/` triggers markers for the `go` pack and `github-actions` label. AIDE then checks for matching blueprints:
 
-1. **Direct match** — pack name `go` → `go` blueprint
-2. **Label match** — label `github-actions` → `github-actions` blueprint
-3. **Compound match** — pack `go` + label `github-actions` → `go-github-actions` blueprint
+1. **Direct match**\
+   pack name `go` → `go` blueprint
+2. **Label match**\
+   label `github-actions` → `github-actions` blueprint
+3. **Compound match**\
+   pack `go` + label `github-actions` → `go-github-actions` blueprint
 
 ```bash
 $ aide blueprint import --detect
@@ -71,8 +70,8 @@ These blueprints ship with every AIDE release:
 | `cpp` | 12 | general | Modern C++ (C++20/23): Core Guidelines, RAII, smart pointers |
 | `zig` | 12 | general | Idiomatic Zig: allocator patterns, comptime, error handling |
 | `python` | 20 | general | Idiomatic modern Python: pyproject + uv, strict typing, Ruff, pytest, structured logging, asyncio |
-| `existing-software-project` | 14 | — | Brownfield deference: the repository's own conventions, toolchain, lint config, and VCS style outrank general best practice; minimal blast radius; verification parity with CI. Opt-in: import when working in a codebase you did not create |
-| `i18n` | 10 | — | Internationalisation & localisation: BCP 47 scope, ICU plurals, CLDR locale data, IANA time zones, Unicode handling, RTL layout, pseudo-localisation, translation workflow, HTTP API negotiation. Opt-in: include explicitly when serving more than one locale |
+| `existing-software-project` | 14 | None | Brownfield deference: the repository's own conventions, toolchain, lint config, and VCS style outrank general best practice; minimal blast radius; verification parity with CI. Opt-in: import when working in a codebase you did not create |
+| `i18n` | 10 | None | Internationalisation & localisation: BCP 47 scope, ICU plurals, CLDR locale data, IANA time zones, Unicode handling, RTL layout, pseudo-localisation, translation workflow, HTTP API negotiation. Opt-in: include explicitly when serving more than one locale |
 | `github-actions` | 7 | general | Workflow security: SHA pinning, permissions, OIDC, branch protection |
 | `go-github-actions` | 5 | github-actions | Go CI/CD: golangci-lint, matrix builds, cross-compilation, releases |
 | `rust-github-actions` | 7 | github-actions | Rust CI/CD: clippy, cargo-nextest, cargo-deny, sanitizers, coverage |
@@ -90,104 +89,184 @@ These blueprints ship with every AIDE release:
 
 The `go` blueprint covers:
 
-- **go-version-policy** — Always target latest stable Go; go.mod as single source of truth
-- **go-module-management** — go mod tidy, go tool directives, no vendoring unless justified
-- **go-project-structure** — cmd/internal/pkg layout; flat for small projects
-- **go-error-handling** — Always wrap with `%w`, errors.Is/As, never nil/nil
-- **go-context** — First param ctx, typed keys, defer cancel
-- **go-naming** — Short packages, -er interfaces, Err prefix, MixedCaps
-- **go-interfaces** — Consumer-side, 1-3 methods, accept interfaces return structs
-- **go-concurrency** — errgroup over WaitGroup, bound goroutines, channels vs mutexes
-- **go-goroutine-lifecycle** — Every goroutine must have a guaranteed exit path
-- **go-cgo** — Prefer CGO_ENABLED=0; use zig for cross-compilation when CGO is required
-- **go-logging** — log/slog only, structured key-value, no third-party loggers
-- **go-testing** — Table-driven, t.Parallel, race detector, testing/synctest
-- **go-stdlib-preference** — Prefer modern stdlib over third-party equivalents
-- **go-rest-api** — huma v2 + chi for OpenAPI 3.1 spec-driven REST APIs
-- **go-async-api** — AsyncAPI spec-first for event-driven microservices
-- **go-third-party** — Justified library choices: chi, cobra, pgx, sqlc
-- **go-tooling** — gofmt, golangci-lint v2, govulncheck
-- **go-import-grouping** — Three groups: stdlib, third-party, internal
+- **go-version-policy**\
+  Always target latest stable Go; go.mod as single source of truth
+- **go-module-management**\
+  go mod tidy, go tool directives, no vendoring unless justified
+- **go-project-structure**\
+  cmd/internal/pkg layout; flat for small projects
+- **go-error-handling**\
+  Always wrap with `%w`, errors.Is/As, never nil/nil
+- **go-context**\
+  First param ctx, typed keys, defer cancel
+- **go-naming**\
+  Short packages, -er interfaces, Err prefix, MixedCaps
+- **go-interfaces**\
+  Consumer-side, 1-3 methods, accept interfaces return structs
+- **go-concurrency**\
+  errgroup over WaitGroup, bound goroutines, channels vs mutexes
+- **go-goroutine-lifecycle**\
+  Every goroutine must have a guaranteed exit path
+- **go-cgo**\
+  Prefer CGO_ENABLED=0; use zig for cross-compilation when CGO is required
+- **go-logging**\
+  log/slog only, structured key-value, no third-party loggers
+- **go-testing**\
+  Table-driven, t.Parallel, race detector, testing/synctest
+- **go-stdlib-preference**\
+  Prefer modern stdlib over third-party equivalents
+- **go-rest-api**\
+  huma v2 + chi for OpenAPI 3.1 spec-driven REST APIs
+- **go-async-api**\
+  AsyncAPI spec-first for event-driven microservices
+- **go-third-party**\
+  Justified library choices: chi, cobra, pgx, sqlc
+- **go-tooling**\
+  gofmt, golangci-lint v2, govulncheck
+- **go-import-grouping**\
+  Three groups: stdlib, third-party, internal
 
 ### C# Blueprint Decisions
 
 The `csharp` blueprint covers:
 
-- **csharp-language-and-runtime-version** — Current LTS TFM as source of truth; LangVersion tracks it; pin the SDK via global.json
-- **csharp-project-layout** — Lean SDK-style csproj; centralise in Directory.Build.props / Directory.Packages.props
-- **csharp-nullable-reference-types** — Enable nullable reference types solution-wide; model nullability in the type system
-- **csharp-type-design** — Seal types not designed for extension; records for data; small immutable structs; flat types
-- **csharp-immutability-and-records** — Records with init-only members; read-only collection surfaces; with-expressions
-- **csharp-pattern-matching** — Switch expressions and recursive patterns; compiler-enforced exhaustiveness
-- **csharp-async-await** — Async all the way; flow CancellationToken; ConfigureAwait(false) in libraries
-- **csharp-error-handling** — Precise exceptions + throw-helpers; expected failures via Try-patterns/nullable returns
-- **csharp-collections-and-linq** — LINQ for transforms; read-only abstractions; Span/pooling on measured hot paths
-- **csharp-naming-conventions** — PascalCase/camelCase/_camelCase, I- and T- prefixes, Async suffix
-- **csharp-comments-and-docs** — XML doc comments on the public API; inline // reserved for the why
-- **csharp-dependency-injection** — Constructor injection via Microsoft.Extensions.DependencyInjection; matched lifetimes
-- **csharp-configuration-and-options** — Options pattern bound to sealed POCOs; validate eagerly at startup
-- **csharp-logging** — Microsoft.Extensions.Logging; structured templates; [LoggerMessage] for hot paths
-- **csharp-json-serialisation** — System.Text.Json; source-generated context for AOT/perf; cached options
-- **csharp-testing** — xUnit or NUnit, Arrange-Act-Assert, table-driven cases, NSubstitute/Moq, TimeProvider
-- **csharp-resource-management** — IDisposable/IAsyncDisposable in sealed owners; using / await using
-- **csharp-web-api** — ASP.NET Core Minimal APIs/controllers; TypedResults; OpenAPI; ProblemDetails
-- **csharp-analysers-and-format** — .NET analysers + .editorconfig + dotnet format; warnings as errors in CI
-- **csharp-dependency-management** — Central Package Management (multi-project); lock files; NuGet audit
+- **csharp-language-and-runtime-version**\
+  Current LTS TFM as source of truth; LangVersion tracks it; pin the SDK via global.json
+- **csharp-project-layout**\
+  Lean SDK-style csproj; centralise in Directory.Build.props / Directory.Packages.props
+- **csharp-nullable-reference-types**\
+  Enable nullable reference types solution-wide; model nullability in the type system
+- **csharp-type-design**\
+  Seal types not designed for extension; records for data; small immutable structs; flat types
+- **csharp-immutability-and-records**\
+  Records with init-only members; read-only collection surfaces; with-expressions
+- **csharp-pattern-matching**\
+  Switch expressions and recursive patterns; compiler-enforced exhaustiveness
+- **csharp-async-await**\
+  Async all the way; flow CancellationToken; ConfigureAwait(false) in libraries
+- **csharp-error-handling**\
+  Precise exceptions + throw-helpers; expected failures via Try-patterns/nullable returns
+- **csharp-collections-and-linq**\
+  LINQ for transforms; read-only abstractions; Span/pooling on measured hot paths
+- **csharp-naming-conventions**\
+  PascalCase/camelCase/_camelCase, I- and T- prefixes, Async suffix
+- **csharp-comments-and-docs**\
+  XML doc comments on the public API; inline // reserved for the why
+- **csharp-dependency-injection**\
+  Constructor injection via Microsoft.Extensions.DependencyInjection; matched lifetimes
+- **csharp-configuration-and-options**\
+  Options pattern bound to sealed POCOs; validate eagerly at startup
+- **csharp-logging**\
+  Microsoft.Extensions.Logging; structured templates; [LoggerMessage] for hot paths
+- **csharp-json-serialisation**\
+  System.Text.Json; source-generated context for AOT/perf; cached options
+- **csharp-testing**\
+  xUnit or NUnit, Arrange-Act-Assert, table-driven cases, NSubstitute/Moq, TimeProvider
+- **csharp-resource-management**\
+  IDisposable/IAsyncDisposable in sealed owners; using / await using
+- **csharp-web-api**\
+  ASP.NET Core Minimal APIs/controllers; TypedResults; OpenAPI; ProblemDetails
+- **csharp-analysers-and-format**\
+  .NET analysers + .editorconfig + dotnet format; warnings as errors in CI
+- **csharp-dependency-management**\
+  Central Package Management (multi-project); lock files; NuGet audit
 
 The `csharp-github-actions` blueprint covers:
 
-- **csharp-ci-workflow** — setup-dotnet via global.json; locked restore; build/test; format check
-- **csharp-ci-caching** — NuGet cache keyed on packages.lock.json; locked mode
-- **csharp-ci-quality** — Warnings-as-errors in CI, analysers/code-style in build, dotnet format gate
-- **csharp-ci-security** — NuGet Audit promoted to errors; CodeQL; Dependabot/dependency-review
-- **csharp-ci-matrix** — ubuntu/windows/macos matrix (fail-fast: false); TFM axis for multi-targeting
-- **csharp-ci-test-coverage** — TRX + Cobertura, published, with a threshold gate
-- **csharp-release** — Tag-driven; MinVer/Nerdbank.GitVersioning; NuGet OIDC Trusted Publishing; self-contained app assets
+- **csharp-ci-workflow**\
+  setup-dotnet via global.json; locked restore; build/test; format check
+- **csharp-ci-caching**\
+  NuGet cache keyed on packages.lock.json; locked mode
+- **csharp-ci-quality**\
+  Warnings-as-errors in CI, analysers/code-style in build, dotnet format gate
+- **csharp-ci-security**\
+  NuGet Audit promoted to errors; CodeQL; Dependabot/dependency-review
+- **csharp-ci-matrix**\
+  ubuntu/windows/macos matrix (fail-fast: false); TFM axis for multi-targeting
+- **csharp-ci-test-coverage**\
+  TRX + Cobertura, published, with a threshold gate
+- **csharp-release**\
+  Tag-driven; MinVer/Nerdbank.GitVersioning; NuGet OIDC Trusted Publishing; self-contained app assets
 
 ### Unity Blueprint Decisions
 
-The `csharp-unity` blueprint is **self-contained** (includes only `general`, not `csharp`) because Unity idioms supersede the mainstream ones — `== null` over `is null`, coroutines/Awaitable over Task-everywhere, the Unity Test Framework over xUnit, `.asmdef` over SDK-style csproj, and zero-allocation hot paths. It covers:
+The `csharp-unity` blueprint is **self-contained** (includes only `general`, not `csharp`) because Unity idioms supersede the mainstream ones. Examples include `== null` over `is null`, coroutines/Awaitable over Task-everywhere, the Unity Test Framework over xUnit, `.asmdef` over SDK-style csproj, and zero-allocation hot paths. It covers:
 
-- **unity-runtime-and-versioning** — Pin the Unity LTS via ProjectVersion.txt; .NET Standard 2.1; IL2CPP for release
-- **unity-assembly-definitions** — Partition with .asmdef (runtime/editor/test); one-way dependencies
-- **unity-monobehaviour-design** — Thin sealed adapters delegating to plain testable classes; lifecycle by cadence
-- **unity-object-lifetime-and-equality** — The `== null` overload; TryGetComponent; Destroy vs DestroyImmediate
-- **unity-serialisation-and-scriptableobjects** — [SerializeField] private fields; ScriptableObject config
-- **unity-update-loop-performance** — Zero-allocation hot paths; cache references; non-alloc APIs
-- **unity-memory-and-gc** — Pool with UnityEngine.Pool; reuse buffers; keep incremental GC on
-- **unity-async-coroutines-awaitable** — Coroutines / Awaitable / UniTask on the main loop; destroyCancellationToken
-- **unity-physics-and-timing** — Rigidbody motion in FixedUpdate; input in Update; interpolation
-- **unity-input-system** — The Input System package; Input Action Assets; polling + phase callbacks
-- **unity-architecture-and-di** — Composition; ScriptableObject event channels or a DI container (VContainer)
-- **unity-jobs-and-burst** — The Job System + Burst over NativeArray for measured CPU hot work
-- **unity-testing** — Unity Test Framework: EditMode (NUnit) + PlayMode ([UnityTest])
-- **unity-assets-and-addressables** — Addressables over Resources; async load + release handles
-- **unity-build-il2cpp-aot** — IL2CPP/AOT-first; preserve stripped types with [Preserve]/link.xml
+- **unity-runtime-and-versioning**\
+  Pin the Unity LTS via ProjectVersion.txt; .NET Standard 2.1; IL2CPP for release
+- **unity-assembly-definitions**\
+  Partition with .asmdef (runtime/editor/test); one-way dependencies
+- **unity-monobehaviour-design**\
+  Thin sealed adapters delegating to plain testable classes; lifecycle by cadence
+- **unity-object-lifetime-and-equality**\
+  The `== null` overload; TryGetComponent; Destroy vs DestroyImmediate
+- **unity-serialisation-and-scriptableobjects**\
+  [SerializeField] private fields; ScriptableObject config
+- **unity-update-loop-performance**\
+  Zero-allocation hot paths; cache references; non-alloc APIs
+- **unity-memory-and-gc**\
+  Pool with UnityEngine.Pool; reuse buffers; keep incremental GC on
+- **unity-async-coroutines-awaitable**\
+  Coroutines / Awaitable / UniTask on the main loop; destroyCancellationToken
+- **unity-physics-and-timing**\
+  Rigidbody motion in FixedUpdate; input in Update; interpolation
+- **unity-input-system**\
+  The Input System package; Input Action Assets; polling + phase callbacks
+- **unity-architecture-and-di**\
+  Composition; ScriptableObject event channels or a DI container (VContainer)
+- **unity-jobs-and-burst**\
+  The Job System + Burst over NativeArray for measured CPU hot work
+- **unity-testing**\
+  Unity Test Framework: EditMode (NUnit) + PlayMode ([UnityTest])
+- **unity-assets-and-addressables**\
+  Addressables over Resources; async load + release handles
+- **unity-build-il2cpp-aot**\
+  IL2CPP/AOT-first; preserve stripped types with [Preserve]/link.xml
 
 ### Python Blueprint Decisions
 
 The `python` blueprint covers:
 
-- **python-version-policy** — `requires-python` as the supported range; test every version you claim
-- **python-packaging-and-metadata** — All metadata in `pyproject.toml`; `src/` layout; no `setup.py`
-- **python-environments-and-dependencies** — uv-managed interpreter and env; committed lock; frozen installs
-- **python-type-annotations** — Annotate everything; built-in generics and `X | None`; `Protocol` over base classes
-- **python-static-type-checking** — Strict mypy or Pyright as a required CI gate; narrow, justified ignores only
-- **python-linting-and-formatting** — Ruff as the single linter *and* formatter; broad rule selection
-- **python-project-structure** — Domain packages over technical layers; acyclic imports; explicit public surface
-- **python-error-handling** — One exception hierarchy; catch narrowly; always `raise ... from`
-- **python-logging** — stdlib `logging` with `__name__` loggers; no f-strings in log calls; configure only at the entry point
-- **python-data-modelling** — Frozen dataclasses internally, Pydantic at boundaries, enums for closed sets
-- **python-async** — Async only for I/O concurrency; never block the loop; `TaskGroup` + timeouts
-- **python-concurrency-and-parallelism** — Threads for I/O, processes for CPU; bound every pool
-- **python-testing** — pytest, plain asserts, fixtures, parametrize, one behaviour per test
-- **python-test-doubles-and-isolation** — Fakes over mocks; patch where used; no network in unit tests
-- **python-configuration-and-secrets** — One validated settings object built at startup, never `os.environ` inline
-- **python-cli** — Typer/Click behind `[project.scripts]`; the command is a thin shell over a library
-- **python-performance** — Profile first; better algorithm or library before micro-optimisation
-- **python-security** — No `pickle`/`eval`/`shell=True` on untrusted input; `pip-audit` in CI
-- **python-docstrings-and-comments** — Docstrings carry the contract; inline `#` carries the *why*
-- **python-imports-and-module-execution** — Absolute, top-level, side-effect-free; guard with `__main__`
+- **python-version-policy**\
+  `requires-python` as the supported range; test every version you claim
+- **python-packaging-and-metadata**\
+  All metadata in `pyproject.toml`; `src/` layout; no `setup.py`
+- **python-environments-and-dependencies**\
+  uv-managed interpreter and env; committed lock; frozen installs
+- **python-type-annotations**\
+  Annotate everything; built-in generics and `X | None`; `Protocol` over base classes
+- **python-static-type-checking**\
+  Strict mypy or Pyright as a required CI gate; narrow, justified ignores only
+- **python-linting-and-formatting**\
+  Ruff as the single linter *and* formatter; broad rule selection
+- **python-project-structure**\
+  Domain packages over technical layers; acyclic imports; explicit public surface
+- **python-error-handling**\
+  One exception hierarchy; catch narrowly; always `raise ... from`
+- **python-logging**\
+  stdlib `logging` with `__name__` loggers; no f-strings in log calls; configure only at the entry point
+- **python-data-modelling**\
+  Frozen dataclasses internally, Pydantic at boundaries, enums for closed sets
+- **python-async**\
+  Async only for I/O concurrency; never block the loop; `TaskGroup` + timeouts
+- **python-concurrency-and-parallelism**\
+  Threads for I/O, processes for CPU; bound every pool
+- **python-testing**\
+  pytest, plain asserts, fixtures, parametrize, one behaviour per test
+- **python-test-doubles-and-isolation**\
+  Fakes over mocks; patch where used; no network in unit tests
+- **python-configuration-and-secrets**\
+  One validated settings object built at startup, never `os.environ` inline
+- **python-cli**\
+  Typer/Click behind `[project.scripts]`; the command is a thin shell over a library
+- **python-performance**\
+  Profile first; better algorithm or library before micro-optimisation
+- **python-security**\
+  No `pickle`/`eval`/`shell=True` on untrusted input; `pip-audit` in CI
+- **python-docstrings-and-comments**\
+  Docstrings carry the contract; inline `#` carries the *why*
+- **python-imports-and-module-execution**\
+  Absolute, top-level, side-effect-free; guard with `__main__`
 
 `python-api` (opt-in, includes `python`) covers HTTP API services: framework selection (FastAPI as the
 default for new APIs, Flask where already established, Django via its own blueprint), ASGI serving,
@@ -196,7 +275,7 @@ lifespan-scoped dependencies, SQLAlchemy 2.0 + Alembic, auth, durable background
 in-process testing, and container deployment.
 
 `python-django` (includes `python`) opens with **django-supersession**, which states precisely which
-core Python decisions Django overrides — configuration, persistence, and boundary validation — and which
+core Python decisions Django overrides (configuration, persistence, and boundary validation) and which
 still apply unchanged.
 
 ### OpenTofu Blueprints
@@ -302,9 +381,9 @@ Its first decision, **existing-codebase-precedence**, states the ordering every 
 5. General best practice
 
 All 14 decisions carry `precedence: 100` (via the blueprint's `default_precedence`), so they are injected
-in a `## Overriding Decisions` block ahead of every ordinary decision — see [Precedence](#precedence).
+in a `## Overriding Decisions` block ahead of every ordinary decision. See [Precedence](#precedence).
 
-**existing-vcs-conventions** is a worked example of that override — it explicitly supersedes the `general`
+**existing-vcs-conventions** is a worked example of that override. It explicitly supersedes the `general`
 blueprint's Conventional Commits default when the repository's own history does not use it. The remaining
 decisions cover convention discovery, toolchain fidelity, linter config as binding, blast radius,
 dependency restraint, test conventions, error and logging idiom, naming and comment idiom, public contract
@@ -399,9 +478,12 @@ context before changing it, especially when it supersedes another topic.
 
 When you run `aide blueprint import <name>` or `aide blueprint show <name>`, AIDE looks for the blueprint in this order:
 
-1. **Local override** — `.aide/blueprints/<name>.json` in your project
-2. **Embedded** — shipped with the aide binary
-3. **Remote registries** — each configured registry URL, in order
+1. **Local override**\
+   `.aide/blueprints/<name>.json` in your project
+2. **Embedded**\
+   shipped with the aide binary
+3. **Remote registries**\
+   each configured registry URL, in order
 
 First match wins. Direct file paths and URLs bypass the resolution chain:
 
@@ -412,7 +494,7 @@ aide blueprint import https://example.com/blueprints/rust.json    # direct URL
 
 ## Remote Registries
 
-A registry is just a base URL that serves `<name>.json` files. Any static file host works — GitHub, GitLab, S3, or a plain web server.
+A registry is just a base URL that serves `<name>.json` files. Any static file host works, including GitHub, GitLab, S3, or a plain web server.
 
 ### Setting Up an Org Registry
 
@@ -544,9 +626,9 @@ aide blueprint import go    # uses your local override
 | Field | Required | Description |
 |-------|----------|-------------|
 | `topic` | Yes | Unique key in the decision store |
-| `decision` | Yes | Short summary — the "what" |
-| `rationale` | Yes | The "why" — reasoning behind the decision |
-| `details` | No | Extended guidance — the "how" |
+| `decision` | Yes | What you decided |
+| `rationale` | Yes | Why you decided it |
+| `details` | No | How to apply the decision |
 | `references` | No | URLs to relevant documentation |
 | `precedence` | No | Overrides the blueprint's `default_precedence` for this decision |
 
@@ -555,21 +637,21 @@ aide blueprint import go    # uses your local override
 Decisions are injected into every session as a flat list. Precedence controls **the order they
 appear in and whether they claim authority over each other**.
 
-Precedence is a plain integer sort key — higher is injected earlier — but one value carries meaning:
+Precedence is a plain integer sort key (higher values are injected earlier), but one value carries meaning:
 
 | Precedence | Where it renders | What it claims |
 |-----------|------------------|----------------|
 | `>= 100` | `## Overriding Decisions`, ahead of everything else | "Where this conflicts with anything below, this wins" |
-| `1`–`99` | `## Project Decisions`, above the `0`s | Nothing. Ordering only |
+| `1` to `99` | `## Project Decisions`, above the `0`s | Nothing. Ordering only |
 | `0` (default) | `## Project Decisions` | Nothing |
 | negative | `## Project Decisions`, last | Nothing |
 
 So a decision at `200` renders in the overriding block above one at `100`, while a decision at `80`
-stays in the ordinary block — sorted above the defaults, but making no claim over them. Only the
+stays in the ordinary block, sorted above the defaults, but making no claim over them. Only the
 `100` threshold changes the *claim*; every other value changes only the *order*.
 
-Both halves matter. Sorting alone does not create precedence — putting a decision first does not tell
-an agent that it wins — so the overriding block carries an explicit header stating the relationship,
+Both halves matter. Sorting alone does not create precedence. Putting a decision first does not tell
+an agent that it wins, so the overriding block carries an explicit header stating the relationship,
 and a guardrail decision should still say in its own text what it overrides.
 
 `existing-software-project` is the only shipped blueprint above the threshold
@@ -584,7 +666,7 @@ aide decision set house-style "Follow the repo's existing conventions" --precede
 
 **Omitting `--precedence` on an existing topic carries the current value forward.** This matters
 because writes are append-only and only the newest revision is injected: without carry-forward,
-rewording a guardrail — from the CLI, from the web UI, or by any partial update — would silently
+rewording a guardrail (from the CLI, from the web UI, or by any partial update) would silently
 demote it out of the overriding block. Pass `--precedence=0` to demote deliberately.
 
 ## Import Semantics
@@ -622,7 +704,7 @@ Blueprints live in `aide/pkg/blueprint/blueprints/` as JSON files. To contribute
 1. Create or edit a `<name>.json` file following the schema above
 2. Declare explicit applicability for schema 2. Use a blueprint default and per-decision replacements for narrower contexts.
 3. Ensure decisions are actionable, rationale explains "why", and details explain "how"
-4. Remove version-specific references — frame guidance as "latest stable" or "modern Go"
-5. Submit a PR — CI validates the schema automatically
+4. Remove version-specific references. Frame guidance as "latest stable" or "modern Go"
+5. Submit a PR. CI validates the schema automatically
 
 Blueprint versions for shipped blueprints are automatically bumped to match the release version by `make release` when the blueprint content has changed since the last tag.

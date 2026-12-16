@@ -1,7 +1,3 @@
----
-sidebar_position: 5
----
-
 # From Source
 
 For contributors to aide itself, and for anyone who wants to build and run a
@@ -10,7 +6,8 @@ local checkout.
 ## Prerequisites
 
 - Go 1.25+ (see `go.mod` for the exact pinned version)
-- [Bun](https://bun.sh) 1.0+ — the runtime for all plugin and web UI
+- [Bun](https://bun.sh) 1.0+\
+  the runtime for all plugin and web UI
   TypeScript, per the `plugin-runtime` decision
 - Git
 
@@ -19,7 +16,7 @@ local checkout.
 ```bash
 git clone https://github.com/jmylchreest/aide && cd aide
 
-# Install JS dependencies — this also installs the git hooks (see below)
+# Install JS dependencies. This also installs the git hooks (see below)
 bun install
 
 # Build the Go binary
@@ -37,12 +34,15 @@ individually.
 The repo uses [lefthook](https://github.com/evilmartians/lefthook) to manage
 git hooks. Pre-commit runs three jobs, ~70ms in total:
 
-- **export-decisions** — exports the local decision store to `.aide/shared/`
+- **export-decisions**\
+  exports the local decision store to `.aide/shared/`
   and stages it, so architectural decisions travel with the repo instead of
   living only in one developer's database.
-- **check-shared-context** — refuses to publish a decision containing a
+- **check-shared-context**\
+  refuses to publish a decision containing a
   developer-specific absolute path.
-- **check-resolver-guards** — fails on new inline project-root resolution
+- **check-resolver-guards**\
+  fails on new inline project-root resolution
   logic outside the allowlist (also run in CI).
 
 **`bun install` installs the hooks for you** via the root `prepare` script. If
@@ -53,14 +53,14 @@ explicitly:
 make hooks
 ```
 
-Both paths need bun, so the hook jobs are bun scripts rather than shell — they
+Both paths need bun, so the hook jobs are bun scripts rather than shell. They
 run natively on Windows, no Git Bash required. Note that the wider dev workflow
 is not Windows-native: the Makefile and several `scripts/*.sh` helpers assume a
 POSIX shell, so Windows contributors want WSL or Git Bash regardless.
 
 Both are idempotent, and lefthook re-syncs `.git/hooks` by itself whenever
 `lefthook.yml` changes. `make build` and `make test` print a warning if hooks
-are missing — they never install or fail on their own, so a build never
+are missing. They never install or fail on their own, so a build never
 depends on network access or silently rewrites your `.git/hooks`.
 
 To check what would run, or to run a hook by hand:
@@ -73,7 +73,7 @@ bunx lefthook run pre-commit
 
 ### Why there is no automatic install on clone
 
-Git has no client-side clone hook, by design — a repository that could execute
+Git has no client-side clone hook, by design. A repository that could execute
 code on `git clone` would be a supply-chain vulnerability, so hooks are never
 transferred with a clone and no committed file can install itself. Every hook
 manager, lefthook and husky alike, works around this the same way: something
@@ -109,7 +109,7 @@ Two consequences worth knowing:
   if a published decision hard-codes a developer's home directory.
 - **Version files are never rewritten.** Once a decision version is committed,
   a later export leaves it alone. Fixing bad published text means purging the
-  topic (`aide decision delete <topic>`) and re-recording it — a deletion
+  topic (`aide decision delete <topic>`) and re-recording it. A deletion
   propagates as a tombstone, which unpublishes the old files everywhere.
 
 Exports merge additively between developers: removal is driven by tombstones,

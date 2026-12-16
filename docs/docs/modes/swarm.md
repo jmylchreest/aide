@@ -1,12 +1,6 @@
----
-sidebar_label: Swarm Mode
-sidebar_position: 2
-title: Swarm Mode
----
+# Swarm
 
-# Swarm Mode
-
-Swarm mode spawns parallel agents, each with its own git worktree and SDLC pipeline. It's designed for decomposing large features into independent stories that can be implemented concurrently.
+Use Swarm to split independent work across agents. The skill guides the assistant through planning, assigning stories and reviewing results. AIDE provides shared tasks, messages and decisions.
 
 ## Architecture
 
@@ -38,11 +32,9 @@ Each story agent works in isolation on its own branch, executing a full software
 
 ## Activation
 
-```
-swarm 3                              # 3 story agents (SDLC mode)
-swarm stories "Auth" "Payments"      # Named stories
-swarm 2 --flat                       # Flat task mode (legacy)
-```
+Ask your assistant to `swarm 2` and describe the two independent tasks. For example, ask one worker to add CSV export and the other to document an existing JSON endpoint.
+
+The number is a request to the assistant. Check that both workers have started before relying on parallel progress. Setting `aide state set mode swarm` enables mode-specific hooks but does not launch workers.
 
 ## SDLC Pipeline
 
@@ -74,9 +66,12 @@ This produces validated, independent stories with clear boundaries.
 
 The orchestrator breaks work into independent stories. Each story should be:
 
-- **Self-contained** — Can be implemented without depending on other stories
-- **Testable** — Has clear acceptance criteria
-- **Bounded** — Small enough for a single agent to complete
+- **Self-contained**\
+  Can be implemented without depending on other stories
+- **Testable**\
+  Has clear acceptance criteria
+- **Bounded**\
+  Small enough for a single agent to complete
 
 ### 3. Create Worktrees
 
@@ -92,10 +87,14 @@ Each story gets an isolated git worktree:
 
 Each agent runs its SDLC pipeline independently. Agents can coordinate through:
 
-- **Decisions** — `aide decision set/get` for architectural choices visible to all
-- **Memory** — `aide memory add` for discoveries and learnings
-- **Messages** — `aide message send` for direct inter-agent communication
-- **Tasks** — `aide task create/claim/complete` for work tracking
+- **Decisions**\
+  `aide decision set/get` for architectural choices visible to all
+- **Memory**\
+  `aide memory add` for discoveries and learnings
+- **Messages**\
+  `aide message send` for direct inter-agent communication
+- **Tasks**\
+  `aide task create/claim/complete` for work tracking
 
 ### 5. Monitor
 
@@ -133,9 +132,9 @@ All agents share the same AIDE data store, enabling real-time coordination:
 
 | Mechanism     | Use Case              | Example                                       |
 | ------------- | --------------------- | --------------------------------------------- |
-| **Decisions** | Architectural choices | "Use JWT for auth" — all agents see this      |
+| **Decisions** | Architectural choices | All agents see "Use JWT for auth"      |
 | **Messages**  | Direct communication  | "User model is ready" from agent A to agent B |
-| **State**     | Status tracking       | Per-agent mode, stage, progress               |
+| **State**     | Status tracking       | Per-agent stage and progress               |
 | **Tasks**     | Work tracking         | Create, claim, complete tasks                 |
 
 ### Message Protocol
@@ -150,20 +149,8 @@ Agents follow a messaging protocol:
 | `blocker`    | Reporting something blocking progress      |
 | `completion` | Signaling work is done                     |
 
-### Tool Enforcement
+## Starting workers
 
-In swarm mode, agent roles determine tool access:
+If your harness can launch subagents, ask it to start one worker per story. Otherwise, open a separate session in each worktree. Give each worker its assignment and tell it where to report progress.
 
-- **Architect/Explorer/Researcher** agents are restricted to read-only tools
-- **Executor** agents have full tool access
-- This prevents conflicts when multiple agents work on the same codebase
-
-## Platform Differences
-
-| Feature               | Claude Code             | OpenCode               |
-| --------------------- | ----------------------- | ---------------------- |
-| Agent spawning        | Native (subagent hooks) | External orchestration |
-| Worktree management   | Automatic               | Automatic              |
-| SDLC pipeline         | Full                    | Full                   |
-| Inter-agent messaging | Full                    | Full                   |
-| Progress monitoring   | HUD + tasks             | Tasks only             |
+Use `aide task list` to check assignments and `aide message list` to read updates. Verify each branch before merging it.

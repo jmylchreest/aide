@@ -1,9 +1,3 @@
----
-sidebar_label: Custom Skills
-sidebar_position: 3
-title: Custom Skills
----
-
 # Custom Skills
 
 You can create project-specific or user-wide skills that extend AIDE's capabilities. Custom skills use the same format as built-in skills and are automatically discovered and hot-reloaded.

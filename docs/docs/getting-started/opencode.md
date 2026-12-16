@@ -1,7 +1,3 @@
----
-sidebar_position: 3
----
-
 # OpenCode
 
 ## Supported Versions
@@ -42,7 +38,7 @@ The install writes an **exact version pin** into both entries:
 
 The pin is deliberate, and it is what makes upgrades work. OpenCode caches a
 plugin install in a directory keyed by the spec string and reuses it if it
-exists, so an unpinned entry is installed once and then never updated again —
+exists, so an unpinned entry is installed once and then never updated again,
 however many releases go by. `bunx <name>` behaves the same way for the MCP
 server. Changing the pin changes the cache key, which is what triggers a real
 reinstall; it also keeps the plugin, the MCP server and the bundled Go binary

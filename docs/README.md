@@ -1,6 +1,6 @@
 # AIDE website
 
-Use Bun, Git, tar and Colophon v0.0.49 in a full checkout with tags. From this directory, run `bun site.ts build` to generate the GitHub Pages artifact in `.site/public/`. The production build also creates redirects for old Docusaurus bookmarks.
+Use Bun, Git, tar and Colophon v0.0.49 in a full checkout with tags. From this directory, run `bun run build` to generate the GitHub Pages artifact in `.site/public/`. The production build also creates redirects for old Docusaurus bookmarks.
 
 ## Compare AIDE themes
 
@@ -8,9 +8,8 @@ Run these commands in separate terminals from this directory. Each starts Coloph
 
 | Theme | Command | Preview |
 | --- | --- | --- |
-| Lens | `bun site.ts serve lens` | [Open Lens](http://127.0.0.1:8483/aide/preview/) |
-| Console | `bun site.ts serve console` | [Open Console](http://127.0.0.1:8484/aide/preview/) |
-| Default (Relay) | `bun site.ts serve relay` | [Open Relay](http://127.0.0.1:8482/aide/preview/) |
+| Console (production default) | `bun start` | [Open Console](http://127.0.0.1:8484/aide/preview/) |
+| Lens | `bun run lens` | [Open Lens](http://127.0.0.1:8483/aide/preview/) |
 
 Edit the home pages and interactions in `themes/lens/` and `themes/console/`. The common layouts, search, version selector and documentation styles live in `theme-common/`. The build copies AIDE Dots from `../contrib/fonts/`. Restart after changes to tags, configuration or the build script. Use the version menu to view Development when editing Markdown.
 
@@ -24,7 +23,7 @@ Run `bun site.ts build console` or `bun site.ts build lens` to check a theme wit
 
 Edit Markdown under `docs/` for the development edition at `/docs/v/next/`. Use one H1 for the title and relative Markdown links such as `../features/memory.md`. The overview uses `intro.md` and section introductions use `index.md`. The version menu stays on the same chapter where possible and labels links to the overview otherwise.
 
-The Relay theme lives in `themes/relay/`. The home page and header use `LATEST` for the stable release number. Legal pages live in `content/`.
+The home page and header use `LATEST` for the stable release number. Legal pages live in `content/`.
 
 ## Publish a release
 
@@ -39,3 +38,5 @@ The build lists development first internally so the last edition is the newest s
 Open **Menu → Palette** in either preview. Select a preset, edit a swatch or paste seven hex colours under **Edit colour array**. The order is Find, Import, Check, Decide, Tokens, Recall and Loom. The choice lasts for the tab session. Preset URLs such as `?palette=lagoon` also work in a new tab.
 
 The Console renderer accepts `device(palette)`. Call `setPalette(palette)` to update the current page, including the wordmark, without replacing the controls. Change `defaultPalette` in `theme-common/site.js` to set the shared default. The wordmark sequences those same colours separately from the key layout.
+
+To correct a released chapter, put the corrected Markdown under `errata/<version>/` using its path relative to `docs/`. Restart the preview after changing errata. Each correction applies only to that version. Edit the development chapter separately when the correction still applies.

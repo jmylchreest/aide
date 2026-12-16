@@ -1,36 +1,16 @@
-# GitHub Actions Workflow: Deploy Documentation
-# Deploy documentation to GitHub Pages on push to main
-#
-# Trigger: Push to main branch (docs/ folder changes only)
-# Output: Updated GitHub Pages deployment
-
 name: Deploy Documentation
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
     paths:
       - "docs/**"
+      - "contrib/fonts/**"
       - ".github/workflows/docs.yml"
-
-  # Allow manual trigger
   workflow_dispatch:
 
-  # Allow calling from other workflows
-  workflow_call:
-    inputs:
-      ref:
-        description: "Git ref to checkout (defaults to github.sha)"
-        type: string
-        required: false
-        default: ""
-
-# Sets permissions of the GITHUB_TOKEN
-permissions:
-  contents: read
-  pages: write
-  id-token: write
+permissions: {}
 
 # Allow only one concurrent deployment
 concurrency:
@@ -41,6 +21,9 @@ concurrency:
 # Pull requests stay on GitHub-hosted runners; no fork code runs in the homelab.
 jobs:
   build:
+    permissions:
+      contents: read
+      pages: read
     name: Build Documentation
     runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
     defaults:
@@ -51,30 +34,35 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-          lfs: true
-          ref: ${{ inputs.ref || github.sha }}
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: '24'
-          package-manager-cache: false
+          ref: main
+          persist-credentials: false
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - name: Install Colophon
+        uses: jmylchreest/colophon@d1cdef5927ae59bd0487b30b77fafc2077d7b32f # v0.0.49
+        with:
+          version: v0.0.49
 
-      - name: Build documentation
+      - name: Read the Pages URL
+        id: pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
+
+      - name: Build and check all editions
+        env:
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
         run: bun run build
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:
-          path: docs/build
+          path: docs/.site/public
 
   deploy:
+    permissions:
+      pages: write
+      id-token: write
     name: Deploy to GitHub Pages
     needs: build
     runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}

@@ -9,7 +9,7 @@ const topics = [
   [
     "Code index",
     "Find the calls that need to change",
-    "Before changing getPluginRoot(), your agent can query AIDE’s index and go straight to four calls in two files. Reading the lines around each call uses fewer tokens than loading both files in full.",
+    "Before changing <code>getPluginRoot()</code>, your agent can query AIDE’s index and go straight to four calls in two files. Reading the lines around each call uses fewer tokens than loading both files in full.",
     "index",
     "features/code-indexing",
     "Code indexing",
@@ -33,7 +33,7 @@ const topics = [
   [
     "Static analysis",
     "Catch problems before review",
-    "AIDE flags downloadAideBinary with a complexity score of 25. Your agent can go straight to line 251, inspect the branches and suggest which ones to move into a helper.",
+    "AIDE flags <code>downloadAideBinary</code> with a complexity score of 25. Your agent can go straight to line 251, inspect the branches and suggest which ones to move into a helper.",
     "analysis",
     "features/static-analysis",
     "Run checks",
@@ -57,7 +57,7 @@ const topics = [
   [
     "Token tracking",
     "Spot repeated reads",
-    "Two reads of report.ts cover 12 of the same lines. AIDE estimates the token cost of recorded reads so you can spot repetition. Your agent can ask for a single function when that’s all it needs.",
+    "Two reads of <code>report.ts</code> cover 12 of the same lines. AIDE estimates the token cost of recorded reads so you can spot repetition. Your agent can ask for a single function when that’s all it needs.",
     "tokens",
     "reference/cli#token-experimental",
     "Token statistics",
@@ -439,7 +439,7 @@ async function mountWordmark() {
   logo.setAttribute("aria-hidden", "true");
   const home = document.body.classList.contains("home");
   const prism = createPrism(font, {
-    effect: "Block drop",
+    effect: home ? "Block drop" : "Colour only",
     palette: prismPalette(),
     cycleMs: 3500,
     direction: "scatter",

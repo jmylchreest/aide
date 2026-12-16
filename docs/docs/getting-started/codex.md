@@ -1,7 +1,3 @@
----
-sidebar_position: 4
----
-
 # Codex CLI
 
 ## Recommended: Codex Plugin
@@ -16,10 +12,12 @@ bunx @jmylchreest/aide-plugin@latest install --platform codex   # hooks only
 
 Codex uses aide's native `.codex-plugin/plugin.json` manifest. The plugin provides:
 
-- **MCP server** — all aide tools, registered from the plugin manifest
-- **Skills** — discovered from the plugin, namespaced `aide:<name>`
+- **MCP server**\
+  all aide tools, registered from the plugin manifest
+- **Skills**\
+  discovered from the plugin, namespaced `aide:<name>`
 
-The final step generates `~/.codex/hooks.json` and enables the `[features].hooks` flag. Codex does not support plugin-shipped hooks, so lifecycle hooks (context injection, skill matching, tool tracking, persistence) must be registered directly. The installer detects a plugin-managed setup and manages only hooks — it also cleans up any redundant MCP entry or skill copies left by a previous standalone install.
+The final step generates `~/.codex/hooks.json` and enables the `[features].hooks` flag. Codex does not support plugin-shipped hooks, so lifecycle hooks (context injection, skill matching, tool tracking, persistence) must be registered directly. The installer detects a plugin-managed setup and manages only hooks. It also cleans up any redundant MCP entry or skill copies left by a previous standalone install.
 
 Update the plugin with:
 
@@ -38,7 +36,7 @@ Codex never creates per-skill slash commands (`/aide:test` will not work). Inste
 
 - Type `$` in the composer to mention a skill explicitly (e.g. `$assess-findings`)
 - Type `/skills` to open the skill picker
-- Describe the task in plain language — Codex selects a matching skill implicitly, and aide's `skill-injector` hook independently injects matching skill content
+- Describe the task in plain language. Codex selects a matching skill implicitly, and aide's `skill-injector` hook independently injects matching skill content
 
 ## Standalone Install (no plugin)
 
@@ -112,9 +110,9 @@ built `./bin/aide dashboard` in the checkout.
 
 aide's daemon is the MCP server process itself: the first `aide mcp` in a project owns the stores and listens on `.aide/aide.sock`; every other aide process (CLI commands, hooks, later MCP servers) attaches to it over that socket.
 
-Codex spawns MCP servers **outside** its sandbox, so the aide MCP tools always work. But shell commands and hooks run **inside** the sandbox, which denies socket `connect()` (`EPERM`) under the default `workspace-write` policy. The result: the MCP side of aide is fully live while any `aide` CLI invocation in the same session cannot reach it —
+Codex spawns MCP servers **outside** its sandbox, so the aide MCP tools always work. But shell commands and hooks run **inside** the sandbox, which denies socket `connect()` (`EPERM`) under the default `workspace-write` policy. The result: the MCP side of aide is fully live while any `aide` CLI invocation in the same session cannot reach it.
 
-- `aide status` reports `Server: unreachable — socket present but this shell's sandbox denies connect()`
+- `aide status` reports `Server: unreachable` when the socket exists but the shell sandbox blocks `connect()`
 - CLI commands that need the daemon (and hooks such as tool-call observation) fail fast with an error explaining the sandbox denial, instead of stalling on the daemon's store locks until the hook budget expires
 
 To let sandboxed commands reach the daemon, enable network access for the workspace-write sandbox in `~/.codex/config.toml`:
@@ -132,7 +130,7 @@ Or as a one-off:
 codex -c sandbox_mode="workspace-write" -c sandbox_workspace_write.network_access=true
 ```
 
-Note this lifts the sandbox's *entire* network restriction for shell commands (outbound internet included, and `CODEX_SANDBOX_NETWORK_DISABLED` is no longer set) — Codex offers no narrower "unix sockets only" carve-out. If you prefer to keep the network sealed, aide degrades gracefully: MCP tools keep working, and only sandboxed CLI/hook invocations are skipped.
+Note this lifts the sandbox's *entire* network restriction for shell commands (outbound internet included, and `CODEX_SANDBOX_NETWORK_DISABLED` is no longer set). Codex offers no narrower "unix sockets only" carve-out. If you prefer to keep the network sealed, aide degrades gracefully: MCP tools keep working, and only sandboxed CLI/hook invocations are skipped.
 
 ## Uninstall
 

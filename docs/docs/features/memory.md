@@ -1,7 +1,3 @@
----
-sidebar_position: 1
----
-
 # Memory System
 
 Memories persist across sessions and auto-inject at session start. They let your AI assistant remember your preferences, patterns, and context without you having to repeat yourself.
@@ -19,15 +15,24 @@ AI: Based on your preferences, you prefer vitest for testing.
 
 Memories are organized by category:
 
-- `learning` -- Things you've learned
-- `decision` -- Choices you've made
-- `session` -- Session-specific context
-- `pattern` -- Recurring patterns
-- `gotcha` -- Things to watch out for
-- `discovery` -- New findings
-- `blocker` -- Blockers encountered
-- `issue` -- Issues found
-- `abandoned` -- Approaches that were tried and abandoned (prevents repeating failed directions)
+- `learning`\
+  Things you've learned
+- `decision`\
+  Choices you've made
+- `session`\
+  Session-specific context
+- `pattern`\
+  Recurring patterns
+- `gotcha`\
+  Things to watch out for
+- `discovery`\
+  New findings
+- `blocker`\
+  Blockers encountered
+- `issue`\
+  Issues found
+- `abandoned`\
+  Approaches that were tried and abandoned (prevents repeating failed directions)
 
 ## Memory Scoping
 

@@ -1,24 +1,77 @@
----
-sidebar_position: 1
----
-
 # Getting Started
 
-AIDE supports multiple installation methods depending on your AI coding assistant.
+Install AIDE for your harness, start a fresh session in your project and **work as usual**. You can use your own words from the first prompt.
 
-## Supported Platforms
+## Install AIDE
 
-| Platform        | Install Method                 | Status       |
-| --------------- | ------------------------------ | ------------ |
-| **Claude Code** | Plugin marketplace             | Full support |
-| **OpenCode**    | npm package                    | Full support |
-| **Codex CLI**   | Codex plugin + hooks installer | Full support (no subagent/pre-compact hooks) |
-| **From Source** | Git clone + build              | Full support |
+Choose the application you use to run your coding agent.
 
-Choose your platform to get started:
+- [Claude Code](./claude-code.md) · Install from the plugin marketplace.
+- [Codex CLI](./codex.md) · Install the plugin and register the hooks.
+- [OpenCode](./opencode.md) · Install the plugin with the package installer.
 
-- [Claude Code](./claude-code.md) -- Install from the plugin marketplace
-- [OpenCode](./opencode.md) -- Install via npm/bunx
-- [Codex CLI](./codex.md) -- Install as a Codex plugin, plus lifecycle hooks
-- [From Source](./from-source.md) -- Build from source for development
-- [Configuration](./configuration.md) -- Environment variables and settings
+## Let AIDE manage memory
+
+**AIDE works best when you turn off your harness’s automatic memory.** If both systems remember the same fact, your agent can receive it twice or see conflicting versions after you update it.
+
+Keep your project instructions in `AGENTS.md` or `CLAUDE.md`. You can leave existing memories in place. If you edit a configuration file, merge the setting into the existing section and keep your other settings.
+
+### Claude Code
+
+Run `/memory` and switch **Auto memory** off. To apply the change to just one project, set `"autoMemoryEnabled": false` in that project’s `.claude/settings.local.json`. See [Claude Code’s memory settings](https://code.claude.com/docs/en/memory#enable-or-disable-auto-memory).
+
+### Codex CLI
+
+If [Codex memories](https://developers.openai.com/codex/memories/) are already off, you’re done. Otherwise, set `memories` to `false` under the existing `[features]` heading in `~/.codex/config.toml`. Leave AIDE’s hooks enabled.
+
+```toml
+[features]
+memories = false
+```
+
+### OpenCode
+
+If your version supports the experimental `home_memory` flag, turn off home memory in `~/.config/opencode/opencode.json`. Skip this setting if your version doesn’t recognise it.
+
+```json
+{
+  "experimental": {
+    "home_memory": false
+  }
+}
+```
+
+If you installed a separate memory plugin, remove its entry from the `plugin` list in your [OpenCode configuration](https://opencode.ai/docs/config/). Keep the AIDE plugin enabled. The [configuration schema](https://opencode.ai/config.json) lists the available flags.
+
+## Your first task
+
+Pick a real change. If you have a bug to fix, describe what went wrong and what you expected. For example, you could ask your agent to investigate before editing.
+
+> Yesterday’s orders are missing from the CSV export. Trace how the date filter works and show me where an order could get dropped.
+
+As you work, a few requests are worth knowing.
+
+| When you want to… | Try asking your agent to… |
+| --- | --- |
+| Keep future changes consistent | [Record a decision](../features/decisions.md) and explain why you chose it. |
+| Save a useful discovery for next time | [Remember](../features/memory.md) how to reproduce the bug. |
+| Check a patch before merging | [Review the change](../skills/built-in.md#review) against the project’s decisions. |
+| Make sense of existing warnings | [Assess findings](../skills/built-in.md#assess-findings) and explain which ones need attention. |
+
+## Bring your preferences with you
+
+Use [AIDE Loom](../features/loom.md) if you often repeat the same instructions across projects. Once you’ve [enabled Loom](../features/loom.md#try-a-personal-preference), you can ask your agent to save a personal preference.
+
+> Save this as a personal decision. When reviewing code, lead with the most important issue and keep the summary short.
+
+You can also [add team guidance](../features/loom.md#configure-sources) from files you already maintain.
+
+## Share project decisions
+
+Want teammates to pick up the same project rules after pulling your changes? [Share the decision log through Git](../features/decisions.md#sharing-via-git). Lefthook can export decisions before each commit, and one project setting enables automatic import at the start of a new session.
+
+## Explore further
+
+See [example prompts](../intro.md#decisions-and-memories) for the same export task, [explore an existing codebase](./existing-project.md) or [set up a new project](./new-project.md).
+
+For a custom setup, see [Configuration](./configuration.md), [From Source](./from-source.md) and [Platform Comparison](../reference/platform-comparison.md).
