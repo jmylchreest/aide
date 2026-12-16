@@ -355,6 +355,9 @@ func TestDoctorGoRunLink(t *testing.T) {
 	link := projectBinaryPath(runtime.GOOS)
 	stable := filepath.Join(root, "bin", "aide")
 	doctorWrite(t, stable, "binary")
+	if err := os.Chmod(stable, 0755); err != nil {
+		t.Fatal(err)
+	}
 	if transientExecutable(stable) || transientExecutable(filepath.Join(root, "go-build123", "bin", "aide")) {
 		t.Fatal("stable binary treated as temporary")
 	}
@@ -380,7 +383,21 @@ func TestDoctorGoRunLink(t *testing.T) {
 	if r := inspectBinaryTarget(root, link, filepath.Join(root, "other")); r.Level != "warning" {
 		t.Fatal(r)
 	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(stable, 0644); err != nil {
+			t.Fatal(err)
+		}
+		if r := inspectBinaryTarget(root, link, work); r.Level != "warning" {
+			t.Fatal(r)
+		}
+	}
 	if err := os.Remove(stable); err != nil {
+		t.Fatal(err)
+	}
+	if r := inspectBinaryTarget(root, link, work); r.Level != "warning" {
+		t.Fatal(r)
+	}
+	if err := os.Mkdir(stable, 0755); err != nil {
 		t.Fatal(err)
 	}
 	if r := inspectBinaryTarget(root, link, work); r.Level != "warning" {

@@ -86,6 +86,12 @@ func inspectBinaryTarget(root, link, self string) doctor.Result {
 		return doctor.Result{Level: doctor.Warning, Message: link + " is broken", Fields: fields, Action: "Inspect the existing link before replacing it."}
 	}
 	fields["target"] = target
+	// Skip only the comparison with the temporary CLI. The installed link
+	// must still point to a usable file, even when invoked through go run.
+	info, err := os.Stat(target)
+	if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0111 == 0) {
+		return doctor.Result{Level: doctor.Warning, Message: link + " does not point to an executable file", Fields: fields, Action: "Check the link target and its permissions."}
+	}
 	if transientExecutable(self) {
 		return doctor.Result{Level: doctor.Info, Message: link + " points to " + target + " (temporary CLI, comparison skipped)", Fields: fields}
 	}
