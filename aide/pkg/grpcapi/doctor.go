@@ -29,7 +29,7 @@ func DoctorCheck(db string) doctor.Check {
 			ctx, cancel := context.WithTimeout(ctx, time.Second)
 			defer cancel()
 			if health, err := client.Health.Check(ctx, &HealthCheckRequest{}); err == nil && health.Healthy {
-				r := primaryHealth(health)
+				r := primaryHealth(health, version.GetInfo())
 				if health.DbPath != "" && health.DbPath != db {
 					expected, err := os.Stat(db)
 					actual, otherErr := os.Stat(health.DbPath)
@@ -46,16 +46,31 @@ func DoctorCheck(db string) doctor.Check {
 	}}
 }
 
-func primaryHealth(h *HealthCheckResponse) doctor.Result {
+func primaryHealth(h *HealthCheckResponse, cli version.Info) doctor.Result {
 	fields := map[string]string{"version": h.Version, "commit": h.Commit, "pid": strconv.FormatInt(h.Pid, 10)}
 	if h.StartedAtUnix > 0 {
 		fields["started_at"] = time.Unix(h.StartedAtUnix, 0).UTC().Format(time.RFC3339)
 	}
 	r := doctor.Result{Level: doctor.OK, Message: fmt.Sprintf("Shared MCP primary %s (PID %d)", h.Version, h.Pid), Fields: fields}
-	if h.Version != "" && h.Version != version.Version {
+	switch {
+	case !knownVersion(h.Version) || !knownVersion(cli.Version):
+		r.Level = doctor.Info
+		if knownCommit(h.Commit) && knownCommit(cli.Commit) {
+			if h.Commit == cli.Commit {
+				r.Message += " matches the CLI commit"
+			} else {
+				r.Message += " and CLI have different commits"
+			}
+		} else {
+			r.Message += " (release comparison unavailable)"
+		}
+	case h.Version != cli.Version:
 		r.Level = doctor.Warning
-		r.Message += " differs from CLI " + version.Version
+		r.Message += " differs from CLI " + cli.Version
 		r.Action = "Compare each harness launcher and pin before restarting sessions. The first session can become primary."
 	}
 	return r
 }
+
+func knownVersion(v string) bool { return v != "" && v != "0.0.0" && v != "unknown" }
+func knownCommit(c string) bool  { return c != "" && c != "unknown" }
