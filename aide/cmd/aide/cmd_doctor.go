@@ -165,7 +165,7 @@ func printDoctor(out io.Writer, asJSON bool, r doctorReport) error {
 		}
 	} else {
 		fmt.Fprintf(out, "Aide %s · %s\n", r.Version, r.Project)
-		if r.Checkout != "" && r.Checkout != r.Project {
+		if r.Checkout != "" && !sameLocation(r.Checkout, r.Project) {
 			fmt.Fprintln(out, "Checkout:", r.Checkout)
 		}
 		for _, c := range r.Checks {

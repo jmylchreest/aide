@@ -451,7 +451,7 @@ func ensureBinSymlink(projectRoot string) {
 		return
 	}
 	self, err = filepath.EvalSymlinks(self)
-	if err != nil {
+	if err != nil || transientExecutable(self) {
 		return
 	}
 

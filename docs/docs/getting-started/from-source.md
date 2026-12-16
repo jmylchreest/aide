@@ -5,10 +5,8 @@ local checkout.
 
 ## Prerequisites
 
-- Go 1.25+ (see `go.mod` for the exact pinned version)
-- [Bun](https://bun.sh) 1.0+\
-  the runtime for all plugin and web UI
-  TypeScript, per the `plugin-runtime` decision
+- Go 1.27.5+ (see `go.work` and `aide/go.mod` for the workspace minimum)
+- [Bun](https://bun.sh) 1.0+ for the plugin and web UI TypeScript
 - Git
 
 ## Build

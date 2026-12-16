@@ -447,12 +447,14 @@ reached through multiple paths counts once.
 - Codex checks include marketplace and direct MCP ownership, SessionStart
   hooks and their feature flag. Doctor warns when direct `bunx` or `npx`
   launchers specify different AIDE versions across settings layers.
-  Review duplicate registrations before changing either file.
+  For duplicates, doctor names the plugin and direct registration files.
+  Review the direct entry before changing either file.
 - OpenCode plugin and MCP checks are separate. A plugin-only install can be
   intentional. MCP sync can copy a server registration into a profile that
   lacks the plugin. Enabled local servers need a command. Doctor compares
   package specs as written, including version ranges, and resolves local
-  builds to their package directories.
+  builds to their package directories. Unpinned packages are informational
+  unless doctor finds conflicting versions.
 - Claude Code checks compare the plugin flags in user, project and local
   settings. Conflicting observations warrant checking the active profile.
 
@@ -466,6 +468,18 @@ restarting sessions because the first session may become primary.
 
 Store checks cover file presence and size. Use `aide status` for live
 watcher and index statistics. A missing daemon is normal between sessions.
+
+### Running from source
+
+With `go run`, doctor skips comparing the temporary executable with a
+working project link. Neither startup nor `doctor --fix` will point the link
+at a temporary executable or cached Go build. Use an installed binary for
+repairs. Missing and broken links still produce warnings.
+
+A local version of `0.0.0` means the release version is unknown. Doctor
+reports the daemon comparison as information and compares commits when
+both are available. The text report hides the checkout line when both
+paths refer to the same directory. JSON retains both paths.
 
 ### Repair and automation
 

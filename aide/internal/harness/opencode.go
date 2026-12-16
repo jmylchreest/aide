@@ -101,10 +101,14 @@ func pluginPins(files []settings, pins pinSet) observations {
 
 func openPlugin(files []settings) doctor.Result {
 	pins := pinSet{}
-	r := pluginPins(files, pins).result("OpenCode plugin")
+	plugins := pluginPins(files, pins)
+	r := plugins.result("OpenCode plugin")
 	if len(pins) > 1 {
 		r.Level = doctor.Warning
 		r.Action = "Compare the OpenCode plugin pins and local builds across settings."
+	} else if r.Level == doctor.OK && plugins.has("unpinned") {
+		r.Level = doctor.Info
+		r.Action = "Use a released installer to pin the OpenCode plugin version."
 	}
 	return r
 }
@@ -199,6 +203,9 @@ func openMCP(files []settings) doctor.Result {
 	if len(pins) > 1 || plugins.has("invalid") || plugins.has("conflict") {
 		r.Level = doctor.Warning
 		r.Action = "Compare the OpenCode plugin and MCP pins or local builds before restarting sessions."
+	} else if o.has("unpinned") {
+		r.Level = doctor.Info
+		r.Action = "Pin the MCP launcher to the same release as the OpenCode plugin."
 	}
 	return r
 }

@@ -150,6 +150,8 @@ func (pins pinSet) codexServer(entry object) string {
 func codexMCP(files []settings) doctor.Result {
 	o := observations{}
 	pins := pinSet{}
+	var pluginPath string
+	var directPaths []string
 	for _, s := range files {
 		if filepath.Base(s.path) != "config.toml" {
 			continue
@@ -161,6 +163,7 @@ func codexMCP(files []settings) doctor.Result {
 			for key, value := range table(s.data["plugins"]) {
 				if strings.HasPrefix(key, "aide@") {
 					o.record("user.plugin", pluginServer(value))
+					pluginPath = s.path
 				}
 			}
 		}
@@ -168,7 +171,11 @@ func codexMCP(files []settings) doctor.Result {
 			o[s.layer+".mcp"] = "invalid"
 		}
 		if entry, ok := table(s.data["mcp_servers"])["aide"]; ok {
-			o[s.layer+".mcp"] = pins.codexServer(table(entry))
+			state := pins.codexServer(table(entry))
+			o[s.layer+".mcp"] = state
+			if state == "direct" {
+				directPaths = append(directPaths, s.path)
+			}
 		}
 	}
 	r := o.result("Codex MCP")
@@ -178,7 +185,7 @@ func codexMCP(files []settings) doctor.Result {
 		r.Action = "Check the Codex plugin and MCP registration format and enablement."
 	case o.has("plugin-managed") && o.has("direct"):
 		r.Level = doctor.Warning
-		r.Action = "Review the duplicate direct MCP registration before running the Codex installer."
+		r.Action = "The plugin in " + pluginPath + " supplies MCP. Review [mcp_servers.aide] in " + strings.Join(directPaths, ", ") + " before removing a duplicate."
 	case len(pins) > 1:
 		r.Level = doctor.Warning
 		r.Action = "Compare the Codex MCP package pins across settings layers."
