@@ -148,6 +148,7 @@ function alignExamples(markdown: string) {
 function legacyProse(markdown: string) {
   return (
     markdown
+      .replaceAll("`aide dashboard` (or `aide dash`)", "`aide dashboard`")
       // Per-agent state is independent of the global execution mode.
       .replaceAll(
         "aide state set mode eco --agent=worker-1",
@@ -198,10 +199,17 @@ function editionSource(release: string) {
     mkdirSync(source);
     // Tags published before the migration used docs/docs.
     const tag = "refs/tags/v" + release;
-    const folders = git("ls-tree", "-d", "--name-only", tag + ":docs").split(
-      "\n",
-    );
-    const tree = tag + ":docs/" + (folders.includes(manual) ? manual : "docs");
+    // ls-tree otherwise filters the tag's docs tree by our docs/ working directory.
+    const folders = git(
+      "ls-tree",
+      "--full-tree",
+      "-d",
+      "--name-only",
+      tag + ":docs",
+    ).split("\n");
+    const directory = folders.includes(manual) ? manual : "docs";
+    if (!folders.includes(directory)) throw Error("Missing manual in " + tag);
+    const tree = tag + ":docs/" + directory;
     const archive = execFileSync(
       "git",
       ["-C", "..", "archive", "--format=tar", tree],
@@ -309,7 +317,12 @@ function stageManual() {
     if (!staged.has(target)) rmSync(target);
   }
 }
-stageManual();
+try {
+  stageManual();
+} finally {
+  // Each tagged edition is cached in memory for subsequent preview edits.
+  rmSync(root + "/tag", { recursive: true, force: true });
+}
 
 if (preview) {
   const addr = "127.0.0.1:" + port;

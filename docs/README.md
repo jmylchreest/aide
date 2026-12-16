@@ -15,6 +15,8 @@ From the repository root, run `cd docs && bun run build`. The script in `package
 | `themes/` | Shared layouts and the Console and Lens themes |
 | `preview/` | Local design tools and extra fonts, excluded from production |
 
+The ignored directories `.site/` and `.preview/` contain generated files. Keep the tracked `preview/` directory for the design tools.
+
 The manual directory in `colophon.yaml` names both the source directory and its counterpart in the temporary project. The script fills the empty version list in the generated config. To inspect the resolved project, run `cd .site && colophon docs plan` after a build.
 
 The sitemap lists the latest stable manual and standalone pages. Every released chapter has its own canonical URL and links to other editions. Development pages use `noindex`. The version selector and AIDE search still cover every edition.
@@ -42,6 +44,8 @@ Edit Markdown under `manual/` for the development edition at `/docs/v/next/`. Us
 
 The home page and header use `LATEST` for the stable release number. Legal pages live in `content/`.
 
+To correct a released chapter, put the corrected Markdown under `errata/<version>/` using its path relative to `manual/`. Restart the preview after changing errata. Each correction applies only to that version. Edit the development chapter separately when the correction still applies.
+
 ## Publish a release
 
 Push a stable tag such as `v1.2.3` with the usual release process. The Pages workflow checks out the site from main with full history and uses the pinned Colophon setup action. It builds the manual on stable tag pushes and changes to the site. A manual deployment also picks up any missing tags. No snapshot commit is needed.
@@ -55,5 +59,3 @@ The build lists development first internally so the last edition is the newest s
 Open **Menu → Palette** in either preview. Select a preset, edit a swatch or paste seven hex colours under **Edit colour array**. The order is Find, Import, Check, Decide, Tokens, Recall and Loom. The choice lasts for the tab session. Preset URLs such as `?palette=lagoon` also work in a new tab.
 
 The Console renderer accepts `device(palette)`. Call `setPalette(palette)` to update the current page, including the wordmark, without replacing the controls. Change `defaultPalette` in `themes/shared/site.js` to set the shared default. The wordmark sequences those same colours separately from the key layout.
-
-To correct a released chapter, put the corrected Markdown under `errata/<version>/` using its path relative to `manual/`. Restart the preview after changing errata. Each correction applies only to that version. Edit the development chapter separately when the correction still applies.

@@ -55,7 +55,7 @@ Shows: version, current mode, session duration, task status, 5-hour token usage,
 
 ## AIDE Dashboard
 
-Run `aide dashboard` (or `aide dash`) from your project directory. AIDE downloads the dashboard if needed and opens it in your browser. The equivalent command with both defaults shown is `aide dashboard --port 8080 --open`. Change the port if 8080 is busy, or use `--open=false` to skip opening a browser.
+Run `aide dashboard` from your project directory. AIDE downloads the dashboard if needed and opens it in your browser. The equivalent command with both defaults shown is `aide dashboard --port 8080 --open`. Change the port if 8080 is busy, or use `--open=false` to skip opening a browser.
 
 Choose a project and open **Status** to check its daemon and code index. Use **Decisions** to review project rules and **Findings** to inspect analysis results. See the [dashboard commands](../reference/cli.md#dashboard) for startup and upgrade options.
 
