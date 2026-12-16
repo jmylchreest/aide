@@ -1,0 +1,22 @@
+/* Optional presets. Inline SVG presentation attributes stay overridable. */
+:where(.prism-word[data-look="soft"]) .prism-pixel {
+  filter: drop-shadow(0 1px 1px rgb(30 16 8 / 40%));
+}
+:where(.prism-word[data-look="strong"]) .prism-pixel {
+  filter: drop-shadow(0 1.5px 1.3px rgb(20 10 4 / 85%));
+}
+:where(.prism-word[data-look="raised"]) .prism-pixel {
+  filter: drop-shadow(0 1.4px 0 rgb(38 24 16 / 70%));
+  stroke: rgb(255 255 255 / 36%);
+  stroke-width: 0.45px;
+}
+:where(.prism-word[data-look="round"]) .prism-pixel {
+  rx: 4px;
+  ry: 4px;
+  filter: drop-shadow(0 0 1.7px rgb(255 183 90 / 65%));
+}
+:where(.prism-word[data-look="outline"]) .prism-pixel {
+  fill-opacity: 0.25;
+  stroke: currentColor;
+  stroke-width: 0.9px;
+}

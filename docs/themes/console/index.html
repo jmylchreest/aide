@@ -1,0 +1,20 @@
+{% extends "layouts/aide.html" %}
+{% block pageclass %}home{% endblock %}
+{% block body %}
+<section class="hero">
+ <div class="lead">
+  <h1>Give agents<br><em>direction.</em></h1>
+  <p>Your agent can trace calls, check design decisions and read just the code it needs. You spend less time explaining the project and fewer tokens sharing it.</p>
+  <div class="actions">
+   <a class="solid" href="{{ base_path }}docs/v/LATEST/getting-started/">Get started ↗</a>
+   <a href="{{ base_path }}docs/v/LATEST/">Documentation →</a>
+  </div>
+ </div>
+ <div class="right"><div class="parking"></div></div>
+ <section class="outcome" aria-live="polite"></section>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ base_path }}headlines.js"></script>
+<script src="{{ base_path }}home.js"></script>
+{% endblock %}

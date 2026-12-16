@@ -1,0 +1,15 @@
+{% extends "layouts/aide.html" %}
+{% block body %}
+<div class="reader">
+  <div class="chapters">
+    <a href="{{ base_path }}docs/v/{{ manual_version }}/">← Documentation</a>
+    <noscript>{{ manual_tree|safe }}</noscript>
+  </div>
+  <article class="prose" id="introduction"><h1>{{ title }}</h1>{{ content|safe }}</article>
+  <div class="outline"></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ base_path }}reader.js"></script>
+<script src="{{ base_path }}chapters.js"></script>
+{% endblock %}

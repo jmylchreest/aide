@@ -1,0 +1,28 @@
+<!doctype html>
+<html AIDE_PREVIEW lang="{{ lang }}" data-base="{{ base_path }}" data-release="{% if manual_version %}{{ manual_version }}{% else %}LATEST{% endif %}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% if title %}{{ meta_title|default:title }} · {% endif %}AIDE</title>
+{{ seo_head|safe }}
+<link rel="icon" href="{{ base_path }}favicon.svg">
+<link rel="stylesheet" href="{{ base_path }}vendor/fonts.css">
+<link rel="stylesheet" href="{{ base_path }}common.css">
+<link rel="stylesheet" href="{{ base_path }}style.css">
+<link rel="stylesheet" href="{{ base_path }}documentation.css">
+<link rel="stylesheet" href="{{ base_path }}prism.css">
+<link rel="stylesheet" href="{{ base_path }}site-fonts.css">
+</head>
+<body class="AIDE_THEME site-type type-dots {% block pageclass %}interior{% endblock %}">
+<script>
+try {
+  document.body.classList.toggle('dark', (localStorage.getItem('aide-appearance') ||
+    (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark');
+} catch {}
+</script>
+{% include "components/header.html" %}
+<main id="main">{% block body %}{% endblock %}</main>
+<script src="{{ base_path }}site.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

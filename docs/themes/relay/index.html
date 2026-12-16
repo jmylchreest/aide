@@ -1,0 +1,82 @@
+{% extends "layouts/listing.html" %}
+{% block listing %}
+<main id="main" class="landing">
+  <section class="cover-art">
+    <div>
+      <a class="edition" href="{{ base_path }}docs/v/LATEST/">Coding agent toolkit &nbsp; / &nbsp; vLATEST</a>
+      <h1>You're at<br>the <em>controls.</em></h1>
+      <p>Give coding agents your design rules. Trace calls, check dependencies and reduce repeated reads with AIDE.</p>
+      <div class="actions">
+        <a href="#install">Install AIDE ↓</a>
+        <a href="{{ base_path }}docs/">Read the manual →</a>
+      </div>
+    </div>
+    <div class="deck">
+      <div class="unit">
+        <div class="plate"><strong>▰ AIDE</strong><span class="stripes"></span><small>● ON</small></div>
+        <nav class="keys" aria-label="Explore features">
+          <a style="--key:#ff6143" href="{{ base_path }}docs/v/LATEST/features/decisions/" data-description="Record why a design was chosen. Give the next agent the current decision and the reasoning behind it." aria-label="Design decisions">
+            <span><small>F1</small>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 12 12 4 20 12 12 20Z M9 12l2 2 4-4"/></svg>
+              <b>Decide</b>
+            </span>
+          </a>
+          <a style="--key:#ff9b34" href="{{ base_path }}docs/v/LATEST/features/code-indexing/" data-description="Jump from a symbol to its definition and callers. Read just the function you need to change." aria-label="Code navigation">
+            <span><small>F2</small>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M8 5 2 12 8 19M16 5l6 7-6 7M14 3l-4 18"/></svg>
+              <b>Navigate</b>
+            </span>
+          </a>
+          <a style="--key:#ffcf47" href="{{ base_path }}docs/v/LATEST/features/static-analysis/" data-description="Inspect coupling, cycles and complexity. Compare the findings with the intended design before merging." aria-label="Design assurance">
+            <span><small>F3</small>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 2 3 6v5q0 7 9 11 9-4 9-11V6ZM7 12l3 3 6-6"/></svg>
+              <b>Check</b>
+            </span>
+          </a>
+          <a style="--key:#99cc80" href="{{ base_path }}docs/v/LATEST/features/code-indexing/#token-estimation-experimental" data-description="Check whether a file has changed before reading it again. Track estimated token costs across tool calls." aria-label="Token use">
+            <span><small>F4</small>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 4h18l-7 9v6l-4 2v-8ZM3 8h18"/></svg>
+              <b>Tokens</b>
+            </span>
+          </a>
+          <a style="--key:#77bafd" href="{{ base_path }}docs/v/LATEST/features/loom/" data-description="Combine project decisions with personal preferences and team guidance from the sources you choose." aria-label="AIDE Loom">
+            <span><small>F5</small>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 4c9 0 9 16 18 16M3 20C12 20 12 4 21 4M3 12h18"/></svg>
+              <b>Loom</b>
+            </span>
+          </a>
+          <a style="--key:#b3a0f7" href="{{ base_path }}docs/v/LATEST/features/memory-scoring/" data-description="Older memories lose recency weight. Category, source and use also shape what returns in the next session." aria-label="Memory ageing">
+            <span><small>F6</small>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-7L3 8M3 2v6h6M12 6v6l4 2"/></svg>
+              <b>Recall</b>
+            </span>
+          </a>
+        </nav>
+        <div class="vents"></div>
+      </div>
+      <p id="key-description" aria-live="polite">Choose a key to open its chapter in the manual.</p>
+    </div>
+    <script>
+      const help = document.getElementById("key-description");
+      for (const key of document.querySelectorAll(".keys a")) {
+        const explain = () => { help.textContent = key.dataset.description; };
+        key.addEventListener("pointerenter", explain);
+        key.addEventListener("focus", explain);
+      }
+    </script>
+  </section>
+  <nav id="install" aria-label="Installation guides">
+    <a href="{{ base_path }}docs/v/LATEST/getting-started/claude-code/">Claude Code</a>
+    <a href="{{ base_path }}docs/v/LATEST/getting-started/codex/">Codex</a>
+    <a href="{{ base_path }}docs/v/LATEST/getting-started/opencode/">OpenCode</a>
+  </nav>
+  <section class="guide">
+    <h2>Inside the manual</h2>
+    <a href="{{ base_path }}docs/v/LATEST/features/decisions/"><small>01</small>Record why you chose a design</a>
+    <a href="{{ base_path }}docs/v/LATEST/features/code-indexing/"><small>02</small>Find the code behind a symbol</a>
+    <a href="{{ base_path }}docs/v/LATEST/modes/swarm/"><small>03</small>Split work between agents</a>
+    <a href="{{ base_path }}docs/v/next/"><small>04</small>Read the development edition</a>
+  </section>
+  <nav class="legal" aria-label="Legal"><a href="{{ base_path }}legal/privacy/">Privacy</a> · <a href="{{ base_path }}legal/terms/">Terms</a></nav>
+</main>
+{% endblock %}

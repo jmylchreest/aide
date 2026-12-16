@@ -61,7 +61,9 @@ package-lock.json
 # aide-web frontend build output (rebuilt by CI and `bun run build`)
 aide-web/internal/webdist/build/
 
-# Docusaurus (docs site)
+# Colophon staging and build
+docs/.site/
+docs/.preview/
 docs/.docusaurus/
 docs/build/
 docs/node_modules/

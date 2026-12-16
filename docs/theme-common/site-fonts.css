@@ -1,0 +1,78 @@
+@font-face {
+  font-family: "Red Hat Mono";
+  font-display: swap;
+  font-weight: 300 700;
+  src: url("red-hat-mono-latin-wght-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Source Sans 3";
+  font-display: swap;
+  font-weight: 200 900;
+  src: url("source-sans-3-latin-wght-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "AIDE Dots Soft";
+  font-display: swap;
+  font-weight: 700;
+  src: url("AIDEDotsSoft-Bold.woff2") format("woff2");
+}
+body.site-type {
+  --type: "AIDE Dots Soft";
+  --weight: 700;
+  --spacing: -0.025em;
+  --hero-size: 12cqw;
+  --dashboard-size: max(4.7vw, 40px);
+  --body-face: "Source Sans 3";
+  --code-face: "Red Hat Mono";
+}
+body.site-type {
+  font-family: var(--body-face), sans-serif;
+}
+.site-type :is(h1, h2, h3, h4) {
+  font-family: var(--type), sans-serif;
+  font-weight: var(--weight);
+  letter-spacing: var(--spacing);
+  overflow-wrap: anywhere;
+}
+.site-type :is(article, .web-start) :is(code, pre, kbd, samp) {
+  font-family: var(--code-face), monospace;
+}
+.site-type .lead {
+  container-type: inline-size;
+}
+body.site-type:is(.lens, .console) .lead h1 {
+  font-size: min(var(--hero-size), 108px);
+}
+.type-dots :is(h1, h2, h3, h4) {
+  line-height: 1.22;
+}
+@media (max-width: 849px) {
+  body.site-type:is(.lens, .console) .lead h1 {
+    font-size: min(var(--hero-size), 65px);
+  }
+}
+
+.site-type .web-tour h1 {
+  font-size: clamp(32px, min(9vw, var(--dashboard-size)), 90px);
+}
+
+.site-type .chapter-tree :is(summary, .all-chapters) {
+  font-family: var(--type), sans-serif;
+  font-weight: var(--weight);
+  letter-spacing: var(--spacing);
+  text-wrap: balance;
+}
+.site-type .chapter-tree :is(summary, .all-chapters) small {
+  font:
+    500 13px var(--body-face),
+    sans-serif;
+  letter-spacing: normal;
+  font-variant-numeric: tabular-nums;
+}
+.type-dots .chapter-tree :is(summary, .all-chapters) {
+  font-size: 16px;
+}
+.type-dots .outcome h2 {
+  letter-spacing: normal;
+  line-height: 1.35;
+}

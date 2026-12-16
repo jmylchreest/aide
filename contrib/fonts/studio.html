@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Logo studies · AIDE</title>
+  <link rel="icon" href="data:," />
+  <style>
+    :root {
+      --bg: #f7f2e9;
+      --surface: #fffbf4;
+      --ink: #26231f;
+      --muted: #5c5852;
+      --line: #28242038;
+      --accent: #b63910;
+      --wordmark-height: 32px;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --bg: #201e1c;
+        --surface: #2a2725;
+        --ink: #fcf4e5;
+        --muted: #cbc3b6;
+        --line: #fff4dc3d;
+        --accent: #ff9852;
+      }
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: auto;
+      width: min(91%, 1480px);
+      color: var(--ink);
+      background: var(--bg);
+      font:
+        16px/1.48 system-ui,
+        sans-serif;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1,
+    h2 {
+      letter-spacing: -0.05em;
+      line-height: 1.1;
+    }
+    a,
+    button,
+    select,
+    input,
+    textarea {
+      color: inherit;
+      font: inherit;
+    }
+    a,
+    button,
+    select,
+    input[type="color"] {
+      cursor: pointer;
+    }
+    a {
+      text-decoration: none;
+    }
+    button {
+      padding: 0;
+      border: none;
+      background: none;
+    }
+    button:hover,
+    a:hover {
+      color: var(--accent);
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: var(--bg);
+      height: 72px;
+    }
+    #brand {
+      display: flex;
+      font-weight: 750;
+    }
+    #brand svg {
+      overflow: visible;
+    }
+    header span {
+      font-size: 14px;
+      color: var(--muted);
+    }
+  </style>
+  <header>
+    <a id="brand" href="./studio.html">AIDE</a><span>Pixel Prism</span>
+  </header>
+  <main><noscript>Enable JavaScript to customise the wordmark.</noscript></main>
+  <script src="./marks.js" data-gallery="true" data-studio></script>
+</html>

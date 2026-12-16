@@ -1,0 +1,22 @@
+<div class="manual-layout" data-site-base="{{ base_path }}">
+  <aside class="manual-rail">
+    <details><summary>{% if manual_branch %}Next ({{ manual_version }}){% else %}{% if manual_version == "next" %}Development (next){% else %}Version {{ manual_version }}{% endif %}{% endif %}</summary>
+      <ul>{% for v in manual_versions %}<li><a href="{{ v.url }}"{% if v.current %} aria-current="true"{% endif %}>{% if v.branch %}Next ({{ v.label }}){% else %}{{ v.label }}{% endif %}{% if v.overview %} (overview){% endif %}</a></li>{% endfor %}</ul>
+    </details>
+    <nav aria-label="Manual contents">
+      <details class="chapters" open><summary>Manual contents</summary>{{ manual_tree|safe }}</details>
+      <script>if (matchMedia("(max-width:720px)").matches) document.querySelector(".chapters").open = false</script>
+    </nav>
+  </aside>
+  <main id="main" class="post-main">
+    <header class="post-hero">
+      <h1>{{ title }}</h1>
+      {% if description %}<p class="dek">{{ description }}</p>{% endif %}
+    </header>
+    <article class="prose">{{ content|safe }}</article>
+  </main>
+  {% if toc %}<nav class="manual-outline toc" aria-label="On this page">
+    <h2 class="toc-title">On this page</h2>
+    {% for h in toc %}<a class="lvl-{{ h.level }}" href="#{{ h.id }}">{{ h.text }}</a>{% endfor %}
+  </nav>{% endif %}
+</div>
