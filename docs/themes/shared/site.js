@@ -222,57 +222,15 @@ systemTheme.addEventListener("change", () => setAppearance(mode));
 window.addEventListener("storage", (event) => {
   if (event.key === appearanceKey) setAppearance(event.newValue);
 });
-const slug = location.pathname.startsWith(docs)
-  ? location.pathname.slice(docs.length).replace(/\/$/, "")
-  : "";
-function syncEdition() {
-  manifest.then(({ versions, latest }) => {
-    const badge = $("#version"),
-      panel = $("#editions");
-    badge.textContent = release === "next" ? "Next" : "v" + release;
-    badge.title = "Change documentation version";
-    panel.replaceChildren();
-    for (const v of [
-      "next",
-      ...versions.filter((x) => x !== "next").reverse(),
-    ]) {
-      if (!versions.includes(v)) continue;
-      const button = document.createElement("button");
-      button.textContent = v === "next" ? "Development" : "v" + v;
-      if (v === latest)
-        button.append(
-          Object.assign(document.createElement("small"), {
-            textContent: "Latest",
-          }),
-        );
-      button.setAttribute("aria-pressed", v === release);
-      button.onclick = async () => {
-        panel.hidePopover();
-        if (v === release) return;
-        const target = base + "docs/v/" + v + "/";
-        if (!slug) {
-          location.assign(target);
-          return;
-        }
-        const pages = await fetch(target + "manifest.json").then((r) =>
-          r.json(),
-        );
-        location.assign(
-          pages.some((p) => p.slug === slug)
-            ? target + slug + "/" + location.hash
-            : target,
-        );
-      };
-      panel.append(button);
-    }
-  });
-}
 const editions = document.getElementById("editions");
 editions.ontoggle = () => {
   if (editions.matches(":popover-open")) {
     editions.style.left =
       document.getElementById("version").getBoundingClientRect().left + "px";
-    editions.querySelector("[aria-pressed=true]")?.focus();
+    // Preserve section anchors only when the destination has this chapter.
+    for (const link of editions.querySelectorAll("a:not([data-overview])"))
+      link.hash = location.pathname.startsWith(docs) ? location.hash : "";
+    editions.querySelector("[aria-current]")?.focus();
   }
 };
 editions.onkeydown = (e) => {
@@ -426,8 +384,6 @@ document.addEventListener("keydown", (e) => {
     (links[i + (e.key === "ArrowDown" ? 1 : -1)] || query).focus();
   }
 });
-
-syncEdition();
 
 async function mountWordmark() {
   const [{ createPrism }, font] = await Promise.all([

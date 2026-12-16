@@ -2,6 +2,8 @@
 type: page
 slug: legal/terms
 title: Terms of Service
+seo:
+  type: WebPage
 description: "The MIT-licensed terms on which AIDE is provided, and your responsibilities when running agents."
 ---
 

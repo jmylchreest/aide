@@ -240,10 +240,11 @@ body.console {
 }
 .pixels {
   display: grid;
-  width: 17cqw;
-  aspect-ratio: 17/15;
-  grid-template-columns: repeat(17, 1fr);
-  gap: 0.23cqw;
+  flex: 0 0 19cqw;
+  aspect-ratio: 19/17;
+  grid-template-columns: repeat(19, 1fr);
+  grid-template-rows: repeat(17, 1fr);
+  gap: 0.18cqw;
 }
 .pixels i {
   background: #ffffff0c;

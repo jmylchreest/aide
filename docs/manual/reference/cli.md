@@ -518,7 +518,7 @@ The server line (and `serverState` in `--json`) has three states:
 
 ## Dashboard
 
-Run `aide dashboard` (or `aide dash`) to open the [project dashboard](../features/status-dashboard.md) in your browser. AIDE downloads the executable if needed. The default address is `127.0.0.1:8080`.
+Run `aide dashboard` to open the [project dashboard](../features/status-dashboard.md) in your browser. AIDE downloads the executable if needed. The default address is `127.0.0.1:8080`.
 
 ```bash
 aide dashboard                         # Start and open the dashboard

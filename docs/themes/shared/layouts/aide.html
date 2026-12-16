@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{% if title %}{{ meta_title|default:title }} · {% endif %}AIDE</title>
+<title>{% if manual_version %}{% if title == "Introduction" %}Documentation{% else %}{{ title }}{% endif %} · AIDE {% if manual_version == "next" %}development{% else %}v{{ manual_version }}{% endif %}{% elif title %}{{ meta_title|default:title }} · AIDE{% else %}{{ meta_title|default:site_title }}{% endif %}</title>
+{% if manual_version == "next" or collection_index %}<meta name="robots" content="noindex">{% endif %}
 {{ seo_head|safe }}
 <link rel="icon" href="{{ base_path }}favicon.svg?v=3">
 <link rel="stylesheet" href="{{ base_path }}vendor/fonts.css">

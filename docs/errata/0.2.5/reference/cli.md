@@ -403,7 +403,7 @@ For a recognised simple `rg`/`grep` command, exit code 1 remains a search observ
 
 The default CLI reports window counts; `token stats --details` explains conditional comparisons, and JSON/web Details expose the sequence and source identities. Reports retain at most 64 windows, 256 source versions per window and 64 displayed steps; step limits do not truncate measured window totals. Open windows can change as later calls arrive. A later observed reset or unknown-continuity epoch is a boundary marker, not proof of complete collection. Retention and unsupported host/shell paths still limit coverage. An observation that no full-file result appears in selected records is not a measured avoided call. Cache expiry alone does not split windows, and comparisons are never multiplied by subsequent turns.
 
-In aide-web, **Telemetry → Tokens** opens on an Overview with headline estimates and a compact recorded-activity chart. Details contains tool/source breakdowns and event evidence; Accounting contains collection diagnostics, measurement methods and historical estimates. Date/session filters apply across all three views. Headline totals and the activity chart are aggregated centrally over every selected event, independently of the recent-events page size. Chart gaps mean no measured data; activity is not a savings or context-budget burndown. Host and server results are selectable, never added together. Historical estimates remain separately labelled.
+In the Dashboard, **Telemetry → Tokens** opens on an Overview with headline estimates and a compact recorded-activity chart. Details contains tool/source breakdowns and event evidence; Accounting contains collection diagnostics, measurement methods and historical estimates. Date/session filters apply across all three views. Headline totals and the activity chart are aggregated centrally over every selected event, independently of the recent-events page size. Chart gaps mean no measured data; activity is not a savings or context-budget burndown. Host and server results are selectable, never added together. Historical estimates remain separately labelled.
 
 Accounting also shows small before/after bars for each transformation boundary. Details holds the context-window table and per-event recovery paths. The Overview remains compact. Each paired result counts once, without multiplying by subsequent turns or cache reuse.
 
@@ -437,6 +437,20 @@ The server line (and `serverState` in `--json`) has three states:
 | `running`               | Connected to the daemon over `.aide/aide.sock`                                                                                                                                                                              |
 | `not-running`           | No daemon socket; store sections are read directly from disk                                                                                                                                                                |
 | `unreachable-sandboxed` | A daemon socket exists but this shell's sandbox denies `connect()` (e.g. Codex sandboxed execs). The daemon is likely running but unverifiable, so direct store reads are skipped — they would stall on the daemon's locks |
+
+## Dashboard
+
+Run `aide dashboard` to open the [project dashboard](../features/status-dashboard.md) in your browser. AIDE downloads the executable if needed. The default address is `127.0.0.1:8080`.
+
+```bash
+aide dashboard                         # Start and open the dashboard
+aide dashboard --port 8080 --open      # Set both defaults explicitly
+aide dashboard --port 3000             # Use another port
+aide dashboard --open=false            # Start without opening a browser
+aide dashboard download                # Download without starting
+aide dashboard version                 # Show the installed version
+aide dashboard upgrade                 # Update the dashboard
+```
 
 ## Other Commands
 

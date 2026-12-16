@@ -33,20 +33,25 @@ versions.splice(boundary, versions.length, ...legacy);
 // The published alias always follows the newest stable release.
 const editions = ["next", ...versions.toReversed()];
 const preview = task === "serve";
-const config = read("colophon.yaml");
+const config = Bun.YAML.parse(read("colophon.yaml"));
+const site = config.sites[0];
+const manual = site.documentation.directory;
+if (!/^[a-z][a-z0-9-]*$/.test(manual) || !existsSync(manual))
+  throw Error("Expected a local manual directory in colophon.yaml");
 const ports = { lens: 8483, console: 8484 };
-const theme = process.argv[3] || config.match(/^    theme: (.+)$/m)?.[1];
+const theme = process.argv[3] || site.theme;
 if (!theme || !Object.hasOwn(ports, theme))
   throw Error("Choose console or lens");
 const port = ports[theme as keyof typeof ports];
 const root = preview ? ".preview/" + theme : ".site";
 const destination = root + "/themes/" + theme;
 mkdirSync(root, { recursive: true });
-for (const dir of ["themes", "content", "manual", "public"])
+for (const dir of ["themes", "content", manual, "public"])
   rmSync(root + "/" + dir, { recursive: true, force: true });
 cpSync("content", root + "/content", { recursive: true });
-const sources = ["theme-common", "themes/" + theme];
-if (preview) sources.push("preview-fonts", "preview-tools");
+const previewSources = ["preview/fonts", "preview/tools"];
+const sources = ["themes/shared", "themes/" + theme];
+if (preview) sources.push(...previewSources);
 const font = "../contrib/fonts/woff2/AIDEDotsSquare-Regular.woff2";
 function stage(file: string, target: string) {
   const input = readFileSync(file);
@@ -92,13 +97,11 @@ function stageThemes() {
     stage("../contrib/fonts/" + file, destination + "/" + file);
 }
 stageThemes();
-writeFileSync(
-  root + "/colophon.yaml",
-  config
-    .replace(/^    theme: .+$/m, "    theme: " + theme)
-    .replace("VERSIONS", JSON.stringify(editions)),
-);
-mkdirSync(root + "/manual");
+site.theme = theme;
+site.documentation.versions = editions;
+writeFileSync(root + "/colophon.yaml", Bun.YAML.stringify(config, null, 2));
+const stagedManual = root + "/" + manual;
+mkdirSync(stagedManual);
 
 function page(file: string) {
   return file
@@ -143,14 +146,23 @@ function alignExamples(markdown: string) {
 // Normalise punctuation in published snapshots before Colophon builds the
 // manual and its search index. Keep command options and Markdown rules intact.
 function legacyProse(markdown: string) {
-  return markdown
-    // Per-agent state is independent of the global execution mode.
-    .replaceAll("aide state set mode eco --agent=worker-1", "aide state set stage review --agent=worker-1")
-    .replaceAll("aide state get mode --agent=worker-1", "aide state get stage --agent=worker-1")
-    // Preserve command separators such as "git diff -- path" in examples.
-    .split(/(^```[^\n]*\n[\s\S]*?^```[ \t]*$)/gm)
-    .map((part, index) => (index % 2 ? part : normaliseProse(part)))
-    .join("");
+  return (
+    markdown
+      .replaceAll("`aide dashboard` (or `aide dash`)", "`aide dashboard`")
+      // Per-agent state is independent of the global execution mode.
+      .replaceAll(
+        "aide state set mode eco --agent=worker-1",
+        "aide state set stage review --agent=worker-1",
+      )
+      .replaceAll(
+        "aide state get mode --agent=worker-1",
+        "aide state get stage --agent=worker-1",
+      )
+      // Preserve command separators such as "git diff -- path" in examples.
+      .split(/(^```[^\n]*\n[\s\S]*?^```[ \t]*$)/gm)
+      .map((part, index) => (index % 2 ? part : normaliseProse(part)))
+      .join("")
+  );
 }
 
 function normaliseProse(markdown: string) {
@@ -180,12 +192,24 @@ function normaliseProse(markdown: string) {
 function editionSource(release: string) {
   const cached = history.get(release);
   if (cached) return cached;
-  const source = release === "next" ? "docs" : root + "/tag";
+  const source = release === "next" ? manual : root + "/tag";
   if (release !== "next") {
     // Read only tracked documentation. Never run scripts from a historical tag.
     rmSync(source, { recursive: true, force: true });
     mkdirSync(source);
-    const tree = "refs/tags/v" + release + ":docs/docs";
+    // Tags published before the migration used docs/docs.
+    const tag = "refs/tags/v" + release;
+    // ls-tree otherwise filters the tag's docs tree by our docs/ working directory.
+    const folders = git(
+      "ls-tree",
+      "--full-tree",
+      "-d",
+      "--name-only",
+      tag + ":docs",
+    ).split("\n");
+    const directory = folders.includes(manual) ? manual : "docs";
+    if (!folders.includes(directory)) throw Error("Missing manual in " + tag);
+    const tree = tag + ":docs/" + directory;
     const archive = execFileSync(
       "git",
       ["-C", "..", "archive", "--format=tar", tree],
@@ -204,8 +228,8 @@ function editionSource(release: string) {
     if (!files.has(slug)) files.set(slug, path.replaceAll("\\", "/"));
     if (current.has(slug))
       throw Error("Duplicate page " + slug + " in " + release);
-    const body = read(source + "/" + path)
-      .replaceAll("\r\n", "\n")
+    const raw = read(source + "/" + path).replaceAll("\r\n", "\n");
+    const body = raw
       .replace(/^---\r?\n[\s\S]*?\n---\r?\n/, "")
       .trim()
       .replace(
@@ -223,9 +247,17 @@ function editionSource(release: string) {
           : target + ".md";
         return "](" + relative(dirname(path.replaceAll("\\", "/")), file);
       });
+    // Some tagged chapters supplied their only title in frontmatter.
+    const legacyTitle = raw
+      .match(/^---\n([\s\S]*?)\n---\n/)?.[1]
+      .match(/^title: (.+)$/m)?.[1];
+    const chapter =
+      legacyTitle && !/^# /m.test(body)
+        ? "# " + legacyTitle + "\n\n" + body
+        : body;
     current.set(
       slug,
-      alignExamples(release === "next" ? body : legacyProse(body)),
+      alignExamples(release === "next" ? chapter : legacyProse(chapter)),
     );
   }
   if (!current.has("")) throw Error("Missing overview for " + release);
@@ -233,6 +265,10 @@ function editionSource(release: string) {
   return current;
 }
 function stageManual() {
+  // Share summaries by chapter so tagged Markdown remains immutable.
+  const descriptions: Record<string, string> = JSON.parse(
+    read(manual + "/descriptions.json"),
+  );
   const staged = new Set<string>();
   let previous = new Map<string, string>();
   for (const release of editions) {
@@ -248,13 +284,22 @@ function stageManual() {
         removed: body === undefined,
         order: slug.startsWith("getting-started") ? 1 : slug ? 2 : 0,
       };
-      const file = root + "/manual/" + files.get(slug)!;
+      const file = stagedManual + "/" + files.get(slug)!;
       mkdirSync(dirname(file), { recursive: true });
       const target = staged.has(file)
         ? file.replace(/\.md$/, "-" + release + ".md")
         : file;
+      if (body !== undefined && !descriptions[slug]?.trim())
+        throw Error(
+          "Add a summary to descriptions.json for " +
+            (slug || "the introduction"),
+        );
       const revision =
-        "---\ntype: documentation\ndocs: " +
+        "---\ntype: documentation\n" +
+        (body === undefined
+          ? ""
+          : "description: " + JSON.stringify(descriptions[slug]) + "\n") +
+        "docs: " +
         JSON.stringify(meta) +
         "\n---\n" +
         (body ?? "") +
@@ -266,13 +311,18 @@ function stageManual() {
     previous = current;
   }
   for (const file of new Bun.Glob("**/*.md").scanSync({
-    cwd: root + "/manual",
+    cwd: stagedManual,
   })) {
-    const target = root + "/manual/" + file;
+    const target = stagedManual + "/" + file;
     if (!staged.has(target)) rmSync(target);
   }
 }
-stageManual();
+try {
+  stageManual();
+} finally {
+  // Each tagged edition is cached in memory for subsequent preview edits.
+  rmSync(root + "/tag", { recursive: true, force: true });
+}
 
 if (preview) {
   const addr = "127.0.0.1:" + port;
@@ -282,13 +332,13 @@ if (preview) {
     stdout: "inherit",
     stderr: "inherit",
   });
-  for (const dir of [...sources, "docs", "content"]) {
+  for (const dir of [...sources, manual, "content"]) {
     let timer: ReturnType<typeof setTimeout>;
     watch(dir, { recursive: true }, () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
         try {
-          if (dir === "docs") stageManual();
+          if (dir === manual) stageManual();
           else if (dir === "content")
             cpSync(dir, root + "/content", { recursive: true });
           else stageThemes();
@@ -298,6 +348,7 @@ if (preview) {
       }, 140);
     });
   }
+
   watch("../contrib/fonts", (_, file) => {
     if (file && prismFiles.includes(file)) stageThemes();
   });
@@ -322,8 +373,10 @@ if (result.exitCode !== 0) process.exit(result.exitCode ?? 1);
 const output = root + "/public";
 if (!preview) {
   const excluded = ["marks.js", "marks.css"];
-  for (const dir of ["preview-tools", "preview-fonts"])
-    excluded.push(...new Bun.Glob("**/*").scanSync({ cwd: dir, onlyFiles: true }));
+  for (const dir of previewSources)
+    excluded.push(
+      ...new Bun.Glob("**/*").scanSync({ cwd: dir, onlyFiles: true }),
+    );
   for (const file of excluded)
     if (existsSync(output + "/" + file))
       throw Error("Preview asset in published output: " + file);
@@ -359,6 +412,22 @@ for (const [release, slugs] of pages) {
       );
   }
 }
+
+// Colophon lists every release. Advertise the stable manual in the public
+// sitemap while leaving each edition's own links and search index intact.
+const sitemap = output + "/sitemap.xml";
+const missing = new Set(pages.get(manifest.latest));
+const xml = read(sitemap).replace(/<url>[\s\S]*?<\/url>\s*/g, (entry) => {
+  const match = entry.match(/\/docs\/v\/([^/]+)\/([^<]*)<\/loc>/);
+  if (!match) return entry;
+  if (match[1] !== manifest.latest) return "";
+  if (!missing.delete(match[2].replace(/\/$/, "")))
+    throw Error("Unexpected or duplicate chapter in sitemap: " + match[2]);
+  return entry;
+});
+if (missing.size)
+  throw Error("Sitemap must include every stable chapter exactly once");
+writeFileSync(sitemap, xml);
 
 function redirect(alias: string, destination: string) {
   const url = relative(alias, destination) + "/";
