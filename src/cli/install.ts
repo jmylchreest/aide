@@ -167,7 +167,7 @@ async function installOpenCode(flags: InstallFlags): Promise<void> {
   if (JSON.stringify(existing) === JSON.stringify(updated)) {
     console.log(`aide is already configured in ${configPath}\n`);
     console.log(`  plugin: ${spec}`);
-    console.log("  mcp:    registered");
+    console.log(`  mcp:    ${before.mcp ? "registered" : "skipped (--no-mcp)"}`);
   } else {
     writeConfig(configPath, updated);
 
@@ -233,15 +233,15 @@ async function installForCodex(flags: InstallFlags): Promise<void> {
   const before = isCodexConfigured(scope);
   const result = installCodex(scope);
 
-  if (result.pluginManaged) {
+  if (result.mcpManaged) {
     console.log(
       "  = Codex plugin detected — MCP server and skills are plugin-managed",
     );
     console.log("    (hooks stay here: Codex has no plugin hook support)");
-    if (result.configWritten) {
+    if (before.mcp && result.configWritten) {
       console.log("  - Removed redundant aide MCP server from config.toml");
     }
-  } else if (result.configWritten) {
+  } else if (result.mcpRepaired || (!before.mcp && result.configWritten)) {
     console.log(
       result.mcpRepaired
         ? "  + Repaired stale aide MCP server command in config.toml"
