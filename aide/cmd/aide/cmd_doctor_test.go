@@ -149,7 +149,7 @@ func TestDoctorLiveDaemon(t *testing.T) {
 	db := startDaemonForTest(t)
 	r := diagnose(store.ProjectRootFromDB(db), false)
 	assertDoctorCheck(t, r, "memory", "ok")
-	assertDoctorCheck(t, r, "daemon", "ok")
+	assertDoctorCheck(t, r, "daemon", "info")
 }
 
 func TestDoctorRejectsFallbackProject(t *testing.T) {
@@ -348,4 +348,65 @@ func TestDoctorConfigErrorInNamedDirectory(t *testing.T) {
 	root := filepath.Join(doctorFixture(t), "no such file")
 	doctorWrite(t, filepath.Join(root, ".aide", "config", "aide.json", "child"), "")
 	assertDoctorCheck(t, diagnose(root, false), "config", "error")
+}
+
+func TestDoctorGoRunLink(t *testing.T) {
+	root := t.TempDir()
+	link := projectBinaryPath(runtime.GOOS)
+	stable := filepath.Join(root, "bin", "aide")
+	doctorWrite(t, stable, "binary")
+	if transientExecutable(stable) || transientExecutable(filepath.Join(root, "go-build123", "bin", "aide")) {
+		t.Fatal("stable binary treated as temporary")
+	}
+	work := filepath.Join(root, "go-build123", "b001", "exe", "aide")
+	cached := filepath.Join(root, "a7", "a7"+strings.Repeat("0", 62)+"-d", "aide.exe")
+	for _, self := range []string{work, cached} {
+		if r := inspectBinaryTarget(root, link, self); r.Repairable || r.Level != "warning" {
+			t.Fatalf("temporary CLI offered a repair: %+v", r)
+		}
+	}
+	if r := inspectBinaryTarget(root, link, stable); !r.Repairable {
+		t.Fatal(r)
+	}
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(root, link)), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(stable, filepath.Join(root, link)); err != nil {
+		t.Skip(err)
+	}
+	if r := inspectBinaryTarget(root, link, work); r.Level != "info" {
+		t.Fatal(r)
+	}
+	if r := inspectBinaryTarget(root, link, filepath.Join(root, "other")); r.Level != "warning" {
+		t.Fatal(r)
+	}
+	if err := os.Remove(stable); err != nil {
+		t.Fatal(err)
+	}
+	if r := inspectBinaryTarget(root, link, work); r.Level != "warning" {
+		t.Fatal(r)
+	}
+}
+
+func TestDoctorCheckoutAlias(t *testing.T) {
+	root := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Skip(err)
+	}
+	for _, checkout := range []string{alias, t.TempDir()} {
+		report := doctorReport{Project: root, Checkout: checkout}
+		var out bytes.Buffer
+		if err := printDoctor(&out, false, report); err != nil || strings.Contains(out.String(), "Checkout:") != (checkout != alias) {
+			t.Fatal(out.String(), err)
+		}
+		out.Reset()
+		if err := printDoctor(&out, true, report); err != nil {
+			t.Fatal(err)
+		}
+		var got doctorReport
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Checkout != checkout {
+			t.Fatal(out.String(), err)
+		}
+	}
 }

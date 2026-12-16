@@ -100,6 +100,9 @@ func TestHarnessEvidence(t *testing.T) {
 		if level, ok := want[f.ID]; ok && level != f.Level {
 			t.Errorf("%s: %+v", f.ID, f)
 		}
+		if f.ID == "codex.mcp" && (!strings.Contains(f.Action, filepath.Join(user, "config.toml")) || !strings.Contains(f.Action, filepath.Join(root, ".codex", "config.toml"))) {
+			t.Fatal(f.Action)
+		}
 		delete(want, f.ID)
 	}
 	data, err := json.Marshal(report)
@@ -134,18 +137,20 @@ func TestOpenCodePartialInstall(t *testing.T) {
 		body        string
 		plugin, mcp doctor.Level
 	}{
-		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"command":"bunx"}}}`, doctor.OK, doctor.Warning},
-		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"command":[]}}}`, doctor.OK, doctor.Warning},
-		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"type":"local","enabled":true}}}`, doctor.OK, doctor.Warning},
-		{`{"plugins":["@jmylchreest/aide-plugin"],"mcp":{"servers":{"aide":{"type":"local","disabled":false}}}}`, doctor.OK, doctor.Warning},
-		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"type":"local","enabled":false}}}`, doctor.OK, doctor.Info},
-		{`{"plugins":["@jmylchreest/aide-plugin"],"mcp":{"servers":{"aide":{"type":"remote","url":"https://example.org"}}}}`, doctor.OK, doctor.OK},
-		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"type":"remote"}}}`, doctor.OK, doctor.Warning},
-		{`{"plugins":["@jmylchreest/aide-plugin"],"mcp":{"servers":{"aide":{"type":"remote","url":"  "}}}}`, doctor.OK, doctor.Warning},
-		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"type":"remote","enabled":false}}}`, doctor.OK, doctor.Info},
+		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"command":"bunx"}}}`, doctor.Info, doctor.Warning},
+		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"command":[]}}}`, doctor.Info, doctor.Warning},
+		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"type":"local","enabled":true}}}`, doctor.Info, doctor.Warning},
+		{`{"plugins":["@jmylchreest/aide-plugin"],"mcp":{"servers":{"aide":{"type":"local","disabled":false}}}}`, doctor.Info, doctor.Warning},
+		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"type":"local","enabled":false}}}`, doctor.Info, doctor.Info},
+		{`{"plugins":["@jmylchreest/aide-plugin"],"mcp":{"servers":{"aide":{"type":"remote","url":"https://example.org"}}}}`, doctor.Info, doctor.OK},
+		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"type":"remote"}}}`, doctor.Info, doctor.Warning},
+		{`{"plugins":["@jmylchreest/aide-plugin"],"mcp":{"servers":{"aide":{"type":"remote","url":"  "}}}}`, doctor.Info, doctor.Warning},
+		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"type":"remote","enabled":false}}}`, doctor.Info, doctor.Info},
 		{`{"plugin":[["@jmylchreest/aide-plugin@0.2.5",{}]]}`, doctor.OK, doctor.Info},
 		{`{"mcp":{"aide":{"enabled":true}}}`, doctor.Info, doctor.Warning},
-		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"enabled":true},"servers":{"aide":{"disabled":true}}}}`, doctor.OK, doctor.Warning},
+		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"enabled":true},"servers":{"aide":{"disabled":true}}}}`, doctor.Info, doctor.Warning},
+		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"command":["bunx","@jmylchreest/aide-plugin","mcp"]}}}`, doctor.Info, doctor.Info},
+		{`{"plugin":["@jmylchreest/aide-plugin"],"mcp":{"aide":{"command":["bunx","@jmylchreest/aide-plugin@1.0.0","mcp"]}}}`, doctor.Info, doctor.Warning},
 	} {
 		var obj object
 		if err := json.Unmarshal([]byte(tc.body), &obj); err != nil {

@@ -5,10 +5,31 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 
 	"github.com/jmylchreest/aide/aide/pkg/doctor"
 )
+
+// go run can execute from a temporary work directory or the Go build
+// cache. Either can disappear independently of the project link.
+var goRunPath = regexp.MustCompile(`(?:^|/)(?:go-build[0-9]+/b[0-9]+/exe|[0-9a-f]{2}/[0-9a-f]{64}-d)/[^/]+$`)
+
+func transientExecutable(path string) bool {
+	return goRunPath.MatchString(filepath.ToSlash(path))
+}
+
+func sameLocation(a, b string) bool {
+	if a == b {
+		return true
+	}
+	left, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	right, err := os.Stat(b)
+	return err == nil && os.SameFile(left, right)
+}
 
 func projectBinaryPath(platform string) string {
 	name := "aide"
@@ -45,10 +66,16 @@ func inspectLink(root, link string) doctor.Result {
 	if err != nil {
 		return doctor.Result{Level: doctor.Error, Message: "Cannot resolve running executable", Action: "Check the Aide installation."}
 	}
+	return inspectBinaryTarget(root, link, self)
+}
+
+func inspectBinaryTarget(root, link, self string) doctor.Result {
 	path := filepath.Join(root, link)
 	fields := map[string]string{"path": path, "cli": self}
 	st, err := os.Lstat(path)
 	switch {
+	case os.IsNotExist(err) && transientExecutable(self):
+		return doctor.Result{Level: doctor.Warning, Message: link + " is missing", Fields: fields, Action: "Run aide doctor --fix from an installed binary. Go build artifacts are temporary."}
 	case os.IsNotExist(err):
 		return doctor.Result{Level: doctor.Warning, Message: link + " is missing", Fields: fields, Action: "Run aide doctor --fix to create the link.", Evidence: self, Repairable: true}
 	case err != nil || st.Mode()&os.ModeSymlink == 0:
@@ -59,7 +86,10 @@ func inspectLink(root, link string) doctor.Result {
 		return doctor.Result{Level: doctor.Warning, Message: link + " is broken", Fields: fields, Action: "Inspect the existing link before replacing it."}
 	}
 	fields["target"] = target
-	if target != self {
+	if transientExecutable(self) {
+		return doctor.Result{Level: doctor.Info, Message: link + " points to " + target + " (temporary CLI, comparison skipped)", Fields: fields}
+	}
+	if !sameLocation(target, self) {
 		return doctor.Result{Level: doctor.Warning, Message: link + " points to " + target, Fields: fields, Action: "Compare harness installations with the invoking CLI at " + self + " before replacing the link."}
 	}
 	return doctor.Result{Level: doctor.OK, Message: link + " points to " + self, Fields: fields}
