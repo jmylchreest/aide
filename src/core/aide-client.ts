@@ -16,6 +16,7 @@ import type { FindBinaryOptions } from "./types.js";
 import { debug } from "../lib/logger.js";
 import { findProjectRoot } from "../lib/project-root.js";
 import { hookCommandTimeout } from "../lib/hook-budget.js";
+import { runtimeMode } from "../lib/runtime-mode.js";
 import { resolveBundledBinary } from "../lib/binary-resolve.js";
 
 const SOURCE = "aide-client";
@@ -193,7 +194,8 @@ export function getState(
       env: process.env,
     });
     const match = output.match(/=\s*(.+)$/m);
-    return match ? match[1].trim() : null;
+    const value = match ? match[1].trim() : null;
+    return key === "mode" ? runtimeMode(value) : value;
   } catch (err) {
     debug(SOURCE, `getState failed for key=${key}: ${err}`);
     return null;

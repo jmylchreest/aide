@@ -16,6 +16,7 @@ import { join } from "path";
 import { tmpdir } from "os";
 import { execFileSync } from "child_process";
 import { hookCommandTimeout } from "./hook-budget.js";
+import { runtimeMode } from "./runtime-mode.js";
 import { runAide, findAideBinary } from "./hook-utils.js";
 import { getAnchoredRoot } from "./anchor.js";
 import { loadGlobalConfig } from "../core/session-init.js";
@@ -172,7 +173,6 @@ const DEFAULT_HUD_CONFIG: HudConfig = {
 const ICONS = {
   mode: {
     autopilot: "🚀",
-    eco: "💚",
     swarm: "🐝",
     plan: "📋",
     working: "⚙️",
@@ -245,7 +245,7 @@ export function getAgentStates(cwd: string): AgentState[] {
     }
     const agent = agents.get(entry.agent);
     if (!agent) continue;
-    if (key === "mode") agent.mode = value;
+    if (key === "mode") agent.mode = runtimeMode(value);
     if (key === "startedAt") agent.startedAt = value;
     if (key === "currentTool") agent.currentTool = value;
     if (key === "lastTool") agent.lastTool = value;
@@ -315,7 +315,7 @@ export function getSessionState(cwd: string, sessionId?: string): SessionState {
   const pick = (key: string): string | null =>
     scoped[key] ?? globals[key] ?? null;
 
-  state.activeMode = pick("mode");
+  state.activeMode = runtimeMode(scoped.mode) ?? runtimeMode(globals.mode ?? null);
   state.agentCount = parseInt(pick("agentCount") || "0", 10) || 0;
   state.startedAt = pick("startedAt");
   state.toolCalls = parseInt(pick("toolCalls") || "0", 10) || 0;

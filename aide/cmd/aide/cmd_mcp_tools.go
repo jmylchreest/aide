@@ -268,7 +268,7 @@ func (s *MCPServer) registerStateReadTools() {
 		Description: `Get a state value (global or per-agent).
 
 **Common global state keys:**
-- "mode" - Current operation mode (normal, eco, autopilot, etc.)
+- "mode" - Current operation mode (autopilot or swarm)
 - "activeSkill" - Currently executing skill
 
 **Per-agent / per-session state:**

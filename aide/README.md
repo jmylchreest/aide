@@ -94,8 +94,8 @@ aide message list --agent=executor-1
 aide state set mode autopilot
 
 # Per-agent state
-aide state set mode eco --agent=worker-1
-aide state get mode --agent=worker-1
+aide state set stage review --agent=worker-1
+aide state get stage --agent=worker-1
 aide state clear --agent=worker-1
 ```
 

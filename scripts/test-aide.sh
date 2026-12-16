@@ -7,7 +7,7 @@
 #   AIDE_DEBUG=1 ./scripts/test-aide.sh # With timing output
 #
 # Tests:
-#   keyword  - Keyword detection (autopilot, swarm, eco, model overrides)
+#   keyword  - Keyword detection (autopilot, swarm, model overrides)
 #   memory   - aide storage/retrieval
 #   swarm    - Swarm mode activation and worktree creation
 #   hud      - Statusbar/HUD updates
@@ -107,7 +107,7 @@ setup() {
   "version": "0.1.0",
   "debug": false,
   "skills": { "autoDiscover": true, "cacheSeconds": 60 },
-  "modes": { "autopilot": { "enabled": true }, "eco": { "enabled": true }, "swarm": { "enabled": true, "maxAgents": 5 } },
+  "modes": { "autopilot": { "enabled": true }, "swarm": { "enabled": true, "maxAgents": 5 } },
   "models": { "fast": "haiku", "balanced": "sonnet", "smart": "opus" }
 }
 EOF
@@ -176,18 +176,6 @@ test_keyword_detection() {
 
     # Clean state for next test
     rm -f "$TEST_DIR/.aide/state/autopilot-state.json"
-
-    # Test eco keyword
-    timer_start "keyword-eco"
-    echo '{"event":"UserPromptSubmit","sessionId":"test","cwd":"'"$TEST_DIR"'","prompt":"eco mode please, budget conscious"}' | node "$hook" 2>/dev/null
-    timer_end "keyword-eco"
-
-    if [[ -f "$TEST_DIR/.aide/state/eco-state.json" ]]; then
-        pass "eco keyword detected"
-    else
-        fail "eco keyword not detected"
-    fi
-    rm -f "$TEST_DIR/.aide/state/eco-state.json"
 
     # Test swarm keyword with count
     timer_start "keyword-swarm"

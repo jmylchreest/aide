@@ -82,7 +82,6 @@ export function buildReminder(mode: string | null): string | null {
 
   const reminders: Record<string, string> = {
     autopilot: `[aide:autopilot] Autonomous mode. Continue until all tasks verified.`,
-    eco: `[aide:eco] Token-efficient mode. Minimize context, use fast models.`,
     swarm: `[aide:swarm] Swarm active. Use aide-memory for coordination.`,
   };
 
