@@ -77,7 +77,8 @@ jobs:
         run: bun run scripts/check-shared-context.ts
 
   docs:
-    name: Build documentation
+    # Branch protection requires this check name. It now builds all editions.
+    name: Docs Type Check
     runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
     defaults:
       run:
