@@ -233,7 +233,7 @@ async function installForCodex(flags: InstallFlags): Promise<void> {
   const before = isCodexConfigured(scope);
   const result = installCodex(scope);
 
-  if (result.pluginManaged) {
+  if (result.mcpManaged) {
     console.log(
       "  = Codex plugin detected — MCP server and skills are plugin-managed",
     );
@@ -241,7 +241,7 @@ async function installForCodex(flags: InstallFlags): Promise<void> {
     if (before.mcp && result.configWritten) {
       console.log("  - Removed redundant aide MCP server from config.toml");
     }
-  } else if (result.configWritten) {
+  } else if (result.mcpRepaired || (!before.mcp && result.configWritten)) {
     console.log(
       result.mcpRepaired
         ? "  + Repaired stale aide MCP server command in config.toml"

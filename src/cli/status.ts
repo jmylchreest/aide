@@ -15,7 +15,7 @@ import {
 } from "./config.js";
 import {
   isCodexConfigured,
-  isCodexPluginManaged,
+  codexPluginOwnership,
   getCodexConfigTomlPath,
   getCodexHooksJsonPath,
 } from "./codex-config.js";
@@ -111,7 +111,7 @@ function describeCodexMcp(registered: boolean, managed: boolean, project = false
 function showCodexStatus(): void {
   console.log("aide plugin status (Codex CLI)\n");
 
-  const managed = isCodexPluginManaged();
+  const managed = codexPluginOwnership().mcp;
   const userConfig = getCodexConfigTomlPath("user");
   const userHooks = getCodexHooksJsonPath("user");
   const userStatus = isCodexConfigured("user");

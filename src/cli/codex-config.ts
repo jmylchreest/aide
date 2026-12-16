@@ -573,22 +573,26 @@ export function uninstallCodexSkills(scope: "user" | "project"): string[] {
 // Install / uninstall
 // =============================================================================
 
-/**
- * Detect an aide install managed by Codex's own plugin system
- * (`codex plugin add aide@<marketplace>`). The plugin provides the MCP
- * server and skills natively, so the installer should only manage hooks —
- * Codex dropped support for plugin-shipped hooks (`plugin_hooks` feature
- * is removed), which keeps hooks.json our job.
- */
+// Dev mode keeps plugin skills enabled while a direct launcher replaces
+// just the bundled MCP server. Multiple marketplaces may supply either.
+export function codexPluginOwnership(): { skills: boolean; mcp: boolean } {
+  const { plugins } = readCodexToml(getCodexConfigTomlPath("user"));
+  let skills = false;
+  for (const [key, plugin] of Object.entries(isTable(plugins) ? plugins : {})) {
+    if (!key.startsWith("aide@") || !isTable(plugin) || plugin.enabled === false) continue;
+    skills = true;
+    const servers = plugin.mcp_servers;
+    if (servers !== undefined && !isTable(servers)) continue;
+    const server = servers?.aide;
+    if (server === undefined || (isTable(server) && server.enabled !== false)) {
+      return { skills, mcp: true };
+    }
+  }
+  return { skills, mcp: false };
+}
+
 export function isCodexPluginManaged(): boolean {
-  const config = readCodexToml(getCodexConfigTomlPath("user"));
-  const plugins = (config.plugins || {}) as Record<
-    string,
-    Record<string, unknown> | undefined
-  >;
-  return Object.entries(plugins).some(
-    ([key, value]) => key.startsWith("aide@") && value?.enabled !== false,
-  );
+  return codexPluginOwnership().skills;
 }
 
 export function installCodex(scope: "user" | "project"): {
@@ -597,6 +601,7 @@ export function installCodex(scope: "user" | "project"): {
   mcpRepaired: boolean;
   hooksRepaired: boolean;
   pluginManaged: boolean;
+  mcpManaged: boolean;
   skills: CodexSkillsResult;
 } {
   const configPath = getCodexConfigTomlPath(scope);
@@ -627,7 +632,7 @@ export function installCodex(scope: "user" | "project"): {
   // (e.g. a globally-installed aide-plugin that has since been removed).
   // When the Codex plugin manages aide, the plugin provides the MCP server,
   // so an entry here would collide with it by name — remove instead.
-  const pluginManaged = isCodexPluginManaged();
+  const { skills: pluginManaged, mcp: mcpManaged } = codexPluginOwnership();
   const mcpServers = (config.mcp_servers || {}) as Record<
     string,
     Record<string, unknown>
@@ -636,7 +641,7 @@ export function installCodex(scope: "user" | "project"): {
   let mcpRepaired = false;
   const existingMcp = mcpServers[MCP_SERVER_NAME];
 
-  if (pluginManaged) {
+  if (mcpManaged) {
     if (existingMcp) {
       delete mcpServers[MCP_SERVER_NAME];
       if (Object.keys(mcpServers).length === 0) {
@@ -756,6 +761,7 @@ export function installCodex(scope: "user" | "project"): {
     mcpRepaired,
     hooksRepaired,
     pluginManaged,
+    mcpManaged,
     skills,
   };
 }
