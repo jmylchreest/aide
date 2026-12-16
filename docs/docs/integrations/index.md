@@ -13,18 +13,20 @@ aide's code index and LSP serve different purposes and coexist without conflict:
 - **aide's code index** is pre-computed and searchable. Survey, findings, and call graphs consume it automatically.
 - **LSP** is on-demand. The assistant invokes it when it needs semantic precision.
 
-No configuration needed — they work together naturally.
+They work together without extra configuration.
 
 ## Web Search (Exa, Kagi)
 
 MCP servers for web search give your assistant access to documentation, API references, and error resolution. This is especially useful for framework-specific questions that go beyond what code analysis can answer.
 
-- [Exa MCP Server](https://github.com/exa-labs/exa-mcp-server) — Code-focused search
-- [Kagi MCP Server](https://github.com/nicholasgriffintn/kagi-mcp-server) — General and code search
+- [Exa MCP Server](https://github.com/exa-labs/exa-mcp-server)\
+  Code-focused search
+- [Kagi MCP Server](https://github.com/nicholasgriffintn/kagi-mcp-server)\
+  General and code search
 
 ## Semgrep
 
-[Semgrep](https://semgrep.dev) provides deep static analysis with taint tracking and cross-file dataflow analysis — capabilities beyond aide's pattern-based security analyzer.
+[Semgrep](https://semgrep.dev) provides deep static analysis with taint tracking and cross-file dataflow analysis, providing capabilities beyond aide's pattern-based security analyzer.
 
 aide includes a built-in `semgrep` skill that activates automatically when `semgrep` is installed on your PATH. The skill guides the assistant through running Semgrep, triaging results, and fixing issues.
 

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pixel Prism</title>
+    <link rel="stylesheet" href="./prism.css" />
+    <style>
+      body {
+        margin: 0;
+        display: grid;
+        place-items: center;
+        min-height: 100svh;
+        background: #1e1c1b;
+        color: #fcf4e5;
+      }
+      button {
+        background: none;
+        border: 0;
+        color: inherit;
+        cursor: pointer;
+        padding: 1rem;
+      }
+      svg {
+        width: min(72vw, 32rem);
+        overflow: visible;
+      }
+      .prism-letter[data-char="A"] .prism-pixel {
+        stroke: #fff6;
+        stroke-width: 0.5px;
+      }
+    </style>
+  </head>
+  <body>
+    <button type="button" aria-label="Replay AIDE animation">
+      <svg role="img" aria-label="AIDE" viewBox="0 0 210 70">
+        <text
+          x="105"
+          y="54"
+          text-anchor="middle"
+          font-family="monospace"
+          font-size="58"
+          fill="currentColor"
+        >
+          AIDE
+        </text>
+      </svg>
+    </button>
+    <script type="module">
+      import { createPrism } from "./prism.js";
+      const font = await fetch("./aide-dots.json").then((r) => r.json());
+      const prism = createPrism(font, {
+        text: "AIDE",
+        palette: [
+          "#ef8165",
+          "#ff9852",
+          "#e5c953",
+          "#66c8b5",
+          "#68bfe8",
+          "#ab96f7",
+          "#ef82a4",
+        ],
+        effect: "Swirl",
+        direction: "random",
+        cycleMs: 10500,
+        look: "soft",
+        hover: false,
+      });
+      prism.mount(
+        document.querySelector("svg"),
+        document.querySelector("button"),
+      );
+    </script>
+  </body>
+</html>

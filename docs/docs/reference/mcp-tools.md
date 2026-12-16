@@ -1,9 +1,3 @@
----
-sidebar_label: MCP Tools
-sidebar_position: 3
-title: MCP Tools
----
-
 # MCP Tools
 
 AIDE exposes 34 MCP tools organized into 10 groups. All tools are prefixed `aide__` when accessed by the AI (e.g., `aide__memory_search`).
@@ -28,7 +22,7 @@ Searches stored memories using Bleve full-text search with:
 
 ### memory_list
 
-Returns all memories, optionally filtered by category. Results include timestamps — prefer most recent when values conflict.
+Returns all memories, optionally filtered by category. Results include timestamps. Prefer most recent when values conflict.
 
 **Parameters:** `category` (optional: learning, decision, issue, discovery, blocker), `limit` (optional, default 50)
 
@@ -42,7 +36,7 @@ Returns all memories, optionally filtered by category. Results include timestamp
 
 ### decision_get
 
-Returns the latest (current) decision for a topic. Decisions are append-only — the most recent entry supersedes all previous versions.
+Returns the latest (current) decision for a topic. Decisions are append-only. The most recent entry supersedes all previous versions.
 
 **Parameters:** `topic` (string, kebab-case)
 
@@ -50,13 +44,13 @@ Returns the latest (current) decision for a topic. Decisions are append-only —
 
 Returns a summary of this project's decision topics with their current values. Call this first to discover what topics exist.
 
-**Parameters:** `origin` (string, optional) — `parent`, `peer`, or `all`
+**Parameters:** `origin` (string, optional), `parent`, `peer`, or `all`
 
 By default only this project's own decisions are returned. Pass `origin` to also
 list rules in force here but stored upstream: `parent` for anchor-chain
 ancestors, `peer` for subscriptions, `all` for both. Inherited decisions are
 reported in a separate section with their source, and never shadow a local
-decision on the same topic. They are read-only from here — use `decision_adopt`
+decision on the same topic. They are read-only from here. Use `decision_adopt`
 to copy one into this project.
 
 ### decision_history
@@ -307,13 +301,13 @@ Returns total survey entry count with breakdowns by analyzer and kind. Call this
 
 Runs survey analyzers to discover codebase structure. Three analyzers: `topology` (modules, workspaces, tech stack), `entrypoints` (main functions, HTTP handlers), `churn` (git history hotspots).
 
-**Parameters:** `analyzer` (optional: topology, entrypoints, churn -- omit to run all)
+**Parameters:** `analyzer` (optional: topology, entrypoints, churn, omit to run all)
 
 ### survey_graph
 
 Builds a call graph for a symbol showing callers, callees, or both. Uses BFS traversal over the code index.
 
-**Parameters:** `symbol` (string), `direction` (optional: both, callers, callees -- default both), `max_depth` (optional, default 2), `max_nodes` (optional, default 50)
+**Parameters:** `symbol` (string), `direction` (optional: both, callers, callees, default both), `max_depth` (optional, default 2), `max_nodes` (optional, default 50)
 
 ## Instance Tools
 

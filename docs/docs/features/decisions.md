@@ -1,7 +1,3 @@
----
-sidebar_position: 2
----
-
 # Decisions
 
 Decisions are a specialized memory type for architectural choices that need to be enforced. They are append-only: when a new decision is set for an existing topic, it supersedes the old one. The history is preserved, but only the latest decision is injected into context.
@@ -86,35 +82,97 @@ aide decision set admin-rendering "Use client-side rendering." \
 
 ## Sharing via Git
 
-```bash
-aide share export                    # Export decisions + memories to .aide/shared/
-aide share export --decisions        # Decisions only
-aide share import                    # Import from .aide/shared/
-aide share import --dry-run          # Preview what would be imported
-```
-
-Exported files use YAML frontmatter + markdown body, so they work as LLM context even without AIDE installed.
-
 ### Share decisions with your team
 
-1. Run `aide share export` and commit `.aide/shared/` to git.
-2. Teammates add `AIDE_SHARE_AUTO_IMPORT=1` to `.claude/settings.json` (also tracked in git).
-3. On the next session start, aide imports from `.aide/shared/` — new decisions arrive automatically; decisions whose text differs from the local latest are **appended** to the topic thread (incoming becomes the new latest); identical decisions are skipped.
+Keep the decision log in the same repository as the code. When you commit a change, Lefthook exports your project decisions and stages the new revisions. When a teammate pulls that commit and starts a new AIDE session, the agent can use the same decisions.
 
-Decisions are append-only per topic — superseding, not overwriting. To change course, commit a new decision for the topic; it becomes the new latest on the next import, and the previous one stays visible via `aide decision history <topic>`. For the full conflict-resolution rules (including memories), see [Storage → Import Conflict Resolution](/docs/reference/storage#import-conflict-resolution).
+For example, a change to a CSV export can travel with the reason your team chose UTC. Someone reviewing the pull request can read both the implementation and the decision without installing AIDE.
+
+### Enable automatic import
+
+Add the following to `.aide/config/aide.json` in the repository. If the file already has a `share` section, add `auto_import` there. Commit this file so everyone gets the same setting across harnesses.
+
+```json
+{
+  "share": {
+    "auto_import": true
+  }
+}
+```
+
+AIDE checks `.aide/shared/` at session start. Git brings the files into the checkout, and AIDE imports them into each developer’s local store. The default policy shares decisions. Sharing memories requires a separate opt-in.
+
+### Export before each commit with Lefthook
+
+This is the workflow used in the AIDE repository. AIDE’s own [Lefthook configuration](https://github.com/jmylchreest/aide/blob/v0.2.5/lefthook.yml) calls a [Bun script](https://github.com/jmylchreest/aide/blob/v0.2.5/scripts/export-decisions.ts). For a project using a POSIX shell, you can put the job directly in `lefthook.yml` at the repository root. If you already have a pre-commit hook, append the job to its `jobs` list.
+
+```yaml
+pre-commit:
+  jobs:
+    - name: export-decisions
+      run: |
+        if [ ! -d .aide/memory ]; then exit 0; fi
+        if [ -x .aide/bin/aide ]; then
+          aide_bin=.aide/bin/aide
+        elif command -v aide >/dev/null 2>&1; then
+          aide_bin=aide
+        else
+          echo "Skipping decision export because AIDE is unavailable"
+          exit 0
+        fi
+        "$aide_bin" share export --decisions || exit 1
+        git add .aide/shared/decisions/ \
+          .aide/shared/tombstones/ .aide/shared/manifest.json
+```
+
+The job skips clones without a local AIDE store or binary. An export failure stops the commit. The job stages decision files, deletion records and the manifest, leaving the memory directory alone.
+
+Commit `lefthook.yml` alongside the project configuration. Each contributor who wants to publish decisions installs [Lefthook](https://github.com/evilmartians/lefthook) and runs this once per clone.
+
+```sh
+lefthook install
+```
+
+Teammates who only consume the log can rely on automatic import without installing Lefthook.
+
+### Review the first export
+
+The first export can include earlier project decisions. Keep individual preferences in [Loom](./loom.md) and check the project log for private details before sharing it. For example, record a decision, run the hook manually and inspect what it staged.
+
+```sh
+aide decision set export-dates "Use UTC for CSV exports." --rationale="Everyone should see the same rows regardless of time zone."
+lefthook run pre-commit
+git diff --cached -- .aide/shared/
+```
+
+Commit the reviewed changes with your code. Each decision revision gets its own Markdown file under `.aide/shared/decisions/<topic>-<hash>/`. These small files are the **decision shards**. A new revision adds a file and preserves the previous one. Repeating an unchanged export leaves the log unchanged. Keep `.aide/memory/` local.
+
+### Check a teammate’s changes
+
+After pulling, start a fresh session and ask your agent why the project uses UTC. To check the stored revisions yourself, run `aide decision history export-dates`.
+
+If you want to inspect the incoming changes before starting a session, or import them into an existing checkout immediately, use the CLI.
+
+```sh
+aide share import --decisions --dry-run
+aide share import --decisions
+aide decision history export-dates
+```
+
+The [storage guide](../reference/storage.md#import-conflict-resolution) explains how AIDE handles concurrent changes. For sharing across repositories, see [subscriptions](#subscribing-to-other-teams).
 
 ## Inheriting from Parent Projects
 
-When a project sits inside another project — a submodule in a superrepo, a
-nested repository — sessions inherit the ancestors' decisions automatically.
+When a project sits inside another project (a submodule or a
+nested repository), sessions inherit the ancestors' decisions automatically.
 Nothing to configure: at session start aide resolves the chain of containing
 projects (see `aide anchor`) and overlays each ancestor's decisions onto the
 context, labeled `inherited from parent <name>`.
 
 Shadowing is by topic, nearest wins: decide a topic locally and every
 ancestor's version of that topic is ignored for your sessions (theirs stay
-intact upstream). Nothing is copied between stores — provenance is
-synthesized at read time — and `decision get` stays store-local.
+intact upstream). Nothing is copied between stores. Provenance is
+synthesized at read time, and `decision get` stays store-local.
 
 To record a decision *at* the estate level instead, route the write upward:
 
@@ -138,7 +196,7 @@ plain git. Name your sources in `.aide/config/aide.json`:
 
 Peer decisions appear in session context as a read-only layer labeled
 `from peer <name>`, at the lowest precedence (local > ancestors > peers).
-They are never re-exported — you only publish what you authored or
+They are never re-exported. You only publish what you authored or
 explicitly adopted:
 
 ```bash
@@ -147,13 +205,13 @@ aide decision adopt api-style --from=platform-team
 
 copies the peer's current decision into your store as a new local decision
 with adoption provenance. Adopt reads the local subscription cache, never
-the network — run `aide sync` (or start a session) first if the peer was
-never fetched — and when several peers publish the same topic, `--from` is
+the network. Run `aide sync` (or start a session) first if the peer was
+never fetched. When several peers publish the same topic, `--from` is
 required to disambiguate. A subscription with `"publish": true` is two-way:
 your own decisions are pushed back out for others to subscribe to.
 
 No scheduler is needed: session **start** refreshes any subscription cache
-older than an hour and session **end** publishes — decisions are made
+older than an hour and session **end** publishes. Decisions are made
 inside sessions, so the session lifecycle is the sync loop. `aide sync`
 remains the manual lever. Only decisions cross project boundaries; memories
 and state never do. `AIDE_CASCADE_DISABLED=1` turns off both the ancestor
@@ -170,7 +228,7 @@ aide blueprint import go go-github-actions # + CI/CD decisions
 aide blueprint import --detect             # auto-detect from project markers
 ```
 
-Blueprint-imported decisions work exactly like manually recorded ones — they are injected into every session and can be overridden with `aide decision set`.
+Blueprint-imported decisions work exactly like manually recorded ones. They are injected into every session and can be overridden with `aide decision set`.
 
 ## Skill
 

@@ -229,7 +229,7 @@ func TestStateSetAndGet(t *testing.T) {
 	store, cleanup := setupTestDB(t)
 	defer cleanup()
 
-	st := &memory.State{Key: "mode", Value: "eco"}
+	st := &memory.State{Key: "mode", Value: "swarm"}
 	if err := store.SetState(st); err != nil {
 		t.Fatalf("failed to set state: %v", err)
 	}
@@ -238,8 +238,8 @@ func TestStateSetAndGet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to get state: %v", err)
 	}
-	if got.Value != "eco" {
-		t.Errorf("expected value 'eco', got %q", got.Value)
+	if got.Value != "swarm" {
+		t.Errorf("expected value 'swarm', got %q", got.Value)
 	}
 	if got.UpdatedAt.IsZero() {
 		t.Error("expected UpdatedAt to be set")
@@ -251,7 +251,7 @@ func TestStatePreservesPresetUpdatedAt(t *testing.T) {
 	defer cleanup()
 
 	historic := time.Date(2026, 1, 15, 10, 30, 0, 0, time.UTC)
-	st := &memory.State{Key: "mode", Value: "eco", UpdatedAt: historic}
+	st := &memory.State{Key: "mode", Value: "swarm", UpdatedAt: historic}
 	if err := store.SetState(st); err != nil {
 		t.Fatalf("SetState: %v", err)
 	}
@@ -278,7 +278,7 @@ func TestStateOverwrite(t *testing.T) {
 	store, cleanup := setupTestDB(t)
 	defer cleanup()
 
-	store.SetState(&memory.State{Key: "mode", Value: "eco"})
+	store.SetState(&memory.State{Key: "mode", Value: "swarm"})
 	store.SetState(&memory.State{Key: "mode", Value: "autopilot"})
 
 	got, err := store.GetState("mode")
@@ -304,7 +304,7 @@ func TestStateAgentSpecific(t *testing.T) {
 	store, cleanup := setupTestDB(t)
 	defer cleanup()
 
-	store.SetState(&memory.State{Key: "mode", Value: "eco"})
+	store.SetState(&memory.State{Key: "mode", Value: "swarm"})
 	store.SetState(&memory.State{Key: "agent:abc123:status", Value: "active", Agent: "abc123"})
 	store.SetState(&memory.State{Key: "agent:def456:status", Value: "idle", Agent: "def456"})
 
@@ -329,7 +329,7 @@ func TestStateDelete(t *testing.T) {
 	store, cleanup := setupTestDB(t)
 	defer cleanup()
 
-	store.SetState(&memory.State{Key: "mode", Value: "eco"})
+	store.SetState(&memory.State{Key: "mode", Value: "swarm"})
 	if err := store.DeleteState("mode"); err != nil {
 		t.Fatalf("failed to delete state: %v", err)
 	}
@@ -368,7 +368,7 @@ func TestStateClearAll(t *testing.T) {
 	store, cleanup := setupTestDB(t)
 	defer cleanup()
 
-	store.SetState(&memory.State{Key: "mode", Value: "eco"})
+	store.SetState(&memory.State{Key: "mode", Value: "swarm"})
 	store.SetState(&memory.State{Key: "agent:a:status", Value: "x", Agent: "a"})
 
 	count, err := store.ClearState("")
@@ -394,7 +394,7 @@ func TestStateCleanupStale(t *testing.T) {
 
 	store.SetState(&memory.State{Key: "agent:fresh:status", Value: "active", Agent: "fresh"})
 	store.SetState(&memory.State{Key: "agent:stale:status", Value: "gone", Agent: "stale"})
-	store.SetState(&memory.State{Key: "mode", Value: "eco"}) // global, no agent
+	store.SetState(&memory.State{Key: "mode", Value: "swarm"}) // global, no agent
 
 	time.Sleep(20 * time.Millisecond)
 	count, err := store.CleanupStaleState(10 * time.Millisecond)
@@ -409,7 +409,7 @@ func TestStateCleanupStale(t *testing.T) {
 	if err != nil {
 		t.Fatalf("global state should survive cleanup: %v", err)
 	}
-	if got.Value != "eco" {
+	if got.Value != "swarm" {
 		t.Errorf("global state value changed")
 	}
 }

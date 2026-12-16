@@ -1,0 +1,14 @@
+sites:
+  - id: aide
+    title: AIDE
+    description: Design decisions, code navigation, token tracking and project memory for coding agents across harnesses.
+    base_url: "{env:SITE_URL:-https://jmylchreest.github.io/aide}"
+    theme: console
+    search: {mode: lexical, fuzzy: true}
+    documentation:
+      directory: manual
+      versions: VERSIONS
+sources:
+  - id: pages
+    driver: md-dir
+    path: ./content

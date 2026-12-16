@@ -1,0 +1,487 @@
+body.lens {
+  --type: Inter;
+  --weight: 600;
+  --spacing: -0.063em;
+  --bg: #f0f2e9;
+  --surface: #f9faf5;
+  --ink: #20231d;
+  --accent: #536717;
+}
+.lens.dark {
+  --bg: #191b17;
+  --ink: #f1f3e5;
+  --accent: #d2ee6f;
+  --surface: #292c24;
+}
+.lens em {
+  font-style: normal;
+}
+.back {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  --diam: clamp(265px, min(28vw, 40vh), 425px);
+  --step: clamp(25px, 2.05vw, 35px);
+  --char: clamp(13px, 1.15vw, 21px);
+  --cover: 1;
+  --glass: color-mix(in srgb, var(--active) 7%, var(--surface));
+}
+.paper,
+.glass,
+.zoom {
+  position: absolute;
+  inset: 0;
+}
+mark {
+  background: var(--active);
+  color: var(--active-ink, #211c18);
+  padding: 0 2px;
+  border-radius: 3px;
+}
+.glass {
+  clip-path: circle(calc(var(--diam) * 0.5) at var(--x) var(--y));
+  background: var(--glass);
+  opacity: var(--cover);
+}
+.zoom {
+  transform-origin: var(--x) var(--y);
+  transform: scale(1.52);
+}
+.rim {
+  opacity: var(--cover);
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: var(--diam);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 2px solid var(--active);
+  box-shadow:
+    inset 0 0 0 6px #fffa,
+    inset -8px -14px 30px #5c390d24,
+    inset 9px 12px 20px #fff2,
+    0 0 0 6px #ffffff38,
+    0 16px 43px #44250024;
+  background: linear-gradient(
+    130deg,
+    #ffffff2e 19%,
+    transparent 29% 72%,
+    #ffffff1e 90%
+  );
+}
+.dark .rim {
+  box-shadow:
+    inset 0 0 0 5px #fffdcf22,
+    inset 0 -12px 40px #0004,
+    0 0 0 5px #ffffff12,
+    0 20px 65px #0006;
+}
+.rim:before {
+  content: "";
+  position: absolute;
+  inset: -15px;
+  border-radius: 50%;
+  background: repeating-conic-gradient(
+    var(--ink) 0deg 0.27deg,
+    transparent 0.28deg 5deg
+  );
+  mask-image: radial-gradient(closest-side, transparent 96%, black 96.5%);
+  opacity: 0.48;
+}
+.rim > div:before,
+.rim > div:after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: 24px;
+  height: 2px;
+  background: var(--accent);
+}
+.rim > div:before {
+  left: -19px;
+}
+.rim > div:after {
+  right: -19px;
+}
+.lens .rim {
+  border: 3px solid var(--ink);
+  box-shadow:
+    0 0 0 8px var(--active),
+    0 15px 36px #13121333;
+}
+.lens .rim:before {
+  display: none;
+}
+.lens .zoom {
+  transform: scale(1.4);
+}
+.read.first,
+.read.overlap {
+  border-left: 4px solid var(--active);
+  background: color-mix(in srgb, var(--active) 24%, transparent);
+}
+.read.last,
+.read.overlap {
+  border-right: 4px solid var(--active);
+  background: color-mix(in srgb, var(--active) 32%, transparent);
+}
+.read.overlap {
+  background: var(--active);
+  color: var(--active-ink, #2c2116) !important;
+}
+@keyframes scan {
+  from {
+    background: transparent;
+    border-color: transparent;
+    color: var(--ink);
+  }
+}
+
+/* A single soft mask holds both the code and the lens behind the foreground. */
+@property --active {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #9b78ff;
+}
+.lens {
+  transition: --active 0.45s;
+}
+.lens:not(.interior) :is(header, .lead, .outcome):before {
+  display: none;
+}
+.back[data-scene] {
+  --diam: clamp(300px, min(34vw, 51vh), 540px);
+  --glass: color-mix(in srgb, var(--active) 6%, var(--surface));
+  mask-image:
+    linear-gradient(to right, #0001 0%, #0001 32%, #0003 43%, #000 63%),
+    linear-gradient(
+      to bottom,
+      transparent 0,
+      #0001 65px,
+      #000 162px,
+      #000 calc(var(--end) - 82px),
+      transparent var(--end)
+    );
+  mask-composite: intersect;
+}
+.back .paper {
+  opacity: 0.24;
+}
+.back .glass {
+  background: var(--glass);
+}
+.back .zoom {
+  transform: scale(1.29);
+  transition: transform 0.7s cubic-bezier(0.22, 0.72, 0.22, 1);
+}
+.back[data-scene="tokens"] .zoom {
+  transform: scale(0.95);
+}
+.rim > div:before,
+.rim > div:after {
+  background: var(--active);
+}
+.sheet {
+  position: absolute;
+  top: var(--homeY);
+  left: calc(var(--homeX) + var(--gutter, 0px));
+  font:
+    400 var(--char)/var(--step) "AIDE Dots Square",
+    monospace;
+  white-space: pre;
+  text-align: left;
+  width: 95ch;
+}
+.source-line {
+  position: absolute;
+  height: var(--step);
+  width: max-content;
+  min-width: 1ch;
+}
+.source-line:before {
+  content: attr(data-number);
+  position: absolute;
+  right: calc(100% + 2.5ch);
+  color: color-mix(in srgb, var(--active) 55%, var(--ink));
+  opacity: 0.8;
+}
+.zoom .source-line {
+  color: color-mix(in srgb, var(--ink) 86%, var(--glass));
+}
+.source-line mark {
+  padding: 0;
+  box-shadow: 0 0 0 2px var(--active);
+}
+.sheet .read {
+  min-width: 46ch;
+  animation: scan 0.32s calc(var(--delay) + 0.25s) backwards;
+}
+.read.overlap {
+  color: #24190e !important;
+}
+.paper .read {
+  opacity: 0.58;
+}
+.sheet.departing .read {
+  animation: none;
+}
+.lens .hero {
+  grid-template-rows: auto 1fr auto;
+  grid-template-columns: 51% 49%;
+  padding-bottom: 22px;
+  min-height: calc(100svh - 88px);
+}
+.lens .lead {
+  padding: clamp(34px, 7vh, 110px) 0 0;
+}
+.lens .lead p {
+  margin: 22px 0 26px;
+}
+.lens .right {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 26px;
+}
+.lens .parking {
+  flex: 1;
+  height: auto;
+  min-height: 330px;
+}
+.lens-tools {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+  text-align: center;
+}
+.lens-tools button:hover {
+  color: var(--ink);
+}
+.lens .outcome {
+  border: 0;
+  margin: 0;
+  padding: clamp(26px, 5vh, 68px) 0 30px;
+  width: 94%;
+}
+.lens .outcome p {
+  max-width: 36em;
+  margin-bottom: 12px;
+}
+.lens .topic-list {
+  display: flex;
+  justify-content: space-between;
+  grid-column: 1/-1;
+  align-self: end;
+
+  padding: 10px 0 0;
+  gap: 4px;
+  background: none;
+}
+.lens .topic-list button {
+  display: flex;
+  gap: 10px;
+  position: relative;
+  border: 0;
+  font-size: clamp(14px, 1.18vw, 20px);
+  padding: 13px 10px;
+  width: auto;
+  white-space: nowrap;
+  transition: color 0.2s;
+}
+.lens .topic-list b {
+  width: 10px;
+  height: 10px;
+  flex: none;
+}
+.lens .topic-list button:before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 2px;
+  height: 3px;
+  background: var(--tone);
+  transform: scaleX(0);
+  transition: transform 0.25s;
+}
+.lens .topic-list .on:before {
+  transform: scaleX(1);
+}
+.lens .topic-list :is(i, strong) {
+  display: none;
+}
+.lens .topic-list :is(button:hover, .on) {
+  color: color-mix(in srgb, var(--tone) 48%, var(--ink));
+}
+.lens .topic-list .on b {
+  outline-color: var(--ink);
+  transform: rotate(45deg);
+}
+.lens .topic-list .on span {
+  font-weight: 700;
+}
+.lens .manual {
+  padding-top: 32px;
+}
+.lens .railway {
+  margin: 24px 0 12px;
+}
+.lens .route {
+  min-height: 80px;
+}
+@media (max-width: 1030px) {
+  .lens .topic-list button {
+    font-size: 13px;
+    gap: 7px;
+    padding-inline: 5px;
+  }
+}
+@media (max-width: 849px) {
+  .back[data-scene] {
+    --diam: min(76vw, 295px);
+    mask-image: linear-gradient(
+      to bottom,
+      transparent calc(var(--homeY) - 220px),
+      #000 calc(var(--homeY) - 128px),
+      #000 calc(var(--homeY) + 128px),
+      transparent calc(var(--homeY) + 205px)
+    );
+  }
+  .back .zoom {
+    transform: scale(1.18);
+  }
+  .lens .hero {
+    align-items: stretch;
+    display: flex;
+    flex-direction: column;
+  }
+  .lens .right {
+    padding: 0 0 15px;
+  }
+  .lens .parking {
+    min-height: min(90vw, 355px);
+  }
+  .lens .topic-list {
+    order: 3;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 3px 10px;
+    width: 100%;
+  }
+  .lens .topic-list button {
+    font-size: 14px;
+    padding: 9px 4px;
+  }
+  .lens .topic-list button:before {
+    display: none;
+  }
+  .lens .outcome {
+    order: 4;
+    width: 100%;
+    padding-top: 20px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lens,
+  .back .zoom,
+  .lens .topic-list button:before {
+    transition: none;
+  }
+  .sheet .read {
+    animation: none;
+  }
+}
+@media (min-width: 850px) and (max-height: 800px) {
+  .lens .lead {
+    padding-top: 4vh;
+  }
+  .lens .lead p {
+    margin: 16px 0 20px;
+  }
+  .lens .outcome {
+    padding: 24px 0 18px;
+  }
+  .lens .lead h1 {
+    font-size: min(6vw, 10vh);
+  }
+  .lens .hero {
+    padding-bottom: 10px;
+  }
+}
+@media (min-width: 850px) and (max-width: 1099px) {
+  .lens .lead p {
+    font-size: 17px;
+  }
+  .lens .outcome p {
+    font-size: 15px;
+  }
+}
+
+/* Keep the light stationary while the document moves beneath it. */
+.unframed :is(.glass, .rim) {
+  visibility: hidden;
+}
+.unframed .paper {
+  opacity: 1;
+  mask-image: radial-gradient(
+    ellipse clamp(350px, 33vw, 650px) clamp(245px, 36vh, 480px) at var(--homeX)
+      var(--homeY),
+    #000 0%,
+    #000 25%,
+    #000c 49%,
+    #0006 76%,
+    #0001 100%
+  );
+}
+.unframed .source-line:has(mark):after {
+  content: "";
+  position: absolute;
+  inset: 0 -8ch 0 -6ch;
+  z-index: -1;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--active) 16%, transparent) 25% 70%,
+    transparent
+  );
+}
+.unframed .paper .read {
+  opacity: 1;
+}
+.unframed .source-line:before {
+  opacity: 0.64;
+}
+@media (max-width: 849px) {
+  .unframed .paper {
+    mask-image: radial-gradient(
+      ellipse 64vw 178px at var(--homeX) var(--homeY),
+      #000 30%,
+      #000b 66%,
+      #0001 100%
+    );
+  }
+}
+
+@media (max-width: 849px) {
+  .back[data-scene] {
+    --diam: 185px;
+    mask-image: linear-gradient(
+      transparent calc(var(--homeY) - 103px),
+      #000 calc(var(--homeY) - 64px),
+      #000 calc(var(--homeY) + 64px),
+      transparent calc(var(--homeY) + 103px)
+    );
+  }
+  .unframed .paper {
+    mask-image: radial-gradient(
+      ellipse 65vw 124px at var(--homeX) var(--homeY),
+      #000 43%,
+      #000b 70%,
+      transparent
+    );
+  }
+}

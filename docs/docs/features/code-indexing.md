@@ -1,7 +1,3 @@
----
-sidebar_position: 3
----
-
 # Code Indexing
 
 Fast symbol search using [tree-sitter](https://tree-sitter.github.io/). Supports TypeScript, JavaScript, Go, Python, Rust, and many more languages.
@@ -30,7 +26,7 @@ Override with `AIDE_INDEX_WORKERS=N`:
 - positive `N` → that count, clamped at 32
 - `1` → effectively single-threaded (useful for benchmarking or debugging)
 
-Progress events arrive in completion order rather than walk order — small files finish first; large files trickle. That tracks real progress more accurately and is the documented contract for the streaming RPC.
+Progress events arrive in completion order rather than walk order. Small files finish first; large files trickle. That tracks real progress more accurately and is the documented contract for the streaming RPC.
 
 ## MCP Tools
 
@@ -85,7 +81,7 @@ neither should be presented as an inferred saving.
 
 Read-check and smart-read hints use the same central `utf8-bytes/3-v1` estimator
 as measured-text accounting and conditional retrieval comparisons in the CLI and
-aide-web. Read-check takes the current regular-file byte size from filesystem
+the Dashboard. Read-check takes the current regular-file byte size from filesystem
 metadata; it does not read the file to estimate it or use a stored index token
 value. This aligns estimation arithmetic, not measurement boundaries: a file's
 size is different from the text actually delivered in a tool result.
@@ -103,7 +99,7 @@ estimate is a live tokenizer call. Provider/runtime counters, when available,
 remain separately identified rather than combined with estimated text totals.
 
 Recorded tool results and hint injections can be viewed with `aide token stats`
-or the aide-web Tokens page. A suggested outline or an absence of a later read does
+or the Dashboard’s Tokens page. A suggested outline or an absence of a later read does
 not itself create a measured saved-token event. See [retrieval experiments](../reference/retrieval-experiments.md)
 for the evidence boundaries and independent task comparisons.
 

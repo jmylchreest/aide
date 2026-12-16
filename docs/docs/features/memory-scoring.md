@@ -1,7 +1,3 @@
----
-sidebar_position: 2
----
-
 # Memory Scoring
 
 Memory scoring controls which memories are injected into session context. When more memories exist than the injection limit allows, scoring ensures the most relevant ones are included.

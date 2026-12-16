@@ -40,7 +40,6 @@ packages/opencode-plugin/bin/.aide-download.lock
 
 # npm lockfile (using bun everywhere)
 package-lock.json
-!docs/package-lock.json
 
 # Syncthing temporary files
 .syncthing.*.tmp
@@ -61,10 +60,9 @@ package-lock.json
 # aide-web frontend build output (rebuilt by CI and `bun run build`)
 aide-web/internal/webdist/build/
 
-# Docusaurus (docs site)
-docs/.docusaurus/
-docs/build/
-docs/node_modules/
+# Colophon staging and build
+docs/.site/
+docs/.preview/
 
 # Local-only design notes — never committed
 design/

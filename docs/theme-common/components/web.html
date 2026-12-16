@@ -1,0 +1,67 @@
+<link rel="stylesheet" href="{{ base_path }}web.css">
+<section class="web-tour" aria-labelledby="web-title">
+  <div class="web-copy">
+    <h1 id="web-title">AIDE <em>Dashboard</em></h1>
+    {{ content|safe }}
+  </div>
+  <fieldset class="web-switch">
+    <legend>Explore the dashboard</legend>
+    <label style="--tone:#68bfe8"><input type="radio" name="view" value="decisions" checked>Decisions</label>
+    <label style="--tone:#ab96f7"><input type="radio" name="view" value="findings">Findings</label>
+    <label style="--tone:#66c8b5"><input type="radio" name="view" value="status">Status</label>
+  </fieldset>
+  <figure class="web-decisions">
+    <a href="{{ base_path }}aide-decisions.webp">
+      <img src="{{ base_path }}aide-decisions.webp" alt="An expanded decision explains why partner imports need a stable CSV column order." width="1650" height="1035">
+      <span>Sample project · Decisions</span><span>Enlarge ⛶</span>
+    </a>
+    <figcaption>
+      <h2>Find out why a rule exists</h2>
+      <p>Your agent keeps the CSV columns in the same order. Open the decision to see why a change would break partner imports.</p>
+      <a href="{{ base_path }}docs/v/LATEST/features/decisions/">Working with decisions →</a>
+    </figcaption>
+  </figure>
+  <figure class="web-findings">
+    <a href="{{ base_path }}aide-findings.webp">
+      <img src="{{ base_path }}aide-findings.webp" alt="A complexity warning points to writeReport on line 84 of export.ts." width="1650" height="1035">
+      <span>Sample project · Findings</span><span>Enlarge ⛶</span>
+    </a>
+    <figcaption>
+      <h2>Know where to start a review</h2>
+      <p>Filter by severity or analyser to see the findings your agent can investigate. Here, a complexity warning points to the report writer on line 84.</p>
+      <a href="{{ base_path }}docs/v/LATEST/features/static-analysis/">Understanding static analysis →</a>
+    </figcaption>
+  </figure>
+  <figure class="web-status">
+    <a href="{{ base_path }}aide-status.webp">
+      <img src="{{ base_path }}aide-status.webp" alt="Atlas is connected with the file watcher enabled and 416 files indexed." width="1650" height="1035">
+      <span>Sample project · Status</span><span>Enlarge ⛶</span>
+    </a>
+    <figcaption>
+      <h2>Check what AIDE can see</h2>
+      <p>If your agent can’t find a function, check whether the daemon is connected, the file watcher is running and the index is ready.</p>
+      <a href="{{ base_path }}docs/v/LATEST/features/code-indexing/">How code indexing works →</a>
+    </figcaption>
+  </figure>
+</section>
+<section class="web-start">
+  <h2>Run it locally</h2>
+  <div>
+    <p>From your project directory, run the following command.</p>
+    <pre><code>aide dashboard --port 8080 --open</code></pre>
+    <p>These are the defaults, so <code>aide dashboard</code> works too. Change the port if 8080 is busy, or use <code>--open=false</code> to skip opening a browser.</p>
+    <a href="{{ base_path }}docs/v/LATEST/features/status-dashboard/">Read the dashboard guide →</a>
+  </div>
+</section>
+<dialog id="web-viewer" aria-label="AIDE Dashboard screenshots">
+  <div class="viewer-bar">
+    <span aria-live="polite" aria-atomic="true"></span>
+    <button type="button" data-step="-1" aria-label="Previous screenshot" title="Previous (←)">←</button>
+    <button type="button" data-step="1" aria-label="Next screenshot" title="Next (→)">→</button>
+    <button type="button" class="viewer-close" aria-label="Close viewer" title="Close (Esc)" autofocus>×</button>
+  </div>
+  <div class="viewer-stage">
+    <button type="button" aria-label="Zoom screenshot" aria-pressed="false"><img alt=""></button>
+  </div>
+</dialog>
+<script src="{{ base_path }}web-viewer.js" defer></script>

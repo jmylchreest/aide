@@ -1,7 +1,3 @@
----
-sidebar_position: 6
----
-
 # Grammar Management
 
 AIDE uses [tree-sitter](https://tree-sitter.github.io/) grammars for code indexing, static analysis, and survey. The grammar system manages grammar installation, language detection, and language packs.
@@ -97,7 +93,7 @@ topology analyzer.
 ### Consumer Formats
 
 Some file formats consume code without containing parseable symbols
-themselves — for example, an `.astro` file imports a React component and
+themselves. For example, an `.astro` file imports a React component and
 references it by element name (`<App />`). These formats have no grammar
 pack and produce no symbols, but reference verifiers (e.g. the deadcode
 analyzer) need to scan them as plain text to catch use sites the index

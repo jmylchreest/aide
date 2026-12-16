@@ -1,7 +1,3 @@
----
-sidebar_position: 9
----
-
 # Upgrades and running versions
 
 An aide installation has several versions that can differ: the installed plugin,
@@ -338,8 +334,8 @@ state is advisory and can lag tool execution.
 Synchronous control and context hooks retain a shared subprocess budget as a
 backstop. It does not explain or cure backend latency. On this machine, logs
 confirmed intermittent state/observe subprocess timeouts; subsequent state
-reads took 15–23 ms, and 16 state writes with four concurrent callers took
-29–40 ms each without failures. A deliberately stalled-backend test verifies that background
+reads took 15 to 23 ms, and 16 state writes with four concurrent callers took
+29 to 40 ms each without failures. A deliberately stalled-backend test verifies that background
 recording can take over five seconds without delaying the host result. That
 synthetic test does not identify the cause of the earlier intermittent stalls.
 The new worker logs slow command durations without logging argument contents.

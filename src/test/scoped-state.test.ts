@@ -22,7 +22,7 @@ import {
 } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
-import { getScopedState, setState } from "../core/aide-client.js";
+import { getScopedState, getState, setState } from "../core/aide-client.js";
 import { updateToolStats } from "../core/tool-tracking.js";
 
 const STUB = `#!/usr/bin/env bun
@@ -167,6 +167,21 @@ describe("session-scoped state", () => {
     const store = readStore();
     expect(store["agent:oc-sess:currentTool"]).toBe("");
     expect(store["agent:oc-sess:toolCalls"]).toBe("1");
+  });
+
+  it("ignores retired Eco state in hooks and the HUD without hiding other keys", async () => {
+    const { getSessionState, getAgentStates } = await import("../lib/hud.js");
+    const { buildReminder } = await import("../core/tool-enforcement.js");
+    setState(binary, tmp, "mode", "eco");
+    setState(binary, tmp, "mode", "eco", "worker");
+    setState(binary, tmp, "label", "eco");
+    expect(getState(binary, tmp, "mode")).toBeNull();
+    expect(getState(binary, tmp, "label")).toBe("eco");
+    expect(buildReminder("eco")).toBeNull();
+    expect(getSessionState(tmp).activeMode).toBeNull();
+    expect(getAgentStates(tmp).find((a) => a.agentId === "worker")?.mode).toBeNull();
+    setState(binary, tmp, "mode", "swarm");
+    expect(getSessionState(tmp, "worker").activeMode).toBe("swarm");
   });
 
   it("hud getSessionState reads scoped counters with global fallback via --json", async () => {

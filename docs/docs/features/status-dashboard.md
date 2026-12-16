@@ -1,7 +1,3 @@
----
-sidebar_position: 5
----
-
 # Status Dashboard
 
 `aide status` shows a comprehensive view of AIDE's internal state.
@@ -17,14 +13,22 @@ aide status --json   # Machine-readable JSON
 
 The dashboard includes:
 
-- **Version and project info** -- aide version, project root, current mode
-- **Server** -- whether MCP/gRPC server is running, uptime
-- **File watcher** -- watched paths, directory count, debounce delay, pending files
-- **Code index** -- files, symbols, and references indexed
-- **Findings analysers** -- per-analyser status, last run time, finding counts by severity
-- **MCP tools** -- all tools with per-tool execution counts
-- **Stores** -- paths and sizes of all data files
-- **Environment** -- active `AIDE_*` environment variables
+- **Version and project info**\
+  aide version, project root, current mode
+- **Server**\
+  whether MCP/gRPC server is running, uptime
+- **File watcher**\
+  watched paths, directory count, debounce delay, pending files
+- **Code index**\
+  files, symbols, and references indexed
+- **Findings analysers**\
+  per-analyser status, last run time, finding counts by severity
+- **MCP tools**\
+  all tools with per-tool execution counts
+- **Stores**\
+  paths and sizes of all data files
+- **Environment**\
+  active `AIDE_*` environment variables
 
 ## Status Line (Claude Code)
 
@@ -49,10 +53,15 @@ Example output:
 
 Shows: version, current mode, session duration, task status, 5-hour token usage, and estimated time to rate limit.
 
-## Web dashboard: token evidence
+## AIDE Dashboard
 
-Run `aide dashboard` (or `aide dash`) and open **Tokens** for a project. Session
-and date filters apply to the report.
+Run `aide dashboard` (or `aide dash`) from your project directory. AIDE downloads the dashboard if needed and opens it in your browser. The equivalent command with both defaults shown is `aide dashboard --port 8080 --open`. Change the port if 8080 is busy, or use `--open=false` to skip opening a browser.
+
+Choose a project and open **Status** to check its daemon and code index. Use **Decisions** to review project rules and **Findings** to inspect analysis results. See the [dashboard commands](../reference/cli.md#dashboard) for startup and upgrade options.
+
+### Token evidence
+
+Open **Telemetry → Tokens** for a project. Session and date filters apply to the report.
 
 **Overview** shows aide's contribution alongside recorded model usage:
 

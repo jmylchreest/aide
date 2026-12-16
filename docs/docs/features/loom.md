@@ -1,10 +1,37 @@
----
-sidebar_label: Loom
----
-
 # AIDE Loom
 
-Loom brings personal decisions, memories, and guidance into AIDE from configured sources. The standalone `aide-loom prompt` command prints Markdown for direct use in a prompt. AIDE uses the shared provider internally and resolves those records alongside the active project.
+Use Loom to bring your own preferences, memories and team guidance into a session alongside the active project’s decisions. Start by asking who should follow a rule.
+
+| Who needs it? | Example | Where to keep it |
+| --- | --- | --- |
+| Just you | Lead with the most important review finding. | A personal decision in Loom |
+| Your team | Check date boundaries when reviewing exports. | A team guidance file configured in Loom |
+| Everyone working on this project | Use UTC for CSV exports so reports agree across time zones. | A [project decision](./decisions.md) |
+
+For decisions that belong with the code, [share the project log through Git](./decisions.md#sharing-via-git). Your personal store stays separate.
+
+## Try a personal preference
+
+In `~/.aide/config/aide.json`, enable Loom. If you already have a `loom` section, set `enabled` there and keep your other settings.
+
+```json
+{
+  "loom": {
+    "enabled": true
+  }
+}
+```
+
+Save a preference in your personal store and check what AIDE sees in the current project.
+
+```sh
+aide decision --layer=personal set review-style "Lead with the most important issue and keep the summary short."
+aide decision get review-style --format=json
+```
+
+Start a fresh session and ask your agent to review a change. The preference stays in your personal store, so it can follow you between projects without becoming a rule for your teammates.
+
+If you want the preference to apply to only one project, [add a project tag](#personal-stores-and-decisions). If the agent gets unexpected guidance, [check which sources contributed](#inspect-what-was-injected).
 
 ## Configure sources
 
@@ -108,10 +135,10 @@ See [Scoring and ranking](./scoring-and-ranking.md) for the behavior AIDE uses t
 | Record | Source adjustment |
 | --- | --- |
 | Decision | Admit project, team, and personal records within their scope and applicability. Project decisions lead overlapping team and personal decisions. Within the same scope and authored precedence, use the modifier to break ordering ties. The modifier leaves authored precedence and overriding status unchanged. |
-| Memory | Feed Loom memories through the existing memory scorer and injection budget. Express the base score as 0–100 points and add the scope bias and source modifier. Scope biases are +10 for project, +5 for team, and 0 for personal. Native global preferences keep their own bucket ahead of the blended project-memory bucket. |
+| Memory | Feed Loom memories through the existing memory scorer and injection budget. Express the base score as 0 to 100 points and add the scope bias and source modifier. Scope biases are +10 for project, +5 for team, and 0 for personal. Native global preferences keep their own bucket ahead of the blended project-memory bucket. |
 | Guidance and reference | Order source blocks by scope and source modifier, with config order breaking ties. Preserve the include's file order within a block. |
 
-`weight_modifier` defaults to `0` and is measured in additive points. A memory at 62 with zero scope bias and a modifier of +3 has an effective ranking value of 65. The modifier is clamped to **–20 through +20**. An info diagnostic records the source ID, requested value, and applied cap. For example, a configured value of 45 applies +20 and the source stays available. The base stays on the 0–100 scale, and the effective ranking value can extend beyond it after adjustments. The effective decision view shows the score breakdown for admitted Loom memories. Session output and aide-web show the breakdown for records selected for injection.
+`weight_modifier` defaults to `0` and is measured in additive points. A memory at 62 with zero scope bias and a modifier of +3 has an effective ranking value of 65. The modifier is clamped to **-20 through +20**. An info diagnostic records the source ID, requested value, and applied cap. For example, a configured value of 45 applies +20 and the source stays available. The base stays between 0 and 100, and the effective ranking value can extend beyond it after adjustments. The effective decision view shows the score breakdown for admitted Loom memories. Session output and the Dashboard show the breakdown for records selected for injection.
 
 ### Recency for Loom memories
 
@@ -196,7 +223,9 @@ currently supply no loaded-file evidence.
 
 ## Inspect what was injected
 
-Use `aide decision get TOPIC --format=json` or `aide decision list --effective --format=json` to see admitted, excluded, and shadowed candidates. Use `aide session init --project=NAME --session-limit=0` for the budgeted order. In the aide-web Injections page, open an event to see the configured source ID, managed store ID when present, record ID or topic, revision, scope, project tags on personal decisions and memories, emitted position, and score or precedence. One entry may have multiple origins. Events that include personal Loom content keep metadata and accounting while hiding the preview.
+The standalone `aide-loom prompt` command prints Markdown for direct use in a prompt. AIDE uses the shared provider internally.
+
+Use `aide decision get TOPIC --format=json` or `aide decision list --effective --format=json` to see admitted, excluded, and shadowed candidates. Use `aide session init --project=NAME --session-limit=0` for the budgeted order. On the Dashboard’s Injections page, open an event to see the configured source ID, managed store ID when present, record ID or topic, revision, scope, project tags on personal decisions and memories, emitted position, and score or precedence. One entry may have multiple origins. Events that include personal Loom content keep metadata and accounting while hiding the preview.
 
 The standalone commands read the configured inventory for inspection and prompt assembly. This inventory can contain multiple audiences. AIDE applies active-project and team admission when it builds effective context.
 

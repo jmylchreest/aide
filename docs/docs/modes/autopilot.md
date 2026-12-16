@@ -1,75 +1,32 @@
----
-sidebar_label: Autopilot Mode
-sidebar_position: 3
-title: Autopilot Mode
----
+# Autopilot
 
-# Autopilot Mode
-
-Autopilot mode makes the AI keep going until the task is **verified complete**. No stopping early, no "I've made progress", no partial results.
+Use Autopilot when you have a checklist and want the assistant to keep working through it. For example, ask it to fix the failing tests, rerun the suite and report any remaining failures.
 
 ## Activation
 
-```
-autopilot build me a web app
-autopilot fix all failing tests
-autopilot refactor the auth module
-```
-
-Or explicitly set the mode:
+Ask for `autopilot fix the failing tests` to load the skill instructions. The persistence hook checks the global `mode` value. You can set it explicitly and check it before starting work.
 
 ```bash
 aide state set mode autopilot
+aide state get mode
 ```
 
-## How It Works
+## How it works
 
-When autopilot mode is active:
+When the harness tries to stop, AIDE checks the task list. If work remains, AIDE asks the harness to continue. A stop hook can block the end of the turn and return instructions to the agent. A harness that reports idle events can instead receive a follow-up prompt.
 
-1. The AI executes the task
-2. After each step, it checks whether the task is truly complete
-3. If not complete, it continues (no asking for permission)
-4. Verification happens through actual commands (running tests, checking build output, etc.)
-5. Only stops when all tasks in the todo list are complete
-6. Safety cap: auto-releases after 20 iterations
+- If the hook finds incomplete todos, it asks the assistant to continue.
+- If it finds a nonempty list of completed todos, it clears the mode.
+- If it has no todos to check, it asks the assistant to verify its work.
 
-The iteration counter is updated atomically within each session, so overlapping
-Stop events cannot lose increments. If the counter cannot be updated, including
-when an older daemon is still running after an upgrade, the hook allows stopping
-instead of continuing without a reliable safety cap.
+AIDE allows up to 20 continuation requests per session. At the next check it releases the mode. If the session counter cannot be updated, the hook allows the assistant to stop.
 
-### Platform Behavior
+The hook relies on reported task status. Ask for test output or other evidence when you need to verify a result.
 
-| Platform        | Mechanism                                                                |
-| --------------- | ------------------------------------------------------------------------ |
-| **Claude Code** | Stop-blocking — prevents the AI from ending the conversation early       |
-| **OpenCode**    | Re-prompting — `session.prompt()` is called on idle to keep the AI going |
+## Stop Autopilot
 
-## When to Use
-
-Autopilot mode is ideal for:
-
-- **Fixing all test failures** — "autopilot fix all failing tests"
-- **Complete refactors** — "autopilot refactor all error handling to use Result types"
-- **Build fixes** — "autopilot make the build pass"
-- **Migration tasks** — "autopilot migrate all components to the new API"
-
-## When NOT to Use
-
-Avoid autopilot mode for:
-
-- **Exploratory tasks** — "investigate why X happens" (no clear completion criteria)
-- **Design work** — Use the `design` skill instead
-- **Tasks requiring human judgment** — Autopilot will keep going based on automated checks
-- **Parallel work** — Use `swarm` mode instead for decomposed parallel stories
-
-## Combining with Other Skills
-
-Autopilot mode works well in combination:
-
-```
-autopilot fix the build errors       # autopilot + build-fix behavior
-autopilot make all tests pass        # autopilot + implement behavior
+```bash
+aide state set mode ""
 ```
 
-In swarm mode, individual agents can run in autopilot mode to ensure each story is fully complete before signaling `completion`.
+The mode is shared by sessions using the same global state. Each session has its own continuation counter.

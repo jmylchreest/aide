@@ -1,7 +1,3 @@
----
-sidebar_label: Scoring and ranking
----
-
 # Scoring and ranking
 
 AIDE uses different ordering rules for stored memories, decisions, and text search. The same memory scorer handles records from the native store and [Loom](./loom.md#source-adjustments).
@@ -21,7 +17,7 @@ AIDE computes memory priority at read time using the record's stored inputs and 
 score = 0.50 × category + 0.25 × recency + 0.15 × provenance + 0.10 × access
 ```
 
-The score is bounded to 0–1. Category reflects the type of memory. Provenance is based on tags such as `source:user` and `verified:true`. Access grows logarithmically with retrieval count. A positive stored `priority` replaces the computed score. See [Memory scoring](./memory-scoring.md) for the category values and individual formulas.
+Scores range from 0 to 1. Category reflects the type of memory. Provenance is based on tags such as `source:user` and `verified:true`. Access grows logarithmically with retrieval count. A positive stored `priority` replaces the computed score. See [Memory scoring](./memory-scoring.md) for the category values and individual formulas.
 
 **Recency affects the real session order.** It decays from the memory's creation time with a 30-day half-life. Its contribution is 0.250 at creation, 0.125 at 30 days, and 0.0625 at 60 days. An example from the AIDE store had a total score of 0.637, including 0.165 from recency. The score can change on the next read as the memory ages. Decay lowers its priority without removing the record. Use the `forget` tag to exclude a known incorrect memory from normal retrieval.
 

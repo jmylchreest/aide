@@ -1,8 +1,3 @@
----
-sidebar_label: Harness Integration
-title: Adding or Upgrading a Harness
----
-
 # Adding or Upgrading a Harness
 
 AIDE translates host events at the adapter boundary. This register covers the host hook surfaces, maps the events AIDE wires to its handlers, and records the available payloads and instruction-file evidence. The installed host and the AIDE adapter have separate versions. Check both when changing an integration.

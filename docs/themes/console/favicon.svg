@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <style>
+    @media (prefers-color-scheme: light) {
+      use { stroke: #292623; stroke-opacity: .32; stroke-width: .35 }
+    }
+  </style>
+  <defs>
+    <rect id="dot" width="3.4" height="3.4" rx=".65"/>
+  </defs>
+  <g transform="translate(4.3 2)">
+    <use href="#dot" fill="#ff5487"/>
+    <use href="#dot" x="4" fill="#7cfce4"/>
+    <use href="#dot" x="8" fill="#9b78ff"/>
+  </g>
+  <g transform="translate(2.3 6.3)">
+    <use href="#dot" fill="#70bdf5"/>
+    <use href="#dot" x="4" fill="#fff76a"/>
+    <use href="#dot" x="8" fill="#ff5487"/>
+  </g>
+  <g transform="translate(.3 10.6)">
+    <use href="#dot" fill="#9b78ff"/>
+    <use href="#dot" x="4" fill="#f49022"/>
+    <use href="#dot" x="8" fill="#a4d67b"/>
+  </g>
+</svg>

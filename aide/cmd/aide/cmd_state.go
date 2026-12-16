@@ -88,7 +88,7 @@ Options:
 
 Examples:
   aide state set mode autopilot
-  aide state set mode eco --agent=worker-1
+  aide state set stage review --agent=worker-1
   aide state get mode
   aide state list
   aide state clear --agent=worker-1

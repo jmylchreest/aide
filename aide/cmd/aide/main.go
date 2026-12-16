@@ -321,7 +321,7 @@ Examples:
 
   # State
   aide state set mode autopilot                # Global state
-  aide state set mode eco --agent=worker-1    # Per-agent state
+  aide state set stage review --agent=worker-1    # Per-agent state
   aide state clear --agent=worker-1           # Clear agent state
 `, version.Short())
 }

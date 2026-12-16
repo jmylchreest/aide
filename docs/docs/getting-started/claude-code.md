@@ -1,7 +1,3 @@
----
-sidebar_position: 2
----
-
 # Claude Code
 
 ## From Marketplace (Recommended)

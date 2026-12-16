@@ -1,10 +1,6 @@
----
-sidebar_position: 7
----
-
 # Statusline
 
-aide can render Claude Code's statusline — the single info bar at the bottom
+aide can render Claude Code's statusline, the single info bar at the bottom
 of the terminal. Claude Code ships no default statusline; the slot holds
 exactly one command, configured in `~/.claude/settings.json`:
 
@@ -21,20 +17,20 @@ exactly one command, configured in `~/.claude/settings.json`:
 installs and upgrades: it locates the newest plugin install and runs its
 statusline script, so plugin updates flow through without reconfiguring.
 Only recognizably aide-managed copies are ever overwritten (and only to
-a newer wrapper version) — a hand-written file at that path is never
+a newer wrapper version). A hand-written file at that path is never
 touched. (Developers running from a checkout can point at
 `<checkout>/scripts/aide-hud.ts` directly instead.)
 
 If you already use another statusline (ccusage, ccstatusline, a powerline),
-keep it — aide doesn't need the slot and won't fight for it.
+keep it. AIDE doesn't need the slot and won't fight for it.
 
 ## What it shows
 
 The line is composed at render time from three sources: Claude Code's own
-statusline payload (model, context %, cost — native fields, never
+statusline payload (model, context %, cost, all native fields, never
 re-derived), aide's session-scoped state (mode, live tool, counts,
 subagents), and the session anchor (project identity and estate). Segments
-render only when they carry signal — no `mode:idle` noise, no estate
+render only when they carry signal, with no `mode:idle` noise, no estate
 segment in a standalone repo.
 
 A quiet session:

@@ -1,7 +1,3 @@
----
-sidebar_position: 4
----
-
 # Static Analysis
 
 AIDE includes 5 built-in static analysers that detect code quality and security issues without external tools.
@@ -73,4 +69,4 @@ When the file watcher is running (via `aide mcp`), the `complexity`, `secrets`, 
 ## Typical Workflow
 
 1. Use `/aide:patterns` to surface code health issues
-2. Use `/aide:assess-findings` to triage -- the AI reads actual code for each finding, accepts noise, and reports what remains actionable
+2. Use `/aide:assess-findings` to triage. The AI reads actual code for each finding, accepts noise, and reports what remains actionable

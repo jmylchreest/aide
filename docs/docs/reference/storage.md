@@ -1,9 +1,3 @@
----
-sidebar_label: Storage
-sidebar_position: 5
-title: Storage Layout
----
-
 # Storage Layout
 
 AIDE data is stored in `.aide/` at the project root, with one exception: session anchor caches live outside the project (`$XDG_RUNTIME_DIR/aide/anchors/` on Linux, `~/.aide/anchors/` elsewhere) so hooks and the statusline can resolve a session's root without walking. Entries are removed when the session ends; a TTL sweep cleans up after crashed sessions. A `.aide/.gitignore` is automatically created on first session to separate machine-local data from shareable content.
@@ -49,8 +43,8 @@ not be present. Replacing the executable alone does not downgrade the database.
 ├── cache/
 │   └── remotes/<name>/        # Subscription checkouts (git clones of peer context repos; machine-local, rebuilt by sync)
 ├── shared/                    # Exported decisions and memories
-│   ├── decisions/             # One markdown file per topic
-│   └── memories/              # One markdown file per category
+│   ├── decisions/             # One directory per topic, one file per revision
+│   └── memories/              # One file per exported memory
 ├── skills/                    # Project-specific custom skills
 └── .gitignore                 # Auto-generated
 ```
@@ -67,21 +61,21 @@ These are binary databases, runtime state, and machine-specific files that shoul
 | `state/`                       | Runtime state (HUD output, session info, worktree tracking) |
 | `bin/`                         | Downloaded aide binary                                      |
 | `worktrees/`                   | Git worktree directories for swarm mode                     |
-| `cache/`                       | Subscription checkouts — git clones of peer context repos   |
+| `cache/`                       | Subscription checkouts, git clones of peer context repos   |
 | `_logs/`                       | Debug logs (when `AIDE_DEBUG=1`)                            |
 | `config/mcp.json`              | Canonical MCP server config (machine-specific sync state)   |
 | `config/mcp-sync.journal.json` | Tracks intentional MCP server removals                      |
 
 ### Shared via git
 
-The `shared/` directory is explicitly un-ignored (`!shared/` in `.gitignore`):
+Commit the generated files in `.aide/shared/` together so other checkouts can import the same log.
 
-| Path                | Purpose                                               |
-| ------------------- | ----------------------------------------------------- |
-| `shared/decisions/` | Exported decisions as markdown (one file per topic)   |
-| `shared/memories/`  | Exported memories as markdown (one file per category) |
-
-Files use YAML frontmatter + markdown body, making them useful as LLM context even without AIDE installed.
+| Path under `.aide/shared/` | Purpose |
+| --- | --- |
+| `decisions/<topic>-<hash>/<timestamp>.md` | One immutable decision revision |
+| `memories/<id>.md` | One memory, when sharing memories is enabled |
+| `tombstones/` | Deletion records for other checkouts |
+| `manifest.json` | Export metadata used to check freshness |
 
 ### Tracked by default (committing optional)
 
@@ -93,68 +87,29 @@ Files use YAML frontmatter + markdown body, making them useful as LLM context ev
 
 ## Sharing Knowledge via Git
 
-The `share` commands let you export and import AIDE knowledge through version control:
-
-```bash
-aide share export                    # Export decisions + memories to .aide/shared/
-aide share export --decisions        # Decisions only
-aide share import                    # Import from .aide/shared/
-aide share import --dry-run          # Preview what would be imported
-```
+Follow the [Lefthook walkthrough](../features/decisions.md#sharing-via-git) to share project decisions with the code. Run `aide share show --json` to inspect the policy. Decisions are shared by default. Memory export and import are separate opt-ins.
 
 ### Automatic Import
 
-Set `AIDE_SHARE_AUTO_IMPORT=1` to automatically import from `.aide/shared/` at session start. This means:
-
-1. Team member A makes a decision and exports it
-2. They commit `.aide/shared/decisions/auth-strategy.md`
-3. Team member B pulls and starts a session
-4. The decision is automatically imported into their local database
+Set `share.auto_import` to `true` in the tracked `.aide/config/aide.json`. After a pull, AIDE imports eligible records at the next session start. Review incoming changes in Git before starting a session. Use `aide share import --decisions --dry-run` for a preview.
 
 ### Import Conflict Resolution
 
-When an imported entry relates to an entity already in the local database, AIDE applies a per-type rule:
-
-| Type          | Key                  | Conflict rule                                                                                                          | Net effect                  |
-| ------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------- | --------------------------- |
-| **Decisions** | Topic + timestamp    | Identical text to the current latest is skipped; otherwise the incoming decision is **appended** to the topic thread.  | Append-only thread per topic |
-| **Memories**  | ULID                 | Same ULID + newer `UpdatedAt` → in-place update (ULID and `CreatedAt` preserved); otherwise skip. New ULID → appended. | Additive + edits             |
-
-**Design rationale.** Decisions are a thread, not a single value: each `SetDecision` adds a new record keyed by `topic:timestamp`, and `aide decision get <topic>` returns the latest entry while `aide decision history <topic>` returns the full thread. So when a teammate commits a different decision for the same topic, the incoming entry becomes the new latest — the old one is still visible in history. This matches how ADRs work in most teams: superseded, not overwritten. Memories are accretive by ULID: every teammate's new learnings accumulate; in-place updates to an existing ULID only land when the incoming `UpdatedAt` is newer, so a teammate's refined content propagates without silently clobbering someone else's edit.
-
-**Practical notes:**
-
-- Memories keep their original ULID and `CreatedAt` on import. The same memory on every teammate's clone shares the same ID, so later edits land as in-place updates instead of creating duplicates.
-- The `updated=<timestamp>` token inside a memory's `<!-- aide:... -->` comment is written only when the memory has been edited after creation. Legacy files without this token fall through to the additive path — existing IDs skip, new IDs are appended.
-- The `date=` token is written in RFC 3339 format for full-precision round-trip; files from older aide versions using `YYYY-MM-DD` still parse.
-- The PR merging the shared export is the review gate; there is no separate review-on-import step.
-- Use `aide share import --dry-run` to preview what would change before a real import.
+- **Decisions** use the topic and original creation timestamp as their identity. Missing revisions are added once. The most recently authored revision wins, even if an older one arrived later. Use `aide decision history <topic>` to review the sequence.
+- **Memories** keep their original ID. For the same ID, the newer update wins. A soft-deleted memory keeps its `forget` tag.
+- **Deletions** travel as tombstones. An entry missing from one developer’s store does not by itself remove another developer’s records.
 
 ### Export Format
 
-Exported files are plain markdown with YAML frontmatter:
+The default export writes Markdown files with YAML frontmatter. Record a new decision for the same topic to revise a rule. Editing an already imported shard in place will not create a new revision.
 
-```markdown
----
-topic: auth-strategy
-decision: JWT with refresh tokens
-rationale: Stateless, mobile-friendly
-timestamp: 2025-01-15T10:30:00Z
----
-
-## Details
-
-Using JWT tokens with refresh token rotation.
-Access tokens expire after 15 minutes.
-```
-
-This format works as context for any LLM, even without AIDE installed.
+Older exports used a single file per topic or memory category. AIDE can still import that layout. The first export in the new format migrates the legacy files, so review the resulting diff before committing.
 
 ## Database Details
 
 ### BBolt (memory.db)
 
-AIDE uses [BBolt](https://github.com/etcd-io/bbolt) — an embedded key-value store. A single `memory.db` file holds:
+AIDE uses [BBolt](https://github.com/etcd-io/bbolt), an embedded key-value store. A single `memory.db` file holds:
 
 - Memories (with categories and tags)
 - Decisions (append-only per topic)
@@ -188,13 +143,13 @@ aide findings clear     # Clear and re-run findings
 BBolt never returns freed pages to the operating system. When records are
 deleted or rewritten (observe events ageing out, findings re-scanned, the code
 index rebuilt), the freed pages are reused for future writes but the `.db` file
-itself does not shrink — so a busy store's file can grow several times larger
+itself does not shrink, so a busy store's file can grow several times larger
 than the data it holds.
 
 Compaction rewrites a store into a fresh, defragmented file and atomically swaps
-it in, returning the slack to the OS. It runs **automatically when a long-lived
-store owner shuts down cleanly** — the MCP server (the process the editor
-integration runs) or the `aide daemon`. A store is only rewritten when its free
+it in, returning the slack to the OS. It runs **automatically on clean shutdown** of either
+the MCP server (the process the editor integration runs) or `aide daemon`.
+A store is only rewritten when its free
 space is worth reclaiming (at least 1 MiB and 20% of the file), so tight files
 are left untouched.
 
@@ -208,5 +163,5 @@ aide maintenance compact
 ```
 
 This reports per-store results. A store currently held open by a running aide
-process (daemon or MCP server) cannot be compacted while locked — stop that
+process (daemon or MCP server) cannot be compacted while locked. Stop that
 process first, or rely on the automatic on-exit pass.

@@ -817,7 +817,6 @@ export function buildWelcomeContext(
   lines.push("## Available Modes");
   lines.push("");
   lines.push("- **autopilot**: Full autonomous execution");
-  lines.push("- **eco**: Token-efficient mode");
   lines.push("- **swarm**: Parallel agents with shared memory");
   lines.push("- **plan**: Planning interview workflow");
   lines.push("");

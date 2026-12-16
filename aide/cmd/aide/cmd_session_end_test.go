@@ -47,7 +47,7 @@ func TestSessionEnd(t *testing.T) {
 			t.Fatalf("seed other-session state %q: %v", key, err)
 		}
 	}
-	if err := b.SetState("mode", "eco", ""); err != nil {
+	if err := b.SetState("mode", "swarm", ""); err != nil {
 		t.Fatalf("seed global state: %v", err)
 	}
 	b.Close()
@@ -71,7 +71,7 @@ func TestSessionEnd(t *testing.T) {
 			t.Errorf("concurrent session's state %q was clobbered (state=%v err=%v)", key, st, err)
 		}
 	}
-	if st, err := b2.GetState("mode", ""); err != nil || st == nil || st.Value != "eco" {
+	if st, err := b2.GetState("mode", ""); err != nil || st == nil || st.Value != "swarm" {
 		t.Errorf("global state was clobbered by session end (state=%v err=%v)", st, err)
 	}
 
@@ -141,7 +141,7 @@ func assertSessionPreservesMode(t *testing.T, args []string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := backend.SetState("mode", "eco", ""); err != nil {
+	if err := backend.SetState("mode", "swarm", ""); err != nil {
 		backend.Close()
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func assertSessionPreservesMode(t *testing.T, args []string) {
 	}
 	defer backend.Close()
 	mode, err := backend.GetState("mode", "")
-	if err != nil || mode == nil || mode.Value != "eco" {
+	if err != nil || mode == nil || mode.Value != "swarm" {
 		t.Fatalf("session %s changed the active mode: state=%v err=%v", args[0], mode, err)
 	}
 }

@@ -1,35 +1,22 @@
----
-sidebar_label: Overview
-sidebar_position: 1
-title: Modes
----
+# Choosing a workflow
 
-# Modes
+For most tasks, ask your agent to make a change and review the result as usual. Leave the mode unset for this default behaviour.
 
-AIDE supports several execution modes that change how your AI assistant operates. Modes are activated by keywords or explicit commands.
+## When to use each workflow
 
-## Available Modes
+| What you need | What to ask for |
+| --- | --- |
+| Keep working through a checklist when the assistant tries to stop | [Autopilot](./autopilot.md) uses a stop or idle hook to request another turn. |
+| Split independent tasks between agents | [Swarm](./swarm.md) coordinates work through shared tasks and messages. Your harness or an external orchestrator starts the agents. |
 
-| Mode          | Activation                    | Behavior                                          |
-| ------------- | ----------------------------- | ------------------------------------------------- |
-| **Normal**    | Default                       | Standard single-agent operation                   |
-| **Swarm**     | `swarm 3 implement dashboard` | Parallel agents with SDLC pipeline per story      |
-| **Autopilot** | `autopilot build the feature` | Full autonomous execution until verified complete |
-| **Eco**       | `eco`                         | Token-efficient operation                         |
+A prompt such as `swarm 2` requests two workers from the Swarm skill. Your harness decides whether it can start them. AIDE has no `aide swarm 2` command.
 
-## Mode State
+## Check the active mode
 
-The current mode is tracked in AIDE's state system and can be queried:
+A prompt can load skill instructions. To see which mode the runtime hooks actually read, check the global state.
 
 ```bash
-aide state get mode              # Current global mode
-aide state get mode --agent=x    # Per-agent mode
-aide state set mode autopilot    # Set mode explicitly
+aide state get mode
 ```
 
-Modes are also visible in the [Status Dashboard](/docs/features/status-dashboard) and Claude Code's status line.
-
-## Next Steps
-
-- [Swarm Mode](./swarm.md) — Parallel multi-agent execution with SDLC pipelines
-- [Autopilot Mode](./autopilot.md) — Persistent execution until tasks are complete
+To clear the mode, run `aide state set mode ""`. This also affects other sessions sharing that state. It leaves running workers and their tasks alone.

@@ -130,7 +130,7 @@ def main(opencode, aide):
                 assert prompt and "<aide-instructions>" in prompt[0], "skill command did not submit instructions"
                 assert attachment.name in prompt[0], "skill command lost its attachment"
 
-                subprocess.run([aide, "state", "set", "mode", "eco"], check=True)
+                subprocess.run([aide, "state", "set", "mode", "swarm"], check=True)
                 nested = project / "nested"
                 nested.mkdir()
                 new_session = call("POST", "/api/session", {
@@ -139,7 +139,7 @@ def main(opencode, aide):
                 })["data"]["id"]
                 call("POST", f"/api/session/{new_session}/prompt", {"text": "Hello from a nested location."})
                 call("POST", f"/api/experimental/session/{new_session}/wait")
-                assert "eco" in subprocess.check_output([aide, "state", "get", "mode"], text=True), (
+                assert "swarm" in subprocess.check_output([aide, "state", "get", "mode"], text=True), (
                     "the second location cleared the active project mode"
                 )
                 call("POST", route + "/compact", {})
@@ -157,7 +157,7 @@ def main(opencode, aide):
                     args.append(f"--agent={agent}")
                 return subprocess.check_output(args, text=True)
 
-            assert "eco" in state("mode"), "compaction cleared the active project mode"
+            assert "swarm" in state("mode"), "compaction cleared the active project mode"
             assert "running" in state("status", session), "session was never registered"
             call("DELETE", route)
             eventually(lambda: "No state found" in state("status", session),

@@ -1,9 +1,3 @@
----
-sidebar_label: Built-in Skills
-sidebar_position: 2
-title: Built-in Skills
----
-
 # Built-in Skills
 
 AIDE ships with 24 built-in skills covering the full development lifecycle. Each skill is a markdown file that injects structured instructions when triggered.
@@ -50,7 +44,7 @@ Creates a test suite with coverage verification following TDD principles.
 
 ### implement
 
-TDD implementation — makes failing tests pass.
+Implements the code needed to make failing tests pass.
 
 |              |                                                                                        |
 | ------------ | -------------------------------------------------------------------------------------- |
@@ -70,7 +64,7 @@ Iteratively fixes build, lint, and type errors until the build is clean.
 
 ### verify
 
-Full QA validation — tests, lint, types, and debug artifact checks.
+Runs tests, lint and type checks, then checks for debug artifacts.
 
 |              |                                                                                     |
 | ------------ | ----------------------------------------------------------------------------------- |
@@ -97,7 +91,7 @@ Analyzes codebase patterns and surfaces static analysis findings.
 
 ### assess-findings
 
-Triages static analysis findings — reads actual code, accepts noise, keeps genuine issues.
+Reads the code behind each finding, filters out false positives and keeps genuine issues.
 
 |              |                                                                                                                                                             |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -127,7 +121,7 @@ Spawns N parallel agents with SDLC pipeline per story using git worktrees.
 
 ### autopilot
 
-Full autonomous execution — keeps working until all tasks are verified complete.
+Works autonomously until it has verified every task.
 
 |              |                                                                                                 |
 | ------------ | ----------------------------------------------------------------------------------------------- |

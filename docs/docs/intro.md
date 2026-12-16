@@ -1,47 +1,46 @@
----
-sidebar_position: 1
-slug: /
----
-
 # Introduction
 
-AIDE (AI Development Environment) is a plugin that adds multi-agent orchestration, persistent memory, and intelligent workflows to your AI coding assistant. It supports **Claude Code** and **OpenCode** through a shared core with platform-specific adapters.
+[Install AIDE](getting-started/index.md), open your project and work as usual. Ask your coding agent to fix a bug, add a feature or explain some code. You can start with the task you already have in mind.
 
-## What AIDE does
+AIDE works best when you [turn off your harness’s automatic memory](getting-started/index.md#let-aide-manage-memory). That way, your agent gets one set of saved facts when you start a new session.
 
-1. **Remembers context** across sessions with persistent memory and decisions
-2. **Orchestrates agents** with swarm mode, spawning parallel workers with full SDLC pipelines
-3. **Indexes your code** using tree-sitter for fast symbol search across your codebase
-4. **Surveys codebase structure** discovering modules, tech stack, entry points, and change hotspots
-5. **Analyses code quality** with 5 built-in static analysers (complexity, coupling, secrets, clones, security)
-6. **Activates skills** by keyword with fuzzy matching -- 24 built-in workflows for testing, debugging, reviewing, and more
+Suppose you ask your agent to add a date filter to a CSV export. With AIDE, it can [trace the code](features/code-indexing.md) from the export button to the function that writes each row. Reading just the relevant functions leaves more room in the conversation for your requirements and tests.
 
-## Key features
+## Decisions and memories
 
-- **Persistent memory**: Memories and decisions auto-inject at session start and survive across sessions
-- **Swarm mode**: Spawn N parallel agents, each running a full SDLC pipeline (design, test, implement, verify, docs)
-- **Code indexing**: Tree-sitter-based symbol search across TypeScript, JavaScript, Go, Python, Rust, and more
-- **Static analysis**: Detect complexity, coupling, hardcoded secrets, duplicated code, and security issues without external tools
-- **Codebase survey**: Discover modules, tech stack, entry points, and high-change files automatically
-- **Skills system**: Markdown files that inject context when triggered by keywords with fuzzy matching
-- **Multi-platform**: Works with Claude Code and OpenCode through a shared core
+A **decision** tells your agent what the project requires and why. A **memory** saves a useful fact that would otherwise need explaining again.
 
-## How it works
+For the export, you might record a [project decision](features/decisions.md).
 
-```bash
-# Spawn 3 parallel agents to implement a feature
-swarm 3 implement the dashboard
+> Record our decision to use UTC for export dates so everyone gets the same rows regardless of their time zone.
 
-# Store a preference for future sessions
-remember that I prefer vitest for testing
+Then save something you discovered while testing as a [memory](features/memory.md).
 
-# Next session, AIDE auto-injects your preferences
-what testing framework should I use?
-# => "Based on your preferences, you prefer vitest for testing."
-```
+> Remember that the month-end test fixture includes an order placed exactly at midnight UTC.
 
-## Next steps
+When you return to the project, AIDE can bring both into the new session. Your agent has the rule to follow and a useful test case to check.
 
-- [Getting Started](/docs/getting-started/) -- Install AIDE for your platform
-- [Features](/docs/features/memory) -- Learn about memory, code indexing, and static analysis
-- [Skills](/docs/skills/) -- See all 24 built-in skills
+## AIDE Loom
+
+You might prefer short reviews, while your team expects every export change to include a boundary test. [AIDE Loom](features/loom.md) brings your preferences and your team’s guidance into the session alongside the project’s decisions.
+
+For the CSV export, your agent can check that dates use UTC, look for a midnight test and give you a short review. Your teammates can choose their own review style without changing the project rules.
+
+## Code review
+
+When you have a change ready, ask for a [code review](skills/built-in.md#review). Your agent can check the patch against recorded decisions and look for bugs or missing tests.
+
+> Review this change against our UTC decision. What happens to an order placed at midnight on the last day of the month?
+
+## Assess findings
+
+If [static analysis](features/static-analysis.md) has already flagged issues, ask your agent to [assess the findings](skills/built-in.md#assess-findings). It reads the code behind each warning and checks whether the issue matters in your project.
+
+> Assess findings in the export code. Which warnings could affect this change? Explain each one before dismissing anything.
+
+## Where to go next
+
+- [Get started](getting-started/index.md) with your coding agent.
+- [Explore an existing project](getting-started/existing-project.md) to find entry points and dependencies.
+- [Reuse your team’s standards](features/blueprints.md) when starting a new project.
+- [Open the Dashboard](features/status-dashboard.md) to browse decisions, memories and findings.

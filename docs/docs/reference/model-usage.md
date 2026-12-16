@@ -1,14 +1,10 @@
----
-title: Model usage accounting
----
-
 # Model usage accounting
 
 Aide reports captured model usage alongside text estimates and recorded aide work. These answer different questions: what the host reported consuming, what text aide prepared or observed, and what operations aide performed. Task correctness still requires its own verification evidence. None of these measurements alone proves savings.
 
 ## Where to see it
 
-Run `aide token stats --session=<full-session-id> --details` or add `--json` to inspect `accounting.model_usage`. In aide-web, open **Telemetry → Tokens → Accounting**. Overview has a compact model-usage link when evidence exists. Date/session filters apply to the same report in every view. The existing activity chart continues to show estimated result text; it is not a chart of model usage.
+Run `aide token stats --session=<full-session-id> --details` or add `--json` to inspect `accounting.model_usage`. In the Dashboard, open **Telemetry → Tokens → Accounting**. Overview has a compact model-usage link when evidence exists. Date/session filters apply to the same report in every view. The existing activity chart continues to show estimated result text; it is not a chart of model usage.
 
 The version 1 report contains `observations`, `conflicts`, `invalid`, and `by_source`. Each source group identifies its host, adapter source, optional model/provider, timing coverage and counters. Each available counter contains `tokens` and `observations`. For example, 1,234 input tokens over 1 of 2 recorded observations means the other observation has unknown input. It does not mean 50% of all model calls were captured. Absent fields mean unknown; reported zero remains zero. Some hosts substitute zero for missing provider data.
 
