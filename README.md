@@ -151,6 +151,7 @@ Skills are markdown workflows triggered by keywords. Type naturally — trigger 
 ## CLI Reference
 
 ```bash
+aide doctor                               # Diagnose setup and project issues
 aide status                               # System dashboard
 aide code index                           # Index codebase symbols
 aide code search "getUser"                # Search symbols
@@ -240,10 +241,14 @@ bun install && bun run build
 claude --plugin-dir /path/to/aide
 
 # OpenCode
-bunx @jmylchreest/aide-plugin@latest install --project
+(cd packages/opencode-plugin && bun run copy-src)
+bun src/cli/index.ts install opencode --project --plugin-path .
 ```
 
 ## Troubleshooting
+
+Run `aide doctor` in the project for read-only checks and suggested next steps.
+Use `aide doctor --json` for automation. [Doctor reference](docs/docs/reference/cli.md#doctor)
 
 ```bash
 aide version                              # Check binary

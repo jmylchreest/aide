@@ -1,6 +1,6 @@
 {
   "name": "aide",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "AI Development Environment - Multi-agent orchestration for Claude Code, OpenCode, and Codex CLI",
   "type": "module",
   "workspaces": [
@@ -26,7 +26,7 @@
   "license": "MIT",
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/which": "^3.0.4",
     "@typescript-eslint/eslint-plugin": "^8.75.0",
     "@typescript-eslint/parser": "^8.75.0",

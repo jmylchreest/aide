@@ -18,6 +18,8 @@ import {
   mkdirSync,
   existsSync,
   utimesSync,
+  symlinkSync,
+  linkSync,
 } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
@@ -43,6 +45,7 @@ describe("syncMcpServers", () => {
   let projectDir: string;
 
   beforeEach(() => {
+    vi.stubEnv("CODEX_HOME", undefined);
     projectDir = mkdtempSync(join(tmpdir(), "aide-mcp-project-"));
     tempHome = mkdtempSync(join(tmpdir(), "aide-mcp-home-"));
     const configHome = join(tempHome, "xdg-config");
@@ -57,6 +60,72 @@ describe("syncMcpServers", () => {
     vi.unstubAllEnvs();
     rmSync(projectDir, { recursive: true, force: true });
     rmSync(tempHome, { recursive: true, force: true });
+  });
+
+  it("distinguishes switching Codex profiles from deleting a synced server", async () => {
+    const { syncMcpServers } = await import("../core/mcp-sync.js");
+    const first = join(tempHome, ".codex");
+    const second = join(tempHome, "second");
+    mkdirSync(first);
+    mkdirSync(second);
+    writeFileSync(join(first, "config.toml"), '[mcp_servers.example]\ncommand = "example"\n');
+    const sync = () => syncMcpServers("codex", projectDir).user.serverNames;
+    expect(sync()).toEqual(["example"]);
+    const profile = join(second, "config.toml");
+    const empty = "[features]\nhooks = true\n";
+    writeFileSync(profile, empty);
+    const newer = new Date(Date.now() + 60_000);
+    utimesSync(profile, newer, newer);
+    vi.stubEnv("CODEX_HOME", second);
+    expect(sync()).toEqual(["example"]);
+    expect(readFileSync(profile, "utf8")).toContain("mcp_servers.example");
+    // Delete immediately, before another sync can observe the written server.
+    writeFileSync(profile, empty);
+    utimesSync(profile, newer, newer);
+    expect(sync()).toEqual([]);
+  });
+
+  it.each(["direct", "alias", "linked file"])("keeps overlapping Codex scopes isolated (%s)", async (mode) => {
+    const { syncMcpServers } = await import("../core/mcp-sync.js");
+    const dir = join(projectDir, ".codex");
+    mkdirSync(dir);
+    const alias = join(tempHome, "alias");
+    if (mode === "alias") symlinkSync(dir, alias, "junction");
+    vi.stubEnv("CODEX_HOME", mode === "direct" ? dir : alias);
+    const profile = join(dir, "config.toml");
+    const original = '[mcp_servers.projectonly]\ncommand = "project"\n';
+    writeFileSync(profile, original);
+    if (mode === "linked file") {
+      mkdirSync(alias);
+      linkSync(profile, join(alias, "config.toml"));
+    }
+    writeFileSync(join(tempHome, ".claude.json"), JSON.stringify({
+      mcpServers: { useronly: { command: "user" } },
+    }));
+    const result = syncMcpServers("codex", projectDir);
+    expect(result.user.serverNames).not.toContain("projectonly");
+    expect(result.project.serverNames).not.toContain("useronly");
+    expect(readFileSync(profile, "utf8")).toBe(original);
+  });
+
+  it("does not propagate deletions or overwrite a broken CODEX_HOME config", async () => {
+    const { syncMcpServers } = await import("../core/mcp-sync.js");
+    const dir = join(tempHome, "custom");
+    mkdirSync(dir);
+    vi.stubEnv("CODEX_HOME", dir);
+    const path = join(dir, "config.toml");
+    writeFileSync(path, '[mcp_servers.example]\ncommand = "example"\n');
+    syncMcpServers("codex", projectDir);
+    const canonical = join(tempHome, ".aide", "config", "mcp.json");
+    const journal = join(tempHome, ".aide", "config", "mcp-sync.journal.json");
+    const original = readFileSync(canonical, "utf8");
+    expect(JSON.parse(original).mcpServers.example.command).toBe("example");
+    const snapshot = readFileSync(journal, "utf8");
+    writeFileSync(path, "[broken");
+    expect(syncMcpServers("codex", projectDir).user.modified).toBe(false);
+    expect(readFileSync(path, "utf8")).toBe("[broken");
+    expect(readFileSync(canonical, "utf8")).toBe(original);
+    expect(readFileSync(journal, "utf8")).toBe(snapshot);
   });
 
   it("preserves native and mixed OpenCode MCP entries and settings when importing a server", async () => {

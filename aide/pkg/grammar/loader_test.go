@@ -92,6 +92,11 @@ func TestWithVersionEmpty(t *testing.T) {
 
 func TestCompositeLoaderLoadBuiltin(t *testing.T) {
 	cl := NewCompositeLoader(WithAutoDownload(false))
+	t.Cleanup(func() {
+		if err := cl.Close(); err != nil {
+			t.Errorf("close grammar loader: %v", err)
+		}
+	})
 
 	for _, name := range []string{"go", "python", "typescript", "tsx", "javascript", "rust", "java", "c", "cpp", "zig"} {
 		t.Run(name, func(t *testing.T) {

@@ -10,6 +10,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -551,7 +552,7 @@ func GlobalFilePath() string {
 func loadJSONFile(k *koanf.Koanf, path string) error {
 	if err := k.Load(file.Provider(path), json.Parser()); err != nil {
 		// Missing file is fine; only surface real parse errors.
-		if !strings.Contains(err.Error(), "no such file") {
+		if !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("loading %s: %w", path, err)
 		}
 	}
