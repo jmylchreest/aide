@@ -1,0 +1,73 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.000
+All terminal and browser footage was captured live in an isolated environment.
+
+00:00:04.000 --> 00:00:30.880
+We’re starting with an empty Git repository.
+
+00:00:30.880 --> 00:00:42.800
+The project now has a purpose we can pick up in a later session.
+
+00:00:42.800 --> 00:01:09.200
+What standards can we reuse before writing any code?
+
+00:01:09.200 --> 00:01:34.800
+How the team runs its services is part of the project brief.
+
+00:01:34.800 --> 00:01:47.360
+The project has a purpose and 39 inherited decisions.
+
+00:01:47.333 --> 00:02:04.213
+A simple greeting gets interesting when the next service stops answering.
+
+00:02:04.213 --> 00:02:18.693
+A predictable failure makes the next run easy to compare.
+
+00:02:18.693 --> 00:02:45.733
+The failure pattern starts over with each greeting.
+
+00:02:45.733 --> 00:03:13.893
+Every attempt stays visible, even when a response never arrives.
+
+00:03:13.893 --> 00:03:45.013
+Recording the behaviour we want to verify later.
+
+00:03:45.013 --> 00:04:00.603
+Starting a fresh conversation brings the project decisions back into view.
+
+00:04:00.603 --> 00:04:35.243
+5 new decisions sit alongside 39 inherited conventions.
+
+00:04:35.250 --> 00:04:59.010
+Codex starts from the decisions saved in the previous chapter.
+
+00:04:59.010 --> 00:05:22.730
+Following the greeting from the handler to the mock.
+
+00:05:22.750 --> 00:05:35.310
+The Findings tab shows the results of AIDE’s static checks.
+
+00:05:35.310 --> 00:05:51.230
+Codex compares the reported findings with our decisions and checks for other gaps.
+
+00:05:51.230 --> 00:06:08.550
+Tracing the slow request through the code index.
+
+00:06:08.550 --> 00:06:31.510
+Checking what’s still open after the fixes and tests.
+
+00:06:31.500 --> 00:07:01.180
+What will a colleague need to run this from a fresh checkout?
+
+00:07:01.180 --> 00:07:35.980
+Making sure a teammate will find the current design in the log.
+
+00:07:36.000 --> 00:07:48.880
+Calls five and nine succeed. Every attempt stays visible.
+
+00:07:48.916 --> 00:07:53.336
+A teammate clones the repository into a fresh OpenCode profile.
+
+00:07:53.336 --> 00:08:12.056
+OpenCode receives the project context from a fresh clone, without the original chat.

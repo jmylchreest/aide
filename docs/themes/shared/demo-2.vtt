@@ -1,0 +1,34 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.000
+All terminal and browser footage was captured live in an isolated environment.
+
+00:00:04.000 --> 00:00:42.960
+A fresh clone of AIDE v0.2.5, with its own history and team decisions.
+
+00:00:42.960 --> 00:00:56.960
+The project brings its decisions along with the code.
+
+00:00:57.000 --> 00:01:18.160
+Tracing a download from the caller to the shared HTTP client.
+
+00:01:18.160 --> 00:01:36.920
+Checking which other requests share the same retry policy.
+
+00:01:36.916 --> 00:01:58.236
+A passing suite can still miss a caller’s configuration.
+
+00:01:58.236 --> 00:02:09.686
+The new test fails on the original code.
+
+00:02:09.666 --> 00:02:22.866
+The team records how the delay limit should work.
+
+00:02:22.866 --> 00:02:38.776
+A new Codex conversation starts with the saved decisions.
+
+00:02:38.750 --> 00:02:53.990
+Checking the implementation against the saved decision.
+
+00:02:53.990 --> 00:03:05.360
+The same package now passes, including the regression test.

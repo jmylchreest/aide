@@ -381,6 +381,11 @@ if (!preview) {
     if (existsSync(output + "/" + file))
       throw Error("Preview asset in published output: " + file);
 }
+for (const file of ["demos/index.html", "recordings.js", "demos.js", "demos.css",
+  ...["demo-1", "demo-2"].flatMap(id => ["mp4", "webp", "vtt"].map(ext => id + "." + ext)),
+]) {
+  if (!existsSync(output + "/" + file)) throw Error("Missing demo asset " + file);
+}
 const manifest = JSON.parse(read(output + "/docs/manifest.json"));
 if (manifest.latest !== versions[0]) throw Error("Incorrect default manual");
 for (const [release, slugs] of pages) {

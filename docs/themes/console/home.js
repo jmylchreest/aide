@@ -239,6 +239,22 @@ function choose(i) {
   selected = i;
   tune(i);
   outcome(i);
+  const demos = document.getElementById("watch-demos");
+  const scene = [
+    "existing/trace",
+    "new/start",
+    "new/review",
+    "new/design",
+    null,
+    "existing/recall",
+    null,
+  ][i];
+  if (demos && scene) {
+    const link = document.createElement("a");
+    link.href = demos.href + "#" + scene;
+    link.textContent = "▶ Watch chapter";
+    $(".outcome div").prepend(link);
+  }
 }
 all(".key").forEach((el, i) => (el.onclick = () => choose(i)));
 wireDeck(choose);

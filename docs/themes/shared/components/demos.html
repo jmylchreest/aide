@@ -1,0 +1,25 @@
+<link rel="stylesheet" href="{{ base_path }}demos.css">
+<section class="walks" aria-labelledby="demos-title">
+ <div class="walk-heading">
+  <h1 id="demos-title">AIDE in <em>action</em></h1>
+  <div class="walk-picker" aria-label="Select a walkthrough">
+   <a href="#new">New project</a>
+   <a href="#existing">Existing project</a>
+  </div>
+ </div>
+ <p class="walk-intro"></p>
+ <div class="walk-grid">
+  <div class="walk-screen">
+   <video preload="none" playsinline controls aria-label="Walkthrough"><track kind="captions" srclang="en" label="English narration"></video>
+   <button class="walk-play"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 3L21 12 6 21Z"/></svg><span></span></button>
+  </div>
+  <aside class="walk-list" aria-label="Video chapters">
+    <div class="walk-index">Chapters <span></span></div>
+    <ol></ol>
+  </aside>
+  <div class="walk-meta"><span></span><a class="walk-link">Copy chapter link</a></div>
+ </div>
+ <noscript><a href="{{ base_path }}demo-1.mp4">Watch the new project demo</a> · <a href="{{ base_path }}demo-2.mp4">Watch the existing project demo</a></noscript>
+</section>
+<script src="{{ base_path }}recordings.js"></script>
+<script src="{{ base_path }}demos.js"></script>

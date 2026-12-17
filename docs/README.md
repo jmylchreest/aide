@@ -38,6 +38,18 @@ Open **Menu** in Lens or Console to try **Palette** and **Typography**. The cont
 
 Run `bun site.ts build console` or `bun site.ts build lens` to check a theme without the controls. The build fails if preview assets appear in the output.
 
+## Update the recordings
+
+The site serves the finished walkthroughs from `themes/shared/` at
+[`/demos/`](https://jmylchreest.github.io/aide/demos/). Run `bun start` to
+[preview the player](http://127.0.0.1:8484/aide/preview/demos/).
+
+To replace both videos from a local recording workspace, run
+`bun preview/demos/stage.ts` from `docs/` with FFmpeg and ffprobe installed.
+It reads `../scripts/hello-aide/hello-aide-preview/{demo-1,demo-2}/` and
+updates the MP4s, posters, captions and chapter timings. Check both videos
+before committing those assets. The Pages build uses the committed files.
+
 ## Edit the manual
 
 Edit Markdown under `manual/` for the development edition at `/docs/v/next/`. Use one H1 for the title and relative Markdown links such as `../features/memory.md`. The overview uses `intro.md` and section introductions use `index.md`. The version menu stays on the same chapter where possible and labels links to the overview otherwise.

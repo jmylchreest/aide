@@ -316,3 +316,7 @@ body.console {
     transform: perspective(180cqw) rotateX(10deg) scale(0.94);
   }
 }
+
+#watch-demos { gap: 8px; font-weight: 600; white-space: nowrap; }
+#watch-demos span { color: var(--accent); font-size: .85em; }
+.console .actions:has(#watch-demos) { flex-wrap: wrap; gap: 10px clamp(15px, 1.7vw, 28px); }

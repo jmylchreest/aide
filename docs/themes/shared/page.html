@@ -2,6 +2,8 @@
 {% block body %}
 {% if title == "AIDE Dashboard" %}
 {% include "components/web.html" %}
+{% elif title == "AIDE demos" %}
+{% include "components/demos.html" %}
 {% else %}
 <article class="standing"><h1>{{ title }}</h1>{{ content|safe }}</article>
 {% endif %}
