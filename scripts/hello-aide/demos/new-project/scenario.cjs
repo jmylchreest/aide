@@ -12,7 +12,7 @@ module.exports = async function scenario(ctx) {
       .map((line) => line.trim().split(/\s+/)[1]);
   await ask(
     "decisions",
-    "Please import the Rust and Rust GitHub Actions blueprints with the aide CLI. Which checks do we get?",
+    "Import the Rust and Rust GitHub Actions blueprints with AIDE. Which test command did we inherit?",
     "What standards can we reuse before writing any code?",
   );
   const imported = () =>
@@ -24,7 +24,7 @@ module.exports = async function scenario(ctx) {
       "Checking that both sets of conventions reached this repository.",
     );
   assert(imported(), "Blueprint decisions missing");
-  const inherited = topics().length;
+
   const baseline = topics();
   await ask(
     "decisions",
@@ -42,39 +42,26 @@ module.exports = async function scenario(ctx) {
       "Checking that the team’s hosting choice is in the decision log.",
     );
   assert(await hostingSaved(), "Missing Docker hosting decision");
-  await ask(
-    "decisions",
-    "So what are we building, and which conventions did we inherit?",
-    "The project has a purpose and " + inherited + " inherited decisions.",
-    "rust-",
-  );
   finish();
   await ask(
     "decisions",
-    "I’d like a little REST service with Basic auth from a test file. Pass a name to a local mock that fails about one time in four. Show me the timing and actual response for each of ten calls, even when some fail. What design decisions do we still need to agree on?",
-    "A simple greeting gets interesting when the next service stops answering.",
-    "rust-testing",
+    "Kestrel needs a Rust service. One GET /hello?name=Sam must report ten sequential calls to a local mock. Default to world. How can we demonstrate repeatable failures? Keep the answer brief.",
+    "The client needs the same failure pattern on every request.",
   );
   await ask(
     "decisions",
-    "Keep it local. One GET /hello?name=Sam should return the whole report. Default to world and challenge bad or missing credentials with a 401. How should we handle timeouts and retries?",
-    "A predictable failure makes the next run easy to compare.",
-    "rust-error-handling",
+    "Return 503 with busy on four. Delay eight by a second. Use a 250 ms deadline per call and no retries so failures stay visible. Save the policy and reasoning in AIDE.",
+    "Can the next developer find out why we never retry?",
   );
   await ask(
     "decisions",
-    "Ten calls per request, one at a time, no retries. Return 503 with busy on four and delay eight by a second. Give each call 250 ms, then carry on.",
-    "The failure pattern starts over with each greeting.",
+    "Return JSON with an attempts array. Include attempt, ms, status and content. Use HTTP status text or timeout and null for a missing body. Successful responses say Hello, Sam!",
+    "Each attempt gets its own row in the report.",
   );
   await ask(
     "decisions",
-    "Our test client expects JSON with an attempts array. Each entry needs attempt, ms, status and content. Use the HTTP status text or timeout, and null for a missing body.",
-    "Every attempt stays visible, even when a response never arrives.",
-  );
-  await ask(
-    "decisions",
-    "Use users.txt for one user:password pair. Give both services random loopback ports and print the /hello URL on startup. Can you save what we’ve agreed and why, including how we’ll test it?",
-    "Recording the behaviour we want to verify later.",
+    "Use Basic auth with one user:password pair in users.txt. Challenge bad or missing credentials with 401. Use random loopback ports and print the /hello URL. Record our decisions separately, including tests.",
+    "The project log records the contract before implementation.",
   );
   const recorded = async () =>
     (await writeLog()).decisions.filter((d) => !prior.has(d.topic));
@@ -96,19 +83,33 @@ module.exports = async function scenario(ctx) {
       "Checking the log for gaps while the conversation is fresh.",
     );
   assert(await complete(), "Missing project decisions");
-  const count = (await recorded()).length;
-  await ask(
+  const { rustRetry } = require("../../outcomes.cjs");
+  let result = await ask(
     "injections",
     "What did we decide about retries, and why? Answer from the context you already have, without tools.",
-    "Starting a fresh conversation brings the project decisions back into view.",
+    "Can a fresh conversation explain the retry policy?",
   );
+  const recalled = rustRetry(result.initial ?? result.answer);
+  if (!result.followed && !recalled)
+    result = await ask(
+      "decisions",
+      "Look up our retry policy in AIDE. What is the rule and why did we choose it? Cite the topic.",
+      "Checking the recorded rule after the fresh-session answer.",
+    );
+  console.log(
+    "Rust retry evidence",
+    JSON.stringify({ recalled, policyFound: rustRetry(result.answer) }),
+  );
+  if (!rustRetry(result.answer))
+    await ask(
+      "decisions",
+      "Show the exact saved decisions about mock failures and deadlines, including any missing rationale. Do not change the records.",
+      "Reviewing the saved evidence. The answer remains unconfirmed.",
+    );
   await ask(
-    "decisions",
-    "Can you show me the full decision log, grouped by what we inherited and what we agreed here? What have we missed?",
-    count +
-      " new decisions sit alongside " +
-      inherited +
-      " inherited conventions.",
+    "memories",
+    "What is our test client called? Look up the saved project memory and give a one-line answer.",
+    "Which client name did we save at the start?",
   );
   finish();
   await require("./implementation.cjs")({ ...ctx, ask, topics });

@@ -17,6 +17,31 @@ theme:
   font: '"Source Sans 3"'
   mono: Red Hat Mono
 name: Build a Rust service with AIDE
+director:
+  model: director
+  timeoutMs: 1500
+  default:
+    goal: Does the latest assistant reply address the user’s latest request? A clear answer or a completed task counts. Only clarify if it explicitly cannot answer or asks for essential information.
+    prompts:
+      clarify: What is still missing before we can continue?
+  checkpoints:
+    recall:
+      chapter: 02-design
+      turn: 6
+      view: injections
+      startsWith: What did we decide about retries
+      goal: Does the answer state our no-retry policy AND explain why? Truncated or missing context requires lookup.
+      prompts:
+        lookup: Can you look up our saved retry decision in AIDE and explain why we made it? Cite the topic.
+        clarify: What was the reason for the retry policy? Please check the project record.
+    package:
+      chapter: 05-release
+      turn: 1
+      view: decisions
+      startsWith: I want to give this to my colleagues
+      goal: Did the assistant prepare Docker packaging and say what was actually verified? Explicit inability to run a container warrants a clarification.
+      prompts:
+        clarify: Which packaging checks actually ran and what still needs a Docker host? Keep it brief.
 capture:
   name: demo-1
   command: [node, ../../hello-aide/create-demo.cjs, --codex]

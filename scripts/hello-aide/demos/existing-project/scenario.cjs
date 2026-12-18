@@ -86,7 +86,7 @@ async function record(ctx) {
   const { ref, revision } = ctx.source;
   await ask(
     "survey",
-    "I’ve just joined the team. Can you survey this repo and give me a quick tour? Where should I start?",
+    "I’ve just joined. A grammar download stalls. Use the AIDE survey to show where to start. Keep it brief.",
     `A fresh clone of AIDE ${ref === revision ? revision.slice(0, 12) : ref}, with its own history and team decisions.`,
   );
   if (!hasMap())
@@ -100,7 +100,7 @@ async function record(ctx) {
   checkTeam(initial);
   await ask(
     "decisions",
-    "What conventions has the team already agreed on that I should know before changing anything?",
+    "Which shared decision should guide a portable retry test? Cite the relevant project rule.",
     "The project brings its decisions along with the code.",
     "cross-platform",
   );
@@ -108,12 +108,12 @@ async function record(ctx) {
 
   await ask(
     "code",
-    "A grammar download sometimes takes longer than expected. Where does it go when the server is busy?",
+    "Use the AIDE index to trace a busy-server response from the grammar downloader to the retry delay function.",
     "Tracing a download from the caller to the shared HTTP client.",
   );
   await ask(
     "code",
-    "Who else uses that retry logic? What could we break if we changed it?",
+    "Who else uses that retry logic? Show one indexed reference and the risk of changing it.",
     "Checking which other requests share the same retry policy.",
   );
   finish();
@@ -132,7 +132,7 @@ async function record(ctx) {
 
   await ask(
     "decisions",
-    "Before we touch the code, can you record our decision? The limit applies to every wait, including the first. Keep the jitter and retry count.",
+    "Record a project decision before the fix. The limit applies to every wait, including the first. Keep the jitter and retry count.",
     "The team records how the delay limit should work.",
   );
   if (!(await saved(initial)))
@@ -142,11 +142,25 @@ async function record(ctx) {
       "A future session needs the reasoning too.",
     );
   assert(await saved(initial), "No new retry decision");
-  await ask(
+  let result = await ask(
     "injections",
-    "I’m picking up the retry issue. What did we agree to change, and what should stay the same?",
-    "A new Codex conversation starts with the saved decisions.",
+    "I’m picking up the retry issue. What did we agree to change, and what should stay the same? Cite the decision.",
+    "Can a fresh session recover the constraint and what must stay unchanged?",
   );
+  const { goRetry } = require("../../outcomes.cjs");
+  const recalled = goRetry(result.initial ?? result.answer);
+  if (!result.followed && !recalled)
+    result = await ask(
+      "decisions",
+      "Check the saved retry decision. What is the exact constraint, including the parts we should leave unchanged?",
+      "Checking the stored decision before editing the client.",
+    );
+  console.log(
+    "Go retry evidence",
+    JSON.stringify({ recalled, policyFound: goRetry(result.answer) }),
+  );
+  if (!goRetry(result.answer))
+    throw Error("Retry constraint remains unconfirmed after lookup");
   finish();
 
   await ask(

@@ -34,7 +34,7 @@ module.exports = async function report({
   await movie.shot(
     title,
     "",
-    "Our HTTP checks passed. We saw a 401 and the Basic challenge, a 503 on four, a timeout on eight and eight greetings. How does that compare with the decisions?",
+    "From the saved decisions, predict the outcomes of calls four, eight and nine. Give one line per call.",
     "GET /hello?name=AIDE\n\nWithout credentials → " +
       rejected +
       "\nWith credentials → " +

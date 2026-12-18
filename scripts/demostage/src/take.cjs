@@ -22,8 +22,16 @@ async function openTake(plan, options) {
     directory = join(parent, "capture");
     const [program, ...args] = plan.capture.command;
     console.log("Live take:", directory);
+    const env = { ...process.env };
+    delete env.DEMOSTAGE_DIRECTOR;
+    if (options.director)
+      env.DEMOSTAGE_DIRECTOR = JSON.stringify({
+        mode: options.director,
+        config: plan.director,
+      });
     const child = spawn(program, [...args, "--capture", directory], {
       cwd: plan.base,
+      env,
       stdio: "inherit",
     });
     // A cancelled render must not leave a paid recording running.

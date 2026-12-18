@@ -253,6 +253,7 @@ async function main() {
       repository: { type: "string" },
       ref: { type: "string" },
       out: { type: "string" },
+      director: { type: "string" },
       live: { type: "boolean" },
       take: { type: "string" },
       validate: { type: "boolean" },
@@ -260,7 +261,7 @@ async function main() {
   });
   if (positionals.length !== 1)
     throw Error(
-      "Usage: demostage demo.yaml [--validate] [--live | --take directory] [--out directory] [--repository path] [--ref revision]",
+      "Usage: demostage demo.yaml [--validate] [--live | --take directory] [--director shadow|guided] [--out directory] [--repository path] [--ref revision]",
     );
   const plan = load(positionals[0], values);
   plan.destination = values.out || "renders";
@@ -268,7 +269,18 @@ async function main() {
     console.log("Validated", plan.scenes.length, "scenes");
     return;
   }
+  if (
+    values.director &&
+    (!plan.director ||
+      !plan.capture ||
+      !["shadow", "guided"].includes(values.director))
+  )
+    throw Error("Choose shadow or guided for a configured capture");
+  if (values.director === "guided" && !values.live)
+    throw Error("Guided mode requires --live");
   plan.take = await openTake(plan, values);
+  if (values.director === "shadow" && values.take)
+    return require("./director.cjs").replay(plan);
   const home = fs.mkdtempSync(join(tmpdir(), "demo-"));
   const env = {
     HOME: home,

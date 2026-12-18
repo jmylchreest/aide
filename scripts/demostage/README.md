@@ -184,3 +184,42 @@ bun run record examples/aide-tour.yaml --repository /path/to/repo --ref main
 ## Development
 
 Run `bun run test` and `bun run check`. Update `src/schema.cjs` and run `bun run schema` to regenerate the editor schema. The checkout test exercises a local Git fixture. No tests require network access.
+
+## Experiment with Director
+
+The default script works without a model. Its retry checks already ask for evidence when recall is incomplete. Director can choose a more specific follow-up from a YAML checkpoint. It cannot write commands, change checks or mark a run successful.
+
+Start a trusted local chat server supporting structured JSON responses at `http://127.0.0.1:19374/v1/chat/completions` with model alias `director`. Override `director.endpoint` and `director.model` in YAML as needed. Use a warm model and measure latency before filming. A local server could still log or forward data. Only use approved footage. Requests include the goal, recovery prompts and up to 2,600 characters of terminal text with best-effort redaction.
+
+```sh
+bun run record examples/live-new.yaml --take renders/live/take-1-paced --director shadow
+bun run record examples/live-existing.yaml --live --director shadow
+bun run record examples/live-new.yaml --live --director guided
+```
+
+Use an existing capture directory for replay. Shadow replay reads final left-pane images with Tesseract, skips the clone and test runner, and writes `renders/shadow-*/report.json`. OCR can miss text. Replay never starts the producer. Live shadow logs suggestions to `capture/director.jsonl` without sending them. Guided mode can ask once per matched turn. Live producers receive `DEMOSTAGE_DIRECTOR` as JSON containing mode and config and must implement the hook. See `directTurn` in [director.cjs](src/director.cjs) and its [AIDE adapter](../hello-aide/create-demo.cjs).
+
+```yaml
+director:
+  model: director
+  timeoutMs: 1500
+  checkpoints:
+    recall:
+      view: injections
+      startsWith: What did we decide about retries
+      chapter: 02-design
+      turn: 6
+      goal: Does the reply explain both the policy and its reason?
+      prompts:
+        lookup: Please check the project record and cite the decision.
+```
+
+The first matching view and prompt prefix wins. Older captures without prompts use view, chapter and one-based turn. Only shadow mode evaluates the optional `default` goal and prompts. Guided mode skips unmatched turns without calling the model. A timeout, invalid response, `abstain` or `continue` leaves the script in control. The live AIDE examples allow 1.5 seconds per decision. Remove `default` to check only named turns.
+
+## Publish chapters
+
+Run `node src/chapters.cjs renders/take-XXXXXX` after rendering. FFmpeg embeds English captions and chapter titles in `chapters-*/part-N.mp4`. FFprobe checks the result. The master stays untouched. The optional second argument sets the duration limit in seconds (default 480). Longer recordings split between scenes. Shorten any single scene that cannot fit.
+
+## Check coordination
+
+With the AIDE CLI on PATH, run `bun run record examples/loom.yaml` or `bun run record examples/swarm-check.yaml`. These use disposable profiles. Both require Git. Swarm also uses jq. Its concurrent shell workers exercise coordination and merges. Assistant scheduling, autonomous problem solving and conflict resolution require a separate harness test. Run `AIDE_RELEASE=/path/to/bin bun run test` to include both CLI checks. The directory should contain the aide executable.

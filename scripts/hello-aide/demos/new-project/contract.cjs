@@ -107,7 +107,7 @@ async function verifyService(child, user) {
 module.exports = async function contract({ ask, project, env, check }) {
   await ask(
     "decisions",
-    "Before handing this over, check the decision log against the code. One authenticated GET /hello should return the entire report, with ten mock calls numbered afresh for each request. Update any earlier decisions that still describe a separate client, a single forwarded response or a global counter. Keep the reasoning.",
+    "Compare the decision log with the implementation. Correct any stale decisions about the single report or per-request counter. Preserve the reasoning.",
     "Making sure a teammate will find the current design in the log.",
   );
   for (let i = 0; i < 3; i++) {

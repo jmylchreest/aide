@@ -239,8 +239,37 @@ async function run() {
     flags.capture,
   );
   let chapter = 0;
-  const show = (view, ...args) =>
-    movie.shot(chapters[chapter][1], url + view, ...args);
+  const director =
+    flags.capture && process.env.DEMOSTAGE_DIRECTOR
+      ? JSON.parse(process.env.DEMOSTAGE_DIRECTOR)
+      : null;
+  const show = async (view, ...args) => {
+    const title = chapters[chapter][1];
+    const result = await movie.shot(title, url + view, ...args);
+    if (!director || !result?.answer) return result;
+    return require("../demostage/src/director.cjs").directTurn({
+      ...director,
+      prompt: args[0],
+      view,
+      answer: result.answer,
+      record: (event) =>
+        require("node:fs").appendFileSync(
+          join(out, "director.jsonl"),
+          JSON.stringify({ chapter: chapters[chapter][0], ...event }) + "\n",
+        ),
+      ask: async (prompt) =>
+        (
+          await movie.shot(
+            title,
+            url + "decisions",
+            prompt,
+            "",
+            "",
+            "Checking the project record before continuing.",
+          )
+        ).answer,
+    });
+  };
   const finish = () => movie.finish(...chapters[chapter++]);
 
   const dashboard = (view) =>
@@ -320,7 +349,7 @@ async function run() {
   } else {
     await show(
       "status",
-      "Before we start, can you show me the complete AIDE instance info, including every field?",
+      "Which project is AIDE connected to? Answer in one line.",
       "$ mkdir hello-aide && cd hello-aide\n$ git init -q\n\nMCP → instance_info",
       "project   hello-aide\nversion   " + version + "\nstatus    connected",
       "We’re starting with an empty Git repository.",
@@ -330,10 +359,10 @@ async function run() {
 
     await show(
       "memories",
-      "Let’s call this Hello AIDE. It’s a little Hello World example in Rust. Remember that for next time.",
+      "Remember that Hello AIDE is a small Rust service and its test client is called Kestrel.",
       "$ aide memory list",
       purpose,
-      "The project now has a purpose we can pick up in a later session.",
+      "AIDE stores a project fact we can look up later.",
     );
     const memories = await dashboard("memories");
     assert(memories.memories.some((m) => /rust|hello world/i.test(m.content)));

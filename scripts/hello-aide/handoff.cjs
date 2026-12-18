@@ -149,7 +149,9 @@ module.exports = async function handoff({
       env: { HOME: guest, TMPDIR: guest, PATH: "/usr/bin:/bin" },
       encoding: "utf8",
     });
-  await save("A teammate clones the repository into a fresh OpenCode profile.");
+  await save(
+    "We exported the decisions to Git and enabled auto-import. A teammate clones the repository.",
+  );
   const { url, version } = await instance(guest);
   tail = await require("./tail.cjs")(movie.page, url + "injections", version);
   let answer = await type(

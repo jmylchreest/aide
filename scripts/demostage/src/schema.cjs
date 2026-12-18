@@ -134,12 +134,43 @@ const common = {
 };
 const action = object({ pane: id, ...common, ...actionTypes }, ["pane"]);
 action.oneOf = Object.keys(actionTypes).map((key) => ({ required: [key] }));
+const prompts = {
+  type: "object",
+  propertyNames: { pattern: "^(?!(?:continue|abstain)$)[a-z][a-z0-9_-]*$" },
+  additionalProperties: string,
+};
+const selector = { goal: string, prompts };
+const director = object(
+  {
+    model: string,
+    timeoutMs: { type: "integer", minimum: 1, maximum: 10000 },
+    endpoint: {
+      ...string,
+      pattern: "^http://(127[.]0[.]0[.]1|\\[::1\\])(:[0-9]+)?/",
+    },
+    default: object(selector, ["goal", "prompts"]),
+    checkpoints: dictionary(
+      object(
+        {
+          ...selector,
+          chapter: string,
+          turn: { type: "integer", minimum: 1 },
+          view: string,
+          startsWith: string,
+        },
+        ["chapter", "turn", "view", "startsWith", "goal", "prompts"],
+      ),
+    ),
+  },
+  ["model", "timeoutMs", "checkpoints"],
+);
 const schema = {
   $schema: "http://json-schema.org/draft-07/schema#",
   title: "DemoStage scenario",
   ...object(
     {
       version: { const: 1 },
+      director,
       pacing,
       name: string,
       project: object(

@@ -23,7 +23,7 @@ module.exports = function capture(directory) {
     fs.appendFileSync(events, JSON.stringify(event) + "\n");
   }
   return {
-    shot({ title, route, takeaway, shots, revealAt, reading, image }) {
+    shot({ title, route, takeaway, shots, revealAt, reading, image, prompt }) {
       const frames = shots.map(([terminal, seconds, dashboard], position) => {
         last = terminal;
         return {
@@ -33,7 +33,7 @@ module.exports = function capture(directory) {
         };
       });
       const view = route.split("/").at(-1) || "report";
-      write({ title, view, takeaway, reading, frames });
+      write({ title, view, takeaway, reading, frames, prompt });
     },
     terminal: () => last,
     finish: (chapter, title) => write({ chapter, title }),

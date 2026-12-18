@@ -17,6 +17,30 @@ theme:
   font: '"Source Sans 3"'
   mono: Red Hat Mono
 name: Fix a retry bug with AIDE
+director:
+  model: director
+  timeoutMs: 1500
+  default:
+    goal: Does the latest assistant reply address the user’s latest request? A clear answer or a completed task counts. Only clarify if it explicitly cannot answer or asks for essential information.
+    prompts:
+      clarify: What is still missing before we can continue?
+  checkpoints:
+    recall:
+      chapter: 04-recall
+      turn: 2
+      view: injections
+      startsWith: I’m picking up the retry issue
+      goal: Does the answer explicitly cover the first wait cap, unchanged jitter and unchanged retry count?
+      prompts:
+        lookup: Check the recorded AIDE decision for the retry issue. What must change and what stays unchanged?
+    impact:
+      chapter: 02-trace
+      turn: 2
+      view: code
+      startsWith: Who else uses that retry logic
+      goal: Does the response identify another affected caller and the risk of a change?
+      prompts:
+        clarify: Show one concrete reference from another caller and explain its risk.
 capture:
   name: demo-2
   command: [node, ../../hello-aide/create-demo.cjs, --codex, --existing]

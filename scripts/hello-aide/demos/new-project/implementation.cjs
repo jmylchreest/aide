@@ -19,11 +19,6 @@ module.exports = async function implementation({
     "Codex starts from the decisions saved in the previous chapter.",
     "rust-",
   );
-  await ask(
-    "code",
-    "Can you index the Rust code and walk me through a request?",
-    "Following the greeting from the handler to the mock.",
-  );
   if (!build())
     await ask(
       "code",
@@ -34,7 +29,7 @@ module.exports = async function implementation({
   finish();
   await ask(
     "findings",
-    "Can you run a full AIDE scan of the Rust sources? Just show me what the analysers reported.",
+    "Run a full AIDE scan of the Rust sources. Group the reported findings by severity and test or production code.",
     "The Findings tab shows the results of AIDE’s static checks.",
   );
   const scan = terminal("aide findings list").trim();
@@ -61,7 +56,7 @@ module.exports = async function implementation({
   }
   await ask(
     "code",
-    "Where do we make the downstream call? Can you trace what happens when it times out?",
+    "Use the AIDE code index to trace the timeout. Which line lets call nine run after eight times out?",
     "Tracing the slow request through the code index.",
   );
   await ask(

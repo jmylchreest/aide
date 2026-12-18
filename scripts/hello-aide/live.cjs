@@ -230,6 +230,15 @@ module.exports = async function live(
         const ready = shots.length - 1;
         return {
           shots,
+          answer:
+            text
+              .split(/^› /m)
+              .filter((part) => !part.startsWith("Ask Codex to do anything"))
+              .at(-1)
+              ?.split("\n")
+              .slice(1)
+              .join("\n")
+              .trim() || text,
           reading: {
             start,
             submitted,

@@ -85,7 +85,7 @@ module.exports = async function film(
       turn && !guest && route.endsWith("/injections")
         ? await require("./tail.cjs")(page, route, version)
         : null;
-    const { shots, revealAt, reading } =
+    const { shots, revealAt, reading, answer } =
       guest ||
       (turn ? await turn(question, route.endsWith("/code"), tail) : {});
     if (tail) shots.at(-1)[2] = await tail.finish();
@@ -130,6 +130,7 @@ module.exports = async function film(
       }
       if (
         shots &&
+        !recording &&
         repoName !== "aide" &&
         route.endsWith("/decisions") &&
         !filter
@@ -144,8 +145,8 @@ module.exports = async function film(
     }
     if (!route && !guest) image = (await page.screenshot()).toString("base64");
 
-    if (recording)
-      return recording.shot({
+    if (recording) {
+      recording.shot({
         title,
         route,
         takeaway,
@@ -153,7 +154,10 @@ module.exports = async function film(
         revealAt,
         reading,
         image,
+        prompt: question,
       });
+      return { answer };
+    }
     if (shots) {
       const duration = Math.round(
         shots.reduce((n, [, seconds]) => n + seconds, 0) * 1000,
@@ -211,7 +215,7 @@ module.exports = async function film(
         await stage.screenshot({ path: join(home, name) });
         frames.push(`file '${name}'\nduration ${seconds}`);
       }
-      return;
+      return { answer };
     }
     const duration = Math.max(
       5000,
