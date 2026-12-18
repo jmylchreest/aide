@@ -15,8 +15,6 @@ allowed-tools: Bash(./.aide/bin/aide decision set *) Bash(./.aide/bin/aide decis
 
 # Decision Mode
 
-**Recommended model tier:** smart (opus) - this skill requires complex reasoning
-
 Formal decision-making workflow for architectural and technical choices.
 
 ## Purpose

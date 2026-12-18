@@ -21,8 +21,6 @@ triggers:
 
 # Code Search
 
-**Recommended model tier:** balanced (sonnet) - this skill performs straightforward operations
-
 Locate definitions and caller candidates during debugging, review, and refactoring,
 then inspect the current source needed for the task. Choose tools by the evidence
 needed; there is no mandatory navigation step before reading a small file or a

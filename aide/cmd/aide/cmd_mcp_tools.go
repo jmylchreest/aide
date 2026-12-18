@@ -50,7 +50,7 @@ type MemoryAddInput struct {
 }
 
 type StateGetInput struct {
-	Key     string `json:"key" jsonschema:"State key: 'mode', 'modelTier', 'activeSkill', or custom keys"`
+	Key     string `json:"key" jsonschema:"State key: 'mode', 'activeSkill', or custom keys"`
 	AgentID string `json:"agent_id,omitempty" jsonschema:"Agent ID for per-agent state (e.g., 'abc123'). Omit for global state."`
 }
 
@@ -285,7 +285,7 @@ State is managed by orchestration hooks, not directly settable via tools.`,
 		Description: `List all state values (global and per-agent).
 
 Returns JSON array of all current state entries including:
-- Global state (mode, modelTier, etc.)
+- Global state (mode, activeSkill, etc.)
 - Per-agent state (prefixed with "agent:<id>:")
 
 Use agent_id parameter to filter to a specific agent's state only.`,

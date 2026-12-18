@@ -10,8 +10,6 @@ triggers:
 
 # Worktree Resolution
 
-**Recommended model tier:** balanced (sonnet) - this skill performs straightforward operations
-
 Merge the run's completed worker branches into the orchestrator's target after testing.
 Read the run's recorded `baseBranch` into `target` and validate the local branch with
 `git show-ref --verify "refs/heads/$target"`. Resolve in its clean checkout.

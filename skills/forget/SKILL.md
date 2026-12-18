@@ -22,8 +22,6 @@ allowed-tools: Bash(./.aide/bin/aide memory *)
 
 # Forget
 
-**Recommended model tier:** balanced (sonnet) - this skill performs straightforward operations
-
 Manage outdated, incorrect, or obsolete memories by soft-deleting (tagging with `forget`) or hard-deleting them.
 
 ## Find the records

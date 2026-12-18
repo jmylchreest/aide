@@ -378,7 +378,6 @@ async function processSubagentStart(
   log?.debug(`SubagentStart: registering type=${type}`);
 
   // Register agent in aide-memory
-  // Note: modelTier is NOT stored - model instructions are injected into context instead
   log?.start("registerAgent");
   setAgentState(cwd, agent_id, "status", "running");
   setAgentState(cwd, agent_id, "type", type);

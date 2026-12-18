@@ -17,8 +17,6 @@ allowed-tools: Bash(./.aide/bin/aide memory add *) Bash(./.aide/bin/aide memory 
 
 # Memorise
 
-**Recommended model tier:** balanced (sonnet) - this skill performs straightforward operations
-
 Capture what we learn while developing, debugging, testing, reviewing, and using the project. Memories preserve experiences and feedback that can inform future decisions. Use `decide` for deliberate project choices about features or processes, and for personal instructions the user wants future sessions to follow.
 
 ## How to Store
