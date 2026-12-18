@@ -1,14 +1,12 @@
 import { ProjectSessionsPage } from "./pages/ProjectSessionsPage";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { ClipboardProvider } from "@/context/ClipboardContext";
 import { AppLayout } from "./layout/AppLayout";
 import { InstancesPage } from "./pages/InstancesPage";
 import { StatusPage } from "./pages/StatusPage";
 import { MemoriesPage } from "./pages/MemoriesPage";
 import { DecisionsPage } from "./pages/DecisionsPage";
-import { TasksPage } from "./pages/TasksPage";
 import { MessagesPage } from "./pages/MessagesPage";
-import { StatePage } from "./pages/StatePage";
 import { CodePage } from "./pages/CodePage";
 import { FindingsPage } from "./pages/FindingsPage";
 import { SurveyPage } from "./pages/SurveyPage";
@@ -31,9 +29,15 @@ export default function App() {
               <Route path="status" element={<StatusPage />} />
               <Route path="memories" element={<MemoriesPage />} />
               <Route path="decisions" element={<DecisionsPage />} />
-              <Route path="tasks" element={<TasksPage />} />
+              <Route
+                path="tasks"
+                element={<Navigate replace to="../swarm?view=tasks" />}
+              />
               <Route path="messages" element={<MessagesPage />} />
-              <Route path="state" element={<StatePage />} />
+              <Route
+                path="state"
+                element={<Navigate replace to="../swarm?view=state" />}
+              />
               <Route path="code" element={<CodePage />} />
               <Route path="findings" element={<FindingsPage />} />
               <Route path="survey" element={<SurveyPage />} />

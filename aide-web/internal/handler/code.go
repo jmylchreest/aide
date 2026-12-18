@@ -2,14 +2,17 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/go-chi/chi/v5"
 	"github.com/jmylchreest/aide/aide-web/internal/instance"
 	"github.com/jmylchreest/aide/aide/pkg/grpcapi"
 )
@@ -23,21 +26,23 @@ type CodeStatsOutput struct {
 
 // CodeSearchJSON returns JSON symbol search results.
 func (h *Handler) CodeSearchJSON(w http.ResponseWriter, r *http.Request) {
-	inst := h.getInstance(r)
-	if inst == nil {
+	project, _ := url.PathUnescape(chi.URLParam(r, "project"))
+	inst, release, err := h.analysisInstance(project)
+	if err != nil {
 		http.Error(w, `{"symbols":[]}`, http.StatusNotFound)
 		return
 	}
+	defer release()
 	query := r.URL.Query().Get("q")
 	if query == "" {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"symbols":[]}`)
+		_, _ = io.WriteString(w, `{"symbols":[]}`)
 		return
 	}
 	client := inst.Client()
 	if client == nil {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"symbols":[]}`)
+		_, _ = io.WriteString(w, `{"symbols":[]}`)
 		return
 	}
 	limit := int32(100)
@@ -61,21 +66,28 @@ func (h *Handler) CodeSearchJSON(w http.ResponseWriter, r *http.Request) {
 		resp, err := client.Code.Search(r.Context(), &grpcapi.CodeSearchRequest{Query: query, Limit: limit})
 		if err != nil {
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, `{"symbols":[]}`)
+			_, _ = io.WriteString(w, `{"symbols":[]}`)
 			return
 		}
 		symbols = resp.Symbols
 	}
 	w.Header().Set("Content-Type", "application/json")
-	fmt.Fprint(w, `{"symbols":[`)
-	for i, s := range symbols {
-		if i > 0 {
-			fmt.Fprint(w, ",")
-		}
-		fmt.Fprintf(w, `{"name":%q,"kind":%q,"language":%q,"file":%q,"line":%d,"signature":%q}`,
-			s.Name, s.Kind, s.Language, s.FilePath, s.StartLine, s.Signature)
+	type symbol struct {
+		Name      string `json:"name"`
+		Kind      string `json:"kind"`
+		Language  string `json:"language"`
+		File      string `json:"file"`
+		Line      int    `json:"line"`
+		Signature string `json:"signature"`
 	}
-	fmt.Fprint(w, `]}`)
+	rows := make([]symbol, 0, len(symbols))
+	for _, s := range symbols {
+		rows = append(rows, symbol{s.Name, s.Kind, s.Language, s.FilePath, int(s.StartLine), s.Signature})
+	}
+	_ = json.NewEncoder(w).Encode(struct {
+		Symbols []symbol `json:"symbols"`
+	}{rows})
+
 }
 
 func localSource(root, file string) bool {
@@ -120,10 +132,11 @@ func (h *Handler) APICodeTopReferences(ctx context.Context, input *struct {
 	Limit   int    `query:"limit" minimum:"1" maximum:"50" default:"10"`
 	Kind    string `query:"kind"`
 }) (*TopReferencesOutput, error) {
-	inst := h.findInstance(input.Project)
-	if inst == nil {
-		return nil, huma.Error404NotFound("instance not found")
+	inst, release, scopeErr := h.analysisInstance(input.Project)
+	if scopeErr != nil {
+		return nil, scopeErr
 	}
+	defer release()
 	cs := inst.CodeStore()
 	if cs == nil {
 		return nil, huma.Error503ServiceUnavailable("instance not connected")
@@ -148,10 +161,11 @@ func (h *Handler) APICodeTopReferences(ctx context.Context, input *struct {
 func (h *Handler) APIListCode(ctx context.Context, input *struct {
 	Project string `path:"project"`
 }) (*CodeStatsOutput, error) {
-	inst := h.findInstance(input.Project)
-	if inst == nil {
-		return nil, huma.Error404NotFound("instance not found")
+	inst, release, scopeErr := h.analysisInstance(input.Project)
+	if scopeErr != nil {
+		return nil, scopeErr
 	}
+	defer release()
 	out := &CodeStatsOutput{}
 	out.Body.Available = inst.Status() == instance.StatusConnected
 	return out, nil
@@ -170,10 +184,11 @@ type CodeIndexOutput struct {
 func (h *Handler) APIRunCodeIndex(ctx context.Context, input *struct {
 	Project string `path:"project"`
 }) (*CodeIndexOutput, error) {
-	inst := h.findInstance(input.Project)
-	if inst == nil {
-		return nil, huma.Error404NotFound("instance not found")
+	inst, release, scopeErr := h.analysisInstance(input.Project)
+	if scopeErr != nil {
+		return nil, scopeErr
 	}
+	defer release()
 	client := inst.Client()
 	if client == nil {
 		return nil, huma.Error503ServiceUnavailable("instance not connected")
@@ -214,10 +229,11 @@ func (h *Handler) APIReadFile(ctx context.Context, input *struct {
 	Project string `path:"project"`
 	Path    string `query:"path" required:"true"`
 }) (*ReadFileOutput, error) {
-	inst := h.findInstance(input.Project)
-	if inst == nil {
-		return nil, huma.Error404NotFound("instance not found")
+	inst, release, scopeErr := h.analysisInstance(input.Project)
+	if scopeErr != nil {
+		return nil, scopeErr
 	}
+	defer release()
 
 	// Security: resolve and ensure the path stays within project root
 	root := inst.ProjectRoot()

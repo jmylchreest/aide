@@ -1,4 +1,5 @@
 ---
+import favicon from "../../../../docs/themes/console/favicon.svg?url";
 interface Props {
   title?: string;
 }
@@ -10,10 +11,10 @@ const { title = "aide-web" } = Astro.props;
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href={favicon} />
     <title>{title}</title>
   </head>
-  <body>
+  <body class="dark">
     <slot />
   </body>
 </html>

@@ -6,11 +6,11 @@
   --write: #b49afc;
   --out: #ffd76e;
   font:
-    15px/1.45 "Source Sans 3",
+    14px/1.45 var(--body-face),
     sans-serif;
   font-variant-numeric: tabular-nums;
 }
-.sessions :is(button, select, input) {
+.sessions :is(button, select, input):not(.session-heading button, .control) {
   font: inherit;
   color: inherit;
   background: none;
@@ -38,7 +38,7 @@
 }
 .sessions h2 {
   font:
-    700 26px "AIDE Dots Soft",
+    700 1.35rem var(--heading-face),
     monospace;
   margin: 0;
 }
@@ -51,6 +51,9 @@
 }
 .sessions p {
   margin: 12px 0;
+}
+.sessions .session-heading small {
+  margin-right: auto;
 }
 .sessions .session-heading,
 .sessions .usage-legend {
@@ -82,7 +85,7 @@
 .sessions .session-row > :last-child {
   text-align: right;
 }
-.sessions button {
+.sessions button:not(.session-heading button, .control) {
   border: 0;
   padding: 0;
 }

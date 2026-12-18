@@ -19,10 +19,11 @@ type StatusOutput struct {
 func (h *Handler) APIGetStatus(ctx context.Context, input *struct {
 	Project string `path:"project"`
 }) (*StatusOutput, error) {
-	inst := h.findInstance(input.Project)
-	if inst == nil {
-		return nil, huma.Error404NotFound("instance not found")
+	inst, release, scopeErr := h.analysisInstance(input.Project)
+	if scopeErr != nil {
+		return nil, scopeErr
 	}
+	defer release()
 
 	out := &StatusOutput{}
 	out.Body.Status = string(inst.Status())
@@ -101,10 +102,11 @@ type GrammarInfo struct {
 func (h *Handler) APIGetDetailedStatus(ctx context.Context, input *struct {
 	Project string `path:"project"`
 }) (*DetailedStatusOutput, error) {
-	inst := h.findInstance(input.Project)
-	if inst == nil {
-		return nil, huma.Error404NotFound("instance not found")
+	inst, release, scopeErr := h.analysisInstance(input.Project)
+	if scopeErr != nil {
+		return nil, scopeErr
 	}
+	defer release()
 	client := inst.Client()
 	if client == nil {
 		return nil, huma.Error503ServiceUnavailable("instance not connected")

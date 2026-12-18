@@ -4,12 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os/exec"
+	"io"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/jmylchreest/aide/aide/pkg/store"
 )
 
@@ -35,7 +36,7 @@ type SwarmIntegration struct {
 
 type IntegrationOutput struct{ Body SwarmIntegration }
 
-var objectID = regexp.MustCompile("^[0-9a-f]{40}([0-9a-f]{24})?$")
+var objectID = regexp.MustCompile("^[0-9a-f]{40}$")
 
 // The orchestrator identifies the submitted revisions. Only Git can establish
 // reachability, even after the worker branches and worktrees are removed.
@@ -49,33 +50,56 @@ func integration(ctx context.Context, root, record string) (out SwarmIntegration
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	git := func(args ...string) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"--no-replace-objects", "--no-lazy-fetch"}, args...)...)
-		cmd.Dir = root
-		return cmd
-	}
-	ref := "refs/heads/" + out.Target
-	if git("check-ref-format", ref).Run() != nil {
+	repo, err := git.PlainOpenWithOptions(root, &git.PlainOpenOptions{EnableDotGitCommonDir: true})
+	if err != nil {
 		return out
 	}
-	head, err := git("show-ref", "--hash", "--verify", ref).Output()
-	if err != nil || !objectID.MatchString(strings.TrimSpace(string(head))) {
+	ref := plumbing.NewBranchReferenceName(out.Target)
+	if ref.Validate() != nil {
 		return out
 	}
-	out.Head = strings.TrimSpace(string(head))
-	for i := range out.Workers {
-		w := &out.Workers[i]
-		if !objectID.MatchString(w.Commit) || len(w.Commit) != len(out.Head) {
+	head, err := repo.Reference(ref, true)
+	if err != nil {
+		return out
+	}
+	out.Head = head.Hash().String()
+	// Traverse the target history once for all workers. Incomplete history
+	// and timeouts cannot establish that a revision is absent.
+	pending := make(map[plumbing.Hash][]int)
+	for i, w := range out.Workers {
+		if !objectID.MatchString(w.Commit) {
 			continue
 		}
-		err := git("merge-base", "--is-ancestor", w.Commit, out.Head).Run()
-		var exit *exec.ExitError
-		switch {
-		case err == nil:
-			w.Inclusion = "included"
-		case errors.As(err, &exit) && exit.ExitCode() == 1:
-			w.Inclusion = "unconfirmed"
+		hash := plumbing.NewHash(w.Commit)
+		if _, err := repo.CommitObject(hash); err == nil {
+			pending[hash] = append(pending[hash], i)
 		}
+	}
+	if len(pending) == 0 {
+		return out
+	}
+	history, err := repo.Log(&git.LogOptions{From: head.Hash()})
+	if err != nil {
+		return out
+	}
+	defer history.Close()
+	for len(pending) > 0 && ctx.Err() == nil {
+		commit, err := history.Next()
+		if errors.Is(err, io.EOF) {
+			for _, indices := range pending {
+				for _, i := range indices {
+					out.Workers[i].Inclusion = "unconfirmed"
+				}
+			}
+			break
+		}
+		if err != nil {
+			break
+		}
+		for _, i := range pending[commit.Hash] {
+			out.Workers[i].Inclusion = "included"
+		}
+		delete(pending, commit.Hash)
 	}
 	return out
 }

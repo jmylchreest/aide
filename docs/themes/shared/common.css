@@ -1,3 +1,5 @@
+@import "./aide-theme.css";
+
 * {
   box-sizing: border-box;
 }
@@ -6,18 +8,10 @@ html {
   scrollbar-gutter: stable both-edges;
 }
 body {
-  --bg: #faf6ed;
-  --ink: #2d251f;
-  --accent: #aa3b17;
-  --surface: #fffcf4;
-  --active: #9b78ff;
-  --muted: color-mix(in srgb, var(--ink) 78%, var(--bg));
-  --line: color-mix(in srgb, var(--ink) 23%, transparent);
   --type: Fraunces;
   --spacing: -0.046em;
   --weight: 500;
   --control-height: 44px;
-  --control-radius: 8px;
   --control-font: 15px;
   --measure: min(89vw, 1540px);
   margin: 0;
@@ -27,13 +21,6 @@ body {
     400 16px/1.5 Inter,
     system-ui,
     sans-serif;
-}
-body.dark {
-  --bg: #201c19;
-  --ink: #fff4de;
-  --surface: #2e2721;
-  --accent: #ffad7a;
-  color-scheme: dark;
 }
 a,
 button,
@@ -455,42 +442,6 @@ h1 {
   }
 }
 
-#brand {
-  --wordmark-height: 32px;
-}
-.wordmark {
-  display: block;
-  aspect-ratio: 3;
-  height: var(--wordmark-height);
-  background: currentColor;
-  mask: url("square-regular.svg") center/contain no-repeat;
-  flex: none;
-}
-@media (max-width: 700px) {
-  #brand {
-    --wordmark-height: 23px;
-  }
-}
-@media (max-width: 365px) {
-  #brand {
-    --wordmark-height: 20px;
-  }
-}
-
-#version {
-  font:
-    500 12px/1.3 Inter,
-    system-ui,
-    sans-serif;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  color: var(--muted);
-  padding: 2px 0 2px 14px;
-  border-left: 1px solid var(--line);
-}
-.signature {
-  gap: 14px;
-}
 .locator {
   display: inline-flex;
   align-items: center;
@@ -1013,16 +964,4 @@ article details[open] summary {
   .console .hero-comparison label:first-child {
     display: none;
   }
-}
-
-.prism-brand svg {
-  height: var(--wordmark-height);
-  max-width: 24vw;
-  width: auto;
-  stroke: none;
-  overflow: visible;
-  filter: saturate(1.26) brightness(0.78) drop-shadow(0 0.5px 1.4px #37212755);
-}
-.dark .prism-brand svg {
-  filter: drop-shadow(0 0 2px #ffd59a30);
 }

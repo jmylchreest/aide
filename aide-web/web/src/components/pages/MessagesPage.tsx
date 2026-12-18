@@ -90,9 +90,7 @@ export function MessagesPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <strong>{m.from}</strong>
                 <span className="text-aide-accent">→</span>
-                <strong>
-                  {m.to || "Everyone"} · {m.type}
-                </strong>
+                <strong>{m.to || "Everyone"}</strong>
                 <Badge
                   label={m.type}
                   variant={typeVariant[m.type.toLowerCase()] ?? "muted"}

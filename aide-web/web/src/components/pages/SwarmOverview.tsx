@@ -12,11 +12,11 @@ import {
 } from "@/lib/swarm";
 import type { SwarmTaskUpdate as Task } from "@/lib/types";
 
-function useIntegration(project: string, session: string | null) {
+function useIntegration(project: string, session: string | null, live: boolean) {
   const [data, setData] = useState<Integration>();
   const [error, setError] = useState(false);
   useEffect(() => {
-    if (session === null) return;
+    if (session === null || !live) return;
     const id = session;
     let stopped = false;
     let timer: number;
@@ -40,7 +40,7 @@ function useIntegration(project: string, session: string | null) {
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [project, session]);
+  }, [project, session,live]);
   return { data, error };
 }
 
@@ -171,14 +171,16 @@ export function SwarmOverview({
   project,
   session,
   tasks,
+  live,
   status,
 }: {
   project: string;
   session: string | null;
   tasks: Task[];
+  live:boolean;
   status: string;
 }) {
-  const { data, error } = useIntegration(project, session);
+  const { data, error } = useIntegration(project, session,live);
   const groups = groupTasks(tasks);
   const [selection, select] = useState<string>();
   const [query, search] = useState(""),
@@ -192,19 +194,11 @@ export function SwarmOverview({
         <span className="text-aide-text-muted">
           {done} of {tasks.length} tasks done
         </span>
-        <span
-          className={
-            status === "open"
-              ? "ml-auto text-xs text-aide-green"
-              : "ml-auto text-xs text-aide-yellow"
-          }
-        >
-          {status === "open" ? "● Live" : status}
-        </span>
+        {live && status!=="open" && <small role="status">{status}</small>}
       </div>
       {!groups.length && (
         <p className="py-6 text-aide-text-muted">
-          {status === "open"
+          {(!live || status === "open")
             ? "No tasks in this view yet."
             : "Waiting for task updates…"}
         </p>

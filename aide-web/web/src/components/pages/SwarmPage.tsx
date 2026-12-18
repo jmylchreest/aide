@@ -1,7 +1,12 @@
-import { Link as RouteLink } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
+import { LiveTailButton } from "../shared/LiveTailButton";
+import { FilterBar } from "../shared/FilterBar";
+import { Inspector } from "../shared/Inspector";
+import { matchFields } from "@/lib/review";
+import { TasksPage } from "./TasksPage";
+import { StatePage } from "./StatePage";
 import { SwarmOverview } from "./SwarmOverview";
 import { useEffect, useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
 import { api } from "@/lib/api";
 import { useApi } from "@/hooks/use-api";
 import {
@@ -35,7 +40,16 @@ export function SwarmPage() {
 }
 
 function ProjectSwarm({ project }: { project: string }) {
-  const [pane, setPane] = useState<Pane>("overview");
+  const [params, setParams] = useSearchParams();
+  const pane =
+    (Object.keys(PANE_LABEL) as Pane[]).find((k) => k === params.get("view")) ??
+    "overview";
+  const manage = (pane === "tasks" || pane === "state") && params.has("manage");
+  const [live, setLive] = useState(true);
+  function switchView(next: Pane, edit = false) {
+    setParams(edit ? { view: next, manage: "1" } : { view: next });
+    setLive(true);
+  }
   // Selection is a single state: clicking a parent header selects the
   // whole swarm; clicking an agent narrows further. Either being empty
   // means "everything for this project".
@@ -56,25 +70,27 @@ function ProjectSwarm({ project }: { project: string }) {
   );
 
   useEffect(() => {
+    if (!live) return;
     const timer = window.setInterval(refreshAgents, 10000);
     return () => window.clearInterval(timer);
-  }, [refreshAgents]);
+  }, [refreshAgents, live]);
 
   const solo = "(orchestrator / solo)";
   const sessionId = parentSession === solo ? "" : parentSession;
   const { tasks, status: tasksStatus } = useWatchSwarmTasks({
+    enabled: live,
     project,
   });
   const { messages, status: messagesStatus } = useWatchSwarmMessages({
     project,
     parentSession: sessionId || undefined,
     agent: selectedAgent || undefined,
-    enabled: pane === "messages",
+    enabled: live && !manage && pane === "messages",
   });
   const { entries: stateEntries, status: stateStatus } = useWatchSwarmState({
     project,
     agent: selectedAgent || undefined,
-    enabled: pane === "state",
+    enabled: live && !manage && pane === "state",
   });
 
   // Keep the project stream open so task-only workers stay discoverable.
@@ -157,22 +173,17 @@ function ProjectSwarm({ project }: { project: string }) {
   };
 
   return (
-    <div className="flex flex-col xl:flex-row gap-6 h-full">
-      <div className="w-full xl:w-[215px] shrink-0 xl:border-r border-aide-border xl:pr-4">
+    <div className="flex flex-col lg:flex-row gap-6 h-full">
+      <div className="w-full lg:w-[185px] shrink-0 lg:border-r border-aide-border lg:pr-4">
         <div className="flex flex-wrap gap-2 items-center justify-between mb-3">
           <h2 className="text-sm font-semibold flex items-center gap-2">
             <Network className="w-4 h-4" />
             Swarms
           </h2>
-          <nav
-            className="flex gap-4 my-2 text-sm text-aide-accent"
-            aria-label="Project coordination"
-          >
-            <RouteLink to="../tasks">Shared tasks ↗</RouteLink>
-            <RouteLink to="../state">Agent state ↗</RouteLink>
-          </nav>
+
           <button
-            className="text-xs text-aide-text-muted hover:text-aide-text"
+            className="control"
+            aria-label="Refresh agents"
             onClick={refreshAgents}
             title="Refresh agent list"
           >
@@ -274,20 +285,39 @@ function ProjectSwarm({ project }: { project: string }) {
 
       <div className="w-full flex-1 min-w-0">
         <div className="flex flex-wrap gap-2 items-center justify-between mb-3">
-          <div className="flex flex-wrap gap-1">
+          <div className="view-switch" role="group" aria-label="Swarm views">
             {(Object.keys(PANE_LABEL) as Pane[]).map((p) => (
               <button
                 key={p}
-                onClick={() => setPane(p)}
-                className={`px-3 py-1 text-xs rounded ${
-                  pane === p
-                    ? "bg-aide-accent/10 text-aide-accent font-semibold"
-                    : "text-aide-text-muted hover:text-aide-text"
-                }`}
+                onClick={() => switchView(p)}
+                aria-pressed={pane === p}
               >
                 {PANE_LABEL[p]}
               </button>
             ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {(pane === "tasks" || pane === "state") && (
+              <button
+                className="control"
+                onClick={() => switchView(pane, !manage)}
+              >
+                {manage ? "Back to workers" : "Manage project " + pane}
+              </button>
+            )}
+            {!manage && (
+              <LiveTailButton
+                active={live}
+                onToggle={() => setLive((v) => !v)}
+                status={
+                  pane === "state"
+                    ? stateStatus
+                    : pane === "messages"
+                      ? messagesStatus
+                      : tasksStatus
+                }
+              />
+            )}
           </div>
           {selectedAgent && controllable && (
             <div className="flex items-center gap-1 text-xs">
@@ -343,123 +373,130 @@ function ProjectSwarm({ project }: { project: string }) {
             project={project}
             session={run}
             tasks={visibleTasks}
+            live={live}
             status={tasksStatus}
           />
         )}
-        {pane === "tasks" && (
-          <TasksPane tasks={visibleTasks} status={tasksStatus} />
-        )}
-        {pane === "messages" && (
-          <MessagesPane messages={messages} status={messagesStatus} />
-        )}
-        {pane === "state" && (
-          <StatePane entries={stateEntries} status={stateStatus} />
+        {manage ? (
+          pane === "tasks" ? (
+            <TasksPage />
+          ) : (
+            <StatePage />
+          )
+        ) : (
+          pane !== "overview" && (
+            <WorkerRecords
+              key={JSON.stringify([pane, parentSession, selectedAgent])}
+              pane={pane}
+              rows={
+                pane === "tasks"
+                  ? visibleTasks.map((t) => ({
+                      id: t.id,
+                      title: t.title,
+                      group: t.status,
+                      meta: t.claimed_by || "Unassigned",
+                      content: t.result || "No result reported yet.",
+                      extra: t.worktree,
+                      time: t.completed_at || t.claimed_at || t.created_at,
+                    }))
+                  : pane === "messages"
+                    ? messages.map((m) => ({
+                        id: String(m.id),
+                        title: m.from + " → " + (m.to || "Everyone"),
+                        group: m.type || "Message",
+                        meta: m.content,
+                        content: m.content,
+                        extra: m.priority,
+                        time: m.created_at,
+                      }))
+                    : stateEntries.map((e) => ({
+                        id: e.key,
+                        title: e.key.split(":").pop() || e.key,
+                        group:
+                          e.agent ||
+                          (e.key.startsWith("agent:")
+                            ? e.key.split(":")[1]
+                            : "Project"),
+                        meta: e.value || "—",
+                        content: e.value || "—",
+                        extra: e.key,
+                        time: e.updated_at,
+                      }))
+              }
+            />
+          )
         )}
       </div>
     </div>
   );
 }
-
-function TasksPane({
-  tasks,
-  status,
-}: {
-  tasks: import("@/lib/types").SwarmTaskUpdate[];
-  status: string;
-}) {
-  return (
-    <div>
-      <p className="text-xs text-aide-text-muted mb-2">
-        Stream: <code>{status}</code> · {tasks.length} updates
-      </p>
-      <ul className="space-y-1 text-xs">
-        {tasks.map((t) => (
-          <li
-            key={t.id}
-            className="flex items-center justify-between px-2 py-1 rounded hover:bg-aide-bg-elevated"
-          >
-            <span className="flex-1 truncate">
-              <span className="font-mono text-aide-text-muted mr-2">
-                {t.status}
-              </span>
-              {t.title}
-            </span>
-            {t.claimed_by && (
-              <span className="ml-2 text-aide-text-muted">
-                {t.claimed_by.slice(0, 8)}
-              </span>
-            )}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
+interface WorkerRecord {
+  id: string;
+  title: string;
+  group: string;
+  meta: string;
+  content: string;
+  extra?: string;
+  time?: string;
 }
-
-function MessagesPane({
-  messages,
-  status,
-}: {
-  messages: import("@/lib/types").SwarmMessageUpdate[];
-  status: string;
-}) {
-  return (
-    <div>
-      <p className="text-xs text-aide-text-muted mb-2">
-        Stream: <code>{status}</code> · {messages.length} messages
-      </p>
-      <ul className="space-y-1 text-xs">
-        {messages.map((m) => (
-          <li
-            key={m.id}
-            className="px-2 py-1 rounded hover:bg-aide-bg-elevated"
-          >
-            <div className="flex items-center justify-between text-aide-text-muted">
-              <span>
-                {m.from} → {m.to || "*"} {m.priority === "high" && "·high"}
-              </span>
-              <span>{formatTimestamp(m.created_at)}</span>
-            </div>
-            <div className="mt-0.5">{m.content}</div>
-          </li>
-        ))}
-      </ul>
-    </div>
+function WorkerRecords({ rows, pane }: { rows: WorkerRecord[]; pane: Pane }) {
+  const name = PANE_LABEL[pane];
+  const [query, search] = useState("");
+  const [group, filter] = useState("");
+  const visible = rows.filter(
+    (row) =>
+      (!group || row.group === group) && matchFields(query, Object.values(row)),
   );
-}
-
-function StatePane({
-  entries,
-  status,
-}: {
-  entries: import("@/lib/types").SwarmStateUpdate[];
-  status: string;
-}) {
   return (
-    <div>
-      <p className="text-xs text-aide-text-muted mb-2">
-        Stream: <code>{status}</code> · {entries.length} keys
-      </p>
-      <table className="w-full text-xs font-mono">
-        <thead className="text-aide-text-muted">
-          <tr className="border-b border-aide-border">
-            <th className="text-left py-1">Key</th>
-            <th className="text-left py-1">Value</th>
-            <th className="text-left py-1">Updated</th>
-          </tr>
-        </thead>
-        <tbody>
-          {entries.map((e) => (
-            <tr key={e.key} className="border-b border-aide-border/50">
-              <td className="py-1">{e.key}</td>
-              <td className="py-1 text-aide-text">{e.value}</td>
-              <td className="py-1 text-aide-text-muted">
-                {formatTimestamp(e.updated_at)}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <>
+      <FilterBar
+        query={query}
+        onQueryChange={search}
+        placeholder={"Search " + name.toLowerCase()}
+        dropdowns={[
+          {
+            placeholder:
+              pane === "tasks"
+                ? "All statuses"
+                : pane === "messages"
+                  ? "All types"
+                  : "All agents",
+            value: group,
+            onChange: filter,
+            options: [...new Set(rows.map((r) => r.group))].map((value) => ({
+              value,
+              label: value,
+            })),
+          },
+        ]}
+      />
+      {!visible.length && (
+        <p className="text-aide-text-muted">No matching records.</p>
+      )}
+      <Inspector
+        name={name}
+        items={visible}
+        id={(r) => r.id}
+        label={(r) => (
+          <>
+            <b>{r.title}</b>
+            <small>
+              {r.group} · {r.meta}
+            </small>
+          </>
+        )}
+        detail={(r) => (
+          <div className="space-y-2">
+            <h3>{r.title}</h3>
+            <small>
+              {r.group} {r.time && " · " + formatTimestamp(r.time)}
+            </small>
+            {pane === "tasks" && <p>{r.meta}</p>}
+            <p className="whitespace-pre-wrap">{r.content}</p>
+            {r.extra && <small>{r.extra}</small>}
+          </div>
+        )}
+      />
+    </>
   );
 }

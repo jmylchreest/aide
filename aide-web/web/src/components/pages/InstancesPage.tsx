@@ -4,7 +4,6 @@ import { Link } from "react-router-dom";
 import { api } from "@/lib/api";
 import { useApi } from "@/hooks/use-api";
 import { useState } from "react";
-import { StatusBadge } from "../shared/StatusBadge";
 import type { InstanceInfo } from "@/lib/types";
 import { PathLabel } from "../shared/PathLabel";
 
@@ -21,7 +20,7 @@ function normPath(p: string): string {
 }
 
 /**
- * Build estate trees from parents[0] containment among known instances.
+ * Group registered worktrees with their repository, then use anchor ancestry.
  * An instance with only surveyed (daemon-less) subprojects is still an
  * estate root — those render as leaf rows inside EstateTreeNode.
  */
@@ -30,9 +29,13 @@ function buildEstateForest(
   sort: (a: InstanceInfo, b: InstanceInfo) => number,
 ): EstateNode[] {
   const byRoot = new Map(instances.map((i) => [i.project_root, i]));
+  const parentOf = (i: InstanceInfo) =>
+    i.owner_root && byRoot.has(i.owner_root) && i.owner_root !== i.project_root
+      ? i.owner_root
+      : i.parents?.[0];
   const childrenOf = new Map<string, InstanceInfo[]>();
   for (const i of instances) {
-    const parentRoot = i.parents?.[0];
+    const parentRoot = parentOf(i);
     if (parentRoot && byRoot.has(parentRoot)) {
       const list = childrenOf.get(parentRoot) ?? [];
       list.push(i);
@@ -46,7 +49,7 @@ function buildEstateForest(
   });
 
   return instances
-    .filter((i) => !(i.parents?.[0] && byRoot.has(i.parents[0])))
+    .filter((i) => !byRoot.has(parentOf(i) ?? ""))
     .sort(sort)
     .map(build);
 }
@@ -85,23 +88,42 @@ function EstateTreeNode({
           ) : (
             inst.project_name
           )}
+          {(inst.checkout || inst.ref) && (
+            <span className="project-ref" title={inst.ref ?? inst.project_root}>
+              {[inst.checkout, inst.ref].filter(Boolean).join(" · ")}
+            </span>
+          )}
         </td>
         <td>
-          <StatusBadge status={inst.status} /> {inst.status}
+          <span
+            className="project-status"
+            data-status={inst.shared_index === false ? "idle" : inst.status}
+          >
+            {inst.shared_index === undefined
+              ? inst.status
+              : inst.shared_index
+                ? "indexed"
+                : "not indexed"}
+          </span>
         </td>
-        <td>{inst.version}</td>
+        <td>
+          {inst.shared_index === undefined ? inst.version : "Shared daemon"}
+        </td>
         <td>
           <PathLabel path={inst.project_root} />
         </td>
         <td>
           {online ? (
             <Link
+              className="control"
+              data-indexed={inst.shared_index}
               to={"/instances/" + encodeURIComponent(inst.slug) + "/status"}
             >
-              Open →
+              {inst.shared_index === false ? "Index" : "Open"}
             </Link>
           ) : (
             <button
+              className="control"
               disabled={inst.status === "connecting"}
               onClick={() => {
                 if (
@@ -142,12 +164,29 @@ function EstateTreeNode({
 }
 export function InstancesPage() {
   const {
-    data: instances,
+    data: registered,
     loading,
     error,
     refresh,
   } = useApi(() => api.listInstances());
 
+  const instances = registered?.flatMap((i) => [
+    i,
+    ...(i.worktrees ?? [])
+      .filter((w) => !registered.some((r) => r.project_root === w.root))
+      .map((w): InstanceInfo => ({
+        ...i,
+        slug: w.slug,
+        ref: w.ref,
+        checkout: "worktree",
+        owner_root: i.project_root,
+        project_root: w.root,
+        shared_index: w.indexed,
+        worktrees: [],
+        subprojects: [],
+        parents: [i.project_root],
+      })),
+  ]);
   const handleRemove = async (project: string) => {
     try {
       await api.deleteInstance(project);
@@ -158,27 +197,55 @@ export function InstancesPage() {
   };
 
   const keys = ["project_name", "status", "version", "project_root"] as const;
-  const [order, setOrder] = useState<(typeof keys)[number]>("project_name");
+  const [order, setOrder] = useState<(typeof keys)[number] | null>(null);
   const [dir, flip] = useState(1);
   const known = new Set(instances?.map((x) => normPath(x.project_root)));
   const [query, search] = useState(""),
     [status, filter] = useState("");
+  const [allTrees, setAllTrees] = useState(false);
+  const inactive =
+    instances?.filter((i) => i.shared_index === false).length ?? 0;
   const visible = (instances ?? []).filter(
     (i) =>
+      (allTrees || query.trim() !== "" || i.shared_index !== false) &&
       (!status || i.status === status) &&
-      matchFields(query, [i.project_name, i.project_root, i.version, i.status]),
+      matchFields(query, [
+        i.project_name,
+        i.project_root,
+        i.version,
+        i.status,
+        i.checkout,
+        i.ref,
+      ]),
   );
-  const forest = buildEstateForest(
-    visible,
-    (a, b) => dir * a[order].localeCompare(b[order]),
-  );
+  const forest = buildEstateForest(visible, (a, b) => {
+    const byName = a.project_name.localeCompare(b.project_name);
+    if (order) return dir * a[order].localeCompare(b[order]) || byName;
+    return (
+      Number(b.status === "connected") - Number(a.status === "connected") ||
+      Number(a.shared_index === false) - Number(b.shared_index === false) ||
+      byName ||
+      (a.ref ?? "").localeCompare(b.ref ?? "")
+    );
+  });
   return (
     <>
       <h2 className="mb-3">Projects</h2>
       <FilterBar
         query={query}
         onQueryChange={search}
-        placeholder="Search projects, paths or versions"
+        placeholder="Search projects, branches, paths or versions"
+        right={
+          inactive > 0 && !query.trim() ? (
+            <button
+              className="control"
+              aria-pressed={allTrees}
+              onClick={() => setAllTrees(!allTrees)}
+            >
+              {allTrees ? "Hide" : "Show"} {inactive} unindexed worktrees
+            </button>
+          ) : undefined
+        }
         dropdowns={[
           {
             value: status,
@@ -193,7 +260,7 @@ export function InstancesPage() {
       {loading && <p>Loading…</p>}
       {error && <p>{error}</p>}
       <div className="overflow-x-auto mt-4">
-        <table className="w-full text-left [&_td]:p-2 [&_th]:p-2 [&_tr]:border-b [&_tr]:border-aide-border [&_td]:whitespace-nowrap">
+        <table className="project-list w-full text-left [&_td]:px-2 [&_td]:py-1 [&_th]:p-2 [&_tr]:border-b [&_tr]:border-aide-border [&_td]:whitespace-nowrap">
           <thead>
             <tr>
               {keys.map((k, i) => (

@@ -171,17 +171,32 @@ export const api = {
         (r: { symbols: CodeSymbolHit[] }) => r.symbols ?? []
       ),
 
-  surveyGraph: (project: string, symbol: string, direction = "both", maxDepth = 1, maxNodes = 80) =>
+  surveyGraph: (
+    project: string,
+    symbol: string,
+    direction = "both",
+    maxDepth = 1,
+    maxNodes = 80,
+    origin?: { file: string; line: number },
+  ) =>
     get<SurveyCallGraph>(
       `${BASE}/instances/${encodeURIComponent(project)}/survey/graph`,
-      { symbol, direction, max_depth: String(maxDepth), max_nodes: String(maxNodes) }
+      {
+        symbol,
+        direction,
+        max_depth: String(maxDepth),
+        max_nodes: String(maxNodes),
+        ...(origin && { file: origin.file, line: String(origin.line) }),
+      },
     ),
 
-  listSurvey: (project: string, analyzer?: string, kind?: string, limit = 500) =>
-    get<{ entries: SurveyItem[] }>(
+  refreshSurvey: (project: string) =>
+    postJson<{ ref: string }>(`${BASE}/instances/${encodeURIComponent(project)}/survey/refresh`),
+  listSurvey: (project: string, analyzer?: string, kind?: string, limit = 5000) =>
+    get<{ entries: SurveyItem[]; head: string }>(
       `${BASE}/instances/${encodeURIComponent(project)}/survey`,
       { limit: String(limit), ...(analyzer && { analyzer }), ...(kind && { kind }) }
-    ).then((r) => r.entries ?? []),
+    ).then((r) => ({ head: r.head, entries: r.entries ?? [] })),
 
   getTokenStats: (project: string, session?: string, since?: string, until?: string) =>
     get<TokenStats>(

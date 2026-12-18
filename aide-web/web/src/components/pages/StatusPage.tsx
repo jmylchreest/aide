@@ -79,7 +79,10 @@ export function StatusPage() {
   } = useApi(() => api.getDetailedStatus(project!), [project]);
 
   const instance = instances?.find(
-    (i: InstanceInfo) => i.slug === project || i.project_name === project,
+    (i: InstanceInfo) =>
+      i.slug === project ||
+      i.worktrees?.some((w) => w.slug === project) ||
+      i.project_name === project,
   );
 
   if (loading) {
@@ -120,6 +123,16 @@ export function StatusPage() {
                   {instance?.project_root}
                 </code>
               </Dd>
+              {instance?.worktrees
+                ?.filter((w) => w.slug === project)
+                .map((w) => (
+                  <div className="contents" key={w.slug}>
+                    <Dt>Worktree</Dt>
+                    <Dd>
+                      {w.ref} · {w.root}
+                    </Dd>
+                  </div>
+                ))}
               <Dt>Socket</Dt>
               <Dd border={false}>
                 <code className="bg-transparent px-0">

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/jmylchreest/aide/aide/pkg/grpcapi"
 	"github.com/jmylchreest/aide/aide/pkg/survey"
 	"github.com/jmylchreest/aide/aide/pkg/surveyrun"
 )
@@ -25,6 +26,7 @@ type SurveyItem struct {
 // ListSurveyOutput is the response body for APIListSurvey.
 type ListSurveyOutput struct {
 	Body struct {
+		Head    string       `json:"head"`
 		Entries []SurveyItem `json:"entries"`
 	}
 }
@@ -34,12 +36,13 @@ func (h *Handler) APIListSurvey(ctx context.Context, input *struct {
 	Project  string `path:"project"`
 	Analyzer string `query:"analyzer"`
 	Kind     string `query:"kind"`
-	Limit    int    `query:"limit" minimum:"1" maximum:"500" default:"100"`
+	Limit    int    `query:"limit" minimum:"1" maximum:"5000" default:"100"`
 }) (*ListSurveyOutput, error) {
-	inst := h.findInstance(input.Project)
-	if inst == nil {
-		return nil, huma.Error404NotFound("instance not found")
+	inst, release, scopeErr := h.analysisInstance(input.Project)
+	if scopeErr != nil {
+		return nil, scopeErr
 	}
+	defer release()
 	ss := inst.SurveyStore()
 	if ss == nil {
 		return nil, huma.Error503ServiceUnavailable("instance not connected")
@@ -55,6 +58,7 @@ func (h *Handler) APIListSurvey(ctx context.Context, input *struct {
 	}
 
 	out := &ListSurveyOutput{}
+	out.Body.Head = survey.HeadCommit(inst.ProjectRoot())
 	for _, e := range entries {
 		out.Body.Entries = append(out.Body.Entries, SurveyItem{
 			ID:       e.ID,
@@ -79,21 +83,26 @@ type SurveyGraphOutput struct {
 // code index, on demand — the graph is never stored.
 func (h *Handler) APISurveyGraph(ctx context.Context, input *struct {
 	Project   string `path:"project"`
+	File      string `query:"file"`
+	Line      int    `query:"line" minimum:"0"`
 	Symbol    string `query:"symbol" required:"true"`
 	Direction string `query:"direction" enum:"both,callers,callees" default:"both"`
 	MaxDepth  int    `query:"max_depth" minimum:"1" maximum:"4" default:"1"`
 	MaxNodes  int    `query:"max_nodes" minimum:"10" maximum:"200" default:"80"`
 }) (*SurveyGraphOutput, error) {
-	inst := h.findInstance(input.Project)
-	if inst == nil {
-		return nil, huma.Error404NotFound("instance not found")
+	inst, release, scopeErr := h.analysisInstance(input.Project)
+	if scopeErr != nil {
+		return nil, scopeErr
 	}
+	defer release()
 	cs := inst.CodeStore()
 	if cs == nil {
 		return nil, huma.Error503ServiceUnavailable("instance not connected")
 	}
 
 	graph, err := survey.BuildCallGraph(surveyrun.NewCodeGrapher(cs), input.Symbol, survey.GraphOptions{
+		File:      input.File,
+		Line:      input.Line,
 		Direction: input.Direction,
 		MaxDepth:  input.MaxDepth,
 		MaxNodes:  input.MaxNodes,
@@ -102,4 +111,38 @@ func (h *Handler) APISurveyGraph(ctx context.Context, input *struct {
 		return nil, huma.Error404NotFound(err.Error())
 	}
 	return &SurveyGraphOutput{Body: *graph}, nil
+}
+
+type SurveyRefreshOutput struct {
+	Body struct {
+		Ref string `json:"ref"`
+	}
+}
+
+func (h *Handler) APIRefreshSurvey(ctx context.Context, input *struct {
+	Project string `path:"project"`
+}) (*SurveyRefreshOutput, error) {
+	inst, release, err := h.analysisInstance(input.Project)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	client := inst.Client()
+	if client == nil {
+		return nil, huma.Error503ServiceUnavailable("instance not connected")
+	}
+	for _, name := range []string{survey.AnalyzerTopology, survey.AnalyzerEntrypoints, survey.AnalyzerModules} {
+		resp, err := client.Survey.Run(ctx, &grpcapi.SurveyRunRequest{Analyzer: name})
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range resp.Results {
+			if r.Error != "" {
+				return nil, huma.Error500InternalServerError(r.Error)
+			}
+		}
+	}
+	out := &SurveyRefreshOutput{}
+	out.Body.Ref = survey.HeadCommit(inst.ProjectRoot())
+	return out, nil
 }

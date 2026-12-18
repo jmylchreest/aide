@@ -6,6 +6,11 @@ export interface InstanceInfo {
   slug: string;
   project_root: string;
   project_name: string;
+  checkout?: "worktree" | "submodule";
+  ref?: string;
+  owner_root?: string;
+  worktrees?: { slug: string; root: string; ref: string; indexed: boolean }[];
+  shared_index?: boolean;
   socket_path: string;
   status: InstanceStatus;
   version: string;

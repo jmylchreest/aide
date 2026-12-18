@@ -158,3 +158,14 @@ func TestValidatePath(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckoutSelector(t *testing.T) {
+	for _, name := range []string{"aide", "my~project", "my~zzzzzzzzzzzzzzzz"} {
+		if base, ok := splitCheckout(name); ok || base != name {
+			t.Errorf("misidentified %q", name)
+		}
+		if base, ok := splitCheckout(name + "~0123456789abcdef"); !ok || base != name {
+			t.Errorf("lost checkout for %q", name)
+		}
+	}
+}

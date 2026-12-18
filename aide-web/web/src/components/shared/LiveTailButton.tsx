@@ -3,25 +3,34 @@ import type { EventStreamStatus } from "@/hooks/useEventStream";
 
 interface LiveTailButtonProps {
   active: boolean;
+  disabled?: boolean;
   onToggle: () => void;
   status?: EventStreamStatus;
 }
 
-export function LiveTailButton({ active, onToggle, status }: LiveTailButtonProps) {
+export function LiveTailButton({
+  active,
+  onToggle,
+  status,
+  disabled,
+}: LiveTailButtonProps) {
   return (
     <button
       type="button"
       onClick={onToggle}
-      className={
-        "inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs border transition " +
-        (active
-          ? "bg-aide-accent text-white border-aide-accent"
-          : "bg-aide-surface text-aide-text border-aide-border hover:bg-aide-accent/5")
-      }
+      className="control"
+      aria-pressed={active}
+      disabled={disabled}
       title={active && status ? `stream: ${status}` : undefined}
     >
       <Radio className={"w-3.5 h-3.5 " + (active ? "animate-pulse" : "")} />
-      {active ? "Live" : "Tail"}
+      {!active
+        ? "Tail"
+        : status === "error" || status === "closed"
+          ? "Offline"
+          : status === "connecting"
+            ? "Connecting…"
+            : "Live"}
     </button>
   );
 }

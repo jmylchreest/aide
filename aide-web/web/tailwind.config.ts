@@ -7,15 +7,15 @@ const config: Config = {
     extend: {
       colors: {
         aide: {
-          bg: "#201c19",
-          surface: "#2e2721",
+          bg: "var(--bg)",
+          surface: "var(--surface)",
           "surface-hover": "#393029",
-          border: "#483d34",
+          border: "var(--line)",
           "border-light": "#605348",
-          text: "#fff4de",
-          "text-muted": "#d7c9b7",
+          text: "var(--ink)",
+          "text-muted": "var(--muted)",
           "text-dim": "#b4a596",
-          accent: "#ffad7a",
+          accent: "var(--accent)",
           "accent-dark": "#ff9663",
           "accent-light": "#ffc298",
           "accent-dim": "#aa572c",

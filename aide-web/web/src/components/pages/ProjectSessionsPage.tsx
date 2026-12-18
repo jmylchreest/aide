@@ -1,3 +1,4 @@
+import { LiveTailButton } from "../shared/LiveTailButton";
 import { SessionActivity } from "./SessionActivity";
 import { historyPage } from "../../lib/history";
 import { api } from "../../lib/api";
@@ -82,13 +83,12 @@ function ProjectHistory({ project }: { project: string }) {
               Back to recent events
             </button>
           ) : (
-            <button
+            <LiveTailButton
+              active={liveTail}
               disabled={pending}
-              aria-pressed={liveTail}
-              onClick={() => setLiveTail(!liveTail)}
-            >
-              {liveTail ? "Pause · " + streamStatus : "Follow events"}
-            </button>
+              status={streamStatus}
+              onToggle={() => setLiveTail(!liveTail)}
+            />
           )}
         </div>
       </div>

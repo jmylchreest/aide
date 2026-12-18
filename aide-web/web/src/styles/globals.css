@@ -1,7 +1,8 @@
 @import "tailwindcss";
+@import "../../../../contrib/fonts/prism.css";
+@import "../../../../docs/themes/shared/aide-theme.css";
 
-/* Keeps the v3 config (aide palette, font stacks, sizing) as the source of
-   truth; v4 supports it directly rather than requiring a @theme port. */
+/* Vite embeds local font assets. The website stages its dot font separately. */
 @font-face {
   font-family: "AIDE Dots Soft";
   src: url("../../../../contrib/fonts/woff2/AIDEDotsSoft-Bold.woff2");
@@ -34,7 +35,7 @@
 
   body {
     @apply bg-aide-bg text-aide-text text-base antialiased;
-    font-family: "Source Sans 3", system-ui, sans-serif;
+    font-family: var(--body-face), system-ui, sans-serif;
   }
 
   /* v4 preflight drops cursor:pointer from buttons and makes the default
@@ -90,27 +91,36 @@
 :root {
   color-scheme: dark;
 }
-.aide-brand,
-main h2:first-child {
+body.dark {
+  --control-height: 34px;
+  font-size: 14px;
+}
+main h2:first-child:not(.record-inspector *) {
   font:
-    700 1.45rem/1.3 "AIDE Dots Soft",
+    700 1.35rem/1.3 var(--heading-face),
     sans-serif;
   letter-spacing: -0.025em;
 }
-.aide-brand {
-  color: #ffad7a;
+header .signature {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+header #version {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 select {
-  background-color: #2e2721;
-  color: #fff4de;
-  border: 1px solid #57493f;
-  border-radius: 7px;
+  background-color: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
   padding: 5px 10px;
   max-width: 100%;
 }
 option {
-  background: #2e2721;
-  color: #fff4de;
+  background: var(--surface);
+  color: var(--ink);
 }
 @supports (appearance: base-select) {
   select,
@@ -118,11 +128,11 @@ option {
     appearance: base-select;
   }
   ::picker(select) {
-    background: #2e2721;
-    border: 1px solid #57493f;
-    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--control-radius);
     padding: 4px;
-    color: #fff4de;
+    color: var(--ink);
   }
   option {
     padding: 5px 10px;
@@ -132,7 +142,7 @@ option {
   option:hover,
   option:focus {
     background: #47342b;
-    color: #ffad7a;
+    color: var(--accent);
   }
 }
 .record-inspector {
@@ -148,25 +158,32 @@ option {
 .record-inspector > [role="group"] > button {
   width: 100%;
   text-align: left;
-  border-bottom: 1px solid #493f36;
-  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
   font-size: 14px;
+  display: grid;
+  gap: 1px;
+  line-height: 19px;
+  padding: 6px 11px;
+  min-height: 51px;
 }
 .record-inspector > [role="group"] small {
   display: block;
-  color: #d1beab;
+  color: var(--muted);
 }
 .record-inspector > [role="group"] > button:hover {
-  background: #2e2721;
+  background: var(--surface);
 }
 .record-inspector > [role="group"] > button[aria-pressed="true"] {
   background: #392b23;
-  box-shadow: inset 2px 0 #ffad7a;
+  box-shadow: inset 2px 0 var(--accent);
 }
 .record-inspector > article {
   min-width: 0;
   overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--surface) 80%, var(--bg));
+  border-radius: var(--control-radius);
+  padding: 14px;
 }
 @media (max-width: 760px) {
   .record-inspector {
@@ -176,31 +193,18 @@ option {
     max-height: 32vh;
   }
 }
-.record-inspector > [role="group"] > button {
-  display: grid;
-  gap: 1px;
-  line-height: 19px;
-  padding: 6px 11px;
-  min-height: 51px;
-}
 .record-inspector > [role="group"] > button > * {
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  display: block;
   margin: 0;
 }
 .record-inspector > [role="group"] > button > :nth-child(2) {
-  color: #cbbbad;
+  color: var(--muted);
   font-size: 12px;
   line-height: 18px;
-  height: 18px;
-}
-.record-inspector > article {
-  background: #2b2520;
-  border-radius: 8px;
-  padding: 14px;
+  min-height: 18px;
 }
 select,
 header nav > div > a,
@@ -208,15 +212,15 @@ input[type="search"],
 .sessions select,
 .sessions label,
 .transfer button {
-  height: 34px;
+  height: var(--control-height);
   max-width: 100%;
   font-size: 14px;
-  border-radius: 6px;
+  border-radius: var(--control-radius);
 }
 select,
 .sessions select {
   width: fit-content;
-  min-width: 8rem;
+  min-width: min(8rem, 100%);
   padding: 0 11px;
   field-sizing: content;
 }
@@ -229,7 +233,7 @@ select,
   }
   select::picker-icon {
     margin-inline-start: auto;
-    color: #ffad7a;
+    color: var(--accent);
     flex: none;
   }
 }
@@ -238,7 +242,7 @@ header nav > div > a,
   display: inline-flex;
   align-items: center;
   padding: 0 12px;
-  background: #2e2721;
+  background: var(--surface);
   color: #ffbc90;
 }
 header nav > div {
@@ -249,7 +253,7 @@ header nav > div {
   font-size: 14px;
 }
 .transfer input[type="search"] {
-  background: #201c19;
+  background: var(--bg);
   padding: 0 10px;
 }
 .transfer button:disabled {
@@ -289,29 +293,13 @@ header select {
 
 @media (min-width: 768px) {
   header nav > div {
+    /* field-sizing can report a shorter intrinsic width than the minimum
+       on a short project name. Keep the trailing action inside the nav. */
+    justify-content: flex-end;
     flex-wrap: nowrap;
   }
   header nav > div select {
     max-width: min(32vw, 22rem);
-  }
-}
-/* The wordmark palette distinguishes live, finished and selected items. */
-.aide-brand {
-  background: linear-gradient(
-    100deg,
-    #ff9852 12%,
-    #ef82a4 28%,
-    #ab96f7 45%,
-    #68bfe8 62%,
-    #66c8b5 78%,
-    #e5c953
-  );
-  background-clip: text;
-  color: transparent;
-}
-@media (forced-colors: active) {
-  .aide-brand {
-    color: CanvasText;
   }
 }
 [data-stage="done"] {
@@ -340,7 +328,7 @@ header select {
     content: "";
     position: absolute;
     inset: 0;
-    background: linear-gradient(90deg, transparent, #fff4de, transparent);
+    background: linear-gradient(90deg, transparent, var(--ink), transparent);
     animation: stage-progress 2.5s ease-in-out infinite;
   }
   @keyframes evidence-in {
@@ -358,4 +346,129 @@ header select {
       transform: translateX(110%);
     }
   }
+}
+
+.project-list {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.project-list td:nth-child(4) > * {
+  max-width: clamp(12rem, 100vw - 56rem, 60rem);
+  font-family: inherit;
+  font-size: inherit;
+}
+.project-list th:last-child,
+.project-list td:last-child {
+  text-align: right;
+}
+.project-ref {
+  display: inline-block;
+  max-width: 36ch;
+  margin-inline-start: 0.6em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  color: var(--muted);
+}
+.project-list .control {
+  inline-size: 5.5rem;
+}
+.project-status {
+  color: var(--muted);
+}
+.project-status[data-status="connected"] {
+  color: #66c8b5;
+}
+.control,
+.session-heading > button,
+.view-switch button,
+.filter-bar button,
+.filter-bar input:not([type="checkbox"]) {
+  height: var(--control-height);
+  border-radius: var(--control-radius);
+  font:
+    500 14px/1.2 var(--body-face),
+    sans-serif;
+}
+.control,
+.session-heading > button,
+.view-switch button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  padding-inline: 12px;
+  background: var(--surface);
+  white-space: nowrap;
+}
+.control:hover,
+.session-heading > button:hover,
+.view-switch button:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.project-list a.control:not([data-indexed="false"]),
+.control[aria-pressed="true"],
+.view-switch button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+}
+.view-switch,
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.record-inspector > article,
+.record-inspector > article :is(p, h3, h4, button, a, pre) {
+  font-size: 14px;
+  line-height: 1.45;
+}
+.record-inspector > article :is(h3, h4, strong) {
+  font-weight: 600;
+}
+.record-inspector > article :is(small, time) {
+  font-size: 12px;
+  color: var(--muted);
+}
+.record-inspector > article pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.record-tag {
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  font:
+    500 12px/18px var(--body-face),
+    sans-serif;
+  border-radius: 4px;
+  padding-inline: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.record-inspector > [role="group"] .record-tag {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.record-inspector > [role="group"] .record-tag:first-child {
+  flex-shrink: 0;
+}
+
+.filter-bar > select {
+  max-width: min(100%, 24rem);
+}
+.control:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.record-inspector > article :is(p, small, button, a):not(code *) {
+  font-family: var(--body-face), sans-serif;
+}
+.record-inspector > article :is(code, pre) {
+  font-family: var(--code-face), monospace;
 }

@@ -289,7 +289,7 @@ function SymbolDetail({
     const timer = setTimeout(
       () =>
         api
-          .surveyGraph(project, row.name, "both", 1, 48)
+          .surveyGraph(project, row.name, "both", 1, 48, row)
           .then((g) => {
             if (!active) return;
             const root = g.nodes?.[0];

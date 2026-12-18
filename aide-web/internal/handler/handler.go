@@ -2,11 +2,10 @@ package handler
 
 import (
 	"context"
-	"net/http"
-	"net/url"
+	"encoding/hex"
 	"path/filepath"
+	"strings"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/jmylchreest/aide/aide-web/internal/instance"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -35,12 +34,6 @@ func New(mgr *instance.Manager) *Handler {
 	return &Handler{manager: mgr}
 }
 
-// getInstance extracts the project URL param and looks up the instance.
-func (h *Handler) getInstance(r *http.Request) *instance.Instance {
-	project, _ := url.PathUnescape(chi.URLParam(r, "project"))
-	return h.findInstance(project)
-}
-
 // VersionOutput is the response body for APIGetVersion.
 type VersionOutput struct {
 	Body struct {
@@ -61,6 +54,8 @@ func (h *Handler) APIGetVersion(ctx context.Context, input *struct{}) (*VersionO
 // bookmarks — but ONLY when it matches exactly one instance, so two repos that
 // share a base name never silently resolve to whichever was discovered first.
 func (h *Handler) findInstance(project string) *instance.Instance {
+	// Repository-wide data is shared by all checkouts.
+	project, _ = splitCheckout(project)
 	var nameMatches []*instance.Instance
 	for _, inst := range h.manager.Instances() {
 		if inst.Slug() == project {
@@ -88,4 +83,16 @@ func (h *Handler) findInstance(project string) *instance.Instance {
 		return connected
 	}
 	return nil
+}
+
+// Project names can contain tildes. Only the final, hashed suffix selects a checkout.
+func splitCheckout(project string) (string, bool) {
+	i := strings.LastIndexByte(project, '~')
+	if i <= 0 || len(project)-i-1 != 16 {
+		return project, false
+	}
+	if _, err := hex.DecodeString(project[i+1:]); err != nil {
+		return project, false
+	}
+	return project[:i], true
 }

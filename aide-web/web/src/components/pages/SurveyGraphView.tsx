@@ -100,7 +100,7 @@ function settle(nodes: LaidNode[], edges: SurveyGraphEdge[], rootName: string) {
 export function SurveyGraphView({ project, modules }: Props) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [symbolInput, setSymbolInput] = useState(
-    () => searchParams.get("symbol") ?? ""
+    () => searchParams.get("symbol") ?? "",
   );
   const [direction, setDirection] = useState("both");
   const [topSymbols, setTopSymbols] = useState<TopReferencedSymbol[]>([]);
@@ -112,6 +112,8 @@ export function SurveyGraphView({ project, modules }: Props) {
   const [selected, setSelected] = useState<SurveyGraphNode | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const request = useRef(0);
+  const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -121,7 +123,7 @@ export function SurveyGraphView({ project, modules }: Props) {
     const fm = new Map<string, string>();
     const mc = new Map<string, string>();
     const sorted = [...modules].sort(
-      (a, b) => Number(b.metadata?.size ?? 0) - Number(a.metadata?.size ?? 0)
+      (a, b) => Number(b.metadata?.size ?? 0) - Number(a.metadata?.size ?? 0),
     );
     sorted.forEach((m, i) => {
       mc.set(m.name, i < MODULE_COLORS.length ? MODULE_COLORS[i] : NEUTRAL);
@@ -142,81 +144,135 @@ export function SurveyGraphView({ project, modules }: Props) {
       const mod = fileModule.get(n.file);
       return mod ? (moduleColor.get(mod) ?? NEUTRAL) : NEUTRAL;
     },
-    [rootName, fileModule, moduleColor]
+    [rootName, fileModule, moduleColor],
   );
 
   /** Merge a fetched neighborhood into the accumulated graph and re-settle. */
   const merge = useCallback(
     (graph: SurveyCallGraph, fresh: boolean) => {
-      setNodes((prev) => {
-        const base = fresh ? [] : [...prev];
-        const known = new Map(base.map((n) => [n.name, n]));
-        const anchor =
-          known.get(graph.root) ?? ({ x: W / 2, y: H / 2 } as LaidNode);
-        for (const n of graph.nodes) {
-          if (!known.has(n.name)) {
-            const a = hashAngle(n.name);
-            const laid: LaidNode = {
-              ...n,
-              x: anchor.x + Math.sin(a) * 70,
-              y: anchor.y + Math.cos(a * 1.7) * 55,
-              vx: 0,
-              vy: 0,
-            };
-            base.push(laid);
-            known.set(n.name, laid);
-          }
+      const base = fresh ? [] : nodes.map((n) => ({ ...n }));
+      const known = new Map(base.map((n) => [n.name, n]));
+      const anchor =
+        known.get(graph.root) ?? ({ x: W / 2, y: H / 2 } as LaidNode);
+      for (const n of graph.nodes) {
+        if (!known.has(n.name)) {
+          const a = hashAngle(n.name);
+          const laid: LaidNode = {
+            ...n,
+            x: anchor.x + Math.sin(a) * 70,
+            y: anchor.y + Math.cos(a * 1.7) * 55,
+            vx: 0,
+            vy: 0,
+          };
+          base.push(laid);
+          known.set(n.name, laid);
         }
-        setEdges((prevEdges) => {
-          const all = fresh ? [] : [...prevEdges];
-          const seen = new Set(all.map(edgeKey));
-          for (const e of graph.edges) {
-            if (!seen.has(edgeKey(e))) {
-              seen.add(edgeKey(e));
-              all.push(e);
-            }
-          }
-          settle(base, all, fresh ? graph.root : (rootName ?? graph.root));
-          return all;
-        });
-        return base;
-      });
+      }
+
+      const all = fresh ? [] : [...edges];
+      const seen = new Set(all.map(edgeKey));
+      for (const e of graph.edges) {
+        if (!seen.has(edgeKey(e))) {
+          seen.add(edgeKey(e));
+          all.push(e);
+        }
+      }
+      settle(base, all, fresh ? graph.root : (rootName ?? graph.root));
+      setNodes(base);
+      setEdges(all);
+      if (!fresh) {
+        const added = base.length - nodes.length;
+        setNotice(
+          added || all.length !== edges.length
+            ? "Added " +
+                added +
+                " nodes and " +
+                (all.length - edges.length) +
+                " edges around " +
+                graph.root +
+                "."
+            : "All indexed neighbors of " +
+                graph.root +
+                " are already visible.",
+        );
+      }
     },
-    [rootName]
+    [rootName, nodes, edges],
   );
 
   const load = useCallback(
-    async (symbol: string, fresh: boolean, origin?: URLSearchParams) => {
+    async (
+      symbol: string,
+      fresh: boolean,
+      origin?: { file: string; line: number },
+    ) => {
+      const id = ++request.current;
+      setNotice("");
       setLoading(true);
       setError(null);
       try {
-        const graph = await api.surveyGraph(project, symbol, direction, 1);
+        const graph = await api.surveyGraph(
+          project,
+          symbol,
+          direction,
+          1,
+          80,
+          origin,
+        );
+        if (id !== request.current) return;
         // A fuzzy name search can resolve to another function. A code link
         // must keep the exact definition that the developer selected.
-        const file = origin?.get("file");
-        const line = Number(origin?.get("line"));
+        const file = origin?.file;
+        const line = origin?.line;
         const root = graph.nodes?.[0];
-        if (file && (graph.root !== symbol || root?.file !== file || (line && root.line !== line))) {
-          setError("No exact graph for this definition. Check the code index or choose another symbol.");
+        if (
+          file &&
+          (graph.root !== symbol ||
+            root?.file !== file ||
+            (line && root.line !== line))
+        ) {
+          setError(
+            "No exact graph for this definition. Check the code index or choose another symbol.",
+          );
           return;
         }
         if (fresh) {
           setRootName(graph.root);
+          setSymbolInput(graph.root);
+          setSearchParams(
+            (prev) => {
+              prev.set("symbol", graph.root);
+              if (root?.file && root.line) {
+                prev.set("file", root.file);
+                prev.set("line", String(root.line));
+              } else {
+                prev.delete("file");
+                prev.delete("line");
+              }
+              return prev;
+            },
+            { replace: true },
+          );
           setSelected(null);
           setExpanded(new Set([graph.root]));
         } else {
           setExpanded((prev) => new Set(prev).add(symbol));
         }
-        merge({...graph, edges: graph.edges ?? []}, fresh);
+        merge({ ...graph, edges: graph.edges ?? [] }, fresh);
       } catch (e) {
-        setError(e instanceof Error && e.message.startsWith("API 404")
-          ? "No graph available for this symbol. Check the code index and try again."
-          : e instanceof Error ? e.message : String(e));
+        if (id !== request.current) return;
+        setError(
+          e instanceof Error && e.message.startsWith("API 404")
+            ? "No graph available for this symbol. Check the code index and try again."
+            : e instanceof Error
+              ? e.message
+              : String(e),
+        );
       } finally {
-        setLoading(false);
+        if (id === request.current) setLoading(false);
       }
     },
-    [project, direction, merge]
+    [project, direction, merge, setSearchParams],
   );
 
   // Deeplink: ?view=graph&symbol=X loads on arrival.
@@ -225,7 +281,12 @@ export function SurveyGraphView({ project, modules }: Props) {
     const sym = searchParams.get("symbol");
     if (sym && !autoloaded.current) {
       autoloaded.current = true;
-      void load(sym, true, searchParams);
+      const file = searchParams.get("file");
+      void load(
+        sym,
+        true,
+        file ? { file, line: Number(searchParams.get("line")) } : undefined,
+      );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -258,8 +319,10 @@ export function SurveyGraphView({ project, modules }: Props) {
           const seen = new Set<string>();
           setSuggestions(
             ranked
-              .filter((h) => !seen.has(h.name) && seen.add(h.name) !== undefined)
-              .slice(0, 8)
+              .filter(
+                (h) => !seen.has(h.name) && seen.add(h.name) !== undefined,
+              )
+              .slice(0, 8),
           );
           setSuggestOpen(true);
         })
@@ -268,23 +331,11 @@ export function SurveyGraphView({ project, modules }: Props) {
     return () => clearTimeout(t);
   }, [symbolInput, project, rootName]);
 
-  const chooseSymbol = useCallback(
-    (name: string) => {
-      setSymbolInput(name);
-      setSuggestOpen(false);
-      setSearchParams(
-        (prev) => {
-          prev.delete("file");
-          prev.delete("line");
-          prev.set("symbol", name);
-          return prev;
-        },
-        { replace: true }
-      );
-      void load(name, true);
-    },
-    [load, setSearchParams]
-  );
+  const chooseSymbol = (name: string) => {
+    setSuggestOpen(false);
+    const exact = nodes.find((n) => n.name === name);
+    void load(name, true, exact);
+  };
 
   const byName = useMemo(() => new Map(nodes.map((n) => [n.name, n])), [nodes]);
   const degree = useMemo(() => {
@@ -298,7 +349,7 @@ export function SurveyGraphView({ project, modules }: Props) {
 
   const legendModules = useMemo(() => {
     const present = new Set(
-      nodes.map((n) => fileModule.get(n.file)).filter(Boolean) as string[]
+      nodes.map((n) => fileModule.get(n.file)).filter(Boolean) as string[],
     );
     return [...moduleColor.entries()].filter(([name]) => present.has(name));
   }, [nodes, fileModule, moduleColor]);
@@ -306,13 +357,13 @@ export function SurveyGraphView({ project, modules }: Props) {
   return (
     <div>
       <form
-        className="flex items-center gap-2 mb-3"
+        className="filter-bar mb-3"
         onSubmit={(e) => {
           e.preventDefault();
           if (symbolInput.trim()) chooseSymbol(symbolInput.trim());
         }}
       >
-        <div className="relative flex-1">
+        <div className="relative min-w-0 flex-1 basis-44">
           <input
             value={symbolInput}
             onChange={(e) => setSymbolInput(e.target.value)}
@@ -329,7 +380,8 @@ export function SurveyGraphView({ project, modules }: Props) {
                   type="button"
                   onMouseDown={(e) => {
                     e.preventDefault();
-                    chooseSymbol(s.name);
+                    setSuggestOpen(false);
+                    void load(s.name, true, s);
                   }}
                   className="w-full flex items-baseline gap-2 px-3 py-1.5 text-left hover:bg-aide-surface-hover"
                 >
@@ -363,6 +415,11 @@ export function SurveyGraphView({ project, modules }: Props) {
         </button>
       </form>
 
+      {notice && (
+        <p role="status" className="text-aide-text-muted mb-2">
+          {notice}
+        </p>
+      )}
       {error && <p className="text-aide-red text-sm mb-2">{error}</p>}
 
       {nodes.length === 0 && !error && (
@@ -406,7 +463,7 @@ export function SurveyGraphView({ project, modules }: Props) {
             <svg
               viewBox={`0 0 ${W} ${H}`}
               className="w-full"
-              role="img"
+              role="group"
               aria-label={`Call graph around ${rootName ?? ""}`}
             >
               <defs>
@@ -455,20 +512,28 @@ export function SurveyGraphView({ project, modules }: Props) {
                 return (
                   <g
                     key={n.name}
+                    aria-label={n.name}
+                    tabIndex={0}
+                    role="button"
+                    aria-pressed={selected?.name === n.name}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        setSelected(n);
+                      }
+                    }}
                     className="cursor-pointer"
                     onMouseEnter={() => setHovered(n.name)}
                     onMouseLeave={() => setHovered(null)}
                     onClick={() => setSelected(n)}
-                    onDoubleClick={() => void load(n.name, false)}
+                    onDoubleClick={() => void load(n.name, false, n)}
                   >
                     <circle
                       cx={n.x}
                       cy={n.y}
                       r={r}
                       fill={nodeColor(n)}
-                      stroke={
-                        selected?.name === n.name ? "#22d3ee" : "#0a0a0a"
-                      }
+                      stroke={selected?.name === n.name ? "#22d3ee" : "#0a0a0a"}
                       strokeWidth={selected?.name === n.name ? 2.5 : 2}
                       opacity={0.95}
                     />
@@ -490,7 +555,9 @@ export function SurveyGraphView({ project, modules }: Props) {
                         className="fill-aide-text-muted"
                         style={{ font: "10px ui-monospace, monospace" }}
                       >
-                        {n.name.length > 28 ? n.name.slice(0, 26) + "…" : n.name}
+                        {n.name.length > 28
+                          ? n.name.slice(0, 26) + "…"
+                          : n.name}
                       </text>
                     )}
                   </g>
@@ -524,8 +591,7 @@ export function SurveyGraphView({ project, modules }: Props) {
               unclustered
             </span>
             <span className="text-aide-text-dim">
-              {nodes.length} nodes · {edges.length} edges · double-click
-              expands
+              {nodes.length} nodes · {edges.length} edges · double-click expands
             </span>
           </div>
 
@@ -547,17 +613,18 @@ export function SurveyGraphView({ project, modules }: Props) {
                 </span>
               )}
               <button
-                onClick={() => void load(selected.name, false)}
-                className="px-2 py-0.5 text-xs rounded border border-aide-border text-aide-text-muted hover:border-aide-accent-dim hover:text-aide-accent-light"
+                onClick={() => void load(selected.name, false, selected)}
+                disabled={loading}
+                className="control"
               >
                 Expand neighborhood
               </button>
               <button
                 onClick={() => {
-                  setSymbolInput(selected.name);
-                  void load(selected.name, true);
+                  void load(selected.name, true, selected);
                 }}
-                className="px-2 py-0.5 text-xs rounded border border-aide-border text-aide-text-muted hover:border-aide-accent-dim hover:text-aide-accent-light"
+                disabled={loading}
+                className="control"
               >
                 Re-root here
               </button>

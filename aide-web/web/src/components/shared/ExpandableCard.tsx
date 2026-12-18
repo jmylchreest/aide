@@ -20,7 +20,7 @@ export function Badge({ label, variant = "accent" }: BadgeProps) {
   return (
     <span
       className={cn(
-        "text-[0.65rem] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded shrink-0",
+        "record-tag",
         badgeVariants[variant] ?? badgeVariants.accent
       )}
     >
@@ -31,7 +31,7 @@ export function Badge({ label, variant = "accent" }: BadgeProps) {
 
 export function Tag({ label }: { label: string }) {
   return (
-    <span className="text-xs text-aide-text-muted bg-aide-accent/5 border border-aide-accent/25 break-all px-1.5 py-0.5 rounded">
+    <span className="record-tag text-aide-text-muted bg-white/5">
       {label}
     </span>
   );

@@ -67,6 +67,7 @@ func (s *Server) setupRouter() {
 	huma.Delete(api, "/api/instances/{project}/state/{key}", h.APIDeleteState)
 	huma.Get(api, "/api/instances/{project}/findings", h.APIListFindings)
 	huma.Post(api, "/api/instances/{project}/findings/accept", h.APIAcceptFindings)
+	huma.Post(api, "/api/instances/{project}/survey/refresh", h.APIRefreshSurvey)
 	huma.Get(api, "/api/instances/{project}/survey", h.APIListSurvey)
 	huma.Get(api, "/api/instances/{project}/survey/graph", h.APISurveyGraph)
 	huma.Get(api, "/api/instances/{project}/tokens/stats", h.APIGetTokenStats)
@@ -118,7 +119,7 @@ func spaHandler(fileServer http.Handler, fileSystem http.FileSystem) http.Handle
 		if path != "/" && !strings.HasPrefix(path, "/api/") {
 			f, err := fileSystem.Open(path)
 			if err == nil {
-				f.Close()
+				_ = f.Close()
 				fileServer.ServeHTTP(w, r)
 				return
 			}
