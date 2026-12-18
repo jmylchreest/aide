@@ -235,21 +235,13 @@ func (h *Handler) APIReadFile(ctx context.Context, input *struct {
 	}
 	defer release()
 
-	// Security: resolve and ensure the path stays within project root
-	root := inst.ProjectRoot()
-	abs, err := validatePath(root, input.Path)
+	clean, err := validatePath(input.Path)
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-
-	data, err := os.ReadFile(abs)
+	data, err := readSource(inst.ProjectRoot(), clean)
 	if err != nil {
-		return nil, huma.Error404NotFound("file not found")
-	}
-
-	// Cap at 500KB to avoid blowing up the response
-	if len(data) > 500*1024 {
-		return nil, huma.Error400BadRequest("file too large (>500KB)")
+		return nil, err
 	}
 
 	content := string(data)
@@ -258,7 +250,6 @@ func (h *Handler) APIReadFile(ctx context.Context, input *struct {
 		lineCount++
 	}
 
-	clean := filepath.Clean(input.Path)
 	out := &ReadFileOutput{}
 	out.Body.Path = clean
 	out.Body.Content = content
@@ -267,17 +258,40 @@ func (h *Handler) APIReadFile(ctx context.Context, input *struct {
 	return out, nil
 }
 
-// validatePath checks that reqPath stays within root and returns the absolute path.
-func validatePath(root, reqPath string) (string, error) {
-	clean := filepath.Clean(reqPath)
-	if filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") {
+func validatePath(reqPath string) (string, error) {
+	if !filepath.IsLocal(reqPath) {
 		return "", fmt.Errorf("invalid path")
 	}
-	abs := filepath.Join(root, clean)
-	if !strings.HasPrefix(abs, root) {
-		return "", fmt.Errorf("path traversal denied")
+	return filepath.Clean(reqPath), nil
+}
+
+const maxSourceBytes = 500 * 1024
+
+func readSource(root, path string) ([]byte, error) {
+	// Resolve links inside the selected checkout even if the tree changes
+	// between checking the file type and opening it.
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, huma.Error404NotFound("checkout unavailable")
 	}
-	return abs, nil
+	defer func() { _ = dir.Close() }()
+	info, err := dir.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, huma.Error404NotFound("file not found")
+	}
+	f, err := dir.Open(path)
+	if err != nil {
+		return nil, huma.Error404NotFound("file not found")
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxSourceBytes+1))
+	if err != nil {
+		return nil, huma.Error404NotFound("file not found")
+	}
+	if len(data) > maxSourceBytes {
+		return nil, huma.Error400BadRequest("file too large (>500KB)")
+	}
+	return data, nil
 }
 
 func langFromExt(ext string) string {
