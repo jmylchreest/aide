@@ -32,7 +32,7 @@ module.exports = function encode({
             "-i",
             "logo-%d.png",
             "-filter_complex",
-            "[0:v]fps=" + fps + "[stage];[stage][1:v]overlay=24:9:shortest=1",
+            "[0:v]fps=" + fps + "[stage];[stage][1:v]overlay=24:17:shortest=1",
           ]
         : ["-vf", "fps=" + fps]),
       "-t",

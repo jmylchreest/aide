@@ -74,14 +74,11 @@ slides:
   intro:
     components:
       - type: title
-        eyebrow: A new project
         text: How much do you have to explain twice?
-        size: 62
-        box: { x: 8, y: 21, width: 86, height: 26 }
+        size: 52
       - type: text
         text: Let’s start a small project, make a few decisions, then see what happens when we start again with a different assistant.
         size: 36
-        box: { x: 8, y: 47, width: 84, height: 27 }
 scenes:
   - title: What will AIDE remember?
     chapter: 01-start

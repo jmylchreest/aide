@@ -56,7 +56,11 @@ test("load a completed take only for its expected chapters", async (t) => {
 });
 test("only changes of view animate, and the second pane persists until revealed", async () => {
   const plan = example("live-existing");
-  const scene = plan.scenes[1];
+  const scene = {
+    chapter: "02-view",
+    layout: [["developer", "screen"]],
+    transition: "fade",
+  };
   const frame = (right) => ({ left: "shell", right, seconds: 0.25 });
   const tracks = splitChapters([
     { view: "code", frames: [frame("a"), frame("b")] },

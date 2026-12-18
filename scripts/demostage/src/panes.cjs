@@ -168,6 +168,7 @@ async function slidePane(ctx) {
         slide,
         ctx.plan.theme,
         ctx.data,
+        ctx.plan.branding,
       );
     },
   };

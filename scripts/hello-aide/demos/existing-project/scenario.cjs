@@ -15,10 +15,10 @@ const prepare = (home, env) =>
   );
 const chapters = [
   ["01-survey", "Where do I start?"],
-  ["02-trace", "Why is the download so slow?"],
-  ["03-reproduce", "A test for the first retry"],
-  ["04-recall", "Picking this up again"],
-  ["05-verify", "Did the fix work?"],
+  ["02-trace", "What happens when the server’s busy?"],
+  ["03-reproduce", "Can the first wait exceed 100 ms?"],
+  ["04-recall", "Will a fresh chat remember the plan?"],
+  ["05-verify", "Does the same test pass now?"],
 ];
 
 // Film the actual package tests. Keep the Codex answer visible on the left.
@@ -68,7 +68,7 @@ async function tests(ctx, before) {
     "",
     "",
     before
-      ? "The new test fails on the original code."
+      ? "The first wait can exceed the limit we set in the test."
       : "The new test passes along with the rest.",
     "",
     { shots, revealAt: -1 },
@@ -81,7 +81,7 @@ async function record(ctx) {
     show(view, prompt, "", "", narration, filter);
   const { go, unchanged, verified, hasMap, saved, checkTeam } = checks(ctx);
   const { ref, revision } = ctx.source;
-  await ask(
+  const overview = await ask(
     "survey",
     "Can you help me get familiar with this project?",
     `We’re starting with a fresh copy of AIDE ${ref === revision ? revision.slice(0, 12) : ref}.`,
@@ -95,30 +95,33 @@ async function record(ctx) {
   assert(hasMap(), "Repository survey missing");
   const initial = await writeLog();
   checkTeam(initial);
-  await ask(
-    "decisions",
-    "Anything the team’s agreed on that I should know about? Do we need to support Windows too?",
-    "The team’s notes came with the repo.",
-    "cross-platform",
-  );
+  if (overview.handled !== "team-platforms")
+    await ask(
+      "decisions",
+      "Anything the team’s agreed on that I should know about? Do we need to support Windows too?",
+      "The team’s notes came with the repo.",
+      "cross-platform",
+    );
   finish();
 
   const diagnosis = await ask(
     "code",
-    "I’ve got a problem with a grammar download. It seems to get stuck. Could you take a look without changing anything yet?",
-    "Where does the download spend all that time?",
+    "I’ve got a problem with a grammar download. It looks stuck when the server’s busy. Can you take a look without changing anything yet?",
+    "A busy server can make the downloader wait between attempts.",
   );
-  if (!/\b(?:retr(?:y|ies|ying)|back[ -]?off)\b/i.test(diagnosis.answer))
+  if (diagnosis.handled !== "shared-client") {
+    if (!/\b(?:retr(?:y|ies|ying)|back[ -]?off)\b/i.test(diagnosis.answer))
+      await ask(
+        "code",
+        "I noticed it happens when the server’s busy. Where do we decide how long to wait before trying again?",
+        "Let’s follow the wait back to the HTTP client.",
+      );
     await ask(
       "code",
-      "I noticed it happens when the server’s busy. Where do we decide how long to wait before trying again?",
-      "Let’s follow the wait back to the HTTP client.",
+      "Who else uses that retry logic? I’d hate to break something else.",
+      "A change here could affect more than downloads.",
     );
-  await ask(
-    "code",
-    "Who else uses that retry logic? I’d hate to break something else.",
-    "A change here could affect more than downloads.",
-  );
+  }
   finish();
 
   console.log("Original tests:", go().trim());
@@ -126,8 +129,8 @@ async function record(ctx) {
   assert(unchanged(), "Source changed before reproduction");
   await ask(
     "code",
-    "I set the limit to 100 ms but the first retry sometimes takes longer. Can we get a test that catches it? Hold off on the fix.",
-    "The tests pass, but the wait still looks too long.",
+    "What if we cap the wait at 100 ms in the shared client? Can you write a failing test for the first retry? Leave the fix for later.",
+    "The downloader uses the defaults. We’re testing a tighter limit in the shared client.",
   );
   assert(unchanged(), "Reproduction changed the implementation");
   await tests(ctx, true);
@@ -136,7 +139,7 @@ async function record(ctx) {
   await ask(
     "decisions",
     "We’ve decided the limit applies from the first retry. Let’s keep the jitter and retry count as they are.",
-    "We’ll want to know what to leave alone, too.",
+    "We want a shorter wait without changing how often we retry.",
   );
   if (!(await saved(initial)))
     await ask(
@@ -148,7 +151,7 @@ async function record(ctx) {
   let result = await ask(
     "injections",
     "I’m picking up the retry issue again. Where did we land on that?",
-    "A new chat starts with the project notes.",
+    "We’ve opened a new chat. Watch what AIDE brings across.",
   );
   const { goRetry } = require("../../outcomes.cjs");
   const recalled = goRetry(result.initial ?? result.answer);

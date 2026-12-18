@@ -4,17 +4,23 @@ const { join, resolve } = require("node:path");
 const { render } = require("./slide.cjs");
 const { interpolate } = require("./plan.cjs");
 
-async function still(ctx, slide, size, bare) {
+async function still(ctx, slide, size, bare, animate) {
   const { browser, plan, vars, data } = ctx;
   const page = await browser.newPage({ viewport: size });
   try {
     const theme = { ...plan.theme };
     if (bare) theme.surface = theme.background || "#161513";
-    await render(page, interpolate(plan.slides[slide], vars), theme, data);
-    if (plan.branding === "aide")
-      await page.addStyleTag({ content: require("./brand.cjs").faces() });
-    await page.evaluate(() => document.fonts.ready);
-    return (await page.screenshot()).toString("base64");
+    await render(
+      page,
+      interpolate(plan.slides[slide], vars),
+      theme,
+      data,
+      plan.branding,
+      ctx.take?.completed,
+    );
+    const snapshot = async () => (await page.screenshot()).toString("base64");
+    if (animate) await animate(page, snapshot);
+    return await snapshot();
   } finally {
     await page.close();
   }

@@ -59,7 +59,22 @@ const parts = [
     "checklist",
     {
       items: list(
-        object({ text: string, done: { type: "boolean" } }, ["text"]),
+        object({ text: string, done: { type: "boolean" }, after: string }, [
+          "text",
+        ]),
+      ),
+    },
+    ["items"],
+  ),
+  component(
+    "questions",
+    {
+      items: list(
+        object({ question: string, answer: string, after: string }, [
+          "question",
+          "answer",
+          "after",
+        ]),
       ),
     },
     ["items"],
@@ -300,6 +315,7 @@ const schema = {
         columns: list(seconds),
         chapter: { ...string, pattern: "^[0-9]+-[a-z-]+$" },
         aside: id,
+        recap: object({ slide: id, seconds }, ["slide", "seconds"]),
         turns: {
           type: "object",
           propertyNames: { pattern: "^[1-9][0-9]*$" },

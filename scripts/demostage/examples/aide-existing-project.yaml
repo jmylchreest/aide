@@ -23,7 +23,6 @@ slides:
     components:
       - type: title
         text: Does the first retry respect the limit?
-        eyebrow: "AIDE / v0.2.5"
         size: 52
         box: { x: 6, y: 6, width: 88, height: 38 }
       - type: code

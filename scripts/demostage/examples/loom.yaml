@@ -15,7 +15,6 @@ slides:
     components:
       - &heading
         type: title
-        eyebrow: AIDE / Loom
         text: Who sees what?
         size: 52
         box: { x: 8, y: 5, width: 86, height: 16 }
@@ -75,7 +74,6 @@ slides:
   result:
     components:
       - type: title
-        eyebrow: AIDE / Loom
         text: Maya’s preference stays with her.
         size: 68
         box: { x: 11, y: 11, width: 82, height: 22 }

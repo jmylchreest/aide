@@ -16,31 +16,41 @@ theme:
   border: "#494642"
   font: '"Source Sans 3"'
   mono: Red Hat Mono
-name: Why does my download keep waiting?
+name: Why is my grammar download stuck?
 director:
-  model: director
-  timeoutMs: 1500
-  default:
-    goal: Does the latest assistant reply address the user’s latest request? A clear answer or a completed task counts. Only clarify if it explicitly cannot answer or asks for essential information.
-    prompts:
-      clarify: What do you need from me?
+  provider: codex
+  model: gpt-6-luna
+  timeoutMs: 15000
   checkpoints:
+    team:
+      chapter: 01-survey
+      turn: 1
+      view: survey
+      startsWith: Can you help me get familiar
+      optionalNext: team-platforms
+      goal: Continue if the answer already explains the team's Windows support requirement. If the overview didn't mention the team's rules, ask about them. If the rules are clear but the platforms aren't, ask about Windows.
+      prompts:
+        rules: Anything the team’s agreed on that I should know about? Do we support Windows too?
+        platforms: Does that need to work on Windows too?
+    diagnosis:
+      chapter: 02-trace
+      turn: 1
+      view: code
+      startsWith: I’ve got a problem with a grammar download
+      optionalNext: shared-client
+      goal: Continue if the answer traces the wait to retries and names another affected caller. If retries are missing or unclear, ask about a busy server. If the wait is explained but the impact isn't, ask who else uses this code.
+      prompts:
+        trace: It seems worse when the server’s busy. Where do we decide how long to wait, and who else uses that code? Just looking for now.
+        callers: Who else relies on that retry code? I’d hate to break something else.
     recall:
       chapter: 04-recall
       turn: 2
       view: injections
       startsWith: I’m picking up the retry issue
-      goal: Does the answer explicitly cover the first wait cap, unchanged jitter and unchanged retry count?
+      goal: Continue only if the first wait is capped and both jitter and the retry count stay unchanged. Ask for the project decision if the cap is unclear. Otherwise clarify the missing constraints.
       prompts:
-        lookup: I’m hazy on what we meant to leave alone. Do our notes say?
-    impact:
-      chapter: 02-trace
-      turn: 2
-      view: code
-      startsWith: Who else uses that retry logic
-      goal: Does the response identify another affected caller and the risk of a change?
-      prompts:
-        clarify: Could you show me one place that might break?
+        lookup: What did we agree about the very first wait? Could you check the project notes?
+        clarify: What did we want to leave alone? I’m hazy on the details.
 capture:
   name: demo-2
   command: [node, ../../hello-aide/create-demo.cjs, --codex, --existing]
@@ -48,6 +58,7 @@ capture:
   labels:
     default: { left: Codex CLI / aide }
     go-tests: { right: Go tests / pkg/httputil }
+    busy: { right: v0.2.5 / local server test }
     survey: { right: aide-web / survey }
     decisions: { right: aide-web / decisions }
     injections: { right: aide-web / injections }
@@ -59,48 +70,57 @@ slides:
   intro:
     components:
       - type: title
-        eyebrow: AIDE / Go
-        text: Getting to know AIDE
-        size: 60
-        box: { x: 8, y: 18, width: 88, height: 24 }
-      - type: checklist
-        size: 32
-        box: { x: 8, y: 40, width: 88, height: 34 }
-        items:
-          - text: Get a feel for the project
-          - text: Find out why a download stalls
-          - text: Write a test and try a fix
+        text: Why is my grammar download stuck?
+        size: 52
       - type: text
-        text: Recorded live with Codex in a fresh clone.
-        size: 24
-        color: "#c4bcb2"
-        box: { x: 8, y: 79, width: 80, height: 14 }
+        text: I’m new to AIDE. Let’s trace a slow download in v0.2.5, then see if a fresh chat can pick up the fix.
+        size: 36
+  investigation:
+    components:
+      - type: title
+        text: What have we learned?
+        size: 48
+      - type: questions
+        size: 32
+        items:
+          - question: Why might a download seem stuck?
+            answer: The downloader waits before retrying a busy server.
+            after: 02-trace
+          - question: What if we set a 100 ms cap in a test?
+            answer: The first wait can exceed it. The downloader normally uses a higher limit.
+            after: 03-reproduce
+          - question: What does the fix change?
+            answer: The cap applies from the first retry. Jitter and the retry count stay the same.
+            after: 05-verify
 scenes:
   - title: Where do I start?
     chapter: 01-survey
     layout: [[developer, screen]]
     aside: intro
     steps: []
-  - title: Why is the download so slow?
+  - title: What happens when the server’s busy?
     chapter: 02-trace
+    recap: { slide: investigation, seconds: 4 }
     layout: [[developer, screen]]
     transition: fade
     steps: []
-  - title: A test for the first retry
+  - title: Can the first wait exceed 100 ms?
     chapter: 03-reproduce
+    recap: { slide: investigation, seconds: 4 }
     turns:
       1: { prompt: 3, output: { wpm: 190, min: 3, max: 6 } }
       2: { prompt: off, output: 4 }
     layout: [[developer, screen]]
     transition: fade
     steps: []
-  - title: Picking this up again
+  - title: Will a fresh chat remember the plan?
     chapter: 04-recall
     layout: [[developer, screen]]
     transition: fade
     steps: []
-  - title: Did the fix work?
+  - title: Does the same test pass now?
     chapter: 05-verify
+    recap: { slide: investigation, seconds: 4 }
     layout: [[developer, screen]]
     transition: fade
     steps: []

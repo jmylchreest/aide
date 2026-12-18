@@ -10,19 +10,21 @@ async function playChapter(ctx) {
   let target = 0,
     held = 0,
     first = true;
-  let secondary = scene.aside
-    ? await still(
-        ctx,
-        scene.aside,
-        {
-          width: sizes[right].width + 2,
-          height: sizes[right].height + (plan.branding ? 42 : 40),
-        },
-        true,
-      )
-    : null;
+  const panel = (name, animate) =>
+    still(
+      ctx,
+      name,
+      {
+        width: sizes[right].width + 2,
+        height: sizes[right].height + (plan.branding ? 42 : 40),
+      },
+      true,
+      animate,
+    );
+  let secondary = scene.aside ? await panel(scene.aside) : null;
   const state = (take.state ??= {});
   const timings = [];
+  let leftLabel = left;
   const recognize = reader(take.image);
   for (const [index, shot] of take.tracks.get(scene.chapter).entries()) {
     const start = now();
@@ -33,6 +35,7 @@ async function playChapter(ctx) {
       ...labels.default,
       ...labels[shot.view],
     };
+    leftLabel = names.left;
     let dirty = true;
     const pacing = { ...ctx.pacing, ...scene.turns?.[index + 1] };
     const { frames, reading } = shot;
@@ -84,6 +87,58 @@ async function playChapter(ctx) {
     }
     cues.push({ start, end: now(), caption: shot.takeaway });
   }
+  (take.completed ??= new Set()).add(scene.chapter);
+  if (scene.recap) {
+    const start = now();
+    const caption = scene.caption || scene.title;
+    await screen.describe(caption, { [left]: leftLabel, [right]: null });
+    await paintRecap(scene, fps, panel, paint, right);
+    cues.push({ start, end: now(), caption });
+  }
   return timings;
 }
-module.exports = { playChapter };
+// Capture the stroke at video-frame intervals. A CSS timer would run at
+// screenshot speed, which varies with the load on the recording machine.
+async function paintRecap(scene, fps, panel, paint, right) {
+  let remaining = Math.max(1, Math.round(scene.recap.seconds * fps));
+  let transition = "swap";
+  async function emit(image, ticks) {
+    await paint({ ["pane-" + right]: image }, ticks, transition, right);
+    transition = "cut";
+    remaining -= ticks;
+  }
+  const final = await panel(scene.recap.slide, async (page, snapshot) => {
+    const marks = page.locator('svg[data-after="' + scene.chapter + '"]');
+    const count = await marks.count();
+    if (!count) return;
+    const pause = Math.max(1, Math.round(fps * 0.18));
+    const frames = Math.min(
+      Math.round(fps * 0.4),
+      Math.floor((remaining - pause - 1) / count),
+    );
+    if (frames < 2) return;
+    for (let step = 0; step < frames * count; step++) {
+      await marks.evaluateAll((nodes, progress) => {
+        nodes.forEach((svg, index) => {
+          // Slow at the bend, then flick the pen upwards.
+          const t = Math.max(0, Math.min(1, progress - index));
+          const amount =
+            t < 0.4
+              ? 0.34 * (1 - (1 - t / 0.4) ** 1.5)
+              : 0.34 + 0.66 * ((t - 0.4) / 0.6) ** 1.3;
+          svg.querySelector("mask path").style.strokeDashoffset = String(
+            1 - amount,
+          );
+        });
+      }, step / frames);
+      await emit(await snapshot(), step === 0 ? pause : 1);
+    }
+    await marks.evaluateAll((nodes) =>
+      nodes.forEach((svg) =>
+        svg.querySelector("mask path").removeAttribute("style"),
+      ),
+    );
+  });
+  await emit(final, remaining);
+}
+module.exports = { playChapter, paintRecap };

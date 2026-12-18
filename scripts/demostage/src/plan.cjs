@@ -76,6 +76,17 @@ function parse(yaml) {
     (!chapters.length || new Set(chapters).size !== chapters.length)
   )
     throw Error("A capture needs unique chapters");
+  for (const slide of Object.values(plan.slides ?? {})) {
+    for (const part of slide.components) {
+      for (const item of part.items ?? []) {
+        if (!item.after) continue;
+        if (!plan.capture || !chapters.includes(item.after))
+          throw Error("Unknown reveal chapter " + item.after);
+        if (item.done !== undefined)
+          throw Error("Choose done or after for a checklist item");
+      }
+    }
+  }
   for (const scene of plan.scenes) {
     checkPacing(scene.pacing);
     if (scene.turns && !scene.chapter)
@@ -94,6 +105,11 @@ function parse(yaml) {
     )
       throw Error(scene.title + ": repeated or unknown pane");
     const tracks = ids.filter((id) => plan.panes[id] === "track");
+    if (
+      scene.recap &&
+      (!scene.chapter || !Object.hasOwn(plan.slides ?? {}, scene.recap.slide))
+    )
+      throw Error("A recap needs a captured chapter and a known slide");
     if (scene.aside && !scene.chapter)
       throw Error("An aside requires a captured chapter");
     if (scene.chapter || tracks.length) {

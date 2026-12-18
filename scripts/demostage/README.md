@@ -55,8 +55,13 @@ Follow the [live setup](../hello-aide/README.md) in the sibling directory first.
 ```sh
 bun run record examples/live-existing.yaml --validate
 bun run record examples/live-existing.yaml --live
+bun run record examples/live-existing.yaml --live --director guided --director-model gpt-6-luna
 bun run record examples/live-new.yaml --live
 ```
+
+Demo 2 distinguishes two behaviours in v0.2.5. A busy server can trigger several retries with no progress message. The shared HTTP client also has a separate bug when the maximum delay is lower than the starting delay. The regression test uses 100 ms to exercise that case. AIDE’s standard grammar downloader uses a 10 second maximum and a 500 ms starting delay.
+
+For a separate demonstration of the normal retries, copy [the local server test](../hello-aide/demos/existing-project/testdata/busy_test.go) into the disposable v0.2.5 checkout under `aide/pkg/grammar/`. From its `aide` directory run `go test -count=1 -v -run '^TestBusyGrammarServer$' ./pkg/grammar`. The release downloader receives three HTTP 503 responses before the server returns the test payload. The waits vary because the client applies jitter. The live producer runs the delay regression independently.
 
 The live command prints a private take directory. Pass that path to `--take` for subsequent edits. For example, after changing the checklist, rerender with `bun run record examples/live-new.yaml --take renders/live/demo-1-XXXXXX/capture` using the actual path. The take contains terminal and browser pixels, timing and supporting reports. Review it as sensitive material. Incomplete takes cannot be rendered.
 
@@ -134,6 +139,25 @@ scenes:
 ```
 
 Static panes start each scene with their named slide and omit the frame and title bar by default. Use a step such as `{ pane: notes, show: answer, transition: fade, seconds: 3 }` to reveal an answer after a terminal check succeeds. The slide can use values captured earlier in the scene. Use `frame: true` and a `label` for a framed version. Mix static panes with interactive panes, or use one local video with static companions. Video paths resolve beside the YAML file. Set an optional `crop` with pixel values for `x`, `y`, `width` and `height`. Video scenes last for the decoded clip and omit audio. Use short clips because decoded PNGs occupy temporary disk space.
+
+## Reveal progress as a chapter finishes
+
+A captured scene can display an `aside` before its first dashboard frame and a `recap` after the last result. Reuse a slide across chapters. Each `after` names the chapter whose completion reveals that row. Only use a milestone the producer actually checks. The renderer follows the timeline and does not infer success from the text.
+
+```yaml
+slides:
+  progress:
+    components:
+      - { type: title, text: How far have we got? }
+      - type: checklist
+        items:
+          - { text: Reproduce the delay, after: 03-reproduce }
+          - { text: Verify the fix, after: 05-verify }
+```
+
+Add `recap: { slide: progress, seconds: 3 }` to both captured scenes. Add `aside: progress` to the first to start with empty boxes. A newly completed item gets a marker stroke using the accent colour. The animation fits within the hold. Previously completed checks keep their shape. For a fixed state use `done` instead of `after`.
+
+For a question panel use `type: questions` and give each item `question`, `answer` and `after`. See [the Loom example](examples/loom-chat.yaml). Unplaced components in AIDE slides form a centred group. Explicit boxes still determine placement. The branded header keeps the chapter title and progress counter on one line. Captions remain in the subtitle track.
 
 ## Place a component
 

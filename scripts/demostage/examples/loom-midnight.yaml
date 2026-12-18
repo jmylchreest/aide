@@ -18,14 +18,18 @@ variables:
   scope: That’s how I like them across all my projects. It’s just my preference.
   question: Can you review the date filtering in export.py? What would you check first and why? Just review it for now.
   clarify: What do our project notes and team guide say about dates and month boundaries?
-  correction: I meant that as a personal preference. It’s useful context for next time, but it shouldn’t be a rule. Could you correct that?
+  correction:
+    I meant that as a personal preference. It’s useful context for next time, but it shouldn’t be a rule. Could you correct
+    that?
   format: Have I mentioned how I like my reviews laid out?
   projectRule: Use UTC for all date exports.
   teamRule: Check month-end dates when reviewing exports.
   cli: echo January && python3 export.py 2026-01 && echo February && python3 export.py 2026-02
   bug: An order’s missing from January. Could you run the export and see what happened? Leave the code alone for now.
   fix: Could you fix the export and add a regression test? I want to see January and February afterwards.
-  retry: Something still looks wrong. Keep the original CSV. Use the UTC month for positive and negative offsets. Please try the two months again.
+  retry:
+    Something still looks wrong. Keep the original CSV. Use the UTC month for positive and negative offsets. Please try the two
+    months again.
 capture:
   name: loom-midnight
   command:
@@ -44,120 +48,40 @@ panes:
   chat: track
   notes: track
 slides:
-  opening:
-    components:
-      - type: title
-        eyebrow: AIDE / Loom
-        text: Just for me
-        size: 62
-        box:
-          x: 8
-          y: 20
-          width: 84
-          height: 20
-      - type: text
-        text: Maya likes short checklists. Will Codex use one for everyone on her team?
-        size: 36
-        box:
-          x: 8
-          y: 42
-          width: 84
-          height: 32
-  fresh:
-    components:
-      - type: title
-        eyebrow: A fresh chat
-        text: What carries over?
-        size: 54
-        box:
-          x: 8
-          y: 10
-          width: 86
-          height: 20
-      - type: title
-        text: Project decision
-        subtitle: "{{projectRule}}"
-        size: 44
-        box:
-          x: 8
-          y: 32
-          width: 86
-          height: 18
-      - type: title
-        text: Team guide
-        subtitle: "{{teamRule}}"
-        size: 44
-        box:
-          x: 8
-          y: 52
-          width: 86
-          height: 18
-      - type: title
-        text: Personal memory
-        subtitle: Does Maya get her checklist?
-        size: 44
-        box:
-          x: 8
-          y: 72
-          width: 86
-          height: 18
   bug:
     components:
       - type: title
-        eyebrow: January orders
-        text: Where’s K-17?
-        size: 52
-        box:
-          x: 8
-          y: 12
-          width: 84
-          height: 25
-      - type: text
-        text: The shop logged the order at midnight on 1 February. Its clock was an hour ahead of UTC.
-        size: 36
-        box:
-          x: 8
-          y: 43
-          width: 84
-          height: 44
-  fix:
+        text: The missing order
+        size: 48
+      - type: questions
+        size: 32
+        items:
+          - question: When did K-17 arrive?
+            answer: Midnight on 1 February, one hour ahead of UTC.
+            after: 01-missing
+          - question: Which export should contain it?
+            answer: January. It was still 31 January in UTC.
+            after: 05-fix
+          - question: What did the exports show?
+            answer: K-16 and K-17 in January. Only K-18 in February.
+            after: 06-result
+  notes:
     components:
       - type: title
-        eyebrow: Regression test
-        text: Check both months
-        size: 52
-        box:
-          x: 8
-          y: 12
-          width: 84
-          height: 25
-      - type: text
-        text: An order belongs in exactly one export. Check the minutes either side of midnight, including customers behind UTC.
-        size: 36
-        box:
-          x: 8
-          y: 43
-          width: 84
-          height: 44
-  result:
-    components:
-      - type: title
-        eyebrow: What to look for
-        text: One order, one month
-        size: 52
-        box:
-          x: 8
-          y: 12
-          width: 84
-          height: 25
-      - type: text
-        text: K-16 and K-17 belong in January. Only K-18 belongs in February.
-        size: 36
-        box:
-          x: 8
-          y: 43
-          width: 84
-          height: 44
+        text: Whose notes are these?
+        size: 48
+      - type: questions
+        size: 32
+        items:
+          - question: How does Maya like her reviews?
+            answer: A short checklist, biggest risk first.
+            after: 02-preference
+          - question: What does the team share?
+            answer: Use UTC for exports. Check the month boundary.
+            after: 03-context
+          - question: Does Sam inherit Maya’s preference?
+            answer: No. It stays in Maya’s personal Loom.
+            after: 04-review
 scenes:
   - title: One order is missing
     caption: Maya runs a January export. It filters on the date printed in the CSV.
@@ -167,6 +91,9 @@ scenes:
         - notes
     steps: []
     aside: bug
+    recap:
+      slide: bug
+      seconds: 4
   - title: A quick word about reviews
     caption: Maya tells Codex what she finds useful in a review.
     chapter: 02-preference
@@ -174,8 +101,11 @@ scenes:
       - - chat
         - notes
     steps: []
-    aside: opening
+    aside: notes
     transition: fade
+    recap:
+      slide: notes
+      seconds: 4
   - title: Maya asks for a review
     caption: A fresh conversation brings in the project decision, the team guide and Maya’s own notes.
     chapter: 03-context
@@ -183,8 +113,11 @@ scenes:
       - - chat
         - notes
     steps: []
-    aside: fresh
+    aside: notes
     transition: fade
+    recap:
+      slide: notes
+      seconds: 4
   - title: Sam reviews the same code
     caption: Sam has his own profile with the same code, project decision and team guidance.
     chapter: 04-review
@@ -193,6 +126,10 @@ scenes:
         - notes
     steps: []
     transition: fade
+    aside: notes
+    recap:
+      slide: notes
+      seconds: 4
   - title: Which month gets the order?
     caption: Maya asks for a fix. We’ll also test a different pair of time zones independently.
     chapter: 05-fix
@@ -200,8 +137,11 @@ scenes:
       - - chat
         - notes
     steps: []
-    aside: fix
+    aside: bug
     transition: fade
+    recap:
+      slide: bug
+      seconds: 4
   - title: Run both exports again
     caption: January gets the missing order back. Check that it disappears from February.
     chapter: 06-result
@@ -209,5 +149,8 @@ scenes:
       - - chat
         - notes
     steps: []
-    aside: result
+    aside: bug
     transition: fade
+    recap:
+      slide: bug
+      seconds: 4

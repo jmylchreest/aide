@@ -245,6 +245,15 @@ async function run() {
     const title = chapters[chapter][1];
     const result = await movie.shot(title, url + view, ...args);
     if (!director || !result?.answer) return result;
+    // A complete fresh-chat answer already satisfies the retry check. Keep
+    // shadow observations, but avoid a second request for the same facts.
+    if (
+      existing &&
+      view === "injections" &&
+      director.mode === "guided" &&
+      require("./outcomes.cjs").goRetry(result.answer)
+    )
+      return result;
     return require("../demostage/src/director.cjs").directTurn({
       ...director,
       prompt: args[0],
@@ -259,11 +268,15 @@ async function run() {
         (
           await movie.shot(
             title,
-            url + "decisions",
+            url + (existing && view === "code" ? "code" : "decisions"),
             prompt,
             "",
             "",
-            "Let’s check what we’re still missing.",
+            existing && view === "survey"
+              ? "Which decisions did the team share with this checkout?"
+              : existing && view === "code"
+                ? "Let’s follow the shared HTTP client."
+                : "Let’s check what we’re still missing.",
           )
         ).answer,
     });

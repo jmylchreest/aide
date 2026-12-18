@@ -985,10 +985,78 @@
                   },
                   "done": {
                     "type": "boolean"
+                  },
+                  "after": {
+                    "type": "string",
+                    "minLength": 1
                   }
                 },
                 "required": [
                   "text"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "type",
+            "items"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "questions"
+            },
+            "box": {
+              "$ref": "#/definitions/box"
+            },
+            "color": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "background": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "size": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "align": {
+              "enum": [
+                "left",
+                "center",
+                "right"
+              ]
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "question": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "answer": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "after": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "question",
+                  "answer",
+                  "after"
                 ],
                 "additionalProperties": false
               },
@@ -1619,6 +1687,25 @@
           "type": "string",
           "minLength": 1,
           "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
+        },
+        "recap": {
+          "type": "object",
+          "properties": {
+            "slide": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
+            },
+            "seconds": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "required": [
+            "slide",
+            "seconds"
+          ],
+          "additionalProperties": false
         },
         "turns": {
           "type": "object",
