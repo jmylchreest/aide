@@ -173,7 +173,7 @@ If you **cannot resolve** the conflict (logic is contradictory, tests fail after
 
 2. **Record the failure** using aide messaging:
    ```bash
-   ./.aide/bin/aide message send --from=resolver --to=orchestrator "CONFLICT: Cannot merge feat/<name> - <brief reason>"
+   ./.aide/bin/aide message send "CONFLICT: Cannot merge feat/<name> - <brief reason>" --from=resolver --to=orchestrator
    ```
 
 **Binary location:** The aide binary is at `.aide/bin/aide`. If it's on your `$PATH`, you can use `aide` directly.
@@ -279,7 +279,7 @@ After resolution, report:
 1. **Abort immediately**: `git merge --abort`
 2. **Record the failure**:
    ```bash
-   ./.aide/bin/aide message send --from=resolver --to=orchestrator "Merge failed: feat/<name> - <reason>"
+   ./.aide/bin/aide message send "Merge failed: feat/<name> - <reason>" --from=resolver --to=orchestrator
    ```
 3. **Continue with remaining branches** - do not block on one failure
 4. **Include in final report** - list all failed branches with reasons

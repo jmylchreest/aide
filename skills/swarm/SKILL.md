@@ -238,7 +238,7 @@ signal hook (`src/hooks/agent-signals.ts`) gates on a subagent's
   Next tool call is blocked with the reason surfaced to the model.
 - **Pause / resume**: `./.aide/bin/aide agent pause <agent-id>` then `./.aide/bin/aide agent resume <agent-id>`.
   Paused agents can only call `message_send`/`message_list`/`message_ack`/`state_get`.
-- **Mid-flight instruction**: `./.aide/bin/aide message send --from=orchestrator --to=<agent-id> --priority=high "scope drifted — focus on auth.ts only"`.
+- **Mid-flight instruction**: `./.aide/bin/aide message send "Focus on auth.ts only" --from=orchestrator --to=agent-auth --priority=high`.
   Surfaced as `additionalContext` on the subagent's next tool call.
 - **Soft deadline**: `./.aide/bin/aide agent deadline <agent-id> 30m` — warns at < 5min remaining; halts at 0.
 
