@@ -44,15 +44,31 @@ func (h *Handler) CodeSearchJSON(w http.ResponseWriter, r *http.Request) {
 	if query == "*" {
 		limit = 10000 // return all symbols for browsing
 	}
-	resp, err := client.Code.Search(r.Context(), &grpcapi.CodeSearchRequest{Query: query, Limit: limit})
-	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"symbols":[]}`)
-		return
+	var symbols []*grpcapi.Symbol
+	if file := r.URL.Query().Get("file"); file != "" {
+		// The file RPC can parse on a cache miss. Only pass local source files.
+		if !localSource(inst.ProjectRoot(), file) {
+			http.Error(w, "Invalid source file", http.StatusBadRequest)
+			return
+		}
+		resp, err := client.Code.Symbols(r.Context(), &grpcapi.CodeSymbolsRequest{FilePath: file})
+		if err != nil {
+			http.Error(w, "File symbols unavailable", http.StatusUnprocessableEntity)
+			return
+		}
+		symbols = resp.Symbols
+	} else {
+		resp, err := client.Code.Search(r.Context(), &grpcapi.CodeSearchRequest{Query: query, Limit: limit})
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"symbols":[]}`)
+			return
+		}
+		symbols = resp.Symbols
 	}
 	w.Header().Set("Content-Type", "application/json")
 	fmt.Fprint(w, `{"symbols":[`)
-	for i, s := range resp.Symbols {
+	for i, s := range symbols {
 		if i > 0 {
 			fmt.Fprint(w, ",")
 		}
@@ -60,6 +76,26 @@ func (h *Handler) CodeSearchJSON(w http.ResponseWriter, r *http.Request) {
 			s.Name, s.Kind, s.Language, s.FilePath, s.StartLine, s.Signature)
 	}
 	fmt.Fprint(w, `]}`)
+}
+
+func localSource(root, file string) bool {
+	if !filepath.IsLocal(file) {
+		return false
+	}
+	base, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false
+	}
+	path, err := filepath.EvalSymlinks(filepath.Join(base, file))
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(base, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // TopReferencedSymbolItem is one row of APICodeTopReferences.

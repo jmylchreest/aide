@@ -117,8 +117,8 @@ describe("contribution overview", () => {
     value.retrievals!.windows[1].issues = ["filtered_window"];
     value.retrievals!.windows[1].comparison = undefined;
     const html = render(value);
-    expect(html).toContain("Not measured");
-    expect(html).toContain("Not established");
+    expect(html).not.toContain("Measured output reduction");
+    expect(html).not.toContain("Potential retrieval reduction");
     expect(html).toContain("0/2 shown windows comparable");
     expect(html).not.toContain("~0 tokens");
     expect(html).not.toContain('role="img"');

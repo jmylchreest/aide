@@ -98,12 +98,18 @@ Each story should be:
 
 ### 2. Create Git Worktrees
 
-Each story agent gets an isolated workspace. Create worktrees using git commands:
+Before creating workers, record the orchestrator's chosen local integration
+branch as `baseBranch` for the run. Prefer the explicit target. Otherwise use
+the orchestrator's current branch. Stop on detached HEAD without a target.
+Preserve existing worktree entries. Use the same target when reporting
+integration and running final checks, even if another branch becomes current.
 
 ```bash
-git worktree add .aide/worktrees/story-auth -b feat/story-auth
-git worktree add .aide/worktrees/story-payments -b feat/story-payments
-git worktree add .aide/worktrees/story-dashboard -b feat/story-dashboard
+target=${AIDE_SWARM_TARGET:-$(git branch --show-current)}
+git check-ref-format --branch "$target" && git show-ref --verify "refs/heads/$target" || exit 1
+git worktree add .aide/worktrees/story-auth -b feat/story-auth "$target"
+git worktree add .aide/worktrees/story-payments -b feat/story-payments "$target"
+git worktree add .aide/worktrees/story-dashboard -b feat/story-dashboard "$target"
 ```
 
 **Automatic Integration:**
@@ -597,7 +603,7 @@ cd .aide/worktrees/story-X && npm test && npm run build
 
 This skill will:
 
-- Merge each story branch into main
+- Merge each story branch into the orchestrator’s recorded integration branch
 - Handle any merge conflicts
 - Clean up worktrees
 

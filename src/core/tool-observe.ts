@@ -199,6 +199,7 @@ export interface ToolObserveInput {
   sessionId?: string;
   host?: string;
   invocationId?: string;
+  turnId?: string;
   actorId?: string;
 }
 
@@ -372,6 +373,8 @@ function toolObservationArgs(
       `--attr=context_epoch=${window.id}`,
       `--attr=context_continuity=${window.continuity}`,
     );
+  if (typeof input.turnId === "string" && /^[a-zA-Z0-9_.:-]{1,512}$/.test(input.turnId))
+    args.push(`--attr=turn_id=${input.turnId}`);
   if (input.invocationId)
     args.push(`--attr=invocation_id=${input.invocationId}`);
   if (input.actorId || input.sessionId)

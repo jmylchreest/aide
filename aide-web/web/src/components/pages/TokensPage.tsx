@@ -186,7 +186,7 @@ export function TokensPage() {
   return (
     <div>
       <h2 className="text-base font-semibold pb-1.5 border-b border-aide-border mb-3">
-        Token Intelligence
+        Accounting
       </h2>
       <div className="mb-4 flex items-center gap-3 flex-wrap">
         <label className="text-[11px] text-aide-text-muted">

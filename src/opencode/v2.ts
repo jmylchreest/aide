@@ -21,7 +21,7 @@ import type { AideEngine } from "./core/engine.js";
 import { createEngine } from "./core/engine.js";
 import type { HostLogLevel, HostPort } from "./core/host.js";
 import { resolveRootFrom } from "./resolve-root.js";
-import { openCodeUsageEvent } from "../core/model-usage.js";
+import { OpenCodeMeter } from "./meter.js";
 import { drainObservations } from "../lib/background-observability.js";
 import { debug, debugScope } from "../lib/logger.js";
 import type { OpenCodeToolResult } from "./types.js";
@@ -89,6 +89,7 @@ export async function wireV2(
   inLocation = debugScope(engine.cwd),
 ): Promise<() => Promise<void>> {
   const regs: V2Disposable[] = [];
+  const meter = new OpenCodeMeter();
   const started = new Set<string>();
   const ac = new AbortController();
 
@@ -120,6 +121,7 @@ export async function wireV2(
     ctx.session.hook("prompt", (e) =>
       guard("session.prompt", async () => {
         debug(SOURCE, `hook session.prompt session=${e.sessionID.slice(0, 12)} len=${e.prompt?.text?.length ?? 0}`);
+        meter.prompt(e.sessionID, e.messageID);
         await ensureStarted(e.sessionID);
         if (e.metadata?.[SKILL_COMMAND] !== true) {
           await engine.userPrompt(e.sessionID, e.prompt.text, e.messageID);
@@ -134,7 +136,7 @@ export async function wireV2(
         await ensureStarted(e.sessionID);
         if (e.agent) engine.sessionAgent(e.sessionID, e.agent);
         const system: string[] = [];
-        await engine.systemTransform({ sessionID: e.sessionID }, { system });
+        await engine.systemTransform({ sessionID: e.sessionID, turnId: meter.current(e.sessionID) }, { system });
         for (const text of system) e.system.push({ type: "text", text });
         debug(SOURCE, `hook session.context session=${e.sessionID.slice(0, 12)} injected=${system.length}`);
       }),
@@ -181,6 +183,7 @@ export async function wireV2(
         async () => {
           debug(SOURCE, `hook tool.execute.before ${e.tool} call=${e.id}`);
           await ensureStarted(e.sessionID);
+          meter.beginCall(e.sessionID, e.id);
           await engine.toolBefore(
             { tool: e.tool, sessionID: e.sessionID, callID: e.id, agent: e.agent },
             { args: asRecord(e.input) },
@@ -195,7 +198,7 @@ export async function wireV2(
     ctx.tool.hook("execute.after", (e) =>
       guard("tool.execute.after", async () => {
         debug(SOURCE, `hook tool.execute.after ${e.tool} call=${e.id} status=${e.status}`);
-        await toolAfter(engine, e);
+        await toolAfter(engine, e, meter.endCall(e.sessionID, e.id));
       }),
     ),
   );
@@ -280,7 +283,7 @@ export async function wireV2(
   const loop = inLocation(async () => {
     try {
       for await (const ev of ctx.event.subscribe({ signal: ac.signal })) {
-        await guard(`event ${ev?.type}`, () => onEvent(engine, started, ev));
+        await guard(`event ${ev?.type}`, () => onEvent(engine, started, meter, ev));
       }
     } catch (err) {
       if (!ac.signal.aborted) debug(SOURCE, `event loop ended: ${err}`);
@@ -305,7 +308,7 @@ export async function wireV2(
   });
 }
 
-async function onEvent(engine: AideEngine, started: Set<string>, ev: V2Event): Promise<void> {
+async function onEvent(engine: AideEngine, started: Set<string>, meter: OpenCodeMeter, ev: V2Event): Promise<void> {
   const data = ev.data ?? {};
   const sessionId = typeof data.sessionID === "string" ? data.sessionID : "";
   // The event stream can carry other locations' sessions; only act on ours.
@@ -321,22 +324,17 @@ async function onEvent(engine: AideEngine, started: Set<string>, ev: V2Event): P
       debug(SOURCE, `event ${ev.type} session=${sessionId.slice(0, 12)}`);
       engine.compacted(sessionId);
       break;
+    case "session.step.started":
+    case "session.usage.updated":
     case "session.step.ended": {
-      // Same per-step token record as V1's step-finish part.
-      const id = typeof data.assistantMessageID === "string" ? data.assistantMessageID : "";
-      const usage = openCodeUsageEvent({
-        type: "step-finish",
-        sessionID: sessionId,
-        id,
-        messageID: id,
-        tokens: data.tokens,
-      });
+      const usage = meter.observe(sessionId, ev);
       if (usage) engine.recordObserve([usage]);
       debug(SOURCE, `event ${ev.type} session=${sessionId.slice(0, 12)} usage=${usage ? "recorded" : "skipped"}`);
       break;
     }
     case "session.deleted": {
       debug(SOURCE, `event ${ev.type} session=${sessionId.slice(0, 12)}`);
+      meter.clear(sessionId);
       started.delete(sessionId);
       const drained = await drainObservations();
       if (!drained) debug(SOURCE, `Timed out draining observations for deleted session ${sessionId.slice(0, 12)}`);
@@ -348,8 +346,8 @@ async function onEvent(engine: AideEngine, started: Set<string>, ev: V2Event): P
   }
 }
 
-async function toolAfter(engine: AideEngine, e: V2ToolAfter): Promise<void> {
-  const input = { tool: e.tool, sessionID: e.sessionID, callID: e.id, args: asRecord(e.input) };
+async function toolAfter(engine: AideEngine, e: V2ToolAfter, turnId?: string): Promise<void> {
+  const input = { tool: e.tool, sessionID: e.sessionID, callID: e.id, turnId, args: asRecord(e.input) };
   if (e.status === "error") {
     // error.message is non-enumerable on V2's Tool.Error: read it explicitly.
     const message = e.error?.message || e.error?._tag || "tool error";

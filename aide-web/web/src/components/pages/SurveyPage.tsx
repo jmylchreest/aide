@@ -3,51 +3,12 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { api } from "@/lib/api";
 import { useApi } from "@/hooks/use-api";
 import { FilterBar } from "../shared/FilterBar";
-import { SortableTable, type Column } from "../shared/SortableTable";
+import { Inspector } from "../shared/Inspector";
 import { Badge } from "../shared/ExpandableCard";
-import type { SurveyItem } from "@/lib/types";
+
 import { SurveyOverview } from "./SurveyOverview";
 import { SurveyGraphView } from "./SurveyGraphView";
 import { PathLabel } from "../shared/PathLabel";
-
-const columns: Column<SurveyItem>[] = [
-  {
-    key: "analyzer",
-    label: "Analyzer",
-    width: "7rem",
-  },
-  {
-    key: "kind",
-    label: "Kind",
-    width: "8rem",
-    render: (row) => <Badge label={row.kind} variant="accent" />,
-  },
-  {
-    key: "name",
-    label: "Name",
-    width: "24%",
-    render: (row) => (
-      <span className="font-medium text-aide-text">{row.name}</span>
-    ),
-  },
-  {
-    key: "file_path",
-    label: "File",
-    width: "36%",
-    render: (row) => (
-      <span>
-        <PathLabel path={row.file_path} />
-        {row.analyzer === "entrypoints" && row.metadata?.run_commit && (
-          <code className="ml-2 text-aide-text-dim" title={row.metadata.run_commit}>@ {row.metadata.run_commit.slice(0, 8)}</code>
-        )}
-      </span>
-    ),
-  },
-  {
-    key: "title",
-    label: "Title",
-  },
-];
 
 const VIEWS = ["overview", "list", "graph"] as const;
 type View = (typeof VIEWS)[number];
@@ -64,10 +25,11 @@ export function SurveyPage() {
   const [kindFilter, setKindFilter] = useState("");
   const [analyzerFilter, setAnalyzerFilter] = useState("");
 
-  const { data: entries, loading, error } = useApi(
-    () => api.listSurvey(project!),
-    [project]
-  );
+  const {
+    data: entries,
+    loading,
+    error,
+  } = useApi(() => api.listSurvey(project!), [project]);
 
   const setView = (v: View) => {
     setSearchParams(
@@ -75,16 +37,16 @@ export function SurveyPage() {
         prev.set("view", v);
         return prev;
       },
-      { replace: true }
+      { replace: true },
     );
   };
 
   const modules = useMemo(
     () =>
       (entries ?? []).filter(
-        (e) => e.analyzer === "modules" && e.kind === "module"
+        (e) => e.analyzer === "modules" && e.kind === "module",
       ),
-    [entries]
+    [entries],
   );
 
   const kindOptions = useMemo(() => {
@@ -176,13 +138,33 @@ export function SurveyPage() {
               },
             ]}
           />
-          <SortableTable
-            data={filtered}
-            columns={columns}
-            minWidth="48rem"
-            keyFn={(row) => row.id}
-            emptyMessage="No survey entries found."
+          <Inspector
+            name="Survey entries"
+            items={filtered}
+            id={(r) => String(r.id)}
+            label={(r) => (
+              <>
+                <b>{r.name || r.title}</b>
+                <small>
+                  {r.analyzer} · {r.kind} · {r.file_path}
+                </small>
+              </>
+            )}
+            detail={(r) => (
+              <>
+                <Badge label={r.kind} />
+                <h3 className="my-2">{r.title || r.name}</h3>
+                <PathLabel path={r.file_path} />
+                <p className="my-2 whitespace-pre-wrap">{r.detail}</p>
+                {Object.entries(r.metadata ?? {}).map(([k, v]) => (
+                  <div key={k}>
+                    <small className="text-aide-accent">{k}</small> {v}
+                  </div>
+                ))}
+              </>
+            )}
           />
+          {!filtered.length && <p>No survey entries found.</p>}
         </>
       )}
 

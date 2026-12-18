@@ -77,6 +77,7 @@ func (s *Server) setupRouter() {
 	huma.Post(api, "/api/instances/{project}/instincts/{id}/accept", h.APIAcceptInstinctProposal)
 	huma.Post(api, "/api/instances/{project}/instincts/{id}/reject", h.APIRejectInstinctProposal)
 	huma.Get(api, "/api/instances/{project}/swarm/agents", h.APIListSwarmAgents)
+	huma.Get(api, "/api/instances/{project}/swarm/integration", h.APISwarmIntegration)
 	huma.Post(api, "/api/instances/{project}/swarm/agent/control", h.APIAgentControl)
 	huma.Get(api, "/api/search", h.APISearch)
 	huma.Post(api, "/api/instances/{project}/code/index", h.APIRunCodeIndex)

@@ -1,9 +1,29 @@
 package handler
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestLocalSource(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	for _, dir := range []string{root, outside} {
+		if err := os.WriteFile(filepath.Join(dir, "source.go"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !localSource(root, "source.go") || localSource(root, ".") || localSource(root, "../source.go") {
+		t.Fatal("unexpected file selection")
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "outside")); err != nil {
+		t.Skip(err)
+	}
+	if localSource(root, filepath.Join("outside", "source.go")) {
+		t.Fatal("followed an external link")
+	}
+}
 
 func TestLangFromExt(t *testing.T) {
 	tests := []struct {

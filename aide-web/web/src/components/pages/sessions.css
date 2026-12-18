@@ -1,0 +1,219 @@
+.sessions {
+  max-width: 1100px;
+  margin: auto;
+  --cache: #7cdcc4;
+  --fresh: #ffab74;
+  --write: #b49afc;
+  --out: #ffd76e;
+  font:
+    15px/1.45 "Source Sans 3",
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.sessions :is(button, select, input) {
+  font: inherit;
+  color: inherit;
+  background: none;
+  cursor: pointer;
+}
+.sessions :is(select, label) {
+  border: 1px solid #60554e;
+  background: #2e2721;
+  border-radius: 7px;
+  padding: 5px 10px;
+}
+.sessions label {
+  cursor: pointer;
+  position: relative;
+}
+.sessions label:focus-within {
+  outline: 2px solid var(--fresh);
+}
+.sessions label input[type="file"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+.sessions h2 {
+  font:
+    700 26px "AIDE Dots Soft",
+    monospace;
+  margin: 0;
+}
+.sessions h3 {
+  font-size: 21px;
+  margin: 0;
+}
+.sessions :is(small, p, dt) {
+  color: #d4c8b9;
+}
+.sessions p {
+  margin: 12px 0;
+}
+.sessions .session-heading,
+.sessions .usage-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px 0;
+}
+.sessions .session-row {
+  display: grid;
+  width: 100%;
+  align-items: center;
+  grid-template-columns: 1.2fr 1fr 2fr 1fr;
+  gap: 15px;
+  text-align: left;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 1px solid #453b34;
+}
+.sessions div.session-row {
+  color: #d4c8b9;
+  font-size: 13px;
+}
+.sessions .session-row small {
+  display: block;
+}
+.sessions .session-row > :last-child {
+  text-align: right;
+}
+.sessions button {
+  border: 0;
+  padding: 0;
+}
+.sessions button:enabled:hover,
+.sessions button[aria-pressed="true"] {
+  color: #ffad7a;
+  background: #372d27;
+}
+.sessions .usage-stack {
+  display: flex;
+  background: #483d36;
+  height: 10px;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.sessions .usage-stack span {
+  background: var(--segment);
+}
+.sessions .usage-legend span:before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--segment);
+  margin-right: 6px;
+}
+.sessions :is(.usage-stack, .usage-legend) span:nth-child(1) {
+  --segment: var(--cache);
+}
+.sessions :is(.usage-stack, .usage-legend) span:nth-child(2) {
+  --segment: var(--fresh);
+}
+.sessions :is(.usage-stack, .usage-legend) span:nth-child(3) {
+  --segment: var(--write);
+}
+.sessions :is(.usage-stack, .usage-legend) span:nth-child(4) {
+  --segment: var(--out);
+}
+.sessions .activity-bins {
+  height: 65px;
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+}
+.sessions .activity-bins button {
+  flex: 1;
+  display: flex;
+  align-items: end;
+  background: #352d27;
+}
+.sessions .activity-bins span {
+  background: #79cdbb;
+  width: 100%;
+}
+.sessions .activity-bins [aria-pressed="true"] span {
+  background: #ffad7a;
+}
+.sessions .turn-notebook {
+  display: grid;
+  grid-template-columns: minmax(200px, 32%) minmax(0, 1fr);
+  gap: 24px;
+  margin-top: 20px;
+}
+.turn-notebook nav {
+  max-height: 65vh;
+  overflow: auto;
+}
+.sessions .turn-notebook button {
+  display: grid;
+  grid-template-columns: 24px 1fr auto;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  padding: 7px 6px;
+  width: 100%;
+  border-bottom: 1px solid #493e36;
+}
+.turn-notebook nav span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sessions .turn-notebook article p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sessions .turn-notebook dl {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin: 14px 0;
+}
+.sessions .turn-notebook dd {
+  margin: 0;
+  font:
+    15px "Red Hat Mono",
+    monospace;
+}
+@media (max-width: 720px) {
+  .sessions .session-row {
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+  }
+  .sessions .session-row > :nth-child(2) {
+    text-align: right;
+  }
+  .sessions .turn-notebook {
+    grid-template-columns: 1fr;
+  }
+  .turn-notebook nav {
+    max-height: 160px;
+  }
+}
+.sessions .reconciliation {
+  background: #2e2721;
+  padding: 14px 18px;
+  border-radius: 8px;
+}
+.sessions .reconciliation dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 10px;
+  margin: 0 0 8px;
+}
+.sessions .reconciliation dd {
+  font-size: 21px;
+  margin: 0;
+  color: #ffad7a;
+}
+.sessions .session-row > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

@@ -300,6 +300,11 @@ export const api = {
       `${BASE}/instances/${encodeURIComponent(project)}/code/index`
     ),
 
+  swarmIntegration: (project: string, session: string) =>
+    get<import("./swarm").Integration>(
+      `${BASE}/instances/${encodeURIComponent(project)}/swarm/integration`, { session },
+    ),
+
   listSwarmAgents: (project: string, parentSession?: string, includeStale = false) =>
     get<{ agents: SwarmAgentItem[] }>(
       `${BASE}/instances/${encodeURIComponent(project)}/swarm/agents`,

@@ -12,7 +12,11 @@ triggers:
 
 **Recommended model tier:** balanced (sonnet) - this skill performs straightforward operations
 
-Merge all swarm worktrees back into the main branch after testing.
+Merge the run's completed worker branches into the orchestrator's target after testing.
+Read the run's recorded `baseBranch` into `target` and validate the local branch with
+`git show-ref --verify "refs/heads/$target"`. Resolve in its clean checkout.
+If the target is missing, ambiguous or disagrees with the run's integration record,
+stop and establish the intended branch before merging. Preserve unrelated worktrees.
 
 ## Workflow
 
@@ -32,7 +36,7 @@ cat .aide/state/worktrees.json
 
 - `active` - Agent is still working on this worktree
 - `agent-complete` - Agent finished, ready for merge review
-- `merged` - Successfully merged to main
+- `merged` - Successfully merged to the target
 
 **Only merge worktrees with status `agent-complete`.**
 
@@ -52,11 +56,26 @@ Example state file:
       "completedAt": "2026-02-07T..."
     }
   ],
-  "baseBranch": "main"
+  "baseBranch": "feature/export"
 }
 ```
 
 ### 2. For Each Worktree Branch
+
+For a swarm with a known parent session, report the submitted revisions to AIDE Web
+from the primary checkout. Before merging or deleting branches, capture each
+worker's final commit with `git rev-parse --verify 'refs/heads/feat/example^{commit}'`
+using the actual branch name. Use `state_set` with the key
+`swarm:integration:<parent-session>` and a JSON string shaped like this example.
+
+```json
+{"target":"feature/export","workers":[{"agent":"reader","branch":"feat/example","commit":"<full worker commit ID>"}]}
+```
+
+Use the task's parent session ID, actual target branch and claimant IDs. Keep
+all workers for that run together in the value. Skip reporting if the session
+or revisions are unknown. AIDE Web checks ancestry itself. A squash merge may
+leave the original revision unconfirmed.
 
 Run these steps for every `feat/*` branch from swarm:
 
@@ -79,16 +98,16 @@ npm run build  # if applicable
 #### b) Review Changes
 
 ```bash
-# Back in main repo
-git log main..feat/<name> --oneline
-git diff main...feat/<name> --stat
+# In the target checkout
+git log "$target"..feat/<name> --oneline
+git diff "$target"...feat/<name> --stat
 ```
 
 #### c) Check Merge Compatibility
 
 ```bash
 # Dry-run merge check
-git merge-tree $(git merge-base main feat/<name>) main feat/<name>
+git merge-tree $(git merge-base "$target" feat/<name>) "$target" feat/<name>
 ```
 
 If conflicts shown, note them for manual resolution.
@@ -98,7 +117,7 @@ If conflicts shown, note them for manual resolution.
 For branches that pass tests and have no conflicts:
 
 ```bash
-git checkout main
+test "$(git branch --show-current)" = "$target" || exit 1
 git merge feat/<branch-name> --no-edit
 ```
 
@@ -126,7 +145,7 @@ The conflict markers show:
 
 ```
 <<<<<<< HEAD
-[changes from main branch]
+[changes from target branch]
 =======
 [changes from feature branch]
 >>>>>>> feat/<name>
@@ -138,7 +157,7 @@ Act as an expert code reviewer. For each conflict:
 
 1. **Analyze both code paths** - What was each change trying to achieve?
 2. **Understand the intent** - Are they complementary, overlapping, or contradictory?
-3. **Modify the feature branch locally** to incorporate main's changes while preserving the feature's logic
+3. **Modify the feature branch locally** to incorporate the target branch’s changes while preserving the feature's logic
 4. **Edit the file** to remove conflict markers and combine both sets of functionality correctly
 
 The resolution must:
@@ -232,25 +251,28 @@ git worktree remove .aide/worktrees/<name>
 # Delete merged branches
 git branch -d feat/<name>
 
-# Prune any orphaned worktrees
-git worktree prune
-
-# Clear state file
-rm .aide/state/worktrees.json
+# Remove only this run's resolved entries from the worktree state.
+# Preserve the integration target, unrelated runs and unresolved work.
 ```
 
 ### 6. Final Verification
 
 ```bash
-# Ensure all tests pass on main
-git checkout main
+# Ensure all tests pass on the target
+test "$(git branch --show-current)" = "$target" || exit 1
 npm test
 npm run lint
 npm run build
 
-# Check no worktrees remain
-git worktree list  # Should only show main
+# Confirm this run’s resolved worktrees are gone
+git worktree list
 ```
+
+If you reported revisions, update the same value after verification, preserving
+`target` and `workers`. Add a `check` object with `commit` set to the full target
+commit tested, `result` set to `passed` or `failed`, and a short factual `summary`.
+Only report checks run on a clean checkout of that revision. Skip the check if
+the tested revision is uncertain. Reporting is optional and never gates merges.
 
 ## Summary Report
 
@@ -312,13 +334,13 @@ npm test  # or appropriate test command
 ### After full resolution:
 
 ```bash
-# Verify all worktrees removed
-git worktree list  # Should only show main worktree
+# Verify this run’s worktrees are resolved
+git worktree list
 
 # Verify all feature branches deleted (or list unmerged)
 git branch --list 'feat/*'  # Should be empty for merged branches
 
-# Verify main is clean
+# Verify the target checkout is clean
 git status
 
 # Verify final tests pass
