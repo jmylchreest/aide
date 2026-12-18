@@ -397,3 +397,22 @@ wordmark from this repository. Generic scenarios omit `branding`.
 For the commented Gemma configuration, serve a Gemma model locally with
 the alias `gemma` on port 19374 or substitute the model ID and endpoint
 your local server advertises. Both examples keep the same checkpoints.
+
+## Recut a short demo
+
+The [short demo catalog](examples/shorts/catalog.yaml) selects turns from
+the new or existing project capture by view, prompt prefix and caption.
+It uses the source scenario's theme and Director settings. Run the example
+below with the path to a new project capture containing `events.jsonl`
+and `images/`.
+
+```sh
+cut=$(node examples/shorts/prepare.cjs memory path/to/capture renders/cuts)
+node src/run.cjs "$cut/film.yaml" --take "$cut" --director guided
+```
+
+The editor copies the selected frames into a fresh directory and caps model
+waits at five seconds except during the OpenCode handoff. It stops if a
+turn is missing, ambiguous or out of order. Review the capture before
+adjusting a selector. The captions and evidence rules belong to the edit.
+The model can only reveal an item if the recorded evidence supports it.

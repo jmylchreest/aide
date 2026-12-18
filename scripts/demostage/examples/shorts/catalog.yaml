@@ -1,0 +1,141 @@
+recall:
+  source: live-existing
+  name: What survives a fresh chat?
+  chapters:
+    - title: The first retry waits too long
+      select:
+        - view: go-tests
+          title: Can the first wait exceed 100 ms?
+        - view: decisions
+          startsWith: We’ve decided the limit applies from the first
+      evidence:
+        goal: The named test fails on the first retry.
+        rightIncludes: "FAIL: TestClient_FirstRetryRespectsMaxDelay"
+    - title: Starting a fresh chat
+      select:
+        - view: injections
+          startsWith: I’m picking up the retry issue again. Where did
+      evidence:
+        goal: The assistant in the new conversation recalls the retry rule without being given the answer.
+    - title: The same test after the fix
+      select:
+        - view: go-tests
+          title: Does the same test pass now?
+      evidence:
+        goal: The named test passes after the fix.
+        rightIncludes: "PASS: TestClient_FirstRetryRespectsMaxDelay"
+handoff:
+  source: live-new
+  name: From Codex to OpenCode
+  chapters:
+    - title: When should we give up?
+      select:
+        - view: decisions
+          startsWith: Let’s get a 503 with busy on the fourth call
+        - view: injections
+          startsWith: What did we decide about retries again? Why was
+      evidence:
+        goal: The assistant describes the timeout or retry decision.
+    - title: A teammate clones the project
+      select:
+        - view: guest
+        - view: guest-injections
+          takeaway: Let’s see what the project notes say.
+      evidence:
+        goal: The guest terminal shows a successful git clone of hello-aide.
+      turns:
+        "1":
+          prompt: "off"
+          output: 2
+callers:
+  source: live-existing
+  name: Who else would this change affect?
+  chapters:
+    - title: Why does the download stall?
+      select:
+        - view: code
+          startsWith: I’ve got a problem with a grammar download. It
+      evidence:
+        goal: The explanation connects download delays with retries.
+    - title: Who else uses that code?
+      select:
+        - view: code
+          startsWith: It seems worse when the server’s busy. Where do
+      evidence:
+        goal: The answer identifies another user of the shared retry code.
+memory:
+  source: live-new
+  name: How did it remember that?
+  chapters:
+    - title: A detail worth keeping
+      select:
+        - view: memories
+          startsWith: A bit of context for future work here. Hello
+      evidence:
+        goal:
+          What name was acknowledged for the client? Use a short quote from the recorded assistant reply
+          about the client name.
+        anchor: Kestrel
+    - title: A fresh chat
+      select:
+        - view: injections
+          startsWith: What did we decide about retries again? Why was
+      evidence:
+        goal: The fresh chat names the test client or correctly connects it to the retry decision.
+        anchor: Kestrel
+project:
+  source: live-existing
+  name: Where do I start?
+  chapters:
+    - title: I’ve just joined the team
+      select:
+        - view: survey
+          startsWith: Can you help me get familiar with this
+      evidence:
+        goal: The assistant gives the newcomer a concrete introduction to the project or a place to start.
+    - title: What have we agreed?
+      select:
+        - view: decisions
+          startsWith: Anything the team’s agreed on that I should
+      evidence:
+        goal: The assistant explains an existing team decision.
+review:
+  source: live-new
+  name: Which findings matter?
+  chapters:
+    - title: A quick review
+      select:
+        - view: findings
+          startsWith: Could you give this a quick code review?
+        - view: code
+          startsWith: Where in the code do we carry on after that
+      evidence:
+        goal: The review identifies a concrete issue.
+    - title: What changed?
+      select:
+        - view: findings
+          startsWith: Can you fix any real issues? Try a bad login
+      evidence:
+        goal: The follow-up confirms changes and gives the scan result.
+standards:
+  source: live-new
+  name: Start with shared standards
+  chapters:
+    - title: Use the team blueprints
+      select:
+        - view: decisions
+          startsWith: We’re using Rust and GitHub Actions. Can we
+      evidence:
+        goal: The assistant confirms importing both shared blueprints. Quote the import confirmation.
+    - title: Choose a production target
+      select:
+        - view: decisions
+          startsWith: We’ve decided to use Docker in production for
+      evidence:
+        goal: The assistant confirms recording a deployment choice for production.
+    - title: What did the review find?
+      select:
+        - view: findings
+          startsWith: Could you give this a quick code review?
+      evidence:
+        goal: A concrete issue emerges in the code review. Quote part of the finding.
