@@ -32,7 +32,12 @@ async function httpChoice(config, input, schema, request) {
         }
       : {
           model: config.model,
-          ...(remote ? {} : { temperature: 0, max_tokens: 30 }),
+          ...(remote
+            ? {}
+            : {
+                temperature: 0,
+                max_tokens: schema.properties.choice ? 30 : 256,
+              }),
           stream: false,
           messages: [
             { role: "system", content: instructions },

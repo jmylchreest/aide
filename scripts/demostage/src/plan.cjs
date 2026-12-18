@@ -76,12 +76,21 @@ function parse(yaml) {
     (!chapters.length || new Set(chapters).size !== chapters.length)
   )
     throw Error("A capture needs unique chapters");
-  for (const slide of Object.values(plan.slides ?? {})) {
+  for (const [name, slide] of Object.entries(plan.slides ?? {})) {
     for (const part of slide.components) {
       for (const item of part.items ?? []) {
+        if (item.evidence && (!plan.director || !item.after))
+          throw Error("Evidence needs a Director and an after chapter");
         if (!item.after) continue;
         if (!plan.capture || !chapters.includes(item.after))
           throw Error("Unknown reveal chapter " + item.after);
+        if (
+          item.evidence &&
+          !plan.scenes.some(
+            (s) => s.chapter === item.after && s.recap?.slide === name,
+          )
+        )
+          throw Error("Evidence needs a known slide recap in " + item.after);
         if (item.done !== undefined)
           throw Error("Choose done or after for a checklist item");
       }

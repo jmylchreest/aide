@@ -86,12 +86,21 @@ slides:
           - question: Why might a download seem stuck?
             answer: The downloader waits before retrying a busy server.
             after: 02-trace
+            evidence:
+              goal: Describe the retry delay mechanism used on busy servers. Exclude the custom 100 ms regression test.
+              anchor: backoff
           - question: What if we set a 100 ms cap in a test?
             answer: The first wait can exceed it. The downloader normally uses a higher limit.
             after: 03-reproduce
+            evidence:
+              goal: "The named regression test fails because the initial delay exceeds the configured limit. Explain the relation without quoting a measured time."
+              rightIncludes: "FAIL: TestClient_FirstRetryRespectsMaxDelay"
           - question: What does the fix change?
             answer: The cap applies from the first retry. Jitter and the retry count stay the same.
             after: 05-verify
+            evidence:
+              goal: "The regression test passes. In one short sentence explain when the cap now applies."
+              rightIncludes: "PASS: TestClient_FirstRetryRespectsMaxDelay"
 scenes:
   - title: Where do I start?
     chapter: 01-survey

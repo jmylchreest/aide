@@ -75,7 +75,7 @@ function visibleWords(before, after, recognize) {
   return words;
 }
 
-function reader(image) {
+function reader(image, { preserveCase = false } = {}) {
   const cache = new Map();
   return (id) => {
     if (!cache.has(id)) {
@@ -97,8 +97,7 @@ function reader(image) {
       if (cache.size >= 16) cache.delete(cache.keys().next().value);
       cache.set(
         id,
-        text
-          .toLowerCase()
+        (preserveCase ? text : text.toLowerCase())
           .split("\n")
           .map((line) => line.trim().replace(/\s+/g, " "))
           .filter(Boolean),

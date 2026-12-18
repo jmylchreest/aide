@@ -16,6 +16,8 @@ async function openTake(plan, options) {
     );
   let directory;
   if (options.live) {
+    if (!plan.capture.command)
+      throw Error("This capture is replay-only. Use --take DIRECTORY.");
     const root = resolve(plan.destination, "live");
     fs.mkdirSync(root, { recursive: true });
     const parent = fs.mkdtempSync(join(root, plan.capture.name + "-"));

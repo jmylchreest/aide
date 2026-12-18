@@ -142,7 +142,7 @@ Static panes start each scene with their named slide and omit the frame and titl
 
 ## Reveal progress as a chapter finishes
 
-A captured scene can display an `aside` before its first dashboard frame and a `recap` after the last result. Reuse a slide across chapters. Each `after` names the chapter whose completion reveals that row. Only use a milestone the producer actually checks. The renderer follows the timeline and does not infer success from the text.
+A captured scene can display an `aside` before its first dashboard frame and a `recap` after the last result. Reuse a slide across chapters. By default, `after` reveals the row when the named chapter finishes. Use this for milestones the producer checks or a take you have reviewed.
 
 ```yaml
 slides:
@@ -158,6 +158,42 @@ slides:
 Add `recap: { slide: progress, seconds: 3 }` to both captured scenes. Add `aside: progress` to the first to start with empty boxes. A newly completed item gets a marker stroke using the accent colour. The animation fits within the hold. Previously completed checks keep their shape. For a fixed state use `done` instead of `after`.
 
 For a question panel use `type: questions` and give each item `question`, `answer` and `after`. See [the Loom example](examples/loom-chat.yaml). Unplaced components in AIDE slides form a centred group. Explicit boxes still determine placement. The branded header keeps the chapter title and progress counter on one line. Captions remain in the subtitle track.
+
+### Wait for recorded evidence
+
+Add an `evidence` rule to a checklist item or question. Give the named chapter a recap of the same slide. In guided mode each rule reads only the chapter named by `after`. Missing evidence leaves the row open. Set `retryLater: true` inside `evidence` to try again on later recaps of the same slide. Use this only when those chapters continue the same task. A test with a custom timeout, for example, cannot explain the delay a user saw with default settings.
+
+```yaml
+- type: checklist
+  items:
+    - text: Verify the fix
+      after: 05-verify
+      evidence:
+        goal: The regression test passes after the fix.
+        rightIncludes: "PASS: TestClient_FirstRetryRespectsMaxDelay"
+- type: questions
+  items:
+    - question: Which time zone applies?
+      answer: Use UTC for exports.
+      after: 02-fresh
+      evidence:
+        goal: Identify the project's export time zone from the review.
+        anchor: UTC
+```
+
+Set `director` as in [the replay checklist](examples/memory-replay.yaml). A capture with no `command` is replay-only. It needs a saved take with matching name and chapter IDs. The checklist example uses the two-chapter memory short, separate from the full new-project take.
+
+```sh
+bun run record examples/memory-replay.yaml --take renders/sources/08 --director shadow
+bun run record examples/memory-replay.yaml --take renders/sources/08 --director guided
+bun run record examples/loom-chat.yaml --live --director guided
+```
+
+Director evaluates the finished capture before rendering, so model latency adds no screen time. It uses Tesseract on the last left frame of each turn, filtering lines visible at prompt submission when available. `rightIncludes` also sends the last recorded right pane of each turn and requires that literal result there. Use a specific test name. `anchor` requires a term in the supporting quote and any generated answer. Matching ignores case and whitespace differences.
+
+Guided mode checks a short quote against the redacted OCR text. A match allows an animated tick or a new short answer. A grounded answer over 100 characters gets one shortening attempt. Missing evidence, invalid output and provider failures leave the row open. Without Director the authored answer and timing still apply. Shadow mode records proposed reveals without changing the slides. A shadow replay writes reports only.
+
+Review `reveals.json` beside the movie or shadow report for chapter, component and row indices (zero-based), status, source turn (one-based), pane, elapsed model time and any proposed answer. Quotes and full OCR text are omitted. OCR and model judgments can be wrong. A matching phrase alone cannot verify every claim. Keep producer checks for outcomes such as a passing test. Redaction is best effort. Use only captures suitable for your configured provider.
 
 ## Place a component
 

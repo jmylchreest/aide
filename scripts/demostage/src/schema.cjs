@@ -31,6 +31,15 @@ const theme = object({
   radius: { type: "number", minimum: 0 },
   gap: { type: "number", minimum: 0 },
 });
+const evidence = object(
+  {
+    goal: { ...string, pattern: "\\S" },
+    retryLater: { type: "boolean" },
+    anchor: { ...string, pattern: "\\S" },
+    rightIncludes: { ...string, pattern: "\\S" },
+  },
+  ["goal"],
+);
 const scalar = { type: ["string", "number", "boolean"] };
 const offset = { type: "integer", minimum: 0 };
 const dimension = { type: "integer", minimum: 1 };
@@ -59,9 +68,10 @@ const parts = [
     "checklist",
     {
       items: list(
-        object({ text: string, done: { type: "boolean" }, after: string }, [
-          "text",
-        ]),
+        object(
+          { text: string, done: { type: "boolean" }, evidence, after: string },
+          ["text"],
+        ),
       ),
     },
     ["items"],
@@ -70,7 +80,7 @@ const parts = [
     "questions",
     {
       items: list(
-        object({ question: string, answer: string, after: string }, [
+        object({ question: string, answer: string, evidence, after: string }, [
           "question",
           "answer",
           "after",
@@ -261,7 +271,7 @@ const schema = {
             }),
           ),
         },
-        ["command", "name"],
+        ["name"],
       ),
       branding: { enum: ["aide"] },
       panes: dictionary({

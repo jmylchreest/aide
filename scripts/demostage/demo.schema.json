@@ -693,7 +693,6 @@
         }
       },
       "required": [
-        "command",
         "name"
       ],
       "additionalProperties": false
@@ -986,6 +985,33 @@
                   "done": {
                     "type": "boolean"
                   },
+                  "evidence": {
+                    "type": "object",
+                    "properties": {
+                      "goal": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "\\S"
+                      },
+                      "retryLater": {
+                        "type": "boolean"
+                      },
+                      "anchor": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "\\S"
+                      },
+                      "rightIncludes": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "\\S"
+                      }
+                    },
+                    "required": [
+                      "goal"
+                    ],
+                    "additionalProperties": false
+                  },
                   "after": {
                     "type": "string",
                     "minLength": 1
@@ -1047,6 +1073,33 @@
                   "answer": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "evidence": {
+                    "type": "object",
+                    "properties": {
+                      "goal": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "\\S"
+                      },
+                      "retryLater": {
+                        "type": "boolean"
+                      },
+                      "anchor": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "\\S"
+                      },
+                      "rightIncludes": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "\\S"
+                      }
+                    },
+                    "required": [
+                      "goal"
+                    ],
+                    "additionalProperties": false
                   },
                   "after": {
                     "type": "string",

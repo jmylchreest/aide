@@ -52,20 +52,7 @@ async function decide(config, point, answer, request = fetch) {
       required: ["choice"],
       additionalProperties: false,
     };
-    const raw =
-      config.provider === "command" || config.provider === "codex"
-        ? await require("./director-command.cjs").commandChoice(
-            config,
-            input,
-            schema,
-          )
-        : await require("./director-http.cjs").httpChoice(
-            config,
-            input,
-            schema,
-            request,
-          );
-    const parsed = JSON.parse(raw);
+    const parsed = await classify(config, input, schema, request);
     if (!choices.includes(parsed.choice) || Object.keys(parsed).length !== 1)
       return result("abstain", "invalid");
     return result(parsed.choice, "ok");
@@ -92,6 +79,11 @@ async function replay(plan) {
   const root = resolve(plan.destination);
   fs.mkdirSync(root, { recursive: true });
   const dir = fs.mkdtempSync(join(root, "shadow-"));
+  if (plan.reveals?.length)
+    fs.writeFileSync(
+      join(dir, "reveals.json"),
+      JSON.stringify(plan.reveals, null, 2),
+    );
   const results = [];
   for (const [chapter, shots] of take.tracks) {
     for (const [index, shot] of shots.entries()) {
@@ -118,7 +110,12 @@ async function replay(plan) {
   }
   fs.writeFileSync(join(dir, "report.json"), JSON.stringify(results, null, 2));
   console.log("Saved", dir);
-  if (!results.length || !results.some((r) => r.status === "ok"))
+  if (
+    !results.some((r) => r.status === "ok") &&
+    !plan.reveals?.some((r) =>
+      ["supported", "abstain", "missing-result"].includes(r.status),
+    )
+  )
     throw Error("No usable Director decisions");
 }
 async function directTurn({
@@ -158,4 +155,29 @@ async function directTurn({
   if (!next) return { answer, handled };
   return { answer: await ask(next), followed: true, initial: answer, handled };
 }
-module.exports = { checkpoint, decide, redact, follow, replay, directTurn };
+async function classify(config, input, schema, request = fetch) {
+  const raw =
+    config.provider === "command" || config.provider === "codex"
+      ? await require("./director-command.cjs").commandChoice(
+          config,
+          input,
+          schema,
+        )
+      : await require("./director-http.cjs").httpChoice(
+          config,
+          input,
+          schema,
+          request,
+        );
+  return JSON.parse(raw);
+}
+
+module.exports = {
+  classify,
+  checkpoint,
+  decide,
+  redact,
+  follow,
+  replay,
+  directTurn,
+};

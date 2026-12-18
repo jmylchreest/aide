@@ -199,6 +199,11 @@ async function film(plan, ctx) {
   }
   const output = join(home, "output");
   fs.mkdirSync(output);
+  if (plan.reveals?.length)
+    fs.writeFileSync(
+      join(output, "reveals.json"),
+      JSON.stringify(plan.reveals, null, 2),
+    );
   encode({
     home,
     env,
@@ -284,11 +289,20 @@ async function main() {
       !["shadow", "guided"].includes(values.director))
   )
     throw Error("Choose shadow or guided for a configured capture");
-  if (values.director === "guided" && !values.live)
-    throw Error("Guided mode requires --live");
+
   plan.take = await openTake(plan, values);
-  if (values.director === "shadow" && values.take)
-    return require("./director.cjs").replay(plan);
+  if (values.director) {
+    const shadow = values.director === "shadow";
+    const review = shadow
+      ? { ...plan, slides: structuredClone(plan.slides) }
+      : plan;
+    plan.reveals = await require("./evidence.cjs").assess(review);
+    for (const r of plan.reveals)
+      console.log("Reveal", r.chapter, r.slide, r.index, r.status);
+    if (shadow && values.take) return require("./director.cjs").replay(plan);
+    if (values.take && !plan.reveals.length)
+      throw Error("Guided replay needs evidence rules");
+  }
   const home = fs.mkdtempSync(join(tmpdir(), "demo-"));
   const env = {
     HOME: home,

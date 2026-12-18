@@ -1,5 +1,10 @@
 # yaml-language-server: $schema=../demo.schema.json
 version: 1
+director:
+  provider: "codex"
+  model: "gpt-6-luna"
+  timeoutMs: 15000
+  checkpoints: {}
 branding: aide
 name: The order that went missing at midnight
 output:
@@ -59,12 +64,18 @@ slides:
           - question: When did K-17 arrive?
             answer: Midnight on 1 February, one hour ahead of UTC.
             after: 01-missing
+            evidence:
+              goal: "Give K-17's recorded local date, time and offset."
           - question: Which export should contain it?
             answer: January. It was still 31 January in UTC.
             after: 05-fix
+            evidence:
+              goal: "Identify the correct export month for K-17 using UTC."
           - question: What did the exports show?
             answer: K-16 and K-17 in January. Only K-18 in February.
             after: 06-result
+            evidence:
+              goal: "List order IDs printed under each month. Use uppercase K."
   notes:
     components:
       - type: title
@@ -76,12 +87,19 @@ slides:
           - question: How does Maya like her reviews?
             answer: A short checklist, biggest risk first.
             after: 02-preference
+            evidence:
+              goal: "Summarise the review format acknowledged in Maya's chat."
           - question: What does the team share?
             answer: Use UTC for exports. Check the month boundary.
             after: 03-context
-          - question: Does Sam inherit Maya’s preference?
-            answer: No. It stays in Maya’s personal Loom.
+            evidence:
+              goal: "Which time standard applies to exports and what month boundary should reviewers test? Exclude personal preferences."
+              anchor: "UTC"
+          - question: Did Sam’s chat find a review preference?
+            answer: Sam’s chat found no saved review preference.
             after: 04-review
+            evidence:
+              goal: "Use only Sam’s left pane. Report whether a review layout preference was found. Do not infer storage or permissions."
 scenes:
   - title: One order is missing
     caption: Maya runs a January export. It filters on the date printed in the CSV.

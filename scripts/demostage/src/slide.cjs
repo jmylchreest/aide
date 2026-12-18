@@ -20,7 +20,7 @@ function reveal(part, completed) {
     ...part,
     items: part.items.map((item) => {
       if (!item.after) return item;
-      const done = completed.has(item.after);
+      const done = !item.pending && completed.has(item.after);
       return part.type === "checklist"
         ? { ...item, done }
         : { question: item.question, answer: done ? item.answer : "" };
