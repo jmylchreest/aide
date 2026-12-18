@@ -15,7 +15,7 @@ module.exports = async function implementation({
   const build = () => has("Cargo.lock") && has("target/debug/hello-aide");
   await ask(
     "decisions",
-    "Let’s build it.",
+    "Let’s build it. The binary should be called hello-aide. Could you try it locally too?",
     "The plan’s in AIDE. Let’s see what Codex builds.",
     "rust-",
   );

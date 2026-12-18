@@ -216,20 +216,29 @@ Use a short chapter title and one sentence that helps the viewer understand what
 
 The default script works without a model. Its retry checks already ask for evidence when recall is incomplete. Director can choose a more specific follow-up from a YAML checkpoint. It cannot write commands, change checks or mark a run successful.
 
-Start a trusted local chat server supporting structured JSON responses at `http://127.0.0.1:19374/v1/chat/completions` with model alias `director`. Override `director.endpoint` and `director.model` in YAML as needed. Use a warm model and measure latency before filming. A local server could still log or forward data. Only use approved footage. Requests include the goal, recovery prompts and up to 2,600 characters of terminal text with best-effort redaction.
+The Rust example uses a fresh Codex CLI call at each checkpoint. Sign in to Codex first. The `--director-model` flag overrides the model for this run only. It has no effect on the assistant you are recording.
 
 ```sh
-bun run record examples/live-new.yaml --take renders/live/take-1-paced --director shadow
-bun run record examples/live-existing.yaml --live --director shadow
-bun run record examples/live-new.yaml --live --director guided
+bun run record examples/live-new.yaml --live
+bun run record examples/live-new.yaml --live --director guided --director-model gpt-6-luna
+bun run record examples/live-new.yaml --take renders/live/demo-1-XXXXXX/capture --director shadow --director-model gpt-6.2-sol
 ```
+
+Try one checkpoint with plain text on stdin. This prints the choice, elapsed milliseconds and any proposed follow-up as JSON without recording a video or sending the follow-up.
+
+```sh
+printf '%s\n' 'The policy is missing from this chat.' | node src/decide.cjs examples/live-new.yaml recall --model gpt-6-luna
+```
+
+Each Codex call uses `codex exec --ephemeral` with low reasoning effort, a temporary working directory and a read-only sandbox. It skips user configuration, disables hooks, memories, plugins, apps and shell tools, and constrains the reply with `--output-schema`. The CLI uses your existing authentication and consumes model usage. A new process takes time to start. Allow a longer timeout than you would for a warm local server.
 
 Use an existing capture directory for replay. Shadow replay reads final left-pane images with Tesseract, skips the clone and test runner, and writes `renders/shadow-*/report.json`. OCR can miss text. Replay never starts the producer. Live shadow logs suggestions to `capture/director.jsonl` without sending them. Guided mode can ask once per matched turn. Live producers receive `DEMOSTAGE_DIRECTOR` as JSON containing mode and config and must implement the hook. See `directTurn` in [director.cjs](src/director.cjs) and its [AIDE adapter](../hello-aide/create-demo.cjs).
 
 ```yaml
 director:
-  model: director
-  timeoutMs: 1500
+  provider: codex
+  model: gpt-6-luna
+  timeoutMs: 15000
   checkpoints:
     recall:
       view: injections
@@ -241,7 +250,40 @@ director:
         lookup: Please check the project record and cite the decision.
 ```
 
-The first matching view and prompt prefix wins. Older captures without prompts use view, chapter and one-based turn. Only shadow mode evaluates the optional `default` goal and prompts. Guided mode skips unmatched turns without calling the model. A timeout, invalid response, `abstain` or `continue` leaves the script in control. The live AIDE examples allow 1.5 seconds per decision. Remove `default` to check only named turns.
+The first matching view and prompt prefix wins. Older captures without prompts use view, chapter and one-based turn. Only shadow mode evaluates the optional `default` goal and prompts. Guided mode skips unmatched turns without calling the model. A timeout, invalid response, `abstain` or `continue` leaves the script in control. The timeout covers one call, including process startup. Remove `default` to check only named turns.
+
+### Choose a Director provider
+
+Keep `checkpoints` in place and replace the provider fields in the example above. Only run trusted configurations. Each call includes the goal, recovery prompts and up to 2,600 characters of terminal text with best-effort redaction. Review the content before allowing a command or remote service to process it. An ephemeral CLI session still sends requests to the model provider.
+
+**Local server** is the default when `provider` is absent. Start an OpenAI-compatible Chat Completions server separately, for example llama.cpp’s `llama-server` with `--alias director --port 19374 --reasoning off --reasoning-budget 0`. The local request allows 30 output tokens for the JSON choice. A model that spends them on reasoning can leave the answer empty. The endpoint must use loopback HTTP. The model name must match the server.
+
+```yaml
+provider: local
+model: director
+timeoutMs: 1500
+endpoint: http://127.0.0.1:19374/v1/chat/completions
+```
+
+**Command** runs a program directly with the configured arguments. It inherits the recorder’s environment and runs in the producer’s working directory for live calls or the invoking directory for replay. Use an absolute script path for both. It receives one JSON document on stdin with `instructions`, `terminal`, `goal`, `recovery`, `choices` and the optional `model`. Exit successfully and print only a JSON object such as `{"choice":"lookup"}` on stdout. Extra fields, unknown actions, non-zero exits and excess output cause abstention. Command output is never executed.
+
+```yaml
+provider: command
+command: [node, /absolute/path/to/choose.cjs]
+model: my-model
+timeoutMs: 5000
+```
+
+**OpenAI-compatible HTTPS** supports structured JSON responses through Chat Completions (`api: chat`, the default) or Responses (`api: responses`). Supply the complete URL and the name of an environment variable containing the bearer token. Omit `apiKeyEnv` for an unauthenticated gateway. Keep keys out of scenario files. Redirects, embedded credentials and URL query strings are rejected. This connection has separate authentication and billing from the Codex CLI.
+
+```yaml
+provider: openai
+api: responses
+endpoint: https://api.openai.com/v1/responses
+apiKeyEnv: OPENAI_API_KEY
+model: your-model-id
+timeoutMs: 15000
+```
 
 ## Publish chapters
 
@@ -250,3 +292,13 @@ Run `node src/chapters.cjs renders/take-XXXXXX` after rendering. FFmpeg embeds E
 ## Check coordination
 
 With the AIDE CLI on PATH, run `bun run record examples/loom.yaml` or `bun run record examples/swarm-check.yaml`. The [Loom example](examples/loom.yaml) shows how a personal preference affects one reviewer while both see the same project decision and team guidance. It builds the summary from their actual terminal output. Both examples use disposable profiles. Both require Git. Swarm also uses jq. Its concurrent shell workers exercise coordination and merges. Assistant scheduling, autonomous problem solving and conflict resolution require a separate harness test. Run `AIDE_RELEASE=/path/to/bin bun run test` to include both CLI checks. The directory should contain the aide executable.
+
+## Record a feature story
+
+Run these examples from this directory with `bun run record examples/<name>.yaml`.
+
+- [The missing order](examples/loom-midnight.yaml) uses the Loom chat setup above and Python 3. Two reviewers investigate the same order in separate checkouts. The producer checks the scope of the preference and verifies the fix with offsets on both sides of UTC.
+- [Two workers](examples/swarm-replay.yaml) replays saved board states, messages and test output from two concurrent Codex sessions. The four panes show where the workers agreed on an interface and how the merged result was tested. Running this example replays the evidence without starting new workers.
+- [A fresh checkout](examples/doctor.yaml) requires Git and an AIDE development build with the project link check. The 0.2.5 release predates that check.
+
+For a short clip, keep the original capture intact. Copy the selected shot events and their images into a separate take, add a chapter marker after each group, and match the scene IDs in the YAML and `complete.json`. Render with `--take` and publish chapters as above. Only use prompts and answers from the same recorded exchange.

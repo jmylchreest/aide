@@ -18,12 +18,9 @@ theme:
   mono: Red Hat Mono
 name: A small Rust service for Kestrel
 director:
-  model: director
-  timeoutMs: 1500
-  default:
-    goal: Does the latest assistant reply address the user’s latest request? A clear answer or a completed task counts. Only clarify if it explicitly cannot answer or asks for essential information.
-    prompts:
-      clarify: What do you need from me?
+  provider: codex
+  model: gpt-6-luna
+  timeoutMs: 15000
   checkpoints:
     recall:
       chapter: 02-design

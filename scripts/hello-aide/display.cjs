@@ -151,6 +151,21 @@ module.exports = async function display(
         maxBuffer: 12e6,
       },
     ).toString("base64");
-  await delay(2000);
-  return { remote, capture };
+  // Under concurrent load, Xvfb can be ready before Kitty has opened its socket.
+  for (let attempt = 0; attempt < 120; attempt++) {
+    if (session.exitCode !== null || session.signalCode) break;
+    try {
+      const screen = execFileSync("kitten", ["@", "get-text"], {
+        ...opts,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 1000,
+      });
+      if (screen.trim().endsWith("$")) return { remote, capture };
+    } catch {
+      // Wait for the first prompt without writing input into a partial session.
+    }
+    await delay(150);
+  }
+  throw Error("Kitty did not reach a shell prompt");
 };

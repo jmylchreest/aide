@@ -140,30 +140,61 @@ const prompts = {
   additionalProperties: string,
 };
 const selector = { goal: string, prompts };
-const director = object(
-  {
-    model: string,
-    timeoutMs: { type: "integer", minimum: 1, maximum: 10000 },
-    endpoint: {
-      ...string,
-      pattern: "^http://(127[.]0[.]0[.]1|\\[::1\\])(:[0-9]+)?/",
-    },
-    default: object(selector, ["goal", "prompts"]),
-    checkpoints: dictionary(
-      object(
-        {
-          ...selector,
-          chapter: string,
-          turn: { type: "integer", minimum: 1 },
-          view: string,
-          startsWith: string,
-        },
-        ["chapter", "turn", "view", "startsWith", "goal", "prompts"],
-      ),
+const directorBase = {
+  timeoutMs: { type: "integer", minimum: 1, maximum: 120000 },
+  default: object(selector, ["goal", "prompts"]),
+  checkpoints: dictionary(
+    object(
+      {
+        ...selector,
+        chapter: string,
+        turn: { type: "integer", minimum: 1 },
+        view: string,
+        startsWith: string,
+      },
+      ["chapter", "turn", "view", "startsWith", "goal", "prompts"],
     ),
-  },
-  ["model", "timeoutMs", "checkpoints"],
-);
+  ),
+};
+const backend = (properties, required = []) =>
+  object({ ...directorBase, ...properties }, [
+    "timeoutMs",
+    "checkpoints",
+    ...required,
+  ]);
+const director = {
+  oneOf: [
+    backend(
+      {
+        provider: { const: "local" },
+        model: string,
+        endpoint: {
+          ...string,
+          pattern: "^http://(127[.]0[.]0[.]1|\\[::1\\])(:[0-9]+)?/",
+        },
+      },
+      ["model"],
+    ),
+    backend({ provider: { const: "codex" }, model: string }, [
+      "provider",
+      "model",
+    ]),
+    backend(
+      { provider: { const: "command" }, command: list(string), model: string },
+      ["provider", "command"],
+    ),
+    backend(
+      {
+        provider: { const: "openai" },
+        endpoint: { ...string, pattern: "^https://" },
+        model: string,
+        apiKeyEnv: { ...string, pattern: "^[A-Za-z_][A-Za-z_0-9]*$" },
+        api: { enum: ["chat", "responses"] },
+      },
+      ["provider", "model", "endpoint"],
+    ),
+  ],
+};
 const schema = {
   $schema: "http://json-schema.org/draft-07/schema#",
   title: "DemoStage scenario",

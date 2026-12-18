@@ -45,7 +45,7 @@ module.exports = async function scenario(ctx) {
   finish();
   await ask(
     "decisions",
-    "Kestrel needs a little Rust service. Could GET /hello?name=Sam call a local mock ten times in a row and give me one report? How could we make a couple fail reliably?",
+    "Let’s just agree on the design for now. Hold off on code until I ask. Kestrel needs a little Rust service. Could GET /hello?name=Sam call a local mock ten times in a row and give me one report? How could we make a couple fail reliably?",
     "It’s much easier to debug if the same calls fail each time.",
   );
   await ask(
@@ -76,8 +76,14 @@ module.exports = async function scenario(ctx) {
   if (!(await complete()))
     await ask(
       "decisions",
-      "If someone picked this up tomorrow, would they find all the decisions we’ve made? What’s missing?",
+      "Someone else might pick this up tomorrow. Could you fill any gaps in our project decisions before we start coding?",
       "Let’s check our notes while it’s still fresh.",
+    );
+  if (!(await complete()))
+    await ask(
+      "decisions",
+      "Let’s include the login rules, the exact failures on four and eight, and why we have a timeout with no retries in the project decisions.",
+      "Could a teammate reconstruct the behaviour from our notes?",
     );
   assert(await complete(), "Missing project decisions");
   const { rustRetry } = require("../../outcomes.cjs");

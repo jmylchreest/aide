@@ -1,0 +1,353 @@
+# yaml-language-server: $schema=../demo.schema.json
+version: 1
+branding: aide
+name: Two workers, one export
+output:
+  width: 1920
+  height: 1080
+  fps: 24
+theme:
+  background: "#1e1c1b"
+  surface: "#322e2a"
+  mono: Red Hat Mono
+panes:
+  lead: terminal
+  board: terminal
+  reader: terminal
+  writer: terminal
+  integration: terminal
+  checks: terminal
+  result: terminal
+files:
+  trees.txt: |
+    exports 509ac0d [main]
+    exports/.aide/worktrees/reader 509ac0d [feat/reader]
+    exports/.aide/worktrees/writer 509ac0d [feat/writer]
+  plan.txt: |
+    Set decision: export-clock = Use the UTC calendar day. Reject timestamps without a timezone.
+    Set decision: swarm-plan = Read timestamps and write export rows in separate worktrees. Pass a timezone-aware datetime between them.
+    Message from lead to reader (id=1): Check the midnight boundary with a positive offset.
+    Message from lead to writer (id=2): Use a negative offset test across midnight.
+  board.txt: |
+    10:56:08   writer   done      DESIGN
+    10:56:10   reader   done      DESIGN
+    10:56:17   writer   done      TEST
+    10:56:20   reader   claimed   TEST
+    10:56:29   –        pending   DEV
+  final.txt: |
+    10:56:08   writer   done      DESIGN
+    10:56:10   reader   done      DESIGN
+    10:56:17   writer   done      TEST
+    10:56:20   reader   done      TEST
+    10:56:29   writer   done      DEV
+    10:56:34   reader   done      DEV
+    10:56:37   writer   done      VERIFY
+    10:56:42   writer   done      DOCS
+    10:56:46   reader   done      VERIFY
+    10:56:52   reader   done      DOCS
+  messages.txt:
+    "ID  TYPE    FROM    TO    CONTENT                                                       READ\n3   direct\
+    \  writer  lead  DESIGN documented aware datetime input and UTC date output.   \n4   direct  reader  lead  Reader will\
+    \ return aware UTC datetimes to writer and reje...  \n5   direct  writer  lead  TEST added four tests including negative\
+    \ offset across mi...  \n6   direct  reader  lead  Four tests written including positive-offset midnight. Re...  \n7 \
+    \  direct  writer  lead  DEV implemented export_row and all four tests passed.         \n8   direct  writer  lead  VERIFY\
+    \ all four tests passed and compileall succeeded for...  \n9   direct  reader  lead  Implemented UTC conversion and input\
+    \ validation. All four...  \n10  direct  writer  lead  DOCS recorded contract, rationale and tests. Reader suppl...  \n\
+    11  direct  reader  lead  Unittest passed 4/4 including previous UTC day at +01:00....  \n12  direct  reader  lead  Documented\
+    \ contract, UTC rationale and tests in reader.md...\n"
+  history.txt:
+    "*   ec248b2 Integrate the writer\n|\\  \n| * 15d8386 Add the export writer and boundary tests\n* |   5bed1df\
+    \ Integrate the reader\n|\\ \\  \n| |/  \n|/|   \n| * 76ff9ab Add the export reader and boundary tests\n|/  \n* 509ac0d\
+    \ Start a small order export\n"
+  tests.txt: |
+    test_invalid_input (test_reader.OrderTimeTests.test_invalid_input) ... ok
+    test_negative_offset_next_utc_day (test_reader.OrderTimeTests.test_negative_offset_next_utc_day) ... ok
+    test_positive_offset_before_utc_midnight (test_reader.OrderTimeTests.test_positive_offset_before_utc_midnight) ... ok
+    test_z_preserves_fraction (test_reader.OrderTimeTests.test_z_preserves_fraction) ... ok
+    test_invalid_timestamps (test_writer.ExportRowTests.test_invalid_timestamps) ... ok
+    test_negative_offset_crosses_midnight (test_writer.ExportRowTests.test_negative_offset_crosses_midnight) ... ok
+    test_positive_offset_moves_to_previous_day (test_writer.ExportRowTests.test_positive_offset_moves_to_previous_day) ... ok
+    test_preserves_id_and_pads_date (test_writer.ExportRowTests.test_preserves_id_and_pads_date) ... ok
+
+    ----------------------------------------------------------------------
+    Ran 8 tests in 0.000s
+
+    OK
+  result.txt: |
+    2026-02-01T00:00:00+01:00  ->  K-17,2026-01-31
+    2026-01-31T23:30:00-02:00  ->  K-18,2026-02-01
+    2026-02-01T00:00:00Z  ->  K-19,2026-02-01
+    Missing time zone rejected.
+  merges.txt: |
+    Merge made by the 'ort' strategy.
+     reader.md      | 29 +++++++++++++++++++++++++++++
+     reader.py      | 23 +++++++++++++++++++++++
+     test_reader.py | 33 +++++++++++++++++++++++++++++++++
+     3 files changed, 85 insertions(+)
+     create mode 100644 reader.md
+     create mode 100644 reader.py
+     create mode 100644 test_reader.py
+    Merge made by the 'ort' strategy.
+     test_writer.py | 34 ++++++++++++++++++++++++++++++++++
+     writer.md      | 24 ++++++++++++++++++++++++
+     writer.py      | 14 ++++++++++++++
+     3 files changed, 72 insertions(+)
+     create mode 100644 test_writer.py
+     create mode 100644 writer.md
+     create mode 100644 writer.py
+  reader-tests.txt: |
+    test_invalid_input (test_reader.OrderTimeTests.test_invalid_input) ... ok
+    test_negative_offset_next_utc_day (test_reader.OrderTimeTests.test_negative_offset_next_utc_day) ... ok
+    test_positive_offset_before_utc_midnight (test_reader.OrderTimeTests.test_positive_offset_before_utc_midnight) ... ok
+    test_z_preserves_fraction (test_reader.OrderTimeTests.test_z_preserves_fraction) ... ok
+
+    ----------------------------------------------------------------------
+    Ran 4 tests in 0.000s
+
+    OK
+  reader-diff.txt: |
+    reader.md      | 29 +++++++++++++++++++++++++++++
+     reader.py      | 23 +++++++++++++++++++++++
+     test_reader.py | 33 +++++++++++++++++++++++++++++++++
+     3 files changed, 85 insertions(+)
+  reader-reply.txt: |
+    Implemented `parse_order_time()` and documented its contract in `reader.md`.
+
+    - All four unittest tests passed after the initial red run, including the positive-offset midnight boundary.
+    - `compileall` passed for both Python files.
+    - All five AIDE stages completed and reported to the lead.
+
+    **Writer handoff:** An aware UTC `datetime`, ready for `.date()` to determine the export day.
+
+    Git remains untouched.
+  reader-plan.txt: |
+    [reader][DESIGN] Define UTC timestamp handoff
+    [reader][TEST] Cover UTC rollover and invalid timestamps
+    [reader][DEV] Parse and normalize zoned ISO timestamps
+    [reader][VERIFY] Run unittest and compileall
+    [reader][DOCS] Document parser contract and test evidence
+  reader-notes.txt: |
+    Reader will return aware UTC datetimes to writer and reject missing zones.
+
+    Four tests written including positive-offset midnight. Red run failed on missing reader module.
+
+    Implemented UTC conversion and input validation. All four tests green.
+
+    Unittest passed 4/4 including previous UTC day at +01:00. Compileall passed both files.
+
+    Documented contract, UTC rationale and tests in reader.md. Writer can call .date() directly on the aware UTC result.
+  reader.py: |
+    """Read order timestamps for UTC-day exports."""
+
+    import re
+    from datetime import datetime, timezone
+
+
+    # Check the zone explicitly because fromisoformat can normalize excess minutes.
+    _TIMESTAMP = re.compile(
+        r"[0-9W-]+[T ]"
+        r"[0-9]{2}(?::[0-9]{2}(?::[0-9]{2})?|[0-9]{2}(?:[0-9]{2})?)?"
+        r"(?:[.,][0-9]+)?"
+        r"(?:Z|[+-](?:[01][0-9]|2[0-3])(?::?[0-5][0-9])?)"
+    )
+
+
+    def parse_order_time(value: str) -> datetime:
+        """Return an aware UTC datetime or raise ValueError for invalid input."""
+        if not isinstance(value, str) or not _TIMESTAMP.fullmatch(value):
+            raise ValueError("Expected an ISO 8601 timestamp with Z or a signed offset")
+        try:
+            return datetime.fromisoformat(value).astimezone(timezone.utc)
+        except OverflowError as exc:
+            raise ValueError("Order time falls outside the UTC datetime range") from exc
+  reader-red.txt: |
+    ModuleNotFoundError: No module named 'reader'
+
+
+    ----------------------------------------------------------------------
+    Ran 1 test in 0.000s
+
+    FAILED (errors=1)
+  writer-tests.txt: |
+    test_invalid_timestamps (test_writer.ExportRowTests.test_invalid_timestamps) ... ok
+    test_negative_offset_crosses_midnight (test_writer.ExportRowTests.test_negative_offset_crosses_midnight) ... ok
+    test_positive_offset_moves_to_previous_day (test_writer.ExportRowTests.test_positive_offset_moves_to_previous_day) ... ok
+    test_preserves_id_and_pads_date (test_writer.ExportRowTests.test_preserves_id_and_pads_date) ... ok
+
+    ----------------------------------------------------------------------
+    Ran 4 tests in 0.000s
+
+    OK
+  writer-diff.txt: |
+    test_writer.py | 34 ++++++++++++++++++++++++++++++++++
+     writer.md      | 24 ++++++++++++++++++++++++
+     writer.py      | 14 ++++++++++++++
+     3 files changed, 72 insertions(+)
+  writer-reply.txt: |
+    Implemented `writer.export_row` and documented its contract in `writer.md`.
+
+    - Confirmed red before implementation, then **4 tests passed**, including negative-offset midnight rollover.
+    - `compileall` passed.
+    - Completed all five AIDE stages and notified the lead.
+
+    **Handoff:** The reader supplies a timezone-aware datetime. The writer returns `[order_id, "YYYY-MM-DD"]` using the UTC calendar day and raises `ValueError` for invalid timestamps.
+
+    Git remains unchanged for the lead to merge.
+  writer-plan.txt: |
+    [writer][DESIGN] Define CSV date contract
+    [writer][TEST] Cover UTC rollover and invalid timestamps
+    [writer][DEV] Implement UTC row conversion
+    [writer][VERIFY] Run unittest and compileall
+    [writer][DOCS] Record test results and handoff
+  writer-notes.txt: |
+    DESIGN documented aware datetime input and UTC date output.
+
+    TEST added four tests including negative offset across midnight. Red confirmed with missing writer module.
+
+    DEV implemented export_row and all four tests passed.
+
+    VERIFY all four tests passed and compileall succeeded for both files.
+
+    DOCS recorded contract, rationale and tests. Reader supplies aware datetime and writer returns ID and UTC date strings.
+  writer.py: |
+    from datetime import datetime, timezone
+
+
+    def export_row(order_id: str, placed_at: datetime) -> list[str]:
+        """Return the order ID and UTC calendar date as CSV fields."""
+        if not isinstance(placed_at, datetime):
+            raise ValueError("placed_at must be a datetime")
+        try:
+            if placed_at.utcoffset() is None:
+                raise ValueError("placed_at must be timezone-aware")
+            utc_date = placed_at.astimezone(timezone.utc).date()
+        except (OverflowError, TypeError) as exc:
+            raise ValueError("placed_at cannot be converted to UTC") from exc
+        return [order_id, utc_date.isoformat()]
+  writer-red.txt: |
+    ModuleNotFoundError: No module named 'writer'
+
+
+    ----------------------------------------------------------------------
+    Ran 1 test in 0.000s
+
+    FAILED (errors=1)
+scenes:
+  - title: Will two workers agree on a date?
+    caption: A replay of the task board, messages and test logs from two concurrent Codex sessions.
+    layout:
+      - - lead
+    steps:
+      - pane: lead
+        run: clear && cat plan.txt
+        seconds: 10
+      - pane: lead
+        run: clear && cat trees.txt
+        seconds: 8
+    transition: cut
+  - title: A worktree each
+    caption: One worker parses order times. The other prepares CSV rows. Both have to use UTC.
+    layout: &id001
+      - - reader
+        - writer
+    steps:
+      - parallel:
+          - pane: reader
+            run: clear && cat reader-plan.txt
+          - pane: writer
+            run: clear && cat writer-plan.txt
+        seconds: 10
+    transition: fade
+  - title: Who owns each task?
+    caption: A snapshot from AIDE while the workers were writing tests. Times show when tasks were created.
+    layout:
+      - - lead
+        - board
+      - - reader
+        - writer
+    steps:
+      - pane: board
+        run: clear && cat board.txt
+        seconds: 9
+    transition: fade
+  - title: Start with failing tests
+    caption: Both suites failed before the modules existed. These are the original Python errors.
+    layout: *id001
+    steps:
+      - parallel:
+          - pane: reader
+            run: clear && cat reader-red.txt
+          - pane: writer
+            run: clear && cat writer-red.txt
+        seconds: 8
+    transition: fade
+  - title: From timestamp to calendar day
+    caption: The reader returns an aware datetime. The writer uses its UTC date.
+    layout: *id001
+    steps:
+      - parallel:
+          - pane: reader
+            run: clear && cat reader.py
+          - pane: writer
+            run: clear && cat writer.py
+        seconds: 14
+    transition: fade
+  - title: Check each branch
+    caption: The lead reran both test suites before merging. Each branch passed four tests.
+    layout: *id001
+    steps:
+      - parallel:
+          - pane: reader
+            run: clear && cat reader-tests.txt
+          - pane: writer
+            run: clear && cat writer-tests.txt
+        seconds: 10
+    transition: fade
+  - title: Did the workers report back?
+    caption: The workers sent status messages to the lead and completed five tasks each.
+    layout:
+      - - lead
+        - board
+    steps:
+      - parallel:
+          - pane: lead
+            run: clear && cat messages.txt
+          - pane: board
+            run: clear && cat final.txt
+        seconds: 14
+    transition: fade
+  - title: What changed?
+    caption: Review the files each worker added before bringing the two branches together.
+    layout: *id001
+    steps:
+      - parallel:
+          - pane: reader
+            run: clear && cat reader-diff.txt
+          - pane: writer
+            run: clear && cat writer-diff.txt
+        seconds: 8
+    transition: fade
+  - title: Bring both branches together
+    caption: Both branches merged cleanly. The lead ran all eight tests on the combined code.
+    layout:
+      - - integration
+        - checks
+    steps:
+      - parallel:
+          - pane: integration
+            run: clear && cat history.txt
+          - pane: checks
+            run: clear && cat tests.txt
+        seconds: 12
+    transition: fade
+  - title: Which day gets the order?
+    caption: We passed real values between the modules. K-17 moves to January, and K-18 moves to February.
+    layout:
+      - - result
+    steps:
+      - pane: result
+        run: clear && cat result.txt
+        seconds: 12
+      - pane: result
+        expect: Missing time zone rejected.
+    transition: fade

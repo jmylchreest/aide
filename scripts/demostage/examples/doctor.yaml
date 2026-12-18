@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=../demo.schema.json
+version: 1
+branding: aide
+name: Can this checkout find AIDE?
+output: { width: 1920, height: 1080, fps: 24 }
+theme: { background: "#1e1c1b", surface: "#322e2a", mono: Red Hat Mono }
+panes: { terminal: terminal }
+scenes:
+  - title: A fresh checkout
+    caption: This development build includes a check for the project’s AIDE link.
+    layout: [[terminal]]
+    steps:
+      - { pane: terminal, run: "git init -q -b main", seconds: 1 }
+      - { pane: terminal, run: "aide version", seconds: 4 }
+  - title: What’s missing?
+    caption: AIDE is on our path. Can a tool launch it from .aide/bin too?
+    layout: [[terminal]]
+    steps:
+      - { pane: terminal, run: "aide doctor --check binary", seconds: 8 }
+      - { pane: terminal, expect: ".aide/bin/aide is missing" }
+  - title: Repair the link
+    caption: We’ve checked the warning. Let’s fix just this link in the demo project.
+    layout: [[terminal]]
+    steps:
+      - { pane: terminal, run: "aide doctor --check binary --fix", seconds: 6 }
+      - { pane: terminal, expect: "fixed" }
+      - {
+          pane: terminal,
+          run: "test -x .aide/bin/aide && ./.aide/bin/aide version",
+          seconds: 4,
+        }
+  - title: Did that work?
+    caption: Run the original check again and look at the warning count.
+    layout: [[terminal]]
+    steps:
+      - { pane: terminal, run: "clear", seconds: 0.4 }
+      - { pane: terminal, run: "aide doctor --check binary", seconds: 6 }
+      - { pane: terminal, expect: "0 errors, 0 warnings" }

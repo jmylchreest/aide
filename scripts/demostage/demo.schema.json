@@ -7,105 +7,437 @@
       "const": 1
     },
     "director": {
-      "type": "object",
-      "properties": {
-        "model": {
-          "type": "string",
-          "minLength": 1
-        },
-        "timeoutMs": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 10000
-        },
-        "endpoint": {
-          "type": "string",
-          "minLength": 1,
-          "pattern": "^http://(127[.]0[.]0[.]1|\\[::1\\])(:[0-9]+)?/"
-        },
-        "default": {
+      "oneOf": [
+        {
           "type": "object",
           "properties": {
-            "goal": {
+            "timeoutMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 120000
+            },
+            "default": {
+              "type": "object",
+              "properties": {
+                "goal": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "prompts": {
+                  "type": "object",
+                  "propertyNames": {
+                    "pattern": "^(?!(?:continue|abstain)$)[a-z][a-z0-9_-]*$"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "required": [
+                "goal",
+                "prompts"
+              ],
+              "additionalProperties": false
+            },
+            "checkpoints": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
+              },
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "goal": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "prompts": {
+                    "type": "object",
+                    "propertyNames": {
+                      "pattern": "^(?!(?:continue|abstain)$)[a-z][a-z0-9_-]*$"
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "chapter": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "turn": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "view": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "startsWith": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "chapter",
+                  "turn",
+                  "view",
+                  "startsWith",
+                  "goal",
+                  "prompts"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "provider": {
+              "const": "local"
+            },
+            "model": {
               "type": "string",
               "minLength": 1
             },
-            "prompts": {
-              "type": "object",
-              "propertyNames": {
-                "pattern": "^(?!(?:continue|abstain)$)[a-z][a-z0-9_-]*$"
-              },
-              "additionalProperties": {
-                "type": "string",
-                "minLength": 1
-              }
+            "endpoint": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^http://(127[.]0[.]0[.]1|\\[::1\\])(:[0-9]+)?/"
             }
           },
           "required": [
-            "goal",
-            "prompts"
+            "timeoutMs",
+            "checkpoints",
+            "model"
           ],
           "additionalProperties": false
         },
-        "checkpoints": {
+        {
           "type": "object",
-          "propertyNames": {
-            "type": "string",
-            "minLength": 1,
-            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
-          },
-          "additionalProperties": {
-            "type": "object",
-            "properties": {
-              "goal": {
-                "type": "string",
-                "minLength": 1
-              },
-              "prompts": {
-                "type": "object",
-                "propertyNames": {
-                  "pattern": "^(?!(?:continue|abstain)$)[a-z][a-z0-9_-]*$"
-                },
-                "additionalProperties": {
+          "properties": {
+            "timeoutMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 120000
+            },
+            "default": {
+              "type": "object",
+              "properties": {
+                "goal": {
                   "type": "string",
                   "minLength": 1
+                },
+                "prompts": {
+                  "type": "object",
+                  "propertyNames": {
+                    "pattern": "^(?!(?:continue|abstain)$)[a-z][a-z0-9_-]*$"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "minLength": 1
+                  }
                 }
               },
-              "chapter": {
+              "required": [
+                "goal",
+                "prompts"
+              ],
+              "additionalProperties": false
+            },
+            "checkpoints": {
+              "type": "object",
+              "propertyNames": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
               },
-              "turn": {
-                "type": "integer",
-                "minimum": 1
-              },
-              "view": {
-                "type": "string",
-                "minLength": 1
-              },
-              "startsWith": {
-                "type": "string",
-                "minLength": 1
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "goal": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "prompts": {
+                    "type": "object",
+                    "propertyNames": {
+                      "pattern": "^(?!(?:continue|abstain)$)[a-z][a-z0-9_-]*$"
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "chapter": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "turn": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "view": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "startsWith": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "chapter",
+                  "turn",
+                  "view",
+                  "startsWith",
+                  "goal",
+                  "prompts"
+                ],
+                "additionalProperties": false
               }
             },
-            "required": [
-              "chapter",
-              "turn",
-              "view",
-              "startsWith",
-              "goal",
-              "prompts"
-            ],
-            "additionalProperties": false
-          }
+            "provider": {
+              "const": "codex"
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "timeoutMs",
+            "checkpoints",
+            "provider",
+            "model"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "timeoutMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 120000
+            },
+            "default": {
+              "type": "object",
+              "properties": {
+                "goal": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "prompts": {
+                  "type": "object",
+                  "propertyNames": {
+                    "pattern": "^(?!(?:continue|abstain)$)[a-z][a-z0-9_-]*$"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "required": [
+                "goal",
+                "prompts"
+              ],
+              "additionalProperties": false
+            },
+            "checkpoints": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
+              },
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "goal": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "prompts": {
+                    "type": "object",
+                    "propertyNames": {
+                      "pattern": "^(?!(?:continue|abstain)$)[a-z][a-z0-9_-]*$"
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "chapter": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "turn": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "view": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "startsWith": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "chapter",
+                  "turn",
+                  "view",
+                  "startsWith",
+                  "goal",
+                  "prompts"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "provider": {
+              "const": "command"
+            },
+            "command": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "timeoutMs",
+            "checkpoints",
+            "provider",
+            "command"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "timeoutMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 120000
+            },
+            "default": {
+              "type": "object",
+              "properties": {
+                "goal": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "prompts": {
+                  "type": "object",
+                  "propertyNames": {
+                    "pattern": "^(?!(?:continue|abstain)$)[a-z][a-z0-9_-]*$"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "required": [
+                "goal",
+                "prompts"
+              ],
+              "additionalProperties": false
+            },
+            "checkpoints": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
+              },
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "goal": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "prompts": {
+                    "type": "object",
+                    "propertyNames": {
+                      "pattern": "^(?!(?:continue|abstain)$)[a-z][a-z0-9_-]*$"
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "chapter": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "turn": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "view": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "startsWith": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "chapter",
+                  "turn",
+                  "view",
+                  "startsWith",
+                  "goal",
+                  "prompts"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "provider": {
+              "const": "openai"
+            },
+            "endpoint": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^https://"
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1
+            },
+            "apiKeyEnv": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z_][A-Za-z_0-9]*$"
+            },
+            "api": {
+              "enum": [
+                "chat",
+                "responses"
+              ]
+            }
+          },
+          "required": [
+            "timeoutMs",
+            "checkpoints",
+            "provider",
+            "model",
+            "endpoint"
+          ],
+          "additionalProperties": false
         }
-      },
-      "required": [
-        "model",
-        "timeoutMs",
-        "checkpoints"
-      ],
-      "additionalProperties": false
+      ]
     },
     "pacing": {
       "type": "object",

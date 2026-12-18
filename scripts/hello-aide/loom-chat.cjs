@@ -91,7 +91,7 @@ function setup(home, release, vars) {
   };
   check();
   assert.equal(personal().length, 0);
-  return { env, run, aide, personal, check };
+  return { project, env, run, aide, personal, check };
 }
 
 async function terminal({ remote, capture }, command, expected) {
@@ -122,12 +122,53 @@ async function terminal({ remote, capture }, command, expected) {
   throw Error("CLI output did not match the saved preference");
 }
 
+async function recordPreference({ start, v, save, finish }) {
+  const maya = await start("maya");
+  await maya.ask(0, v.preference);
+  if (!maya.personal().length) await maya.ask(0, v.scope);
+  const preference = reviewMemory(maya.personal());
+  const cli = v.cli;
+  console.log("Personal record:", preference.kind);
+  maya.check();
+  finish(0);
+  const shared = (answer) => /UTC/i.test(answer) && /month/i.test(answer);
+  let reply = await maya.ask(1, v.question, true);
+  if (!shared(reply.answer)) reply = await maya.ask(1, v.clarify);
+  assert(shared(reply.answer), "Maya’s project and team guidance need review");
+  reply = await maya.ask(1, v.format);
+  assert(
+    /checklist/i.test(reply.answer),
+    "Maya’s fresh chat did not recall her checklist",
+  );
+  finish(1);
+  const sam = await start("sam");
+  let other = await sam.ask(2, v.question, false, reply.shots.at(-1)[0]);
+  if (!shared(other.answer)) other = await sam.ask(2, v.clarify);
+  assert(shared(other.answer), "Sam's answer needs review");
+  await sam.ask(2, v.format);
+  assert(
+    !sam.check().includes(preference.content) && !sam.personal().length,
+    "Personal preference leaked",
+  );
+  require("./hooks.cjs").verify(sam.aide, "session-start");
+  finish(2);
+  assert.equal(
+    maya.run("bash", "-o", "pipefail", "-c", cli).includes(preference.content),
+    true,
+  );
+  console.log("Recording CLI");
+  save(3, "shell", await terminal(maya.display, cli, preference.content), cli);
+  finish(3);
+}
+
 async function main(file, out) {
   const { capture, scenes, variables: v } = load(file);
   fs.mkdirSync(out);
+  const midnight =
+    capture.name === "loom-midnight" ? require("./midnight.cjs") : null;
   assert.deepEqual(
     scenes.map((scene) => scene.chapter),
-    ["01-save", "02-fresh", "03-compare", "04-cli"],
+    midnight?.chapters ?? ["01-save", "02-fresh", "03-compare", "04-cli"],
     "Unexpected Loom chapter order",
   );
   const movie = require("./capture.cjs")(out);
@@ -169,6 +210,7 @@ async function main(file, out) {
       const release = require("./release.cjs")(home);
       process.env.AIDE_RELEASE = release;
       const profile = setup(home, release, v);
+      midnight?.prepare(profile);
       const turn = await require("./live.cjs")(
         home,
         profile.env,
@@ -185,52 +227,15 @@ async function main(file, out) {
       };
       return profile;
     };
-    const maya = await start("maya");
-    await maya.ask(0, v.preference);
-    if (!maya.personal().length) await maya.ask(0, v.scope);
-    const preference = reviewMemory(maya.personal());
-    const cli = v.cli;
-    console.log("Personal record:", preference.kind);
-    maya.check();
-    movie.finish(...chapters[0]);
-    const shared = (answer) => /UTC/i.test(answer) && /month/i.test(answer);
-    let reply = await maya.ask(1, v.question, true);
-    if (!shared(reply.answer)) reply = await maya.ask(1, v.clarify);
-    assert(
-      shared(reply.answer),
-      "Maya’s project and team guidance need review",
-    );
-    reply = await maya.ask(1, v.format);
-    assert(
-      /checklist/i.test(reply.answer),
-      "Maya’s fresh chat did not recall her checklist",
-    );
-    movie.finish(...chapters[1]);
-    const sam = await start("sam");
-    let other = await sam.ask(2, v.question, false, reply.shots.at(-1)[0]);
-    if (!shared(other.answer)) other = await sam.ask(2, v.clarify);
-    assert(shared(other.answer), "Sam's answer needs review");
-    await sam.ask(2, v.format);
-    assert(
-      !sam.check().includes(preference.content) && !sam.personal().length,
-      "Personal preference leaked",
-    );
-    require("./hooks.cjs").verify(sam.aide, "session-start");
-    movie.finish(...chapters[2]);
-    assert.equal(
-      maya
-        .run("bash", "-o", "pipefail", "-c", cli)
-        .includes(preference.content),
-      true,
-    );
-    console.log("Recording CLI");
-    save(
-      3,
-      "shell",
-      await terminal(maya.display, cli, preference.content),
-      cli,
-    );
-    movie.finish(...chapters[3]);
+    const record = midnight?.record ?? recordPreference;
+    await record({
+      start,
+      v,
+      save,
+      terminal,
+      reviewMemory,
+      finish: (i) => movie.finish(...chapters[i]),
+    });
     fs.writeFileSync(
       join(out, "complete.json"),
       JSON.stringify({ name: capture.name, chapters }),

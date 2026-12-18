@@ -254,6 +254,7 @@ async function main() {
       ref: { type: "string" },
       out: { type: "string" },
       director: { type: "string" },
+      "director-model": { type: "string" },
       live: { type: "boolean" },
       take: { type: "string" },
       validate: { type: "boolean" },
@@ -261,9 +262,16 @@ async function main() {
   });
   if (positionals.length !== 1)
     throw Error(
-      "Usage: demostage demo.yaml [--validate] [--live | --take directory] [--director shadow|guided] [--out directory] [--repository path] [--ref revision]",
+      "Usage: demostage demo.yaml [--validate] [--live | --take directory] [--director shadow|guided] [--director-model name] [--out directory] [--repository path] [--ref revision]",
     );
   const plan = load(positionals[0], values);
+  if (values["director-model"] !== undefined) {
+    if (!plan.director || !values.director || !values["director-model"].trim())
+      throw Error(
+        "Use --director-model with an enabled Director and a model name",
+      );
+    plan.director.model = values["director-model"];
+  }
   plan.destination = values.out || "renders";
   if (values.validate) {
     console.log("Validated", plan.scenes.length, "scenes");
