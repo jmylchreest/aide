@@ -9,21 +9,69 @@
     "pacing": {
       "type": "object",
       "properties": {
-        "wordsPerMinute": {
-          "type": "number",
-          "exclusiveMinimum": 0
+        "prompt": {
+          "anyOf": [
+            {
+              "const": "off"
+            },
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "object",
+              "properties": {
+                "wpm": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "min": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              },
+              "required": [
+                "wpm"
+              ],
+              "additionalProperties": false
+            }
+          ]
         },
-        "settle": {
-          "type": "number",
-          "minimum": 0
-        },
-        "minimum": {
-          "type": "number",
-          "exclusiveMinimum": 0
-        },
-        "outputWords": {
-          "type": "integer",
-          "minimum": 1
+        "output": {
+          "anyOf": [
+            {
+              "const": "off"
+            },
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "object",
+              "properties": {
+                "wpm": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "min": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              },
+              "required": [
+                "wpm"
+              ],
+              "additionalProperties": false
+            }
+          ]
         },
         "revealDelay": {
           "type": "number",
@@ -184,10 +232,6 @@
               "right": {
                 "type": "string",
                 "minLength": 1
-              },
-              "outputWords": {
-                "type": "integer",
-                "minimum": 1
               }
             },
             "required": [],
@@ -812,6 +856,81 @@
           "minLength": 1,
           "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
         },
+        "pacing": {
+          "type": "object",
+          "properties": {
+            "prompt": {
+              "anyOf": [
+                {
+                  "const": "off"
+                },
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "wpm": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "min": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  },
+                  "required": [
+                    "wpm"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "output": {
+              "anyOf": [
+                {
+                  "const": "off"
+                },
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "wpm": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "min": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  },
+                  "required": [
+                    "wpm"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "revealDelay": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
         "seconds": {
           "type": "number",
           "exclusiveMinimum": 0
@@ -1048,6 +1167,87 @@
           "minLength": 1,
           "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
         },
+        "turns": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "prompt": {
+                "anyOf": [
+                  {
+                    "const": "off"
+                  },
+                  {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "wpm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "min": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "max": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "required": [
+                      "wpm"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "output": {
+                "anyOf": [
+                  {
+                    "const": "off"
+                  },
+                  {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "wpm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "min": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "max": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "required": [
+                      "wpm"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "revealDelay": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
         "hold": {
           "type": "number",
           "exclusiveMinimum": 0
@@ -1055,21 +1255,69 @@
         "pacing": {
           "type": "object",
           "properties": {
-            "wordsPerMinute": {
-              "type": "number",
-              "exclusiveMinimum": 0
+            "prompt": {
+              "anyOf": [
+                {
+                  "const": "off"
+                },
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "wpm": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "min": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  },
+                  "required": [
+                    "wpm"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
             },
-            "settle": {
-              "type": "number",
-              "minimum": 0
-            },
-            "minimum": {
-              "type": "number",
-              "exclusiveMinimum": 0
-            },
-            "outputWords": {
-              "type": "integer",
-              "minimum": 1
+            "output": {
+              "anyOf": [
+                {
+                  "const": "off"
+                },
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "wpm": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "min": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  },
+                  "required": [
+                    "wpm"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
             },
             "revealDelay": {
               "type": "number",
@@ -1133,6 +1381,81 @@
                   "seconds": {
                     "type": "number",
                     "exclusiveMinimum": 0
+                  },
+                  "pacing": {
+                    "type": "object",
+                    "properties": {
+                      "prompt": {
+                        "anyOf": [
+                          {
+                            "const": "off"
+                          },
+                          {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "wpm": {
+                                "type": "number",
+                                "exclusiveMinimum": 0
+                              },
+                              "min": {
+                                "type": "number",
+                                "minimum": 0
+                              },
+                              "max": {
+                                "type": "number",
+                                "exclusiveMinimum": 0
+                              }
+                            },
+                            "required": [
+                              "wpm"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "output": {
+                        "anyOf": [
+                          {
+                            "const": "off"
+                          },
+                          {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "wpm": {
+                                "type": "number",
+                                "exclusiveMinimum": 0
+                              },
+                              "min": {
+                                "type": "number",
+                                "minimum": 0
+                              },
+                              "max": {
+                                "type": "number",
+                                "exclusiveMinimum": 0
+                              }
+                            },
+                            "required": [
+                              "wpm"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "revealDelay": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [

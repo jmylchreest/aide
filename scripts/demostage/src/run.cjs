@@ -11,7 +11,13 @@ const drivers = require("./panes.cjs");
 const stage = require("./stage.cjs");
 const encode = require("./encode.cjs");
 
-const { pauseTime } = require("./pacing.cjs");
+const {
+  pauseTime,
+  wordCount,
+  duration,
+  reader,
+  visibleWords,
+} = require("./pacing.cjs");
 const { openTake } = require("./take.cjs");
 const { playChapter } = require("./tracks.cjs");
 const { staticPane, videoFrames } = require("./media.cjs");
@@ -70,9 +76,10 @@ async function film(plan, ctx) {
         ? { ...plan.pacing, ...scene.pacing }
         : undefined;
     if (scene.chapter) {
-      await playChapter({ ...common, scene, sizes, pacing });
+      const turns = await playChapter({ ...common, scene, sizes, pacing });
       timings.push({
         chapter: scene.chapter,
+        turns,
         title: scene.title,
         start,
         end: now(),
@@ -101,14 +108,25 @@ async function film(plan, ctx) {
         entering = false;
       }
     }
-    async function snapshot(seconds, step = {}) {
-      if (!Number.isFinite(seconds) || seconds <= 0)
-        throw Error("A snapshot needs a positive duration");
+    const recognize = reader((image) => image);
+    let previous = {};
+    async function snapshot(seconds, step = {}, outputRule) {
       const images = await Promise.all(
         ids.map(async (id) => ["pane-" + id, await panes[id].capture()]),
       );
+      const current = Object.fromEntries(images);
+      if (outputRule !== undefined) {
+        const words =
+          typeof outputRule === "object"
+            ? visibleWords(previous, current, recognize)
+            : 0;
+        seconds = duration(outputRule, words);
+      }
+      previous = current;
+      if (!Number.isFinite(seconds) || seconds < 0)
+        throw Error("Invalid snapshot duration");
       await paint(
-        Object.fromEntries(images),
+        current,
         Math.max(1, Math.round(seconds * fps)),
         entering ? scene.transition : step.transition,
         entering ? undefined : step.pane,
@@ -130,8 +148,28 @@ async function film(plan, ctx) {
           }
           continue;
         }
-        if (await runStep(step, { panes, vars }, snapshot))
-          await snapshot(step.seconds ?? 0.5, step);
+        const rule = { ...pacing, ...step.pacing };
+        let typed = 0;
+        const typing = async (seconds, prompt) => {
+          if (prompt && rule.prompt !== undefined)
+            seconds = duration(rule.prompt, wordCount(prompt), typed);
+          await snapshot(seconds);
+          typed += seconds;
+        };
+        if (!(await runStep(step, { panes, vars }, typing))) continue;
+        const input = step.type ?? step.paste ?? step.fill?.[1];
+        if (step.seconds !== undefined) await snapshot(step.seconds, step);
+        else if (input !== undefined) {
+          const seconds =
+            rule.prompt === undefined
+              ? 0.5
+              : duration(
+                  rule.prompt,
+                  wordCount(interpolate(input, vars)),
+                  typed,
+                );
+          await snapshot(seconds, step);
+        } else await snapshot(0.5, step, rule.output);
       } catch (error) {
         throw Error(
           "Scene " +
@@ -146,7 +184,11 @@ async function film(plan, ctx) {
         );
       }
     }
-    if (!video) await snapshot(scene.hold ?? 2);
+    if (
+      !video &&
+      (entering || scene.hold || (!pacing && !scene.steps.at(-1)?.pacing))
+    )
+      await snapshot(scene.hold ?? 2);
     timings.push({
       title: scene.title,
       caption: scene.caption,

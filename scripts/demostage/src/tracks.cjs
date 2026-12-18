@@ -1,4 +1,4 @@
-const { pacedFrames } = require("./pacing.cjs");
+const { pacedFrames, visibleWords, reader } = require("./pacing.cjs");
 const { still } = require("./media.cjs");
 
 // A turn may contain hundreds of terminal updates. Preserve the previous web
@@ -22,7 +22,9 @@ async function playChapter(ctx) {
       )
     : null;
   const state = (take.state ??= {});
-  for (const shot of take.tracks.get(scene.chapter)) {
+  const timings = [];
+  const recognize = reader(take.image);
+  for (const [index, shot] of take.tracks.get(scene.chapter).entries()) {
     const start = now();
     const { labels = {}, transition = "swap" } = plan.capture;
     const names = {
@@ -32,11 +34,30 @@ async function playChapter(ctx) {
       ...labels[shot.view],
     };
     let dirty = true;
-    const pacing =
-      ctx.pacing && names.outputWords
-        ? { ...ctx.pacing, outputWords: names.outputWords }
-        : ctx.pacing;
-    for (const frame of pacedFrames(shot, pacing)) {
+    const pacing = { ...ctx.pacing, ...scene.turns?.[index + 1] };
+    const { frames, reading } = shot;
+    const prompt = reading ? frames[reading.submitted - 1] : null;
+    const latest = {
+      left: frames.at(-1).left,
+      right: frames.findLast((f) => f.right)?.right ?? state.image,
+    };
+    const previous = { left: prompt?.left ?? state.left, right: state.image };
+    const words =
+      typeof pacing.output === "object"
+        ? visibleWords(previous, latest, recognize)
+        : undefined;
+    const timed = pacedFrames(shot, pacing, words);
+    timings.push({
+      turn: index + 1,
+      view: shot.view,
+      start,
+      promptWords: reading?.words,
+      outputWords: words,
+      promptHold: reading ? timed[reading.submitted - 1].seconds : undefined,
+      outputHold: timed.at(-1).seconds,
+    });
+    state.left = latest.left;
+    for (const frame of timed) {
       const changed = frame.right && state.view !== shot.view;
       if (frame.right) {
         state.image = frame.right;
@@ -54,7 +75,7 @@ async function playChapter(ctx) {
       const images = { ["pane-" + left]: take.image(frame.left) };
       if (first || frame.right)
         images["pane-" + right] = secondary || take.image(state.image);
-      target += frame.seconds * fps;
+      target += Math.max(1, frame.seconds * fps);
       const ticks = Math.max(1, Math.round(target) - held);
       held += ticks;
       const swap = first ? scene.transition : changed ? transition : "cut";
@@ -63,5 +84,6 @@ async function playChapter(ctx) {
     }
     cues.push({ start, end: now(), caption: shot.takeaway });
   }
+  return timings;
 }
 module.exports = { playChapter };

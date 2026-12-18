@@ -1,56 +1,117 @@
-function readingTime(
-  words,
-  { wordsPerMinute = 180, settle = 0.75, minimum = 1.5 } = {},
-) {
-  return Math.max(minimum, settle + (words * 60) / wordsPerMinute);
+const { execFileSync } = require("node:child_process");
+
+function wordCount(text) {
+  return text.match(/[\p{L}\p{N}]+(?:[./_-][\p{L}\p{N}]+)*/gu)?.length ?? 0;
 }
 
+// A duration replaces the hold on the final frame. Only automatic timing
+// credits time spent typing. A zero hold still leaves one video frame.
+function duration(rule, words, credit = 0) {
+  if (rule === "off") return 0;
+  if (typeof rule === "number") return rule;
+  const { wpm, min = 0, max = 6 } = rule;
+  return Math.min(max, Math.max(min, (60 * words) / wpm - credit));
+}
 function pauseTime(step, pacing) {
   if (step.pause) return step.pause;
-  return readingTime(step.read.trim().split(/\s+/).length, pacing);
+  const rule = pacing?.output;
+  return duration(
+    typeof rule === "object" ? rule : { wpm: 180, min: 1.5 },
+    wordCount(step.read),
+  );
 }
 
-// Use frame boundaries recorded by the producer. Only count the typing interval
-// and the settled result, never the time spent waiting for a model to answer.
-function pacedFrames({ frames, reading }, pacing) {
+function pacedFrames({ frames, reading }, pacing, outputWords = 0) {
   if (!pacing) return frames;
   const result = frames.map((frame) => ({ ...frame }));
-  const seconds = (start, end) =>
-    frames.slice(start, end).reduce((sum, f) => sum + f.seconds, 0);
-  if (reading) {
+  if (reading && pacing.prompt !== undefined) {
     const { start, submitted, words } = reading;
     if (
       ![start, submitted, words].every(Number.isInteger) ||
       start < 0 ||
       submitted <= start ||
-      submitted > frames.length ||
+      submitted >= frames.length ||
       words < 1
     )
       throw Error("Invalid prompt timing");
-    const prompt = result[submitted - 1];
-    prompt.seconds = Math.max(
-      prompt.seconds,
-      pacing.minimum ?? 1.5,
-      readingTime(words, pacing) - seconds(start, submitted - 1),
-    );
+    const typed = frames
+      .slice(start, submitted - 1)
+      .reduce((sum, f) => sum + f.seconds, 0);
+    result[submitted - 1].seconds = duration(pacing.prompt, words, typed);
   }
+  if (pacing.output === undefined) return result;
   const answer = reading?.answer ?? frames.length - 1;
   if (!Number.isInteger(answer) || answer < 0 || answer >= frames.length)
     throw Error("Invalid result timing");
-  const last = result.at(-1);
-  const delay = pacing.revealDelay ?? 0;
-  const reveal =
-    reading && answer > 0 && frames[answer].right && !frames[answer - 1].right
-      ? delay
-      : 0;
-  const budget = readingTime(pacing.outputWords ?? 24, pacing);
-  last.seconds = Math.max(
-    last.seconds,
-    pacing.minimum ?? 1.5,
-    budget - seconds(answer, frames.length - 1) - reveal,
-  );
-  if (reveal)
-    result.splice(answer, 0, { left: frames[answer].left, seconds: reveal });
+  // The legacy recorder held the first decision page before scrolling.
+  // Preserve the scroll itself, and apply the new hold only once at the end.
+  if (answer < frames.length - 1)
+    result[answer].seconds = Math.min(1, result[answer].seconds);
+  const hold = duration(pacing.output, outputWords);
+  result.at(-1).seconds = hold;
+  const delay = Math.min(pacing.revealDelay ?? 0, hold);
+  if (
+    delay &&
+    reading &&
+    answer > 0 &&
+    frames[answer].right &&
+    !frames[answer - 1].right
+  ) {
+    result.splice(answer, 0, { left: frames[answer].left, seconds: delay });
+  }
   return result;
 }
-module.exports = { pacedFrames, pauseTime };
+
+// Read just the current viewport of each changed pane. Compare lines so
+// scrolling existing content into another position does not count it twice.
+function visibleWords(before, after, recognize) {
+  let words = 0;
+  for (const [id, image] of Object.entries(after)) {
+    if (!image || image === before[id]) continue;
+    const old = new Set(before[id] ? recognize(before[id]) : []);
+    for (const line of recognize(image))
+      if (!old.has(line)) words += wordCount(line);
+  }
+  return words;
+}
+
+function reader(image) {
+  const cache = new Map();
+  return (id) => {
+    if (!cache.has(id)) {
+      let text;
+      try {
+        text = execFileSync("tesseract", ["stdin", "stdout", "--psm", "6"], {
+          input: Buffer.from(image(id), "base64"),
+          env: { ...process.env, OMP_THREAD_LIMIT: "1" },
+          encoding: "utf8",
+          timeout: 15000,
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+      } catch (error) {
+        throw Error(
+          "Automatic output pacing needs Tesseract with English language data. Set output to seconds or off to skip OCR.",
+          { cause: error },
+        );
+      }
+      if (cache.size >= 16) cache.delete(cache.keys().next().value);
+      cache.set(
+        id,
+        text
+          .toLowerCase()
+          .split("\n")
+          .map((line) => line.trim().replace(/\s+/g, " "))
+          .filter(Boolean),
+      );
+    }
+    return cache.get(id);
+  };
+}
+module.exports = {
+  wordCount,
+  duration,
+  pacedFrames,
+  pauseTime,
+  visibleWords,
+  reader,
+};

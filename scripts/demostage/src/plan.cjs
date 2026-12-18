@@ -20,6 +20,13 @@ const actions = {
   ],
   slide: ["show", "scroll", "expect", "capture", "waitFor"],
 };
+function checkPacing(pacing) {
+  for (const key of ["prompt", "output"]) {
+    const rule = pacing?.[key];
+    if (typeof rule === "object" && (rule.min ?? 0) > (rule.max ?? 6))
+      throw Error("Minimum reading time exceeds maximum");
+  }
+}
 function parse(yaml) {
   const plan = YAML.parse(yaml, { maxAliasCount: 50 });
   if (!validate(plan))
@@ -55,6 +62,7 @@ function parse(yaml) {
       } else if (groupBy) throw Error("Grouping needs a paths dataset");
     }
   }
+  checkPacing(plan.pacing);
   for (const pane of Object.values(plan.panes)) {
     if (pane.type === "static" && !Object.hasOwn(plan.slides || {}, pane.slide))
       throw Error("Unknown static slide " + pane.slide);
@@ -68,6 +76,11 @@ function parse(yaml) {
   )
     throw Error("A capture needs unique chapters");
   for (const scene of plan.scenes) {
+    checkPacing(scene.pacing);
+    if (scene.turns && !scene.chapter)
+      throw Error("Turn overrides require a captured chapter");
+    for (const turn of Object.values(scene.turns || {})) checkPacing(turn);
+
     if (
       scene.columns &&
       scene.layout.some((row) => row.length !== scene.columns.length)
@@ -105,6 +118,11 @@ function parse(yaml) {
     )
       throw Error("Use one video with static panels and no steps");
     for (const step of scene.steps) {
+      checkPacing(step.pacing);
+      if (step.parallel && step.pacing?.prompt !== undefined)
+        throw Error(
+          "Set output timing on parallel groups. Split prompts into sequential steps to pause before submission.",
+        );
       if (step.pause || step.read) continue;
       const group = step.parallel || [step];
       if (new Set(group.map((a) => a.pane)).size !== group.length)
@@ -124,7 +142,10 @@ function parse(yaml) {
             throw Error("Terminal captures have no selector");
           new RegExp(a.capture.pattern, "m");
         }
-        if (step.parallel && (a.seconds || a.transition || a.capture))
+        if (
+          step.parallel &&
+          (a.seconds || a.transition || a.capture || a.pacing)
+        )
           throw Error(
             "Put timing on the parallel group and capture afterwards",
           );

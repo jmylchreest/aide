@@ -105,7 +105,11 @@ async function terminalPane({ home, env, children, project, plan }, id) {
       for (let i = 0; i < input.length; i += chunk) {
         remote("send-text", input.slice(i, i + chunk).join(""));
         await delay(50);
-        await snapshot(step.typing ?? 0.1);
+        // The last typed frame is the only chance to pause before Enter.
+        await snapshot(
+          step.typing ?? 0.1,
+          i + chunk >= input.length ? step.run : undefined,
+        );
       }
       if (step.run) {
         // A prompt marker also occurs in ordinary output. Bash writes the exit status

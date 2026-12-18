@@ -111,14 +111,21 @@ const actionTypes = {
   expect: string,
   show: id,
 };
+const nonnegative = { type: "number", minimum: 0 };
+const timing = {
+  anyOf: [
+    { const: "off" },
+    nonnegative,
+    object({ wpm: seconds, min: nonnegative, max: seconds }, ["wpm"]),
+  ],
+};
 const pacing = object({
-  wordsPerMinute: seconds,
-  settle: { type: "number", minimum: 0 },
-  minimum: seconds,
-  outputWords: { type: "integer", minimum: 1 },
-  revealDelay: { type: "number", minimum: 0 },
+  prompt: timing,
+  output: timing,
+  revealDelay: nonnegative,
 });
 const common = {
+  pacing,
   seconds,
   timeout: seconds,
   typing: seconds,
@@ -173,7 +180,6 @@ const schema = {
             object({
               left: string,
               right: string,
-              outputWords: { type: "integer", minimum: 1 },
             }),
           ),
         },
@@ -231,6 +237,11 @@ const schema = {
         columns: list(seconds),
         chapter: { ...string, pattern: "^[0-9]+-[a-z-]+$" },
         aside: id,
+        turns: {
+          type: "object",
+          propertyNames: { pattern: "^[1-9][0-9]*$" },
+          additionalProperties: pacing,
+        },
         hold: seconds,
         pacing,
         transition,
@@ -240,7 +251,7 @@ const schema = {
               ref("action"),
               object({ pause: seconds }, ["pause"]),
               object({ read: string }, ["read"]),
-              object({ parallel: list(ref("action"), 2), seconds }, [
+              object({ parallel: list(ref("action"), 2), seconds, pacing }, [
                 "parallel",
               ]),
             ],

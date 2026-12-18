@@ -45,29 +45,45 @@ A custom `capture.command` runs from the YAML directory with inherited permissio
 
 ## Give viewers time to read
 
-Use `pause` for a fixed number of seconds or `read` for a reading pause based on the important words. Both hold the latest frame. The text in `read` only sets the duration, so it can quote a key line or use a captured variable without printing it. The pause changes playback time. Use `waitFor` to synchronise with a running application.
+Set two independent defaults under `pacing`. A number is a fixed hold in seconds, `off` removes the hold, and a WPM rule estimates a duration. The examples cap prompts at three seconds and most results at six. These are editing choices for technical demos.
 
 ```yaml
-pacing: { wordsPerMinute: 180, settle: 0.75, minimum: 1.5 }
-scenes:
-  - title: Check the result
-    layout: [[shell]]
-    steps:
-      - {
-          pane: shell,
-          paste: "printf 'All six checks passed. No changes were made.'",
-        }
-      - { pause: 2 }
-      - { pane: shell, key: enter }
-      - { pane: shell, waitFor: "All six checks passed" }
-      - { read: "All six checks passed. No changes were made." }
+pacing:
+  prompt: { wpm: 210, min: 1, max: 3 }
+  output: { wpm: 210, min: 2, max: 6 }
+  revealDelay: 1
 ```
 
-The default estimate is 180 words per minute plus 0.75 seconds to find the text, with a minimum of 1.5 seconds. These are editing choices for technical demos. The live examples enable `pacing` at the top level. Override individual fields under a scene’s `pacing`. Remove the pacing blocks to use the original take timings.
+Override either setting for one scene or one prompt. Each level inherits omitted settings. A new WPM rule replaces the whole rule for that phase. Its default limits are zero and six seconds. A fixed duration ignores the automatic limits. The output hold starts once the latest panes are visible. An optional `revealDelay` shows a completed terminal response first when the right pane would otherwise update simultaneously. Set it to zero for simultaneous changes. It never exceeds the output hold and is disabled when output timing is off.
 
-- A producer can attach `reading: { start, submitted, words, answer }` to a shot. Frame indices are zero-based. Typing starts at `start`, ends before `submitted` and counts towards the prompt budget. The last typed frame still holds for at least `minimum`. Only the word count is saved. Older captures without these markers get result pauses only.
-- `outputWords` estimates how many words of the result matter. It defaults to 24, with longer allowances for dense results. Override it for a specific view under `capture.labels`. Reading time begins at the settled `answer` frame, defaulting to the final frame. Existing holds and scrolling beside a settled answer count towards this budget.
-- `revealDelay` gives the completed terminal answer a head start before a new right-hand image appears. The examples use two seconds. Live streams that are already visible continue in sync.
+In a captured chapter, `turns` uses one-based positions within that chapter, including test runs and handoffs. The JSON timeline lists each turn, view, word counts when available, and holds in seconds. Check the order after a fresh model session because a conditional follow-up can change it.
+
+```yaml
+- title: Check what the tests miss
+  chapter: 03-reproduce
+  layout: [[developer, screen]]
+  turns:
+    1: { prompt: 3, output: { wpm: 190, min: 3, max: 6 } }
+    2: { prompt: off, output: 4 }
+  steps: []
+```
+
+For interactive scenes use `pacing` on a step. A terminal `run` supports both phases. For a split interaction put prompt timing on `paste` or `type` and output timing on the step that shows the reply. An explicit `seconds` overrides the final step duration. Parallel groups have one settled output. Use sequential steps if the prompt must be visible before submission.
+
+```yaml
+steps:
+  - pane: shell
+    run: echo ready
+    pacing: { prompt: off, output: 1 }
+  - pane: shell
+    run: echo All six checks passed
+    pacing: { prompt: 2, output: { wpm: 180, max: 4 } }
+```
+
+- Automatic prompt timing counts words and credits the time spent typing. A live producer supplies `reading: { start, submitted, words, answer }` per shot. Frame indices are zero-based. Typing begins at `start` and finishes just before `submitted`. The optional `answer` marks the first settled response. Earlier takes without these markers support output timing only.
+- Automatic output timing requires local Tesseract with English data (`tesseract --list-langs` should include `eng`). It compares the latest pane images against the prior view, sums words on changed lines and ignores intermediate frames, scrollback and unchanged panes. OCR is approximate, especially with code. Recognised text stays in memory. Fixed and off modes skip OCR.
+- A disabled hold leaves one frame so the action is still visible. Typing, scrolling and transitions retain their own durations. Omit pacing altogether for the original capture timings. A final scene `hold` adds time separately.
+- Use `- { pause: 2 }` to freeze the previous frame for two seconds or `- { read: "All six checks passed" }` for a pause based on a specific line. The line controls timing only. This uses the output WPM rule if configured, otherwise 180 WPM with a 1.5 to 6 second range. Use `waitFor` to synchronise with a running application.
 
 ## Compare two recordings
 
