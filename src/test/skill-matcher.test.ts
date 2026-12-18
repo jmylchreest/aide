@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 import {
+  loadSkill,
   matchSkills,
   discoverSkills,
   parseSkillFrontmatter,
@@ -201,5 +202,35 @@ triggers:
     const skills = discoverSkills(projectDir);
     expect(skills).toHaveLength(1);
     expect(skills[0].platforms).toBeUndefined();
+  });
+});
+
+describe("bundled memory skills", () => {
+  const skills = ["memorise", "forget", "recall", "decide"].map((name) => {
+    const skill = loadSkill(
+      join(import.meta.dirname, "../../skills", name, "SKILL.md"),
+    );
+    if (!skill) throw new Error(`Missing bundled skill: ${name}`);
+    return skill;
+  });
+  const matches = (prompt: string) =>
+    matchSkills(prompt, skills).map((skill) => skill.name);
+
+  it("recognises questions about a personal preference", () => {
+    expect(matches("How do I like reviews?")).toEqual(["recall"]);
+    expect(matches("Have I mentioned how I like my reviews laid out?")).toEqual(
+      ["recall"],
+    );
+  });
+
+  it("keeps observations separate from requests to change records", () => {
+    expect(matches("I like short reviews.")).toEqual([]);
+    expect(matches("Remember that I like short reviews.")).toEqual([
+      "memorise",
+    ]);
+    expect(matches("A decision is more absolute than a memory.")).not.toContain(
+      "forget",
+    );
+    expect(matches("Remove this obsolete memory.")).toContain("forget");
   });
 });

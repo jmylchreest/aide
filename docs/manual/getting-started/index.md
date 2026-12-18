@@ -62,7 +62,11 @@ As you work, a few requests are worth knowing.
 
 Use [AIDE Loom](../features/loom.md) if you often repeat the same instructions across projects. Once you’ve [enabled Loom](../features/loom.md#try-a-personal-preference), you can ask your agent to save a personal preference.
 
-> Save this as a personal decision. When reviewing code, lead with the most important issue and keep the summary short.
+> I like short reviews, especially when I’m reading on my phone.
+
+That’s a personal memory. If you want a standing instruction, say what the agent should do.
+
+> When reviewing code for me, always lead with the biggest risk.
 
 You can also [add team guidance](../features/loom.md#configure-sources) from files you already maintain.
 

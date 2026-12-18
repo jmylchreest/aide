@@ -1,10 +1,11 @@
 # AIDE Loom
 
-Use Loom to bring your own preferences, memories and team guidance into a session alongside the active project’s decisions. Start by asking who should follow a rule.
+Use Loom to bring your own preferences, memories and team guidance into a session alongside the active project’s decisions. First ask whether somebody has made a choice that should govern future work. A memory describes an experience or preference. A decision says what to do when the relevant situation arises. Then ask who is affected.
 
 | Who needs it? | Example | Where to keep it |
 | --- | --- | --- |
-| Just you | Lead with the most important review finding. | A personal decision in Loom |
+| Just you | I like short reviews, especially on my phone. | A personal memory in Loom |
+| Just you | When reviewing for me, always lead with the biggest risk. | A personal decision in Loom |
 | Your team | Check date boundaries when reviewing exports. | A team guidance file configured in Loom |
 | Everyone working on this project | Use UTC for CSV exports so reports agree across time zones. | A [project decision](./decisions.md) |
 
@@ -22,7 +23,14 @@ In `~/.aide/config/aide.json`, enable Loom. If you already have a `loom` section
 }
 ```
 
-Save a preference in your personal store and check what AIDE sees in the current project.
+Save an observation in your personal store and check the wording.
+
+```sh
+aide memory --layer=personal add --category=learning "I like short reviews."
+aide memory --layer=personal list --format=json
+```
+
+If you want to set a rule for future reviews, record that choice separately.
 
 ```sh
 aide decision --layer=personal set review-style "Lead with the most important issue and keep the summary short."
@@ -99,7 +107,7 @@ Loom automatically reads the built-in `personal` store at `~/.aide/personal/` wh
 
 A source include reads existing files. A managed store can also receive personal decision and memory writes. Each write uses one named store, and changing the default redirects future writes. An unknown store ID fails explicitly. Loom reads the latest revision per topic in each store and preserves the store ID in provenance. The built-in source ID is `personal-decisions`. Named managed stores use `personal-decisions:<id>`.
 
-Use a personal decision for a durable choice that applies to the user, such as a worktree location, preferred tone, or location of local tooling. Use the project layer for shared build, product, and operational rules. A project tag narrows where a personal decision applies without changing its audience. Add it when the user says “for this project” or “for AIDE only”. Use `identity.projectName` from `aide anchor --json` for the active project. A preference stated in general terms remains available across projects. A matching project tag admits the decision before ranking.
+“My debugger is installed in ~/bin” is a personal memory. “When debugging locally, always use the debugger in ~/bin” is a personal decision. A teammate can use a different debugger without affecting the project. Use the project layer for shared build, product, and operational rules. A project tag narrows where a personal decision applies without changing its audience. Add it when the user says “for this project” or “for AIDE only”. Use `identity.projectName` from `aide anchor --json` for the active project. A preference stated in general terms remains available across projects. A matching project tag admits the decision before ranking.
 
 ```sh
 aide decision --layer=personal set worktree-location "Put my worktrees under ~/worktrees."
@@ -110,7 +118,7 @@ aide decision --layer=personal list --project=aide --format=json
 aide decision get review-tone --format=json
 ```
 
-The explicit personal view lets you inspect records from any project. Its optional `--project=NAME` filter selects records explicitly tagged for that project. The effective view includes general preferences and matching project-tagged preferences alongside project decisions. An edit that omits `--tags` preserves the latest revision's tags in the selected store. Supplying the flag replaces the list.
+The explicit personal view lets you inspect records from any project. Its optional `--project=NAME` filter selects records explicitly tagged for that project. The effective view includes general personal decisions and matching project-tagged decisions alongside project decisions. An edit that omits `--tags` preserves the latest revision's tags in the selected store. Supplying the flag replaces the list.
 
 Use `aide decision --layer=personal import FILE` to preserve an existing AIDE Markdown revision. Retrying the same import returns the existing revision. `set-personal` and `import-personal` remain aliases. To read AIDE-formatted decisions in place, configure a file include such as `"glob": "~/notes/decisions/**/*.md"`. To migrate from the spike, move entries from `~/.aide/personal/sources.json` into `loom.includes` and give each `"provider": "file"`.
 

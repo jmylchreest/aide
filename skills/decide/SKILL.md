@@ -21,6 +21,8 @@ Formal decision-making workflow for architectural and technical choices.
 
 When facing a significant technical decision, this workflow guides you through structured analysis to make an informed choice that will be recorded and respected in future sessions where it applies.
 
+First check whether the user is making a commitment. “I like short reviews because I read them on my phone” gives context for a personal memory. “When reviewing for me, always put the biggest risk first” tells the agent what to do next time. Preserve the reason or condition the user gave. For a settled choice, check the scope and any existing decision before recording it. For a question about an earlier choice, use `recall`.
+
 ## Workflow
 
 ### Phase 1: IDENTIFY
@@ -122,7 +124,7 @@ Wait for explicit user approval before recording:
 
 ### Phase 6: RECORD
 
-Record a decision when the user or team has deliberately chosen how something should work. Use the project layer for choices about the project’s features, design, or processes. Use the personal layer for defaults an individual wants their agent to follow and other developers can choose differently. Use `memorise` for experiences, findings, and feedback that inform future work.
+Record a decision when the user or team has deliberately chosen how something should work. Use the project layer for choices about the project’s features, design, or processes. Use the personal layer for standing instructions that affect only the individual. Ask whether a teammate could choose differently without changing shared behaviour or breaking an agreed process. A local command that enforces a required build check still implements a project rule. Use `memorise` for experiences, findings, and feedback that inform future work.
 
 Classify a rule by whose work it governs. A merge, build, or release rule for one repository belongs to that project even when a team enforces it. A team or organisation policy can follow its members across repositories. Ask which audience the rule applies to when the wording leaves that unclear.
 

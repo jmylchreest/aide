@@ -179,6 +179,30 @@ func TestClient_ZeroRetries(t *testing.T) {
 	}
 }
 
+func TestClient_BackoffLimit(t *testing.T) {
+	const maxDuration = time.Duration(1<<63 - 1)
+	for _, tc := range []struct {
+		name        string
+		base, limit time.Duration
+		attempt     int
+		want        time.Duration
+	}{
+		{"first retry capped", 500 * time.Millisecond, 100 * time.Millisecond, 1, 100 * time.Millisecond},
+		{"first retry uncapped", time.Second, 5 * time.Second, 1, time.Second},
+		{"exponential growth", time.Second, 5 * time.Second, 3, 4 * time.Second},
+		{"later retry capped", time.Second, 5 * time.Second, 4, 5 * time.Second},
+		{"zero cap", time.Second, 0, 1, 0},
+		{"doubling would overflow", maxDuration/2 + 1, maxDuration, 2, maxDuration},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := NewClient(WithBaseDelay(tc.base), WithMaxDelay(tc.limit))
+			if got := c.backoffLimit(tc.attempt); got != tc.want {
+				t.Fatalf("backoffLimit(%d) = %v, want %v", tc.attempt, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestClient_BackoffCapped(t *testing.T) {
 	c := &Client{
 		baseDelay: 100 * time.Millisecond,

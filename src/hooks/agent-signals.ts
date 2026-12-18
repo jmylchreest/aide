@@ -2,12 +2,12 @@
 /**
  * Agent Signals Hook (PreToolUse)
  *
- * Fires before every tool call. In subagent contexts (session has a parent
+ * Fires before every tool call. In subagent contexts (agent has a parent
  * recorded by SubagentStart) it checks for halt/pause flags and unread
  * high-priority messages, blocking or injecting context accordingly.
  *
  * In orchestrator / solo sessions this hook is a no-op — gated on the
- * session having a registered parent. Cost when gated out: one cheap
+ * agent having a registered parent. Cost when gated out: one cheap
  * `aide agent identify` call (~10ms).
  */
 
@@ -27,6 +27,7 @@ const SOURCE = "agent-signals";
 interface PreToolUseInput {
   hook_event_name: "PreToolUse";
   session_id: string;
+  agent_id?: string;
   tool_name: string;
   cwd: string;
 }
@@ -110,18 +111,20 @@ async function main(): Promise<void> {
     const cwd = data.cwd || process.cwd();
     log = new Logger("agent-signals", cwd);
 
+    const agentId = data.agent_id || data.session_id;
     const binary = findAideBinary(cwd, data.session_id);
     if (!binary) {
       passThrough();
       return;
     }
 
-    // Gate: is this session a registered subagent? identify returns JSON
+    // Tool hooks can carry the parent session alongside the child agent.
+    // Look up the actor registered by SubagentStart. Identify returns JSON
     // with parent_session if and only if SubagentStart recorded one.
     const idRaw = runAide(binary, cwd, [
       "agent",
       "identify",
-      `--agent=${data.session_id}`,
+      `--agent=${agentId}`,
     ]);
     if (!idRaw) {
       passThrough();
@@ -144,7 +147,7 @@ async function main(): Promise<void> {
     const sigRaw = runAide(binary, cwd, [
       "agent",
       "signals",
-      `--agent=${data.session_id}`,
+      `--agent=${agentId}`,
     ]);
     if (!sigRaw) {
       passThrough();
@@ -161,7 +164,7 @@ async function main(): Promise<void> {
     // 1. Halt — hard stop with reason surfaced to model.
     if (sig.halt) {
       const reason = sig.reason || "halted by orchestrator";
-      log?.info(`halt active for ${data.session_id}: ${reason}`);
+      log?.info(`halt active for ${agentId}: ${reason}`);
       block(
         `[aide] This subagent has been halted by the orchestrator. Reason: ${reason}\n` +
           `Stop work. You may still send a final status message via aide message send --to=<orchestrator>.`,
@@ -203,7 +206,7 @@ async function main(): Promise<void> {
           "message",
           "ack",
           String(m.id),
-          `--agent=${data.session_id}`,
+          `--agent=${agentId}`,
         ]);
       }
     }
