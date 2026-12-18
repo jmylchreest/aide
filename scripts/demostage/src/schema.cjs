@@ -1,0 +1,191 @@
+// Keep the editor schema and runtime validator on the same definition.
+const string = { type: "string", minLength: 1 };
+const id = { ...string, pattern: "^[a-zA-Z][a-zA-Z0-9_-]*$" };
+const seconds = { type: "number", exclusiveMinimum: 0 };
+const number = { type: "number" };
+const object = (properties, required = []) => ({
+  type: "object",
+  properties,
+  required,
+  additionalProperties: false,
+});
+const list = (items, minItems = 1) => ({ type: "array", items, minItems });
+const dictionary = (values) => ({
+  type: "object",
+  propertyNames: id,
+  additionalProperties: values,
+});
+const ref = (name) => ({ $ref: "#/definitions/" + name });
+const transition = { enum: ["fade", "slide", "cut"] };
+const color = { ...string, pattern: "^#[0-9a-fA-F]{6}$" };
+const theme = object({
+  background: color,
+  surface: color,
+  text: color,
+  muted: color,
+  accent: color,
+  highlight: color,
+  border: color,
+  font: string,
+  mono: string,
+  radius: { type: "number", minimum: 0 },
+  gap: { type: "number", minimum: 0 },
+});
+const scalar = { type: ["string", "number", "boolean"] };
+const unit = { type: "number", minimum: 0, maximum: 100 };
+const box = object({ x: unit, y: unit, width: unit, height: unit }, [
+  "x",
+  "y",
+  "width",
+  "height",
+]);
+const style = {
+  box: ref("box"),
+  color,
+  background: color,
+  size: seconds,
+  align: { enum: ["left", "center", "right"] },
+};
+function component(type, props, required) {
+  return object({ type: { const: type }, ...style, ...props }, [
+    "type",
+    ...required,
+  ]);
+}
+const parts = [
+  component("title", { text: string, eyebrow: string, subtitle: string }, [
+    "text",
+  ]),
+  component("text", { text: string }, ["text"]),
+  component("code", { text: string }, ["text"]),
+  component("metric", { label: string, value: scalar }, ["label", "value"]),
+  component("list", { items: list(string) }, ["items"]),
+  component(
+    "bars",
+    {
+      title: string,
+      note: string,
+      groupBy: { enum: ["directory", "extension"] },
+      values: {
+        anyOf: [
+          id,
+          {
+            type: "object",
+            minProperties: 1,
+            additionalProperties: { type: "number", minimum: 0 },
+          },
+        ],
+      },
+      limit: { type: "integer", minimum: 1 },
+    },
+    ["title", "values"],
+  ),
+];
+const pair = { ...list({ type: "string" }, 2), maxItems: 2 };
+const actionTypes = {
+  run: string,
+  type: string,
+  paste: string,
+  key: string,
+  waitFor: string,
+  goto: string,
+  click: string,
+  fill: pair,
+  press: pair,
+  scroll: number,
+  capture: object({ as: id, pattern: string, selector: string }, [
+    "as",
+    "pattern",
+  ]),
+  expect: string,
+  show: id,
+};
+const common = {
+  seconds,
+  timeout: seconds,
+  typing: seconds,
+  transition,
+  when: object({ variable: id, equals: scalar }, ["variable", "equals"]),
+};
+const action = object({ pane: id, ...common, ...actionTypes }, ["pane"]);
+action.oneOf = Object.keys(actionTypes).map((key) => ({ required: [key] }));
+const schema = {
+  $schema: "http://json-schema.org/draft-07/schema#",
+  title: "DemoStage scenario",
+  ...object(
+    {
+      version: { const: 1 },
+      name: string,
+      project: object(
+        {
+          repository: string,
+          ref: string,
+          commit: { ...string, pattern: "^[a-f0-9]{40}$" },
+        },
+        ["repository"],
+      ),
+      files: {
+        type: "object",
+        propertyNames: { ...string, pattern: "^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$" },
+        additionalProperties: string,
+      },
+      output: object({
+        width: { type: "integer", minimum: 640, multipleOf: 2 },
+        height: { type: "integer", minimum: 360, multipleOf: 2 },
+        fps: { type: "integer", minimum: 1, maximum: 60 },
+      }),
+      theme: ref("theme"),
+      variables: dictionary(scalar),
+      data: dictionary(
+        object(
+          {
+            command: list(string),
+            format: { enum: ["json", "text", "paths"] },
+          },
+          ["command"],
+        ),
+      ),
+      panes: dictionary({ enum: ["terminal", "browser", "slide"] }),
+      slides: dictionary(
+        object({ theme: ref("theme"), components: list(ref("component")) }, [
+          "components",
+        ]),
+      ),
+      scenes: list(ref("scene")),
+    },
+    ["version", "name", "panes", "scenes"],
+  ),
+  definitions: {
+    theme,
+    box,
+    component: { oneOf: parts },
+    action,
+    scene: object(
+      {
+        title: string,
+        caption: string,
+        layout: list(list(id)),
+        hold: seconds,
+        transition,
+        steps: list(
+          {
+            anyOf: [
+              ref("action"),
+              object({ parallel: list(ref("action"), 2), seconds }, [
+                "parallel",
+              ]),
+            ],
+          },
+          0,
+        ),
+      },
+      ["title", "layout", "steps"],
+    ),
+  },
+};
+module.exports = schema;
+if (require.main === module)
+  require("node:fs").writeFileSync(
+    require("node:path").join(__dirname, "../demo.schema.json"),
+    JSON.stringify(schema, null, 2) + "\n",
+  );

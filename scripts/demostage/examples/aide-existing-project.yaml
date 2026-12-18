@@ -1,0 +1,78 @@
+# yaml-language-server: $schema=../demo.schema.json
+version: 1
+name: Reproduce the first retry bug
+project:
+  repository: ../../..
+  ref: v0.2.5
+  commit: 75542025e28ef7a44af9bbc455d8108fadb1a749
+panes: { investigation: terminal, policy: slide, tests: terminal }
+files:
+  ceiling_test.go: |
+    package httputil
+    import ("testing"; "time")
+    func TestDemoDelayBound(t *testing.T) {
+      c:=NewClient(WithBaseDelay(time.Second),WithMaxDelay(time.Nanosecond))
+      for i:=0;i<16;i++ {
+        if d:=c.backoff(1); d>time.Nanosecond {
+          t.Fatalf("first retry exceeded limit: %v",d)
+        }
+      }
+    }
+slides:
+  limit:
+    components:
+      - type: title
+        text: Does the first retry respect the limit?
+        eyebrow: "AIDE / v0.2.5"
+        size: 52
+        box: { x: 6, y: 6, width: 88, height: 38 }
+      - type: code
+        text: |-
+          base delay   = 1 second
+          maximum wait = 1 nanosecond
+          retry        = 1
+        size: 30
+        box: { x: 6, y: 48, width: 88, height: 35 }
+        background: "#263331"
+scenes:
+  - title: Locate the retry policy
+    layout: [[investigation, policy]]
+    steps:
+      - { pane: policy, show: limit }
+      - { pane: investigation, run: "git describe --tags --always" }
+      - { pane: investigation, expect: "v0.2.5" }
+      - { pane: investigation, run: "tail -17 aide/pkg/httputil/retry.go" }
+      - { pane: investigation, expect: "delay := c.baseDelay" }
+  - title: Reproduce the missing bound
+    layout: [[tests, policy]]
+    transition: slide
+    caption: The regression test should fail on the original implementation.
+    steps:
+      - {
+          pane: tests,
+          run: "mv ceiling_test.go aide/pkg/httputil/ && cd aide/pkg/httputil",
+        }
+      - {
+          pane: tests,
+          run: "go test -run TestDemoDelayBound .; test $? = 1",
+          timeout: 120,
+        }
+      - { pane: tests, expect: "first retry exceeded limit" }
+  - title: Check the first delay before doubling
+    layout: [[investigation, tests]]
+    transition: fade
+    caption: A minimal change in the disposable clone caps the first delay.
+    steps:
+      - pane: investigation
+        run: >-
+          sed -i 's/delay := c.baseDelay$/delay := min(c.baseDelay, c.maxDelay)/' aide/pkg/httputil/retry.go
+      - {
+          pane: investigation,
+          run: "git --no-pager diff -- aide/pkg/httputil/retry.go",
+        }
+      - {
+          pane: tests,
+          run: "go test -count=1 -v -run TestDemoDelayBound .",
+          timeout: 120,
+        }
+      - { pane: tests, expect: "--- PASS: TestDemoDelayBound" }

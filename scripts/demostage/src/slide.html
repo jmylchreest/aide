@@ -1,0 +1,121 @@
+<!doctype html><meta charset="utf-8" />
+<style>
+  body {
+    margin: 0;
+    background: var(--surface, #171918);
+    color: var(--text, #fcf4e5);
+    font: 20px var(--font, system-ui);
+  }
+  main {
+    padding: 24px 30px;
+    display: grid;
+    gap: var(--gap, 24px);
+  }
+  article {
+    box-sizing: border-box;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .placed {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    overflow: hidden;
+  }
+  .card {
+    border-radius: var(--radius, 16px);
+    padding: 1.3em;
+  }
+  .title {
+    font-size: clamp(34px, 5vw, 96px);
+    font-weight: 680;
+    line-height: 1.07;
+    letter-spacing: -0.035em;
+  }
+  .title small,
+  .metric small {
+    display: block;
+    color: var(--highlight, #7cfce4);
+    font: 600 clamp(16px, 1.4vw, 26px) var(--mono, monospace);
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    margin-bottom: 1em;
+  }
+  .title p {
+    font: 400 0.42em/1.4 var(--font, system-ui);
+    letter-spacing: 0;
+    margin: 0.85em 0 0;
+    color: var(--muted, #abc0cd);
+  }
+  .text,
+  .list {
+    font-size: clamp(20px, 2vw, 40px);
+    line-height: 1.45;
+  }
+  .code {
+    font: clamp(16px, 1.9vw, 36px)/1.5 var(--mono, monospace);
+    color: var(--highlight, #7cfce4);
+  }
+  .metric {
+    font-size: clamp(40px, 5vw, 96px);
+    font-weight: 700;
+    line-height: 1;
+  }
+  .card.metric,
+  .card.title {
+    padding: 3%;
+  }
+  ul {
+    margin: 0;
+  }
+  li::marker {
+    color: var(--accent, #ff985f);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 21px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 28px;
+    font-weight: 600;
+  }
+  span {
+    color: var(--muted, #abc0cd);
+    font: 17px var(--mono, monospace);
+  }
+  div {
+    display: grid;
+    grid-template-columns: 22% 1fr 12%;
+    gap: 15px;
+    align-items: center;
+    height: 48px;
+  }
+  label,
+  strong {
+    font: 18px var(--mono, monospace);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  strong {
+    text-align: right;
+  }
+  meter {
+    width: 100%;
+    height: 20px;
+  }
+  meter::-webkit-meter-bar {
+    border: none;
+    background: var(--border, #353936);
+    border-radius: 3px;
+  }
+  meter::-webkit-meter-optimum-value {
+    background: var(--highlight, #7cfce4);
+    border-radius: 3px;
+  }
+</style>
+<main></main>

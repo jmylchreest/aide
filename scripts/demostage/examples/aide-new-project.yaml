@@ -1,0 +1,59 @@
+# yaml-language-server: $schema=../demo.schema.json
+version: 1
+name: Hello AIDE
+panes: { author: terminal, brief: slide, teammate: terminal }
+slides:
+  brief:
+    components:
+      - type: title
+        eyebrow: "01 / Project brief"
+        text: Hello AIDE
+        subtitle: A small Rust service with a predictable failure pattern.
+        box: { x: 6, y: 4, width: 88, height: 40 }
+        size: 64
+      - type: list
+        items:
+          - Ten calls per greeting
+          - A busy response on call four
+          - A slow response on call eight
+        box: { x: 6, y: 46, width: 88, height: 45 }
+        size: 29
+  policy:
+    components:
+      - type: metric
+        label: Request deadline
+        value: 250 ms
+        box: { x: 6, y: 10, width: 88, height: 42 }
+        background: "#264450"
+      - type: text
+        text: Keep every outcome visible. A retry would hide the mock failure.
+        size: 36
+        box: { x: 6, y: 58, width: 88, height: 33 }
+scenes:
+  - title: Start with an empty project
+    layout: [[author, brief]]
+    caption: Remember what the service is for.
+    steps:
+      - { pane: brief, show: brief }
+      - { pane: author, run: "git init -q" }
+      - {
+          pane: author,
+          run: "aide memory add 'Hello AIDE is a Rust Hello World example.'",
+        }
+      - { pane: author, run: "aide memory list" }
+      - { pane: author, expect: "Rust Hello World" }
+  - title: Save the deadline and its rationale
+    layout: [[author, brief]]
+    transition: fade
+    steps:
+      - { pane: brief, show: policy }
+      - pane: author
+        run: aide decision set demo-deadline 'Stop after 250 ms without retrying' --rationale='Keep mock failures visible'
+  - title: Recall the decision from another terminal
+    caption: Both terminals share the project workspace.
+    layout: [[teammate, brief]]
+    transition: slide
+    steps:
+      - { pane: teammate, run: "aide decision get demo-deadline" }
+      - { pane: teammate, expect: "250 ms" }
+      - { pane: teammate, expect: "Keep mock failures visible" }
