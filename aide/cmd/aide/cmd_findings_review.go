@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"unicode"
 
@@ -63,7 +62,7 @@ func reportReview(fs store.FindingsStore, root, via string, in FindingsReportInp
 	f := &findings.Finding{
 		Analyzer: findings.AnalyzerReview,
 		Category: via,
-		FilePath: filepath.ToSlash(rel),
+		FilePath: rel,
 		Line:     in.Line,
 		Severity: in.Severity,
 		Title:    in.Title,

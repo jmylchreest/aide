@@ -12,7 +12,11 @@ import (
 
 func TestReviewLifecycle(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "client.go"), []byte("package client\n"), 0600); err != nil {
+	file := filepath.Join("src", "client.go")
+	if err := os.Mkdir(filepath.Join(root, "src"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, file), []byte("package client\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	fs, err := store.NewFindingsStore(t.TempDir())
@@ -20,7 +24,7 @@ func TestReviewLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer fs.Close()
-	in := FindingsReportInput{File: "./client.go", Line: 1, Title: "Missing timeout", Evidence: "Unbounded request", Decision: "http-deadline"}
+	in := FindingsReportInput{File: "./src/client.go", Line: 1, Title: "Missing timeout", Evidence: "Unbounded request", Decision: "http-deadline"}
 	for _, change := range []func(*FindingsReportInput){
 		func(i *FindingsReportInput) { i.File = "../client.go" },
 		func(i *FindingsReportInput) { i.File = "." },
@@ -36,7 +40,7 @@ func TestReviewLifecycle(t *testing.T) {
 			t.Errorf("accepted %#v", bad)
 		}
 	}
-	scan := &findings.Finding{Analyzer: "todos", FilePath: "client.go", Title: "scanner"}
+	scan := &findings.Finding{Analyzer: "todos", FilePath: file, Title: "scanner"}
 	if err := fs.AddFinding(scan); err != nil {
 		t.Fatal(err)
 	}
@@ -60,8 +64,13 @@ func TestReviewLifecycle(t *testing.T) {
 		t.Fatalf("after scan %v %v", list, err)
 	}
 	f := list[0]
-	if f.ID == "" || f.FilePath != "client.go" || f.Severity != "warning" || f.Metadata["decision"] != "http-deadline" || f.Category != "cli" {
+	if f.ID == "" || f.FilePath != file || f.Severity != "warning" || f.Metadata["decision"] != "http-deadline" || f.Category != "cli" {
 		t.Fatal(f)
+	}
+	// Absolute MCP file filters are converted to native checkout-relative paths.
+	filtered, err := fs.ListFindings(findings.SearchOptions{FilePath: file})
+	if err != nil || len(filtered) != 1 || filtered[0].ID != f.ID {
+		t.Fatalf("filter by %q: %v %v", file, filtered, err)
 	}
 	if err := resolveReview(fs, f.ID); err != nil {
 		t.Fatal(err)
