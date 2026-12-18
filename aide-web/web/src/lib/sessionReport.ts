@@ -117,3 +117,31 @@ export function histogram(turns: Turn[]) {
   });
   return { bins, width };
 }
+
+export function turnMatches(turns: Turn[], query: string) {
+  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const indices: number[] = [];
+  turns.forEach((t, i) => {
+    if (terms.length) {
+      const text = [t.prompt, t.answer, t.model, t.kind, ...(t.tools ?? [])]
+        .join(" ")
+        .toLowerCase();
+      if (!terms.every((term) => text.includes(term))) return;
+    }
+    indices.push(i);
+  });
+  return indices;
+}
+
+export function turnPage(matches: number[], selected: number) {
+  const size = 24;
+  const offset = Math.max(0, matches.indexOf(selected));
+  const start = offset - (offset % size);
+  return {
+    position: matches[offset],
+    visible: matches.slice(start, start + size),
+    start,
+    previous: matches[start - size],
+    next: matches[start + size],
+  };
+}

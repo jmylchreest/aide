@@ -153,7 +153,7 @@
 }
 .sessions .turn-notebook button {
   display: grid;
-  grid-template-columns: 24px 1fr auto;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
   align-items: center;
   gap: 6px;
   text-align: left;
@@ -216,4 +216,42 @@
 .sessions .session-row > * {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.turn-controls,
+.turn-controls form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.turn-controls {
+  margin-top: 16px;
+}
+.sessions .turn-controls input,
+.sessions .turn-controls button {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid #60554e;
+  border-radius: 6px;
+}
+.sessions .turn-controls input {
+  cursor: text;
+  min-width: 0;
+}
+.turn-controls input[type="search"] {
+  flex: 1 1 180px;
+}
+.turn-controls input[type="number"] {
+  width: 6rem;
+}
+.sessions .turn-controls button {
+  color: #ffad7a;
+}
+.sessions .turn-controls button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.turn-notebook nav {
+  position: relative;
 }
