@@ -11,7 +11,7 @@ triggers:
   - wrong memory
   - incorrect memory
   - supersede memory
-  - obsolete
+  - obsolete memory
   - no longer true
   - no longer relevant
   - not true anymore
@@ -23,6 +23,8 @@ allowed-tools: Bash(./.aide/bin/aide memory *)
 # Forget
 
 Manage outdated, incorrect, or obsolete memories by soft-deleting (tagging with `forget`) or hard-deleting them.
+
+Check that the user wants an existing record retired or corrected. “I forgot” asks for help recalling something. “Don’t save this” concerns the current message. Neither authorises changes to existing records.
 
 ## Find the records
 

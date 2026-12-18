@@ -2,6 +2,7 @@ import type { DecisionItem, ObserveEventItem, SurveyGraphEdge } from "./types";
 
 type Rule = Omit<DecisionItem, "created_at">;
 function portable({
+  context,
   topic,
   decision,
   rationale,
@@ -11,6 +12,7 @@ function portable({
   precedence,
 }: Rule) {
   return {
+    context,
     topic,
     decision,
     rationale,
@@ -35,6 +37,13 @@ export function readBundle(raw: string): Rule[] {
   return data.decisions.map((row: Rule) => {
     if (
       !row ||
+      (row.context !== undefined &&
+        (!row.context ||
+          typeof row.context !== "object" ||
+          Array.isArray(row.context) ||
+          Object.keys(row.context).some(
+            (key) => !["applicability", "supersedes"].includes(key),
+          ))) ||
       typeof row.topic !== "string" ||
       !row.topic.trim() ||
       row.topic !== row.topic.trim() ||

@@ -131,18 +131,26 @@ func (c *Client) Get(ctx context.Context, url string) (*http.Response, error) {
 // backoff returns the delay for the given attempt (1-indexed) using
 // exponential backoff with full jitter, capped at maxDelay.
 func (c *Client) backoff(attempt int) time.Duration {
-	// 2^(attempt-1) * baseDelay, capped.
-	delay := c.baseDelay
-	for i := 1; i < attempt; i++ {
-		delay *= 2
-		if delay > c.maxDelay {
-			delay = c.maxDelay
-			break
-		}
-	}
-	// Full jitter: uniform random in [0, delay].
+	delay := c.backoffLimit(attempt)
+	// Full jitter: uniform random in [0, delay).
 	if delay > 0 {
 		delay = time.Duration(rand.Int64N(int64(delay)))
+	}
+	return delay
+}
+
+// backoffLimit computes the upper bound before random jitter is applied.
+func (c *Client) backoffLimit(attempt int) time.Duration {
+	if c.baseDelay <= 0 || c.maxDelay <= 0 {
+		return 0
+	}
+	delay := min(c.baseDelay, c.maxDelay)
+	for i := 1; i < attempt; i++ {
+		// Check before doubling so a large duration cannot overflow.
+		if delay > c.maxDelay/2 {
+			return c.maxDelay
+		}
+		delay *= 2
 	}
 	return delay
 }

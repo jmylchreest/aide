@@ -173,6 +173,12 @@ export function DecisionTransfer({
                     {importing && (
                       <small className="block ml-4">
                         {[
+                          d.context?.applicability !== undefined
+                            ? "Applies to " + JSON.stringify(d.context.applicability)
+                            : "",
+                          d.context?.supersedes?.length
+                            ? "Supersedes " + JSON.stringify(d.context.supersedes)
+                            : "",
                           d.rationale,
                           d.details,
                           d.decided_by,

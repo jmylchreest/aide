@@ -76,34 +76,32 @@ func TestLangFromExt(t *testing.T) {
 }
 
 func TestValidatePath(t *testing.T) {
-	root := "/project/root"
-
 	tests := []struct {
-		name    string
-		path    string
-		wantAbs string
-		wantErr bool
+		name     string
+		path     string
+		wantPath string
+		wantErr  bool
 	}{
 		// Valid paths
 		{
-			name:    "simple file",
-			path:    "main.go",
-			wantAbs: filepath.Join(root, "main.go"),
+			name:     "simple file",
+			path:     "main.go",
+			wantPath: "main.go",
 		},
 		{
-			name:    "nested file",
-			path:    "pkg/handler/code.go",
-			wantAbs: filepath.Join(root, "pkg/handler/code.go"),
+			name:     "nested file",
+			path:     "pkg/handler/code.go",
+			wantPath: filepath.FromSlash("pkg/handler/code.go"),
 		},
 		{
-			name:    "with redundant slashes",
-			path:    "pkg//handler///code.go",
-			wantAbs: filepath.Join(root, "pkg/handler/code.go"),
+			name:     "with redundant slashes",
+			path:     "pkg//handler///code.go",
+			wantPath: filepath.FromSlash("pkg/handler/code.go"),
 		},
 		{
-			name:    "with inner dot-dot that resolves within root",
-			path:    "pkg/handler/../handler/code.go",
-			wantAbs: filepath.Join(root, "pkg/handler/code.go"),
+			name:     "with inner dot-dot that resolves within root",
+			path:     "pkg/handler/../handler/code.go",
+			wantPath: filepath.FromSlash("pkg/handler/code.go"),
 		},
 
 		// Path traversal attacks
@@ -141,19 +139,19 @@ func TestValidatePath(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := validatePath(root, tt.path)
+			got, err := validatePath(tt.path)
 			if tt.wantErr {
 				if err == nil {
-					t.Errorf("validatePath(%q, %q) = %q, want error", root, tt.path, got)
+					t.Errorf("validatePath(%q) = %q, want error", tt.path, got)
 				}
 				return
 			}
 			if err != nil {
-				t.Errorf("validatePath(%q, %q) unexpected error: %v", root, tt.path, err)
+				t.Errorf("validatePath(%q) unexpected error: %v", tt.path, err)
 				return
 			}
-			if got != tt.wantAbs {
-				t.Errorf("validatePath(%q, %q) = %q, want %q", root, tt.path, got, tt.wantAbs)
+			if got != tt.wantPath {
+				t.Errorf("validatePath(%q) = %q, want %q", tt.path, got, tt.wantPath)
 			}
 		})
 	}
@@ -167,5 +165,34 @@ func TestCheckoutSelector(t *testing.T) {
 		if base, ok := splitCheckout(name + "~0123456789abcdef"); !ok || base != name {
 			t.Errorf("lost checkout for %q", name)
 		}
+	}
+}
+
+func TestReadSource(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "source.go")
+	if err := os.WriteFile(path, make([]byte, maxSourceBytes), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := readSource(root, "source.go"); err != nil || len(data) != maxSourceBytes {
+		t.Fatalf("read %d bytes: %v", len(data), err)
+	}
+	if err := os.Truncate(path, maxSourceBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"source.go", "."} {
+		if _, err := readSource(root, name); err == nil {
+			t.Fatalf("unexpectedly read %q", name)
+		}
+	}
+	outside := filepath.Join(t.TempDir(), "external.go")
+	if err := os.WriteFile(outside, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "link.go")); err != nil {
+		t.Skip(err)
+	}
+	if _, err := readSource(root, "link.go"); err == nil {
+		t.Fatal("followed an external link")
 	}
 }

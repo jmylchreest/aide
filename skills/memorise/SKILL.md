@@ -19,6 +19,10 @@ allowed-tools: Bash(./.aide/bin/aide memory add *) Bash(./.aide/bin/aide memory 
 
 Capture what we learn while developing, debugging, testing, reviewing, and using the project. Memories preserve experiences and feedback that can inform future decisions. Use `decide` for deliberate project choices about features or processes, and for personal instructions the user wants future sessions to follow.
 
+“I like short reviews” describes a personal preference. If it is useful for future work, keep it as a personal memory in the user’s own terms. “Across all my projects” changes where it applies. It still describes what the user likes. “When reviewing for me, always lead with the biggest risk” sets a personal rule. Use `decide` for that choice.
+
+Check who is speaking and what they want. A quote, praise for one draft, a one-off request or a question about past preferences gives no standing instruction. If the user says “don’t remember this”, leave it unsaved.
+
 ## How to Store
 
 Use the `./.aide/bin/aide memory add` CLI command via Bash. This uses the project layer by default:
@@ -95,7 +99,7 @@ When the user invokes `/aide:memorise <something>`:
 1. Parse what they want to remember
 2. **Verify factual claims before storing** (see [Verification Before Storage](#verification-before-storage-anti-poison) below)
 3. Determine the layer and scope:
-   - **Personal fact or observation** → use `memory --layer=personal add`. Add `project:<name>` for an explicitly project-specific observation, such as “for this project” or “for AIDE only”. Leave the tag off for a general observation made while working in a checkout. Resolve the active name with `aide anchor --json` and use `identity.projectName`.
+   - **Personal fact, preference or observation** → use `memory --layer=personal add`. Add `project:<name>` for an explicitly project-specific observation, such as “for this project” or “for AIDE only”. Leave the tag off for a general observation made while working in a checkout. Resolve the active name with `aide anchor --json` and use `identity.projectName`.
    - **Deliberate choice about project features or processes, or a durable personal instruction** → follow the `decide` skill. In a mixed request, capture the observation as a memory and record the agreed choice as a separate decision.
    - **Project-specific learning, including experiments and feedback** → use the project store and add `project:<project-name>,session:${AIDE_SESSION_ID}`
    - **Session summary** → add `project:<project-name>,session:${AIDE_SESSION_ID}`
