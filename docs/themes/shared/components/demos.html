@@ -5,12 +5,14 @@
   <div class="walk-picker" aria-label="Select a walkthrough">
    <a href="#new">New project</a>
    <a href="#existing">Existing project</a>
+   <a href="#loom">Loom</a>
+   <a href="#swarm">Swarm</a>
   </div>
  </div>
  <p class="walk-intro"></p>
  <div class="walk-grid">
   <div class="walk-screen">
-   <video preload="none" playsinline controls aria-label="Walkthrough"><track kind="captions" srclang="en" label="English narration"></video>
+   <video preload="none" playsinline controls aria-label="Walkthrough"><track kind="captions" srclang="en" label="English captions"></video>
    <button class="walk-play"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 3L21 12 6 21Z"/></svg><span></span></button>
   </div>
   <aside class="walk-list" aria-label="Video chapters">
@@ -19,6 +21,7 @@
   </aside>
   <div class="walk-meta"><span></span><a class="walk-link">Copy chapter link</a></div>
  </div>
+ <section class="shorts"><h2>Short demos</h2><div class="clips"></div></section>
  <noscript><a href="{{ base_path }}demo-1.mp4">Watch the new project demo</a> · <a href="{{ base_path }}demo-2.mp4">Watch the existing project demo</a></noscript>
 </section>
 <script src="{{ base_path }}recordings.js"></script>
