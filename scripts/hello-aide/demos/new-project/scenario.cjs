@@ -12,24 +12,24 @@ module.exports = async function scenario(ctx) {
       .map((line) => line.trim().split(/\s+/)[1]);
   await ask(
     "decisions",
-    "Import the Rust and Rust GitHub Actions blueprints with AIDE. Which test command did we inherit?",
-    "What standards can we reuse before writing any code?",
+    "Can we start with the Rust and GitHub Actions blueprints in AIDE? How do we usually run tests?",
+    "The team already has a Rust setup we can use.",
   );
   const imported = () =>
     ["rust-ci-workflow", "rust-testing"].every((t) => topics().includes(t));
   if (!imported())
     await ask(
       "decisions",
-      "I can't see both sets of decisions yet. Please run aide blueprint import rust rust-github-actions here and check the result.",
-      "Checking that both sets of conventions reached this repository.",
+      "I can’t see both blueprints yet. Could you try aide blueprint import rust rust-github-actions and check they’re there?",
+      "Let’s check that both sets of defaults made it in.",
     );
   assert(imported(), "Blueprint decisions missing");
 
   const baseline = topics();
   await ask(
     "decisions",
-    "We run our services in Docker containers in production. This should fit that model too. Can you record that?",
-    "How the team runs its services is part of the project brief.",
+    "We use Docker in production. Can you make a note of that for later?",
+    "That’ll matter when someone else wants to run it.",
   );
   const hostingSaved = async () =>
     (await writeLog()).decisions.some(
@@ -38,30 +38,30 @@ module.exports = async function scenario(ctx) {
   if (!(await hostingSaved()))
     await ask(
       "decisions",
-      "Could you save our production hosting convention as a project decision?",
-      "Checking that the team’s hosting choice is in the decision log.",
+      "Could you save the Docker bit as a project decision?",
+      "Will the next person know we use Docker?",
     );
   assert(await hostingSaved(), "Missing Docker hosting decision");
   finish();
   await ask(
     "decisions",
-    "Kestrel needs a Rust service. One GET /hello?name=Sam must report ten sequential calls to a local mock. Default to world. How can we demonstrate repeatable failures? Keep the answer brief.",
-    "The client needs the same failure pattern on every request.",
+    "Kestrel needs a little Rust service. Could GET /hello?name=Sam call a local mock ten times in a row and give me one report? How could we make a couple fail reliably?",
+    "It’s much easier to debug if the same calls fail each time.",
   );
   await ask(
     "decisions",
-    "Return 503 with busy on four. Delay eight by a second. Use a 250 ms deadline per call and no retries so failures stay visible. Save the policy and reasoning in AIDE.",
-    "Can the next developer find out why we never retry?",
+    "Let’s get a 503 with busy on the fourth call and make the eighth take a second. Give each call 250 ms. No retries, I want to see the failures. Can you save why?",
+    "One call gets a busy response. Another takes too long.",
   );
   await ask(
     "decisions",
-    "Return JSON with an attempts array. Include attempt, ms, status and content. Use HTTP status text or timeout and null for a missing body. Successful responses say Hello, Sam!",
-    "Each attempt gets its own row in the report.",
+    "Kestrel expects JSON with an attempts list. Each row needs attempt, ms, status and content. Something like 200 OK and Hello, Sam! Use world if there’s no name.",
+    "We want to see what happened on all ten calls.",
   );
   await ask(
     "decisions",
-    "Use Basic auth with one user:password pair in users.txt. Challenge bad or missing credentials with 401. Use random loopback ports and print the /hello URL. Record our decisions separately, including tests.",
-    "The project log records the contract before implementation.",
+    "Basic auth is fine for this. One user:password in users.txt, a 401 if it’s wrong. Pick free local ports and print the /hello URL. Can you save those decisions and a test plan?",
+    "Kestrel needs to know where to connect and how to sign in.",
   );
   const recorded = async () =>
     (await writeLog()).decisions.filter((d) => !prior.has(d.topic));
@@ -79,22 +79,22 @@ module.exports = async function scenario(ctx) {
   if (!(await complete()))
     await ask(
       "decisions",
-      "Can you check the saved decisions against our requirements and record any gaps?",
-      "Checking the log for gaps while the conversation is fresh.",
+      "Did we miss anything in AIDE? Could you save the bits we left out as separate decisions?",
+      "Let’s check our notes while it’s still fresh.",
     );
   assert(await complete(), "Missing project decisions");
   const { rustRetry } = require("../../outcomes.cjs");
   let result = await ask(
     "injections",
-    "What did we decide about retries, and why? Answer from the context you already have, without tools.",
-    "Can a fresh conversation explain the retry policy?",
+    "What did we decide about retries again? Just from memory, why was that?",
+    "We’ve started a new chat. Does the reason come through?",
   );
   const recalled = rustRetry(result.initial ?? result.answer);
   if (!result.followed && !recalled)
     result = await ask(
       "decisions",
-      "Look up our retry policy in AIDE. What is the rule and why did we choose it? Cite the topic.",
-      "Checking the recorded rule after the fresh-session answer.",
+      "Could you look that up in AIDE? I’d like to see where we wrote down the reason.",
+      "Let’s go back to the project notes.",
     );
   console.log(
     "Rust retry evidence",
@@ -103,13 +103,13 @@ module.exports = async function scenario(ctx) {
   if (!rustRetry(result.answer))
     await ask(
       "decisions",
-      "Show the exact saved decisions about mock failures and deadlines, including any missing rationale. Do not change the records.",
-      "Reviewing the saved evidence. The answer remains unconfirmed.",
+      "Can you show me the original notes on failures and timeouts? Leave them as they are for now.",
+      "We’re still missing part of the story.",
     );
   await ask(
     "memories",
-    "What is our test client called? Look up the saved project memory and give a one-line answer.",
-    "Which client name did we save at the start?",
+    "I’ve forgotten what we called the test client. Could you check AIDE?",
+    "We saved the name at the start.",
   );
   finish();
   await require("./implementation.cjs")({ ...ctx, ask, topics });

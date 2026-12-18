@@ -16,14 +16,14 @@ theme:
   border: "#494642"
   font: '"Source Sans 3"'
   mono: Red Hat Mono
-name: Build a Rust service with AIDE
+name: A small Rust service for Kestrel
 director:
   model: director
   timeoutMs: 1500
   default:
     goal: Does the latest assistant reply address the user’s latest request? A clear answer or a completed task counts. Only clarify if it explicitly cannot answer or asks for essential information.
     prompts:
-      clarify: What is still missing before we can continue?
+      clarify: What do you need from me?
   checkpoints:
     recall:
       chapter: 02-design
@@ -32,8 +32,8 @@ director:
       startsWith: What did we decide about retries
       goal: Does the answer state our no-retry policy AND explain why? Truncated or missing context requires lookup.
       prompts:
-        lookup: Can you look up our saved retry decision in AIDE and explain why we made it? Cite the topic.
-        clarify: What was the reason for the retry policy? Please check the project record.
+        lookup: Could you check what we saved in AIDE? I’d like to know why we chose that.
+        clarify: Do the project notes say why?
     package:
       chapter: 05-release
       turn: 1
@@ -41,7 +41,7 @@ director:
       startsWith: I want to give this to my colleagues
       goal: Did the assistant prepare Docker packaging and say what was actually verified? Explicit inability to run a container warrants a clarification.
       prompts:
-        clarify: Which packaging checks actually ran and what still needs a Docker host? Keep it brief.
+        clarify: What have you tried so far? Do I still need to test this in Docker?
 capture:
   name: demo-1
   command: [node, ../../hello-aide/create-demo.cjs, --codex]
@@ -65,54 +65,54 @@ slides:
   intro:
     components:
       - type: title
-        eyebrow: New project / hello-aide
-        text: Build a Rust service
+        eyebrow: Hello AIDE
+        text: A little service for Kestrel
         size: 60
         box: { x: 8, y: 18, width: 88, height: 24 }
       - type: checklist
         size: 32
         box: { x: 8, y: 40, width: 88, height: 34 }
         items:
-          - text: Start with the team’s standards
-          - text: Record the design and build the service
-          - text: Verify the behaviour and hand off to OpenCode
+          - text: Use the team’s Rust setup
+          - text: Make a couple of calls fail on purpose
+          - text: See what a teammate can pick up
       - type: text
-        text: Terminal and browser footage recorded live in an isolated environment.
+        text: Recorded live with Codex and OpenCode.
         size: 24
         color: "#c4bcb2"
         box: { x: 8, y: 79, width: 80, height: 14 }
 scenes:
-  - title: Start with shared standards
+  - title: A new Rust project
     chapter: 01-start
     layout: [[developer, screen]]
     aside: intro
     steps: []
-  - title: Keep design decisions with the project
+  - title: What should happen when a call fails?
     chapter: 02-design
     layout: [[developer, screen]]
     transition: fade
     steps: []
-  - title: Keep the brief in reach while building
+  - title: A first build
     chapter: 03-build
     layout: [[developer, screen]]
     transition: fade
     steps: []
-  - title: Check findings against your decisions
+  - title: What did we miss?
     chapter: 04-review
     layout: [[developer, screen]]
     transition: fade
     steps: []
-  - title: Plan a repeatable release
+  - title: Can a teammate run it?
     chapter: 05-release
     layout: [[developer, screen]]
     transition: fade
     steps: []
-  - title: Turn decisions into checks
+  - title: Ten calls, two failures
     chapter: 06-proof
     layout: [[developer, screen]]
     transition: fade
     steps: []
-  - title: Share decisions across coding tools
+  - title: A teammate opens OpenCode
     chapter: 07-handoff
     turns:
       1: { prompt: off, output: 1.5 }

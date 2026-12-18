@@ -4,6 +4,16 @@ const { pathToFileURL } = require("node:url");
 const { setTimeout: delay } = require("node:timers/promises");
 const display = require("./display.cjs");
 
+const letters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+async function typeText(text, interval, send, snapshot, prompt) {
+  for (const { segment, index } of letters.segment(text)) {
+    await send(segment);
+    const last = index + segment.length === text.length;
+    await snapshot(interval ?? 0.06, last ? prompt : undefined);
+  }
+}
+
 async function browserPane({ browser, project }) {
   const page = await browser.newPage();
   const local = pathToFileURL(project + "/");
@@ -16,7 +26,7 @@ async function browserPane({ browser, project }) {
         "base64",
       );
     },
-    async perform(step) {
+    async perform(step, snapshot) {
       page.setDefaultTimeout((step.timeout ?? 30) * 1000);
       if (step.goto) {
         const url = new URL(step.goto, local);
@@ -31,8 +41,26 @@ async function browserPane({ browser, project }) {
         if (response && !response.ok())
           throw Error("Navigation failed with HTTP " + response.status());
       } else if (step.click) await page.locator(step.click).click();
-      else if (step.fill) await page.locator(step.fill[0]).fill(step.fill[1]);
-      else if (step.press)
+      else if (step.fill) {
+        const [selector, text] = step.fill;
+        const field = page.locator(selector);
+        // Date, number and similar controls may reject partial values.
+        const editable = await field.evaluate(
+          (el) =>
+            el.isContentEditable ||
+            el.tagName === "TEXTAREA" ||
+            (el.tagName === "INPUT" &&
+              ["text", "email", "search", "url", "tel"].includes(el.type)),
+        );
+        if (!editable) return field.fill(text);
+        await field.fill("");
+        await typeText(
+          text,
+          step.typing,
+          (letter) => field.pressSequentially(letter),
+          snapshot,
+        );
+      } else if (step.press)
         await page.locator(step.press[0]).press(step.press[1]);
       else if (step.waitFor)
         await page.locator(step.waitFor).waitFor({ state: "visible" });
@@ -100,17 +128,16 @@ async function terminalPane({ home, env, children, project, plan }, id) {
         await delay(120);
         return;
       }
-      const input = Array.from(step.run ?? step.type);
-      const chunk = step.typing ? 1 : Math.ceil(input.length / 12);
-      for (let i = 0; i < input.length; i += chunk) {
-        remote("send-text", input.slice(i, i + chunk).join(""));
-        await delay(50);
-        // The last typed frame is the only chance to pause before Enter.
-        await snapshot(
-          step.typing ?? 0.1,
-          i + chunk >= input.length ? step.run : undefined,
-        );
-      }
+      await typeText(
+        step.run ?? step.type,
+        step.typing,
+        async (letter) => {
+          remote("send-text", letter);
+          await delay(50);
+        },
+        snapshot,
+        step.run,
+      );
       if (step.run) {
         // A prompt marker also occurs in ordinary output. Bash writes the exit status
         // out of band so neither the marker nor the check appears in the recording.

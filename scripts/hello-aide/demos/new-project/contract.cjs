@@ -107,8 +107,8 @@ async function verifyService(child, user) {
 module.exports = async function contract({ ask, project, env, check }) {
   await ask(
     "decisions",
-    "Compare the decision log with the implementation. Correct any stale decisions about the single report or per-request counter. Preserve the reasoning.",
-    "Making sure a teammate will find the current design in the log.",
+    "Do our notes still match the code? Could you update anything that’s drifted and keep the reasons?",
+    "Someone else will be relying on these notes.",
   );
   for (let i = 0; i < 3; i++) {
     const problem = await probe(project, env);
@@ -121,10 +121,10 @@ module.exports = async function contract({ ask, project, env, check }) {
     if (i === 2) throw Error(problem);
     await ask(
       "decisions",
-      "Our HTTP check failed. " +
+      "I tried the service and hit a snag. " +
         problem +
-        " Please fix it, rerun the tests and rebuild offline.",
-      "Checking the service against the test client’s expectations.",
+        " Could you fix that and try the tests and offline build again?",
+      "Let’s try the same request Kestrel makes.",
     );
     check();
   }

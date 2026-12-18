@@ -1,3 +1,4 @@
+const typeLine = require("./typing.cjs");
 const fs = require("node:fs");
 const { join } = require("node:path");
 const { execFileSync } = require("node:child_process");
@@ -108,11 +109,7 @@ module.exports = async function handoff({
   };
   async function type(line, model = false) {
     const start = shots.length;
-    for (let pos = 0; pos < line.length; pos += 6) {
-      remote("send-text", line.slice(pos, pos + 6));
-      await delay(90);
-      await frame(0.18);
-    }
+    await typeLine(remote, line, frame);
     if (model)
       reading = {
         start,
@@ -149,24 +146,20 @@ module.exports = async function handoff({
       env: { HOME: guest, TMPDIR: guest, PATH: "/usr/bin:/bin" },
       encoding: "utf8",
     });
-  await save(
-    "We exported the decisions to Git and enabled auto-import. A teammate clones the repository.",
-  );
+  await save("A teammate gets the decisions when they clone the repo.");
   const { url, version } = await instance(guest);
   tail = await require("./tail.cjs")(movie.page, url + "injections", version);
   let answer = await type(
-    'opencode run --standalone "Why does call eight time out? What deadline did we agree on, and should we retry? Answer briefly from the context you already have, without tools."',
+    'opencode run --standalone "Call eight keeps timing out. How long do we wait, and should we retry? Just going by what you already know."',
     true,
   );
   const explained = () =>
     /250[ *_-]*(ms|milliseconds)/i.test(answer) &&
     /retr(y|ies|ied|ying)/i.test(answer);
   if (!explained()) {
-    await save(
-      "Looking for the original reasoning in a fresh project session.",
-    );
+    await save("Let’s see what the project notes say.");
     answer = await type(
-      'opencode run --standalone --continue "Please look up the project decisions about the mock and the HTTP client. What is the per-call timeout in milliseconds, and why do we have that retry policy?"',
+      'opencode run --standalone --continue "Could you check our notes? What timeout did we pick in milliseconds, and why do we handle retries that way?"',
       true,
     );
   }
@@ -175,7 +168,5 @@ module.exports = async function handoff({
   shots.at(-1)[2] = await tail.finish();
   assert.deepEqual(topics(run("decision", "list")), expected);
   require("./hooks.cjs").verify(run, "opencode-system");
-  await save(
-    "OpenCode receives the project context from a fresh clone, without the original chat.",
-  );
+  await save("OpenCode has the project notes. It’s never seen our chat.");
 };

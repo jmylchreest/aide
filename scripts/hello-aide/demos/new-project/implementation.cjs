@@ -16,21 +16,21 @@ module.exports = async function implementation({
   await ask(
     "decisions",
     "Let’s build it.",
-    "Codex starts from the decisions saved in the previous chapter.",
+    "The plan’s in AIDE. Let’s see what Codex builds.",
     "rust-",
   );
   if (!build())
     await ask(
       "code",
-      "I don’t see the debug binary yet. Please fix any build errors, run cargo build --offline for hello-aide and refresh the source index.",
-      "Checking the build before reviewing the request path.",
+      "I can’t find the binary. Could you try cargo build --offline for hello-aide and update the index?",
+      "We need a build we can try locally.",
     );
   assert(build(), "Missing Cargo build");
   finish();
   await ask(
     "findings",
-    "Run a full AIDE scan of the Rust sources. Group the reported findings by severity and test or production code.",
-    "The Findings tab shows the results of AIDE’s static checks.",
+    "Could you run an AIDE scan? Anything worth worrying about?",
+    "Here’s what the scan picked up.",
   );
   const scan = terminal("aide findings list").trim();
   console.log("Review scan:", scan.split("\n")[0]);
@@ -38,48 +38,48 @@ module.exports = async function implementation({
   if (reviewTools) {
     await ask(
       "findings",
-      "How does the code hold up against our decisions? Log any gaps you can confirm so we can work through them.",
-      "Code review can pick up issues the automated checks missed.",
+      "Does it do what we agreed? Could you log any gaps you’re sure about?",
+      "Some problems only show up when you know what we meant.",
     );
   } else if (scan === "No findings found") {
     await ask(
       "decisions",
-      "What did the scan miss? Check the code against our decisions before we change anything.",
-      "The scan came back clean. Codex checks the code against our decisions.",
+      "Anything look off compared with our notes? Just have a look for now.",
+      "The scan was quiet. Let’s check the behaviour too.",
     );
   } else {
     await ask(
       "findings",
-      "Which of those findings matter given our decisions? Can you check the code for anything else we missed before we change it?",
-      "Codex compares the reported findings with our decisions and checks for other gaps.",
+      "Which of those actually matter here? Anything else we missed?",
+      "Our notes help us judge what matters.",
     );
   }
   await ask(
     "code",
-    "Use the AIDE code index to trace the timeout. Which line lets call nine run after eight times out?",
-    "Tracing the slow request through the code index.",
+    "How do we get to call nine if eight times out? Can you show me where that happens?",
+    "A slow call shouldn’t hold up the rest.",
   );
   await ask(
     "findings",
     reviewTools
-      ? "Let’s fix those gaps. Test authentication, timeouts and recovery, then rescan and close only what you’ve verified. What’s left?"
-      : "Fix any genuine gaps and test authentication, timeouts and recovery. Scan again and list the scan results separately from any open design questions.",
-    "Checking what’s still open after the fixes and tests.",
+      ? "Can we fix what’s real and test the login and timeout cases? Check it recovers too. Only close what you’ve verified."
+      : "Could you fix anything you can confirm? Try a bad login and a timeout, check we recover, then scan again. What’s left?",
+    "What still needs a look?",
   );
   console.log("Reassessment:", terminal("aide findings list").split("\n")[0]);
   finish();
   await ask(
     "decisions",
-    "I want to give this to my colleagues so they can run it the way we do in production.",
-    "What will a colleague need to run this from a fresh checkout?",
+    "I want to give this to my colleagues. Can we make it easy to run the way we do in production?",
+    "We mentioned Docker right at the start.",
   );
   const packaged = () =>
     (has("Dockerfile") || has("Containerfile")) && has(".dockerignore");
   if (!packaged())
     await ask(
       "decisions",
-      "Can you put what they’ll need in the repo and show me how they’d run it?",
-      "Checking what a teammate will get from Git.",
+      "Could you add the Docker files to the repo and show me how to run it?",
+      "A teammate should have everything they need after cloning.",
     );
   assert(packaged(), "Packaging incomplete");
   await writeLog();
@@ -105,8 +105,8 @@ module.exports = async function implementation({
   } catch {
     await ask(
       "decisions",
-      "The independent locked, offline checks didn’t pass. Please make sure there are Rust tests, run cargo test --locked --offline and cargo build --locked --offline and resolve failures.",
-      "Rechecking the local build and tests.",
+      "The offline checks failed here. Could you get cargo test and cargo build working with --locked --offline?",
+      "Let’s try the build and tests again.",
     );
     check();
   }

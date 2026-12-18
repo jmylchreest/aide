@@ -217,8 +217,18 @@ module.exports = async function film(
       }
       return { answer };
     }
+    const letters = Array.from(
+      new Intl.Segmenter().segment(command),
+      ({ segment }) => segment,
+    );
+    const steps = letters.length;
+    const ask = Math.max(
+      steps / 24,
+      Math.min(4, Math.ceil(question.length / 30)),
+    );
     const duration = Math.max(
       5000,
+      Math.ceil(ask * 1000) + 2000,
       Math.ceil((question.length + takeaway.length + result.length / 2) / 18) *
         1000,
     );
@@ -226,16 +236,10 @@ module.exports = async function film(
       `${stamp(elapsed)} --> ${stamp(elapsed + duration)}\n${question}\n${takeaway}`,
     );
     elapsed += duration;
-    // Keep the previous browser view while the next question is being asked.
-    const ask = Math.min(4, Math.ceil(question.length / 30));
-    // Give commands a short typing animation without recording idle build time.
-    const steps = 10;
+    let typed = "";
     for (let tick = 0; tick <= steps; tick++) {
       const reveal = tick === steps;
-      const typed = command.slice(
-        0,
-        Math.ceil((command.length * (tick + 1)) / steps),
-      );
+      if (!reveal) typed += letters[tick];
       await stage.evaluate(
         async ({
           number,
@@ -283,7 +287,7 @@ module.exports = async function film(
       const name = `frame-${number}-${frames.length}.png`;
       await stage.screenshot({ path: join(home, name) });
       frames.push(
-        `file '${name}'\nduration ${reveal ? duration / 1000 - ask : tick === steps - 1 ? ask - 0.72 : 0.08}`,
+        `file '${name}'\nduration ${reveal ? duration / 1000 - (steps ? ask : 0) : tick === steps - 1 ? ask - tick / 24 : 1 / 24}`,
       );
     }
   }

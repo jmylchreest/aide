@@ -165,7 +165,7 @@ Use the [schema](demo.schema.json) for editor completion. `--validate` checks th
 - Use `layout: [[a]]` for one pane, `[[a,b]]` for two columns, `[[a],[b]]` for two rows or `[[a,b],[c,d]]` for a grid. Rows split evenly by default. Use `columns: [2, 1]` to give the first pane twice the width of the second in every row. Reuse names to keep sessions open.
 - A scene has a title, optional caption, layout, steps and optional final `hold` in seconds. Choose `transition: cut`, `fade`, `slide` or `swap`. A swap fades the outgoing pane as it lifts, leaving the other panes in place. The scene controls the first frame. A later step can transition its own pane.
 - Set `output: { width: 1920, height: 1080, fps: 12 }` to customise the defaults. Use even dimensions. Step `seconds` sets the screen time after an action, normally 0.5 seconds. `hold` defaults to 2 seconds. Durations round to frames. Real waits for applications do not add to playback time.
-- Terminal actions include `run` for a single Bash command with exit checking, `type` for animated input, `paste` for literal input, `key` for a Kitty key and `waitFor` for visible text. Use `typing: 0.1` for 0.1 seconds of video per character. For an interactive program, send its name with `paste`, then `key: enter`. Use `timeout` in seconds for command completion or waits, normally 30.
+- Terminal actions include `run` for a single Bash command with exit checking, `type` for animated input, `paste` for literal input, `key` for a Kitty key and `waitFor` for visible text. Sequential `run`, `type` and ordinary browser text fields show one character at a time (60 ms by default, rounded to at least one frame). Set `typing: 0.1` for 100 ms per character. Passwords and specialised inputs such as dates fill in one go. For an interactive program, send its name with `paste`, then `key: enter`. Use `timeout` in seconds for command completion or waits, normally 30.
 - Browser actions include `goto` for an HTTP(S) URL or workspace file, `click` and `waitFor` for Playwright selectors, `fill: [selector, value]`, `press: [selector, key]` and `scroll` for a signed pixel distance. Slides support `show`, `waitFor` and `scroll`.
 - `expect` checks visible text. `capture: { pattern: 'Order (\d+)', as: order }` saves the first regex group or the entire match. Use `selector` within a browser or slide capture to narrow the text. Terminal checks read the visible screen, including the echoed command. Checks and captures add no frames.
 - Define initial values in `variables`. Reference them with `"{{order}}"` in later actions, slide text or subsequent scene captions. Titles and captions resolve when a scene starts. Slide content resolves on `show`. Use `when: { variable: order, equals: "42" }` on an action for conditional execution.
@@ -184,6 +184,12 @@ bun run record examples/aide-tour.yaml --repository /path/to/repo --ref main
 ## Development
 
 Run `bun run test` and `bun run check`. Update `src/schema.cjs` and run `bun run schema` to regenerate the editor schema. The checkout test exercises a local Git fixture. No tests require network access.
+
+## Writing a scenario
+
+Start with what someone needs right now. Give them room to ask a follow-up. “Can you help me get familiar with this project?” can come before “My grammar download seems stuck.” Save the tool name or exact command for when the first answer leaves a gap. Keep real constraints in the conversation when the assistant needs them to make a decision.
+
+Use a short chapter title and one sentence that helps the viewer understand what to watch for. Keep success criteria in the checks. When a session comes up short, show what happened and ask for what is still missing.
 
 ## Experiment with Director
 

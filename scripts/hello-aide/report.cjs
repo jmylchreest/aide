@@ -34,7 +34,7 @@ module.exports = async function report({
   await movie.shot(
     title,
     "",
-    "From the saved decisions, predict the outcomes of calls four, eight and nine. Give one line per call.",
+    "What should happen on calls four, eight and nine?",
     "GET /hello?name=AIDE\n\nWithout credentials → " +
       rejected +
       "\nWith credentials → " +
@@ -46,6 +46,6 @@ module.exports = async function report({
       .join("\n\n") +
       "\n\n#10  " +
       attempts.at(-1).content,
-    "Calls five and nine succeed. Every attempt stays visible.",
+    "The next call works after each failure.",
   );
 };

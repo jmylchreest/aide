@@ -16,14 +16,14 @@ theme:
   border: "#494642"
   font: '"Source Sans 3"'
   mono: Red Hat Mono
-name: Fix a retry bug with AIDE
+name: Why does my download keep waiting?
 director:
   model: director
   timeoutMs: 1500
   default:
     goal: Does the latest assistant reply address the user’s latest request? A clear answer or a completed task counts. Only clarify if it explicitly cannot answer or asks for essential information.
     prompts:
-      clarify: What is still missing before we can continue?
+      clarify: What do you need from me?
   checkpoints:
     recall:
       chapter: 04-recall
@@ -32,7 +32,7 @@ director:
       startsWith: I’m picking up the retry issue
       goal: Does the answer explicitly cover the first wait cap, unchanged jitter and unchanged retry count?
       prompts:
-        lookup: Check the recorded AIDE decision for the retry issue. What must change and what stays unchanged?
+        lookup: Could you check our notes in AIDE? I’m hazy on what we meant to leave alone.
     impact:
       chapter: 02-trace
       turn: 2
@@ -40,7 +40,7 @@ director:
       startsWith: Who else uses that retry logic
       goal: Does the response identify another affected caller and the risk of a change?
       prompts:
-        clarify: Show one concrete reference from another caller and explain its risk.
+        clarify: Could you show me one place that might break?
 capture:
   name: demo-2
   command: [node, ../../hello-aide/create-demo.cjs, --codex, --existing]
@@ -59,34 +59,34 @@ slides:
   intro:
     components:
       - type: title
-        eyebrow: Existing project / aide
-        text: Fix a retry bug
+        eyebrow: AIDE / Go
+        text: Getting to know AIDE
         size: 60
         box: { x: 8, y: 18, width: 88, height: 24 }
       - type: checklist
         size: 32
         box: { x: 8, y: 40, width: 88, height: 34 }
         items:
-          - text: Trace the download to its callers
-          - text: Reproduce a wait that exceeds the limit
-          - text: Resume in a fresh session and verify the fix
+          - text: Get a feel for the project
+          - text: Find out why a download stalls
+          - text: Write a test and try a fix
       - type: text
-        text: Terminal and browser footage recorded live in an isolated environment.
+        text: Recorded live with Codex in a fresh clone.
         size: 24
         color: "#c4bcb2"
         box: { x: 8, y: 79, width: 80, height: 14 }
 scenes:
-  - title: Find your way around a new codebase
+  - title: Where do I start?
     chapter: 01-survey
     layout: [[developer, screen]]
     aside: intro
     steps: []
-  - title: Follow a download back to its callers
+  - title: Why is the download so slow?
     chapter: 02-trace
     layout: [[developer, screen]]
     transition: fade
     steps: []
-  - title: Check what the tests miss
+  - title: A test for the first retry
     chapter: 03-reproduce
     turns:
       1: { prompt: 3, output: { wpm: 190, min: 3, max: 6 } }
@@ -94,12 +94,12 @@ scenes:
     layout: [[developer, screen]]
     transition: fade
     steps: []
-  - title: Resume the investigation in a fresh session
+  - title: Picking this up again
     chapter: 04-recall
     layout: [[developer, screen]]
     transition: fade
     steps: []
-  - title: Prove the fix against the original code
+  - title: Did the fix work?
     chapter: 05-verify
     layout: [[developer, screen]]
     transition: fade

@@ -84,12 +84,12 @@ async function terminalPane({ home, env, children, project }, id) {
         await delay(120);
         return;
       }
-      const input = Array.from(step.run ?? step.type);
-      const chunk = Math.ceil(input.length / 12);
-      for (let i = 0; i < input.length; i += chunk) {
-        remote("send-text", input.slice(i, i + chunk).join(""));
+      for (const { segment } of new Intl.Segmenter().segment(
+        step.run ?? step.type,
+      )) {
+        remote("send-text", segment);
         await delay(50);
-        await snapshot(0.1);
+        await snapshot(0.06);
       }
       if (step.run) {
         // A prompt marker also occurs in ordinary output. Bash writes the exit status

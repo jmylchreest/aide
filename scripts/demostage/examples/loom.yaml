@@ -3,7 +3,7 @@ version: 1
 branding: aide
 output: { width: 1920, height: 1080, fps: 24 }
 theme: { background: "#1e1c1b", surface: "#322e2a", mono: Red Hat Mono }
-name: Two reviewers, one export
+name: What does a teammate see?
 panes:
   { reader: terminal, writer: terminal, notes: { type: static, slide: scope } }
 slides:
@@ -11,16 +11,16 @@ slides:
     components:
       - type: title
         eyebrow: AIDE Loom
-        text: What travels with a project?
+        text: Whose notes are these?
         size: 52
         box: { x: 9, y: 12, width: 84, height: 26 }
       - type: checklist
         size: 32
         box: { x: 9, y: 38, width: 86, height: 43 }
         items:
-          - { text: Project decision — use UTC }
-          - { text: Team guidance — check boundaries }
-          - { text: Personal preference — review style }
+          - { text: We use UTC for dates }
+          - { text: Our team checks month end }
+          - { text: I like the biggest issue first }
 files:
   setup.sh: |
     set -eu
@@ -57,8 +57,8 @@ files:
     done
     echo 'Verification passed'
 scenes:
-  - title: Two reviewers, one export
-    caption: Both reviewers use the same project. Each has a separate home directory.
+  - title: Two people, one project
+    caption: We’re reviewing the same export from separate accounts.
     layout: [[reader, notes]]
     steps:
       - { pane: reader, run: "bash setup.sh", seconds: 4 }
@@ -66,8 +66,8 @@ scenes:
       - pane: reader
         run: "aide decision --layer=personal set review-summary 'Lead with the highest impact finding'"
         seconds: 4
-  - title: Which instructions apply?
-    caption: Both profiles use the same team file. Only the first has a personal review preference.
+  - title: What do we share?
+    caption: We both check month end. Only one of us asked to see the biggest issue first.
     layout: [[reader, writer]]
     transition: fade
     steps:
@@ -83,8 +83,8 @@ scenes:
           run: "if aide decision context | grep -q review-summary; then false; else echo 'No personal review preference here'; fi",
           seconds: 3,
         }
-  - title: Which order needs a test?
-    caption: A project memory identifies the midnight order. The UTC rule tells us how to handle it.
+  - title: What happens at midnight?
+    caption: Someone left us a useful example. Order K-17 landed right at midnight UTC.
     layout: [[reader, writer]]
     steps:
       - {

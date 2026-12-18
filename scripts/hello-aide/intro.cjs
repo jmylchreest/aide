@@ -1,3 +1,4 @@
+const typeLine = require("./typing.cjs");
 const assert = require("node:assert/strict");
 const { setTimeout: delay } = require("node:timers/promises");
 
@@ -13,11 +14,7 @@ module.exports = async function introShots(
     : ["mkdir hello-aide", "cd hello-aide", "git init -q"];
   if (launch) commandsToFilm.push("codex");
   for (const line of commandsToFilm) {
-    for (let i = 0; i < line.length; i += 4) {
-      remote("send-text", line.slice(i, i + 4));
-      await delay(90);
-      intro.push([capture(), 0.12]);
-    }
+    await typeLine(remote, line, (seconds) => intro.push([capture(), seconds]));
     await delay(160);
     intro.push([capture(), 0.88]);
     assert(

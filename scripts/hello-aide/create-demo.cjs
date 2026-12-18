@@ -217,15 +217,13 @@ async function run() {
           ["02-opencode", "Carry a decision into OpenCode"],
         ]
       : [
-          ["01-start", "Start with shared standards"],
-          ["02-design", "Keep design decisions with the project"],
-          ["03-build", "Keep the brief in reach while building"],
-          ["04-review", "Check findings against your decisions"],
-          ["05-release", "Plan a repeatable release"],
-          ["06-proof", "Turn decisions into checks"],
-          ...(live
-            ? [["07-handoff", "Share decisions across coding tools"]]
-            : []),
+          ["01-start", "A new Rust project"],
+          ["02-design", "What should happen when a call fails?"],
+          ["03-build", "A first build"],
+          ["04-review", "What did we miss?"],
+          ["05-release", "Can a teammate run it?"],
+          ["06-proof", "Ten calls, two failures"],
+          ...(live ? [["07-handoff", "A teammate opens OpenCode"]] : []),
         ];
   const movie = await film(
     home,
@@ -265,7 +263,7 @@ async function run() {
             prompt,
             "",
             "",
-            "Checking the project record before continuing.",
+            "One more question before we move on.",
           )
         ).answer,
     });
@@ -331,41 +329,53 @@ async function run() {
   } else if (proof) {
     await show(
       "decisions",
-      "Please save this project decision in AIDE under client-timeout. The mock delays call eight for one second. Our client gives up after 250 ms and never retries so we can see each failure.",
+      "Call eight takes a second. We give up after 250 ms and never retry so we can see the failure. Could you save that in AIDE as client-timeout?",
       "",
       "",
-      "The first developer records why a slow request should fail.",
+      "We want the slow call to show up in the report.",
     );
     assert(terminal("aide decision get client-timeout").includes("250"));
     await writeLog();
     await show(
       "injections",
-      "What did we decide about retries, and why? Answer from the context you already have, without tools.",
+      "What did we decide about retries again? Just from memory, why was that?",
       "",
       "",
-      "A new Codex conversation receives the saved decision as the session starts.",
+      "We’ve started a new chat. What made it across?",
     );
     finish();
   } else {
     await show(
       "status",
-      "Which project is AIDE connected to? Answer in one line.",
+      "Just checking, which project are we in?",
       "$ mkdir hello-aide && cd hello-aide\n$ git init -q\n\nMCP → instance_info",
       "project   hello-aide\nversion   " + version + "\nstatus    connected",
-      "We’re starting with an empty Git repository.",
+      "We’re starting with an empty repo.",
     );
-    const purpose = "Hello AIDE is a Rust Hello World example.";
+    const purpose =
+      "Hello AIDE is a small Rust service. Its test client is Kestrel.";
     if (!live) terminal(`aide memory add '${purpose}'`);
 
     await show(
       "memories",
-      "Remember that Hello AIDE is a small Rust service and its test client is called Kestrel.",
+      "Can you remember this for me? Hello AIDE is a little Rust service and Kestrel is our test client.",
       "$ aide memory list",
       purpose,
-      "AIDE stores a project fact we can look up later.",
+      "We’ll need that name again later.",
     );
-    const memories = await dashboard("memories");
-    assert(memories.memories.some((m) => /rust|hello world/i.test(m.content)));
+    const clientSaved = async () =>
+      (await dashboard("memories")).memories.some((m) =>
+        /\bKestrel\b/i.test(m.content),
+      );
+    if (live && !(await clientSaved()))
+      await show(
+        "memories",
+        "Could you save Kestrel as our test client in AIDE? I’ll forget the name otherwise.",
+        "",
+        "",
+        "Let’s check that we can find the name later.",
+      );
+    assert(await clientSaved(), "Missing test client in project memory");
     if (live) {
       await require("./demos/new-project/scenario.cjs")({
         reviewTools,

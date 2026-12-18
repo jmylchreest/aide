@@ -1,5 +1,6 @@
 // Capture only a new X server. Never fall back to the caller's display.
 
+const typeLine = require("./typing.cjs");
 const { mkdirSync, symlinkSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -143,7 +144,9 @@ module.exports = async function live(
           ) || []
         ).filter((e) => e.file === "session-start" && e.subtype === "decision");
       const old = new Set(decisions().map((e) => e.session));
-      remote("send-text", "/new");
+      await typeLine(remote, "/new", (seconds) =>
+        shots.push([capture(), seconds]),
+      );
       await delay(200);
       shots.push([capture(), 1, await tail.frame()]);
       remote("send-key", "enter");
@@ -188,12 +191,9 @@ module.exports = async function live(
     // Keep the code walkthrough legible even when the lookup is fast.
     if (trace) shots.push([capture(), 0.6]);
     const start = shots.length;
-    const chunk = trace ? 4 : 7;
-    for (let pos = 0; pos < prompt.length; pos += chunk) {
-      remote("send-text", prompt.slice(pos, pos + chunk));
-      await delay(90);
-      shots.push([capture(), 0.16]);
-    }
+    await typeLine(remote, prompt, (seconds) =>
+      shots.push([capture(), seconds]),
+    );
     if (tail) shots.push([capture(), 0.55, await tail.frame()]);
     remote("send-key", "enter");
     const submitted = shots.length;

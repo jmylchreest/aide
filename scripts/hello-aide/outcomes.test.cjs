@@ -32,3 +32,20 @@ test("contradictions require a lookup even when the terms are present", () => {
     ),
   );
 });
+test("live prompts get a frame after each complete character", async () => {
+  const typeLine = require("./typing.cjs");
+  const typed = [],
+    frames = [];
+  await typeLine(
+    (command, letter) => {
+      assert.equal(command, "send-text");
+      typed.push(letter);
+    },
+    "A é👋🏽",
+    (seconds) => {
+      assert.equal(seconds, 1 / 24);
+      frames.push(typed.join(""));
+    },
+  );
+  assert.deepEqual(frames, ["A", "A ", "A é", "A é👋🏽"]);
+});

@@ -135,8 +135,10 @@ function parse(yaml) {
           throw Error("Incompatible action for " + a.pane);
         if (a.show && !Object.hasOwn(plan.slides || {}, a.show))
           throw Error("Unknown slide " + a.show);
-        if (a.typing && ((!a.type && !a.run) || step.parallel))
-          throw Error("Typing duration requires a sequential run or type step");
+        if (a.typing && ((!a.type && !a.run && !a.fill) || step.parallel))
+          throw Error(
+            "Typing duration requires a sequential run, type or fill step",
+          );
         if (a.capture) {
           if (a.capture.selector && type === "terminal")
             throw Error("Terminal captures have no selector");
