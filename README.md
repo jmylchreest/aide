@@ -77,7 +77,7 @@ Help me decide on the auth strategy and database schema for this project.
 
 Blueprints cover language idioms, tooling, CI/CD, and common pitfalls. The decide skill handles project-specific architectural choices. Both persist across every future session. [Full guide](docs/manual/getting-started/new-project.md)
 
-### Record a personal preference
+### Record a personal instruction
 
 Enable Loom in your user AIDE config, then write and check a personal decision:
 
