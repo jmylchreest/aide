@@ -32,7 +32,7 @@ director:
       startsWith: What did we decide about retries
       goal: Does the answer state our no-retry policy AND explain why? Truncated or missing context requires lookup.
       prompts:
-        lookup: Could you check what we saved in AIDE? I’d like to know why we chose that.
+        lookup: What was the thinking behind that?
         clarify: Do the project notes say why?
     package:
       chapter: 05-release
@@ -41,7 +41,7 @@ director:
       startsWith: I want to give this to my colleagues
       goal: Did the assistant prepare Docker packaging and say what was actually verified? Explicit inability to run a container warrants a clarification.
       prompts:
-        clarify: What have you tried so far? Do I still need to test this in Docker?
+        clarify: What have you tried so far? What do I still need to test?
 capture:
   name: demo-1
   command: [node, ../../hello-aide/create-demo.cjs, --codex]

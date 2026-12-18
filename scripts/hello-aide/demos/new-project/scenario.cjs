@@ -12,7 +12,7 @@ module.exports = async function scenario(ctx) {
       .map((line) => line.trim().split(/\s+/)[1]);
   await ask(
     "decisions",
-    "Can we start with the Rust and GitHub Actions blueprints in AIDE? How do we usually run tests?",
+    "We’re using Rust and GitHub Actions. Do we have a standard setup we can start from?",
     "The team already has a Rust setup we can use.",
   );
   const imported = () =>
@@ -20,7 +20,7 @@ module.exports = async function scenario(ctx) {
   if (!imported())
     await ask(
       "decisions",
-      "I can’t see both blueprints yet. Could you try aide blueprint import rust rust-github-actions and check they’re there?",
+      "Let’s go with both the Rust and GitHub Actions blueprints for this project.",
       "Let’s check that both sets of defaults made it in.",
     );
   assert(imported(), "Blueprint decisions missing");
@@ -28,7 +28,7 @@ module.exports = async function scenario(ctx) {
   const baseline = topics();
   await ask(
     "decisions",
-    "We use Docker in production. Can you make a note of that for later?",
+    "We’ve decided to use Docker in production for this one.",
     "That’ll matter when someone else wants to run it.",
   );
   const hostingSaved = async () =>
@@ -38,7 +38,7 @@ module.exports = async function scenario(ctx) {
   if (!(await hostingSaved()))
     await ask(
       "decisions",
-      "Could you save the Docker bit as a project decision?",
+      "How will someone joining the project know what we decided about hosting?",
       "Will the next person know we use Docker?",
     );
   assert(await hostingSaved(), "Missing Docker hosting decision");
@@ -50,7 +50,7 @@ module.exports = async function scenario(ctx) {
   );
   await ask(
     "decisions",
-    "Let’s get a 503 with busy on the fourth call and make the eighth take a second. Give each call 250 ms. No retries, I want to see the failures. Can you save why?",
+    "Let’s get a 503 with busy on the fourth call and make the eighth take a second. We’ve decided on a 250 ms timeout and no retries so both failures show up in the report.",
     "One call gets a busy response. Another takes too long.",
   );
   await ask(
@@ -60,7 +60,7 @@ module.exports = async function scenario(ctx) {
   );
   await ask(
     "decisions",
-    "Basic auth is fine for this. One user:password in users.txt, a 401 if it’s wrong. Pick free local ports and print the /hello URL. Can you save those decisions and a test plan?",
+    "Basic auth is fine for this. One user:password in users.txt, a 401 if it’s wrong. Pick free local ports and print the /hello URL. What should we test?",
     "Kestrel needs to know where to connect and how to sign in.",
   );
   const recorded = async () =>
@@ -69,31 +69,28 @@ module.exports = async function scenario(ctx) {
   const complete = async () => {
     const rows = await recorded(),
       text = JSON.stringify(rows);
-    return (
-      rows.length >= 4 &&
-      [/250/, /503/, /retr/i, /401|basic/i, /timeout|deadline/i].every((re) =>
-        re.test(text),
-      )
+    return [/250/, /503/, /retr/i, /401|basic/i, /timeout|deadline/i].every(
+      (re) => re.test(text),
     );
   };
   if (!(await complete()))
     await ask(
       "decisions",
-      "Did we miss anything in AIDE? Could you save the bits we left out as separate decisions?",
+      "If someone picked this up tomorrow, would they find all the decisions we’ve made? What’s missing?",
       "Let’s check our notes while it’s still fresh.",
     );
   assert(await complete(), "Missing project decisions");
   const { rustRetry } = require("../../outcomes.cjs");
   let result = await ask(
     "injections",
-    "What did we decide about retries again? Just from memory, why was that?",
+    "What did we decide about retries again? Why was that?",
     "We’ve started a new chat. Does the reason come through?",
   );
   const recalled = rustRetry(result.initial ?? result.answer);
   if (!result.followed && !recalled)
     result = await ask(
       "decisions",
-      "Could you look that up in AIDE? I’d like to see where we wrote down the reason.",
+      "What do our project notes say about that?",
       "Let’s go back to the project notes.",
     );
   console.log(
@@ -108,7 +105,7 @@ module.exports = async function scenario(ctx) {
     );
   await ask(
     "memories",
-    "I’ve forgotten what we called the test client. Could you check AIDE?",
+    "What was the test client called again?",
     "We saved the name at the start.",
   );
   finish();

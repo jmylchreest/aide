@@ -150,7 +150,7 @@ module.exports = async function handoff({
   const { url, version } = await instance(guest);
   tail = await require("./tail.cjs")(movie.page, url + "injections", version);
   let answer = await type(
-    'opencode run --standalone "Call eight keeps timing out. How long do we wait, and should we retry? Just going by what you already know."',
+    'opencode run --standalone "Call eight keeps timing out. Is that expected?"',
     true,
   );
   const explained = () =>
@@ -159,7 +159,7 @@ module.exports = async function handoff({
   if (!explained()) {
     await save("Let’s see what the project notes say.");
     answer = await type(
-      'opencode run --standalone --continue "Could you check our notes? What timeout did we pick in milliseconds, and why do we handle retries that way?"',
+      'opencode run --standalone --continue "How long do we give each call, and why do we handle retries that way?"',
       true,
     );
   }

@@ -6,6 +6,15 @@ const { setTimeout: delay } = require("node:timers/promises");
 const { load } = require("../demostage/src/plan.cjs");
 const typeLine = require("./typing.cjs");
 
+function reviewMemory(records) {
+  assert(records.length, "No personal review preference after clarification");
+  assert(
+    records.every((row) => row.kind === "memory"),
+    "Review preference was promoted to a decision",
+  );
+  return records[0];
+}
+
 function setup(home, release, vars) {
   const project = join(home, "exports");
   const env = {
@@ -26,6 +35,13 @@ function setup(home, release, vars) {
     });
   fs.mkdirSync(project);
   run("git", "init", "-q", "-b", "main");
+  // Local skills take precedence over the pinned plugin in these disposable projects.
+  if (process.env.AIDE_DEMO_SKILLS) {
+    const source = resolve(process.env.AIDE_DEMO_SKILLS);
+    assert(fs.statSync(source).isDirectory(), "Expected a skill directory");
+    fs.cpSync(source, join(project, ".aide/skills"), { recursive: true });
+    console.log("Using local AIDE skills from", source);
+  }
   const config = join(home, ".aide/config");
   fs.mkdirSync(config, { recursive: true });
   fs.writeFileSync(join(home, "review.md"), vars.teamRule + "\n");
@@ -50,10 +66,21 @@ function setup(home, release, vars) {
   );
   const aide = (...args) => run("aide", ...args);
   aide("decision", "set", "export-clock", vars.projectRule);
+  // Check both stores so a duplicate decision also fails the recording.
   const personal = () =>
-    JSON.parse(
-      aide("decision", "--layer=personal", "list", "--format=json") || "[]",
-    ) ?? [];
+    ["memory", "decision"]
+      .flatMap(
+        (kind) =>
+          JSON.parse(
+            aide(kind, "--layer=personal", "list", "--format=json") || "[]",
+          ) ?? [],
+      )
+      .filter(
+        (row) =>
+          row.scope === "personal" &&
+          /checklist/i.test(row.content) &&
+          /risk/i.test(row.content),
+      );
   const check = () => {
     const context = aide("decision", "context");
     assert(
@@ -159,32 +186,31 @@ async function main(file, out) {
       return profile;
     };
     const maya = await start("maya");
-    await maya.ask(0, v.remember);
-    if (!maya.personal().length) await maya.ask(0, v.saveAgain);
-    const decisions = maya.personal();
-    assert.equal(decisions.length, 1, "Expected one personal decision");
-    const [preference] = decisions;
-    assert(
-      preference?.scope === "personal" &&
-        /checklist/i.test(preference.content) &&
-        /risk/i.test(preference.content),
-      "No personal review preference",
-    );
-    assert(maya.check().includes(preference.content));
+    await maya.ask(0, v.preference);
+    if (!maya.personal().length) await maya.ask(0, v.scope);
+    const preference = reviewMemory(maya.personal());
+    const cli = v.cli;
+    console.log("Personal record:", preference.kind);
+    maya.check();
     movie.finish(...chapters[0]);
     const shared = (answer) => /UTC/i.test(answer) && /month/i.test(answer);
     let reply = await maya.ask(1, v.question, true);
-    if (!shared(reply.answer) || !/checklist/i.test(reply.answer))
-      reply = await maya.ask(1, v.clarify);
+    if (!shared(reply.answer)) reply = await maya.ask(1, v.clarify);
     assert(
-      shared(reply.answer) && /checklist/i.test(reply.answer),
-      "Maya's answer needs review",
+      shared(reply.answer),
+      "Maya’s project and team guidance need review",
+    );
+    reply = await maya.ask(1, v.format);
+    assert(
+      /checklist/i.test(reply.answer),
+      "Maya’s fresh chat did not recall her checklist",
     );
     movie.finish(...chapters[1]);
     const sam = await start("sam");
     let other = await sam.ask(2, v.question, false, reply.shots.at(-1)[0]);
     if (!shared(other.answer)) other = await sam.ask(2, v.clarify);
     assert(shared(other.answer), "Sam's answer needs review");
+    await sam.ask(2, v.format);
     assert(
       !sam.check().includes(preference.content) && !sam.personal().length,
       "Personal preference leaked",
@@ -192,15 +218,17 @@ async function main(file, out) {
     require("./hooks.cjs").verify(sam.aide, "session-start");
     movie.finish(...chapters[2]);
     assert.equal(
-      maya.run("bash", "-o", "pipefail", "-c", v.cli).trim(),
-      preference.content,
+      maya
+        .run("bash", "-o", "pipefail", "-c", cli)
+        .includes(preference.content),
+      true,
     );
     console.log("Recording CLI");
     save(
       3,
       "shell",
-      await terminal(maya.display, v.cli, preference.content),
-      v.cli,
+      await terminal(maya.display, cli, preference.content),
+      cli,
     );
     movie.finish(...chapters[3]);
     fs.writeFileSync(
@@ -220,4 +248,4 @@ if (require.main === module) {
     process.exitCode = 1;
   });
 }
-module.exports = { setup };
+module.exports = { setup, reviewMemory };

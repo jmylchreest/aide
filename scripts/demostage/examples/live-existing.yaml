@@ -32,7 +32,7 @@ director:
       startsWith: I’m picking up the retry issue
       goal: Does the answer explicitly cover the first wait cap, unchanged jitter and unchanged retry count?
       prompts:
-        lookup: Could you check our notes in AIDE? I’m hazy on what we meant to leave alone.
+        lookup: I’m hazy on what we meant to leave alone. Do our notes say?
     impact:
       chapter: 02-trace
       turn: 2

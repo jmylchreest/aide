@@ -6,13 +6,14 @@ output: { width: 1920, height: 1080, fps: 24 }
 theme: { background: "#1e1c1b", surface: "#322e2a", mono: Red Hat Mono }
 pacing: { prompt: 2, output: 8 }
 variables:
-  remember: I like code reviews as a short checklist, biggest risk first. Can you remember that in Loom just for me?
-  saveAgain: Could you save that as a personal AIDE decision using --layer=personal? Leave the project rules alone.
-  question: I’m reviewing a date export. What should I check, and do I have a preferred review format? Keep it short.
-  clarify: Could you check what AIDE has for this project, our team and me personally?
+  preference: I like code reviews as a short checklist, biggest risk first.
+  scope: That’s how I like them across all my projects. It’s just my preference.
+  question: I’m reviewing a date export. What should I look out for?
+  clarify: What about our team’s guidance on dates?
+  format: Have I mentioned how I like my reviews laid out?
   projectRule: Use UTC for all date exports.
   teamRule: Check month-end dates when reviewing exports.
-  cli: "aide decision --layer=personal list --format=json | jq -r '.[].content'"
+  cli: "aide memory --layer=personal list --format=json | jq -r '.[].content'"
 capture:
   name: loom-chat
   command: [node, ../../hello-aide/loom-chat.cjs, loom-chat.yaml]
@@ -30,7 +31,7 @@ slides:
         size: 62
         box: { x: 8, y: 20, width: 84, height: 20 }
       - type: text
-        text: Maya likes a short checklist. Sam’s on the same team, but he hasn’t asked for one.
+        text: Maya likes short checklists. Will Codex use one for everyone on her team?
         size: 36
         box: { x: 8, y: 42, width: 84, height: 32 }
   fresh:
@@ -51,8 +52,8 @@ slides:
         size: 44
         box: { x: 8, y: 52, width: 86, height: 18 }
       - type: title
-        text: Maya’s preference
-        subtitle: Did the checklist stick?
+        text: Personal memory
+        subtitle: Does Maya get her checklist?
         size: 44
         box: { x: 8, y: 72, width: 86, height: 18 }
   cli:
@@ -63,18 +64,16 @@ slides:
         size: 56
         box: { x: 8, y: 16, width: 86, height: 20 }
       - type: code
-        text: |-
-          aide decision --layer=personal list \
-            --format=json | jq -r '.[].content'
+        text: "jq -r '.[].content'"
         size: 28
         box: { x: 8, y: 38, width: 86, height: 18 }
       - type: text
-        text: This prints each personal decision as plain text.
+        text: Ask AIDE for JSON. Then jq can pull out the text for your script.
         size: 34
         box: { x: 8, y: 58, width: 86, height: 22 }
 scenes:
   - title: Can Codex remember how I like reviews?
-    caption: Maya asks Codex to save a personal preference in Loom.
+    caption: Maya tells Codex how she likes her reviews.
     chapter: 01-save
     layout: [[chat, notes]]
     aside: opening
@@ -87,7 +86,7 @@ scenes:
     aside: fresh
     steps: []
   - title: Sam asks the same question
-    caption: Both reviewers use the same project rules and team guide. Only Maya saved a review preference.
+    caption: Maya and Sam share the project rules and team guide. The checklist is personal to Maya.
     chapter: 03-compare
     layout: [[chat, notes]]
     transition: fade

@@ -89,7 +89,7 @@ async function record(ctx) {
   if (!hasMap())
     await ask(
       "survey",
-      "Could you run an AIDE survey? A map would help.",
+      "Could you walk me through the codebase structure and the main entry points?",
       "The survey shows how the pieces fit together.",
     );
   assert(hasMap(), "Repository survey missing");
@@ -135,13 +135,13 @@ async function record(ctx) {
 
   await ask(
     "decisions",
-    "That limit should apply from the first retry. Let’s keep the jitter and retry count as they are. Could you save that for the team?",
+    "We’ve decided the limit applies from the first retry. Let’s keep the jitter and retry count as they are.",
     "We’ll want to know what to leave alone, too.",
   );
   if (!(await saved(initial)))
     await ask(
       "decisions",
-      "Could you put that in AIDE as a project decision?",
+      "I’ll have to pick this up another day. Will the next person know what we decided?",
       "Let’s leave a note for whoever picks this up.",
     );
   assert(await saved(initial), "No new retry decision");
@@ -155,7 +155,7 @@ async function record(ctx) {
   if (!result.followed && !recalled)
     result = await ask(
       "decisions",
-      "Could you check the retry decision in AIDE? What changes and what stays the same?",
+      "What do the project notes say about what should stay the same?",
       "Let’s check what we agreed before editing the code.",
     );
   console.log(

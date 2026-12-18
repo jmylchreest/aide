@@ -27,16 +27,24 @@ Set `CHROME` to use an installed Chromium executable. Each completed run goes in
 
 ## Ask Codex about Loom
 
-[The chat example](examples/loom-chat.yaml) opens with Maya asking Codex to remember how she likes reviews. In a new chat she asks the same question as Sam. Each has a disposable home and a separate copy of the same project rules and team guide. Only Maya saves a personal decision. The final chapter reads it back in a shell so a script can reuse it.
+[The chat example](examples/loom-chat.yaml) opens with Maya telling Codex how she likes reviews. If there’s no matching personal record yet, she clarifies that the preference applies across her projects. In a new chat she asks the same question as Sam. Each has a disposable home and a separate copy of the same project rules and team guide. Only Maya states a personal preference. The final chapter reads it back in a shell so a script can reuse it.
 
 Follow the [live setup](../hello-aide/README.md) and install jq. Live mode uses your signed-in Codex account and consumes model usage. The two profiles separate local state. Both use the same login. Use `--take` with the printed capture directory to edit the film without making new requests.
 
 ```sh
 bun run record examples/loom-chat.yaml --live
-aide decision --layer=personal list --format=json | jq -r '.[].content'
+aide memory --layer=personal list --format=json | jq -r '.[].content'
 ```
 
-The CLI line prints all personal decisions in the current profile. The demo starts with an empty personal store. Edit `variables` to change the questions and the example rules. The [producer](../hello-aide/loom-chat.cjs) checks the actual decision scopes, the fresh conversation and the CLI output before publishing. Review both replies for accuracy. For a walkthrough without model usage, run [the CLI example](examples/loom.yaml).
+To try unpublished skills, set `AIDE_DEMO_SKILLS` to an absolute path containing trusted skill directories. The Loom chat producer copies them into each disposable project's `.aide/skills`. Leave it unset to use the release defaults.
+
+The CLI line prints personal memories. The producer rejects a personal decision here. Maya described a preference without making a rule. The demo starts with an empty personal store. Edit `variables` to change the questions and the example rules. The [producer](../hello-aide/loom-chat.cjs) checks the record type and scope, the fresh conversation and the CLI output before publishing. Review both replies for accuracy. For a walkthrough without model usage, run [the CLI example](examples/loom.yaml).
+
+## Check what carries over
+
+The live scripts describe project facts and choices before checking what the assistant stored. A skill match only means AIDE supplied guidance. An acknowledgement alone cannot tell you whether the preference was saved. Check the personal store, start a fresh chat, and compare the replies.
+
+Use `node ../hello-aide/opencode.cjs --check-context` with the OpenCode prerequisites to test the timeout question in a fresh fixture. It verifies the hook and both timings, and reports how many decision lookups the assistant chose. The separate `--check` integration test explicitly requests both lookups to exercise the tool.
 
 ## Record the full AIDE demos
 

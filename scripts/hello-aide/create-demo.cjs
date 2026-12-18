@@ -329,16 +329,21 @@ async function run() {
   } else if (proof) {
     await show(
       "decisions",
-      "Call eight takes a second. We give up after 250 ms and never retry so we can see the failure. Could you save that in AIDE as client-timeout?",
+      "We’ve decided on a 250 ms timeout for this project. Call eight takes a second, and we never retry because we want to see that failure.",
       "",
       "",
       "We want the slow call to show up in the report.",
     );
-    assert(terminal("aide decision get client-timeout").includes("250"));
-    await writeLog();
+    const policy = (await writeLog()).decisions
+      .map((row) => row.decision)
+      .join(" ");
+    assert(
+      /250/.test(policy) && /retr/i.test(policy),
+      "Missing timeout and retry policy",
+    );
     await show(
       "injections",
-      "What did we decide about retries again? Just from memory, why was that?",
+      "What did we decide about retries again? Why was that?",
       "",
       "",
       "We’ve started a new chat. What made it across?",
@@ -358,7 +363,7 @@ async function run() {
 
     await show(
       "memories",
-      "Can you remember this for me? Hello AIDE is a little Rust service and Kestrel is our test client.",
+      "A bit of context for future work here. Hello AIDE is a little Rust service. We call the test client Kestrel.",
       "$ aide memory list",
       purpose,
       "We’ll need that name again later.",
@@ -370,7 +375,7 @@ async function run() {
     if (live && !(await clientSaved()))
       await show(
         "memories",
-        "Could you save Kestrel as our test client in AIDE? I’ll forget the name otherwise.",
+        "We’ll be using that name in other sessions too. Will the next person know what Kestrel means?",
         "",
         "",
         "Let’s check that we can find the name later.",

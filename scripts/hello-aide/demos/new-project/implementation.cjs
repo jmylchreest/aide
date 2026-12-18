@@ -22,15 +22,15 @@ module.exports = async function implementation({
   if (!build())
     await ask(
       "code",
-      "I can’t find the binary. Could you try cargo build --offline for hello-aide and update the index?",
+      "I can’t find the binary. Does it build offline?",
       "We need a build we can try locally.",
     );
   assert(build(), "Missing Cargo build");
   finish();
   await ask(
     "findings",
-    "Could you run an AIDE scan? Anything worth worrying about?",
-    "Here’s what the scan picked up.",
+    "Could you give this a quick code review? Anything worth worrying about?",
+    "Let’s compare the review with the findings in AIDE.",
   );
   const scan = terminal("aide findings list").trim();
   console.log("Review scan:", scan.split("\n")[0]);
@@ -38,14 +38,14 @@ module.exports = async function implementation({
   if (reviewTools) {
     await ask(
       "findings",
-      "Does it do what we agreed? Could you log any gaps you’re sure about?",
+      "Does it do what we agreed? Which gaps can you confirm?",
       "Some problems only show up when you know what we meant.",
     );
   } else if (scan === "No findings found") {
     await ask(
       "decisions",
       "Anything look off compared with our notes? Just have a look for now.",
-      "The scan was quiet. Let’s check the behaviour too.",
+      "No findings are listed. Let’s check the behaviour too.",
     );
   } else {
     await ask(

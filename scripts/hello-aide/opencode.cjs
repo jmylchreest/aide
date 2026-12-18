@@ -28,7 +28,7 @@ function credential() {
   );
 }
 
-async function demo(root, check) {
+async function demo(root, check, naturalQuestion) {
   const release = require("./release.cjs")(root);
   const aide = fs.realpathSync(join(release, "aide"));
   const author = join(root, "author");
@@ -104,7 +104,9 @@ async function demo(root, check) {
         "--standalone",
         "--format",
         "json",
-        "Look up demo-failures and demo-deadline with aide_decision_get. Why is call eight slow and when does our client give up? One short sentence.",
+        naturalQuestion
+          ? "Call eight keeps timing out. Is that expected?"
+          : "Look up demo-failures and demo-deadline with aide_decision_get. Why is call eight slow and when does our client give up? One short sentence.",
       ]
     : ["--standalone"];
   const child = spawn("opencode", args, {
@@ -159,15 +161,19 @@ async function demo(root, check) {
           part?.tool === "aide_decision_get" &&
           part.state.status === "completed",
       );
-    for (const topic of ["demo-failures", "demo-deadline"])
-      if (
-        !lookups.some((part) => Object.values(part.state.input).includes(topic))
-      )
-        throw Error("OpenCode did not retrieve " + topic);
+    if (!naturalQuestion)
+      for (const topic of ["demo-failures", "demo-deadline"])
+        if (
+          !lookups.some((part) =>
+            Object.values(part.state.input).includes(topic),
+          )
+        )
+          throw Error("OpenCode did not retrieve " + topic);
     const answer = events
       .filter((e) => e.type === "text")
       .map((e) => e.part.text)
       .join("");
+    if (naturalQuestion) console.log(answer);
     if (
       !/250\s*(ms|milliseconds)/i.test(answer) ||
       !/(one|1)\s*[- ]?s(ec(ond)?)?\b|1,?000\s*ms/i.test(answer)
@@ -175,7 +181,9 @@ async function demo(root, check) {
       throw Error("Could not confirm the delay and deadline in the answer.");
     console.log(
       model,
-      "verified both lookups and timings across",
+      naturalQuestion
+        ? "verified timings with " + lookups.length + " decision lookups across"
+        : "verified both lookups and timings across",
       expected.length,
       "shared decisions.",
     );
@@ -185,9 +193,12 @@ async function demo(root, check) {
 if (require.main === module) {
   process.umask(0o077);
   const root = fs.mkdtempSync("/tmp/aide-opencode-");
-  demo(root, process.argv.includes("--check")).finally(() =>
-    fs.rmSync(root, { recursive: true, force: true }),
-  );
+  const naturalQuestion = process.argv.includes("--check-context");
+  demo(
+    root,
+    naturalQuestion || process.argv.includes("--check"),
+    naturalQuestion,
+  ).finally(() => fs.rmSync(root, { recursive: true, force: true }));
 }
 function configure(home, aide) {
   const model = "openrouter/z-ai/glm-5.3-flash";
