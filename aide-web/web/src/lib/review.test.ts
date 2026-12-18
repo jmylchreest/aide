@@ -22,9 +22,21 @@ it("round trips portable fields without local identifiers", () => {
   expect(d).not.toHaveProperty("_idx");
   expect(d).not.toHaveProperty("created_at");
 });
+it("preserves applicability and supersession across projects", () => {
+  const context = {
+    applicability: {
+      kind: "context" as const,
+      any_of: [{ paths: ["apps/admin/**"] }],
+    },
+    supersedes: ["base-paths"],
+  };
+  const bundle = decisionBundle([{ ...rule, context }]);
+  expect(readBundle(JSON.stringify(bundle))[0].context).toEqual(context);
+});
 it("rejects duplicate topics or invalid metadata before writes", () => {
   for (const rows of [
     [rule, rule],
+    [{ ...rule, context: { applies: "apps/admin/**" } }],
     [{ ...rule, references: [1] }],
     [{ ...rule, topic: " " }],
   ]) {

@@ -42,7 +42,9 @@ function InheritedDecisions({
     (async () => {
       try {
         const instances = await api.listInstances();
-        const me = instances.find((i) => i.slug === slug);
+        const me = instances.find(
+          (i) => i.slug === slug || i.worktrees?.some((w) => w.slug === slug),
+        );
         if (!me?.parents?.length) return;
         const byRoot = new Map(instances.map((i) => [i.project_root, i]));
         const seen = new Set(localTopics);

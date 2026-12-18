@@ -39,6 +39,20 @@ export interface MemoryItem {
 }
 
 export interface DecisionItem {
+  context?: {
+    applicability?: string | {
+      kind: "project" | "context";
+      any_of?: {
+        language?: string;
+        framework?: string;
+        tools?: string[];
+        component?: string;
+        concern?: string;
+        paths?: string[];
+      }[];
+    };
+    supersedes?: string[];
+  };
   topic: string;
   decision: string;
   rationale: string;
