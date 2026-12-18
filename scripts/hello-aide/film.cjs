@@ -85,7 +85,7 @@ module.exports = async function film(
       turn && !guest && route.endsWith("/injections")
         ? await require("./tail.cjs")(page, route, version)
         : null;
-    const { shots, revealAt } =
+    const { shots, revealAt, reading } =
       guest ||
       (turn ? await turn(question, route.endsWith("/code"), tail) : {});
     if (tail) shots.at(-1)[2] = await tail.finish();
@@ -145,7 +145,15 @@ module.exports = async function film(
     if (!route && !guest) image = (await page.screenshot()).toString("base64");
 
     if (recording)
-      return recording.shot({ title, route, takeaway, shots, revealAt, image });
+      return recording.shot({
+        title,
+        route,
+        takeaway,
+        shots,
+        revealAt,
+        reading,
+        image,
+      });
     if (shots) {
       const duration = Math.round(
         shots.reduce((n, [, seconds]) => n + seconds, 0) * 1000,

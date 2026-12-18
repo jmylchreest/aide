@@ -11,6 +11,7 @@ const drivers = require("./panes.cjs");
 const stage = require("./stage.cjs");
 const encode = require("./encode.cjs");
 
+const { pauseTime } = require("./pacing.cjs");
 const { openTake } = require("./take.cjs");
 const { playChapter } = require("./tracks.cjs");
 const { staticPane, videoFrames } = require("./media.cjs");
@@ -64,8 +65,12 @@ async function film(plan, ctx) {
       plan.scenes.length,
     );
     const ids = scene.layout.flat();
+    const pacing =
+      scene.pacing || plan.pacing
+        ? { ...plan.pacing, ...scene.pacing }
+        : undefined;
     if (scene.chapter) {
-      await playChapter({ ...common, scene, sizes });
+      await playChapter({ ...common, scene, sizes, pacing });
       timings.push({
         chapter: scene.chapter,
         title: scene.title,
@@ -112,6 +117,19 @@ async function film(plan, ctx) {
     }
     for (const [stepNumber, step] of scene.steps.entries()) {
       try {
+        if (step.pause || step.read) {
+          const seconds = pauseTime(interpolate(step, vars), pacing);
+          if (entering) await snapshot(seconds);
+          else {
+            // Repeat the previous pixels without advancing any interactive pane.
+            const ticks = Math.max(1, Math.round(seconds * fps));
+            frames.push(
+              frames.at(-1).split("\n")[0] + "\nduration " + ticks / fps,
+            );
+            elapsed += ticks;
+          }
+          continue;
+        }
         if (await runStep(step, { panes, vars }, snapshot))
           await snapshot(step.seconds ?? 0.5, step);
       } catch (error) {

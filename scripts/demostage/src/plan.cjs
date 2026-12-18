@@ -105,6 +105,7 @@ function parse(yaml) {
     )
       throw Error("Use one video with static panels and no steps");
     for (const step of scene.steps) {
+      if (step.pause || step.read) continue;
       const group = step.parallel || [step];
       if (new Set(group.map((a) => a.pane)).size !== group.length)
         throw Error("Parallel actions require distinct panes");

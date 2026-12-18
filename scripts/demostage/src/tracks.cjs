@@ -1,3 +1,4 @@
+const { pacedFrames } = require("./pacing.cjs");
 const { still } = require("./media.cjs");
 
 // A turn may contain hundreds of terminal updates. Preserve the previous web
@@ -31,7 +32,11 @@ async function playChapter(ctx) {
       ...labels[shot.view],
     };
     let dirty = true;
-    for (const frame of shot.frames) {
+    const pacing =
+      ctx.pacing && names.outputWords
+        ? { ...ctx.pacing, outputWords: names.outputWords }
+        : ctx.pacing;
+    for (const frame of pacedFrames(shot, pacing)) {
       const changed = frame.right && state.view !== shot.view;
       if (frame.right) {
         state.image = frame.right;

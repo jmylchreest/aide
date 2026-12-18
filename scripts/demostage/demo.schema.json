@@ -6,6 +6,33 @@
     "version": {
       "const": 1
     },
+    "pacing": {
+      "type": "object",
+      "properties": {
+        "wordsPerMinute": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "settle": {
+          "type": "number",
+          "minimum": 0
+        },
+        "minimum": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "outputWords": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "revealDelay": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
     "name": {
       "type": "string",
       "minLength": 1
@@ -157,6 +184,10 @@
               "right": {
                 "type": "string",
                 "minLength": 1
+              },
+              "outputWords": {
+                "type": "integer",
+                "minimum": 1
               }
             },
             "required": [],
@@ -1021,6 +1052,33 @@
           "type": "number",
           "exclusiveMinimum": 0
         },
+        "pacing": {
+          "type": "object",
+          "properties": {
+            "wordsPerMinute": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "settle": {
+              "type": "number",
+              "minimum": 0
+            },
+            "minimum": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "outputWords": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "revealDelay": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
         "transition": {
           "enum": [
             "fade",
@@ -1035,6 +1093,32 @@
             "anyOf": [
               {
                 "$ref": "#/definitions/action"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "pause": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "required": [
+                  "pause"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "read": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "read"
+                ],
+                "additionalProperties": false
               },
               {
                 "type": "object",

@@ -78,6 +78,7 @@ module.exports = async function handoff({
   );
   const left = await movie.terminal();
   let shots = [];
+  let reading;
   let tail;
   const frame = async (seconds) => {
     const screenshot = capture();
@@ -99,16 +100,25 @@ module.exports = async function handoff({
       {
         shots,
         revealAt: -1,
+        reading,
       },
     );
     shots = [];
+    reading = undefined;
   };
   async function type(line, model = false) {
+    const start = shots.length;
     for (let pos = 0; pos < line.length; pos += 6) {
       remote("send-text", line.slice(pos, pos + 6));
       await delay(90);
       await frame(0.18);
     }
+    if (model)
+      reading = {
+        start,
+        submitted: shots.length,
+        words: (line.split('"')[1] || line).trim().split(/\s+/).length,
+      };
     const key = model ? credential() : null;
     remote("send-key", "enter");
     if (model) {

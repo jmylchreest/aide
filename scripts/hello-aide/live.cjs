@@ -187,6 +187,7 @@ module.exports = async function live(
     }
     // Keep the code walkthrough legible even when the lookup is fast.
     if (trace) shots.push([capture(), 0.6]);
+    const start = shots.length;
     const chunk = trace ? 4 : 7;
     for (let pos = 0; pos < prompt.length; pos += chunk) {
       remote("send-text", prompt.slice(pos, pos + chunk));
@@ -229,6 +230,12 @@ module.exports = async function live(
         const ready = shots.length - 1;
         return {
           shots,
+          reading: {
+            start,
+            submitted,
+            words: prompt.trim().split(/\s+/).length,
+            answer: ready,
+          },
           revealAt:
             index === 1 && !existing ? Math.min(submitted + 6, ready) : ready,
         };

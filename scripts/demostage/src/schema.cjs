@@ -111,6 +111,13 @@ const actionTypes = {
   expect: string,
   show: id,
 };
+const pacing = object({
+  wordsPerMinute: seconds,
+  settle: { type: "number", minimum: 0 },
+  minimum: seconds,
+  outputWords: { type: "integer", minimum: 1 },
+  revealDelay: { type: "number", minimum: 0 },
+});
 const common = {
   seconds,
   timeout: seconds,
@@ -126,6 +133,7 @@ const schema = {
   ...object(
     {
       version: { const: 1 },
+      pacing,
       name: string,
       project: object(
         {
@@ -161,7 +169,13 @@ const schema = {
           command: list(string),
           name: id,
           transition,
-          labels: dictionary(object({ left: string, right: string })),
+          labels: dictionary(
+            object({
+              left: string,
+              right: string,
+              outputWords: { type: "integer", minimum: 1 },
+            }),
+          ),
         },
         ["command", "name"],
       ),
@@ -218,11 +232,14 @@ const schema = {
         chapter: { ...string, pattern: "^[0-9]+-[a-z-]+$" },
         aside: id,
         hold: seconds,
+        pacing,
         transition,
         steps: list(
           {
             anyOf: [
               ref("action"),
+              object({ pause: seconds }, ["pause"]),
+              object({ read: string }, ["read"]),
               object({ parallel: list(ref("action"), 2), seconds }, [
                 "parallel",
               ]),

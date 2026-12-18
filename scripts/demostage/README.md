@@ -43,6 +43,32 @@ The YAML selects the producer, chapter order, labels, intro slide and transition
 
 A custom `capture.command` runs from the YAML directory with inherited permissions and environment. Only `--live` starts it. It receives `--capture DIRECTORY` and writes [pane images and a timeline](../hello-aide/capture.cjs). Each line in `events.jsonl` is a shot with `view`, `takeaway` and `frames`, or a closing chapter marker with `chapter` and `title`. A frame contains seconds, a left image ID and an optional right image ID. Each ID names a 64-character lowercase hexadecimal PNG stem in `images/`. The right pane retains its last image. Use an `aside` slide before the first reveal. After all checks pass, write `complete.json` containing the capture name and ordered `chapters` pairs of ID and title.
 
+## Give viewers time to read
+
+Use `pause` for a fixed number of seconds or `read` for a reading pause based on the important words. Both hold the latest frame. The text in `read` only sets the duration, so it can quote a key line or use a captured variable without printing it. The pause changes playback time. Use `waitFor` to synchronise with a running application.
+
+```yaml
+pacing: { wordsPerMinute: 180, settle: 0.75, minimum: 1.5 }
+scenes:
+  - title: Check the result
+    layout: [[shell]]
+    steps:
+      - {
+          pane: shell,
+          paste: "printf 'All six checks passed. No changes were made.'",
+        }
+      - { pause: 2 }
+      - { pane: shell, key: enter }
+      - { pane: shell, waitFor: "All six checks passed" }
+      - { read: "All six checks passed. No changes were made." }
+```
+
+The default estimate is 180 words per minute plus 0.75 seconds to find the text, with a minimum of 1.5 seconds. These are editing choices for technical demos. The live examples enable `pacing` at the top level. Override individual fields under a scene’s `pacing`. Remove the pacing blocks to use the original take timings.
+
+- A producer can attach `reading: { start, submitted, words, answer }` to a shot. Frame indices are zero-based. Typing starts at `start`, ends before `submitted` and counts towards the prompt budget. The last typed frame still holds for at least `minimum`. Only the word count is saved. Older captures without these markers get result pauses only.
+- `outputWords` estimates how many words of the result matter. It defaults to 24, with longer allowances for dense results. Override it for a specific view under `capture.labels`. Reading time begins at the settled `answer` frame, defaulting to the final frame. Existing holds and scrolling beside a settled answer count towards this budget.
+- `revealDelay` gives the completed terminal answer a head start before a new right-hand image appears. The examples use two seconds. Live streams that are already visible continue in sync.
+
 ## Compare two recordings
 
 Run `node src/compare.cjs ../hello-aide/hello-aide-preview/demo-2/hello-aide.mp4 renders/take-XXXXXX` with your new render directory. Open its `compare.html` locally and select a chapter to start both videos at their respective chapter boundaries. Playback stays at normal speed. Keep the files in place because the page links to both movies. The original needs the matching chapter MP4 files alongside it. To compare two DemoStage renders, supply the older `movie.mp4` instead. The viewer uses both JSON timelines to find shared chapters.

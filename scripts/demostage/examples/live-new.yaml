@@ -1,6 +1,12 @@
 # yaml-language-server: $schema=../demo.schema.json
 version: 1
 branding: aide
+pacing:
+  wordsPerMinute: 180
+  settle: 0.75
+  minimum: 1.5
+  outputWords: 24
+  revealDelay: 2
 output: { width: 1920, height: 1080, fps: 24 }
 theme:
   background: "#1e1c1b"
@@ -22,7 +28,7 @@ capture:
     status: { right: aide-web / status }
     memories: { right: aide-web / memories }
     findings: { right: aide-web / findings }
-    guest: { right: OpenCode / hello-aide }
+    guest: { right: OpenCode / hello-aide, outputWords: 6 }
     guest-injections:
       { left: OpenCode / hello-aide, right: aide-web / injections }
     report: { right: localhost / hello-aide }
@@ -70,6 +76,7 @@ scenes:
     steps: []
   - title: Check findings against your decisions
     chapter: 04-review
+    pacing: { outputWords: 32 }
     layout: [[developer, screen]]
     transition: fade
     steps: []
@@ -80,11 +87,13 @@ scenes:
     steps: []
   - title: Turn decisions into checks
     chapter: 06-proof
+    pacing: { outputWords: 30 }
     layout: [[developer, screen]]
     transition: fade
     steps: []
   - title: Share decisions across coding tools
     chapter: 07-handoff
+    pacing: { outputWords: 42 }
     layout: [[developer, screen]]
     transition: fade
     steps: []
