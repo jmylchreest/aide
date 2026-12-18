@@ -40,15 +40,18 @@ Run `bun site.ts build console` or `bun site.ts build lens` to check a theme wit
 
 ## Update the recordings
 
-The site serves the finished walkthroughs from `themes/shared/` at
-[`/demos/`](https://jmylchreest.github.io/aide/demos/). Run `bun start` to
-[preview the player](http://127.0.0.1:8484/aide/preview/demos/).
+The [demo gallery](https://jmylchreest.github.io/aide/demos/) uses
+`preview/demos/recordings.json` for chapter links, titles and timings.
+Run `bun start` to preview it. The first build downloads the media release
+and caches the verified archive under `.site/`. For an offline build set
+`AIDE_DEMO_ARCHIVE` to a local copy of the same tar file.
 
-To replace both videos from a local recording workspace, run
-`bun preview/demos/stage.ts` from `docs/` with FFmpeg and ffprobe installed.
-It reads `../scripts/hello-aide/hello-aide-preview/{demo-1,demo-2}/` and
-updates the MP4s, posters, captions and chapter timings. Check both videos
-before committing those assets. The Pages build uses the committed files.
+For a new edition, put only the reviewed `demo-N.mp4`, `demo-N.webp` and
+`demo-N.vtt` files at the root of `demos.tar`. Publish it under a new
+`demo-media-*` release tag, update the tag and SHA-256 in
+`preview/demos/stage.ts`, and refresh the JSON timings from the encoded
+chapters. Preserve existing keys and slugs so shared links keep working.
+Keep captures, credentials, Director logs and generated videos outside Git.
 
 ## Edit the manual
 

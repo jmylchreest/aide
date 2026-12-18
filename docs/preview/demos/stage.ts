@@ -1,87 +1,45 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, cpSync } from "node:fs";
+import { mkdirSync, existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 
-const recordings = "../scripts/hello-aide/hello-aide-preview";
-const shows = ["demo-1", "demo-2"];
-const haveDemos = shows.every((id) =>
-  existsSync(recordings + "/" + id + "/hello-aide.mp4"),
-);
+const release = "demo-media-2026-12";
+const digest =
+  "1790824ddb49c5d62fc29c750356c3bf2753ffb4dfcfeb97b3e9d35757a5717a";
+const url = `https://github.com/jmylchreest/aide/releases/download/${release}/demos.tar`;
 
-function stamp(ms: number) {
-  return new Date(ms).toISOString().slice(11, 23);
-}
-
-// Use actual encoded chapter lengths so links still work after a new take.
-function stageDemos(theme: string) {
-  const data = shows.map((id, index) => {
-    const dir = recordings + "/" + id + "/";
-    const video = dir + "hello-aide.mp4";
-    const target = theme + "/" + id;
-    cpSync(video, target + ".mp4");
-    execFileSync("ffmpeg", [
-      "-loglevel",
-      "error",
-      "-y",
-      "-ss",
-      index === 0 ? "348" : "75",
-      "-i",
-      video,
-      "-frames:v",
-      "1",
-      "-vf",
-      "scale=1440:-2",
-      "-quality",
-      "88",
-      target + ".webp",
-    ]);
-    const version = JSON.parse(readFileSync(dir + "instance.json", "utf8"))
-      .version.version;
-    const html = readFileSync(dir + "index.html", "utf8");
-    let total = 0;
-    let captions = "WEBVTT\n\n";
-    const chapters = Array.from(
-      html.matchAll(/<h2>([^<]+)<\/h2><video [^>]*src="(\d+-([a-z-]+))\.mp4"/g),
-      ([, title, file, slug]) => {
-        const start = total;
-        const duration = Number(
-          execFileSync(
-            "ffprobe",
-            [
-              "-v",
-              "error",
-              "-show_entries",
-              "format=duration",
-              "-of",
-              "csv=p=0",
-              dir + file + ".mp4",
-            ],
-            { encoding: "utf8" },
-          ),
-        );
-        total += duration;
-        const cues = readFileSync(dir + file + ".vtt", "utf8")
-          .replace(/^WEBVTT\s*/, "")
-          .trim();
-        captions +=
-          cues.replace(
-            /^(\d\d):(\d\d):(\d\d\.\d+) --> (\d\d):(\d\d):(\d\d\.\d+)/gm,
-            (_, h, m, s, H, M, S) =>
-              stamp((start + h * 3600 + m * 60 + Number(s)) * 1000) +
-              " --> " +
-              stamp((start + H * 3600 + M * 60 + Number(S)) * 1000),
-          ) + "\n\n";
-        return { title, slug, start, duration };
-      },
-    );
-    if (!chapters.length) throw Error("No chapters for " + id);
-    writeFileSync(target + ".vtt", captions.trimEnd() + "\n");
-    return { id, version, total, chapters };
-  });
-  writeFileSync(
-    theme + "/recordings.js",
-    "window.recordings=" + JSON.stringify(data) + ";",
+// Only the published player assets belong in a theme. Raw takes contain
+// terminal output, Director traces and local workspace paths.
+export async function stageDemos(destination: string) {
+  const archive = process.env.AIDE_DEMO_ARCHIVE || `.site/${release}.tar`;
+  if (!existsSync(archive) && !process.env.AIDE_DEMO_ARCHIVE) {
+    const response = await fetch(url);
+    if (!response.ok)
+      throw Error(`Cannot download demos: HTTP ${response.status}`);
+    const bytes = await response.arrayBuffer();
+    verify(bytes);
+    mkdirSync(".site", { recursive: true });
+    await Bun.write(archive, bytes);
+  } else {
+    verify(readFileSync(archive));
+  }
+  const manifest = JSON.parse(
+    readFileSync("preview/demos/recordings.json", "utf8"),
   );
+  const assets = manifest.flatMap(({ id }: { id: string }) => {
+    if (!/^demo-[1-9][0-9]*$/.test(id)) throw Error("Unexpected demo ID");
+    return ["mp4", "webp", "vtt"].map((ext) => id + "." + ext);
+  });
+  execFileSync("tar", ["-xf", archive, "-C", destination, ...assets]);
+  await Bun.write(
+    destination + "/recordings.js",
+    "window.recordings=" + JSON.stringify(manifest) + ";\n",
+  );
+  return assets;
 }
 
-if (!haveDemos) throw Error("Both local recordings are required");
-stageDemos("themes/shared");
+function verify(data: ArrayBuffer | Buffer) {
+  if (
+    createHash("sha256").update(new Uint8Array(data)).digest("hex") !== digest
+  )
+    throw Error("Unexpected demo archive checksum");
+}
