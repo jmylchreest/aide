@@ -18,6 +18,7 @@ const actions = {
     "capture",
     "expect",
   ],
+  static: ["show"],
   slide: ["show", "scroll", "expect", "capture", "waitFor"],
 };
 function checkPacing(pacing) {
@@ -130,7 +131,7 @@ function parse(yaml) {
       for (const a of group) {
         if (!ids.includes(a.pane))
           throw Error("Pane is not visible: " + a.pane);
-        const type = plan.panes[a.pane];
+        const type = plan.panes[a.pane].type ?? plan.panes[a.pane];
         if (!actions[type]?.some((k) => Object.hasOwn(a, k)))
           throw Error("Incompatible action for " + a.pane);
         if (a.show && !Object.hasOwn(plan.slides || {}, a.show))

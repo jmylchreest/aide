@@ -4,17 +4,16 @@ const { pathToFileURL } = require("node:url");
 const { setTimeout: delay } = require("node:timers/promises");
 const display = require("./display.cjs");
 
-const letters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const { keystrokes } = require("./typing.cjs");
 
-async function typeText(text, interval, send, snapshot, prompt) {
-  for (const { segment, index } of letters.segment(text)) {
+async function typeText(text, interval, fps, send, snapshot, prompt) {
+  for (const { segment, seconds, last } of keystrokes(text, interval, fps)) {
     await send(segment);
-    const last = index + segment.length === text.length;
-    await snapshot(interval ?? 0.06, last ? prompt : undefined);
+    await snapshot(seconds, last ? prompt : undefined);
   }
 }
 
-async function browserPane({ browser, project }) {
+async function browserPane({ browser, project, plan }) {
   const page = await browser.newPage();
   const local = pathToFileURL(project + "/");
   return {
@@ -57,6 +56,7 @@ async function browserPane({ browser, project }) {
         await typeText(
           text,
           step.typing,
+          plan?.output.fps,
           (letter) => field.pressSequentially(letter),
           snapshot,
         );
@@ -131,6 +131,7 @@ async function terminalPane({ home, env, children, project, plan }, id) {
       await typeText(
         step.run ?? step.type,
         step.typing,
+        plan.output.fps,
         async (letter) => {
           remote("send-text", letter);
           await delay(50);

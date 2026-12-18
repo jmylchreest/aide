@@ -38,3 +38,43 @@ scenes:
   await pane.perform({ fill: ["input", "2026-12-18"] }, assert.fail);
   assert.equal(value, "2026-12-18");
 });
+
+test("automatic timing varies after rounding and stays repeatable", () => {
+  const { keystrokes } = require("../src/typing.cjs");
+  const line = "Can we try this again, please?";
+  for (const fps of [12, 24, 30, 60]) {
+    const keys = [...keystrokes(line, undefined, fps)];
+    assert.deepEqual(keys, [...keystrokes(line, undefined, fps)]);
+    const ticks = keys.map((k) => Math.round(k.seconds * fps));
+    assert(ticks.every((t) => t >= 1));
+    const letters = keys.filter((k) => /[a-z]/i.test(k.segment));
+    assert(new Set(letters.map((k) => Math.round(k.seconds * fps))).size > 1);
+    assert(keys.at(-1).seconds > Math.max(...letters.map((k) => k.seconds)));
+    assert(keys.every((k) => k.seconds < 0.24));
+  }
+  assert([...keystrokes(line, 0.1)].every((k) => k.seconds === 0.1));
+});
+
+test("a static pane can reveal a known slide after a check", () => {
+  const yaml = `version: 1
+name: Show the answer
+panes:
+  notes: {type: static, slide: question}
+slides:
+  question: {components: [{type: text, text: 'Who?'}]}
+  answer: {components: [{type: text, text: 'Maya'}]}
+scenes:
+  - title: Review
+    layout: [[notes]]
+    steps: [{pane: notes, show: answer}]
+`;
+  assert.doesNotThrow(() => parse(yaml));
+  assert.throws(
+    () => parse(yaml.replace("show: answer", "show: missing")),
+    /Unknown slide/,
+  );
+  assert.throws(
+    () => parse(yaml.replace("show: answer", "run: echo")),
+    /Incompatible action/,
+  );
+});

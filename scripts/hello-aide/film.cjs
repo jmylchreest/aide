@@ -1,3 +1,4 @@
+const { keystrokes } = require("../demostage/src/typing.cjs");
 const { chromium } = require("playwright-core");
 const { writeFileSync, readFileSync } = require("node:fs");
 const { execFileSync } = require("node:child_process");
@@ -217,15 +218,13 @@ module.exports = async function film(
       }
       return { answer };
     }
-    const letters = Array.from(
-      new Intl.Segmenter().segment(command),
-      ({ segment }) => segment,
-    );
+    const letters = Array.from(keystrokes(command));
     const steps = letters.length;
-    const ask = Math.max(
-      steps / 24,
-      Math.min(4, Math.ceil(question.length / 30)),
-    );
+    const typedSeconds = letters.reduce((sum, key) => sum + key.seconds, 0);
+    const ask = steps
+      ? Math.max(typedSeconds, Math.min(4, Math.ceil(question.length / 30)))
+      : 0;
+    if (steps) letters.at(-1).seconds += ask - typedSeconds;
     const duration = Math.max(
       5000,
       Math.ceil(ask * 1000) + 2000,
@@ -239,7 +238,7 @@ module.exports = async function film(
     let typed = "";
     for (let tick = 0; tick <= steps; tick++) {
       const reveal = tick === steps;
-      if (!reveal) typed += letters[tick];
+      if (!reveal) typed += letters[tick].segment;
       await stage.evaluate(
         async ({
           number,
@@ -287,7 +286,7 @@ module.exports = async function film(
       const name = `frame-${number}-${frames.length}.png`;
       await stage.screenshot({ path: join(home, name) });
       frames.push(
-        `file '${name}'\nduration ${reveal ? duration / 1000 - (steps ? ask : 0) : tick === steps - 1 ? ask - tick / 24 : 1 / 24}`,
+        `file '${name}'\nduration ${reveal ? duration / 1000 - ask : letters[tick].seconds}`,
       );
     }
   }

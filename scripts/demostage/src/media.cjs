@@ -21,12 +21,17 @@ async function still(ctx, slide, size, bare) {
 }
 
 async function staticPane(ctx, id) {
-  let image;
+  let image, size;
   const spec = ctx.plan.panes[id];
+  async function show(slide) {
+    image = await still(ctx, slide, size, spec.frame !== true);
+  }
   return {
-    async resize(size) {
-      image = await still(ctx, spec.slide, size, spec.frame !== true);
+    async resize(next) {
+      size = next;
+      await show(spec.slide);
     },
+    perform: (step) => show(step.show),
     capture: () => image,
   };
 }

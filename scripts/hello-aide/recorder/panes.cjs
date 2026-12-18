@@ -1,3 +1,4 @@
+const { keystrokes } = require("../../demostage/src/typing.cjs");
 const fs = require("node:fs");
 const { join } = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -84,12 +85,10 @@ async function terminalPane({ home, env, children, project }, id) {
         await delay(120);
         return;
       }
-      for (const { segment } of new Intl.Segmenter().segment(
-        step.run ?? step.type,
-      )) {
+      for (const { segment, seconds } of keystrokes(step.run ?? step.type)) {
         remote("send-text", segment);
         await delay(50);
-        await snapshot(0.06);
+        await snapshot(seconds);
       }
       if (step.run) {
         // A prompt marker also occurs in ordinary output. Bash writes the exit status

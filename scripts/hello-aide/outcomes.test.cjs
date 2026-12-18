@@ -43,7 +43,7 @@ test("live prompts get a frame after each complete character", async () => {
     },
     "A é👋🏽",
     (seconds) => {
-      assert.equal(seconds, 1 / 24);
+      assert(seconds >= 1 / 24 && seconds < 0.16);
       frames.push(typed.join(""));
     },
   );
