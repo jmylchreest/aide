@@ -64,6 +64,11 @@
                       "minLength": 1
                     }
                   },
+                  "optionalNext": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
+                  },
                   "chapter": {
                     "type": "string",
                     "minLength": 1
@@ -168,6 +173,11 @@
                       "minLength": 1
                     }
                   },
+                  "optionalNext": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
+                  },
                   "chapter": {
                     "type": "string",
                     "minLength": 1
@@ -267,6 +277,11 @@
                       "type": "string",
                       "minLength": 1
                     }
+                  },
+                  "optionalNext": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
                   },
                   "chapter": {
                     "type": "string",
@@ -375,6 +390,11 @@
                       "type": "string",
                       "minLength": 1
                     }
+                  },
+                  "optionalNext": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
                   },
                   "chapter": {
                     "type": "string",

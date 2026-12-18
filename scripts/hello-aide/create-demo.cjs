@@ -263,7 +263,7 @@ async function run() {
             prompt,
             "",
             "",
-            "One more question before we move on.",
+            "Let’s check what we’re still missing.",
           )
         ).answer,
     });
@@ -355,7 +355,7 @@ async function run() {
       "Just checking, which project are we in?",
       "$ mkdir hello-aide && cd hello-aide\n$ git init -q\n\nMCP → instance_info",
       "project   hello-aide\nversion   " + version + "\nstatus    connected",
-      "We’re starting with an empty repo.",
+      "We’ll start in Codex and pick this up in OpenCode.",
     );
     const purpose =
       "Hello AIDE is a small Rust service. Its test client is Kestrel.";
@@ -366,7 +366,7 @@ async function run() {
       "A bit of context for future work here. Hello AIDE is a little Rust service. We call the test client Kestrel.",
       "$ aide memory list",
       purpose,
-      "We’ll need that name again later.",
+      "Watch for Kestrel in AIDE’s project memories.",
     );
     const clientSaved = async () =>
       (await dashboard("memories")).memories.some((m) =>

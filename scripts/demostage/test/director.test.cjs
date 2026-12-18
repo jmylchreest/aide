@@ -120,3 +120,73 @@ test("default observations cannot drive guided turns", async () => {
   });
   assert.equal(result.answer, "unknown");
 });
+
+test("only a guided decision can replace or skip the named optional question", async () => {
+  const { directTurn } = require("../src/director.cjs");
+  const optionalNext = "review-notes";
+  const enabled = {
+    ...config,
+    checkpoints: { review: { ...point, optionalNext } },
+  };
+  for (const [mode, choice, handled, sent] of [
+    ["guided", "continue", optionalNext, false],
+    ["guided", "lookup", optionalNext, true],
+    ["guided", "abstain", undefined, false],
+    ["guided", "not-an-option", undefined, false],
+    ["guided", "timeout", undefined, false],
+    ["shadow", "continue", undefined, false],
+    ["shadow", "lookup", undefined, false],
+  ]) {
+    const messages = [],
+      events = [];
+    const result = await directTurn({
+      mode,
+      config: enabled,
+      prompt: "What did we decide?",
+      view: "injections",
+      answer: "A review",
+      ask: async (text) => {
+        messages.push(text);
+        return "Checked";
+      },
+      record: (e) => events.push(e),
+      request:
+        choice === "timeout"
+          ? async () => {
+              throw new DOMException("deadline", "TimeoutError");
+            }
+          : reply(choice),
+    });
+    assert.equal(result.handled, handled);
+    assert.equal(events[0].handled, handled);
+    assert.equal(events[0].sent, sent);
+    assert.deepEqual(messages, sent ? [point.prompts.lookup] : []);
+    assert.equal(result.answer, sent ? "Checked" : "A review");
+  }
+});
+
+test("the name question stays unless the first guided answer gives both facts", () => {
+  const {
+    clientAlreadyNamed,
+  } = require("../../hello-aide/demos/new-project/scenario.cjs");
+  const answer =
+    "Kestrel never retries because we want failures to stay visible.";
+  const decision = { handled: "client-name", answer };
+  assert.equal(clientAlreadyNamed(decision, true), true);
+  assert.equal(clientAlreadyNamed(decision, false), false);
+  assert.equal(clientAlreadyNamed({ answer }, true), false);
+  assert.equal(
+    clientAlreadyNamed({ ...decision, followed: true }, true),
+    false,
+  );
+  assert.equal(
+    clientAlreadyNamed(
+      {
+        ...decision,
+        answer: "We never retry because we want failures to stay visible.",
+      },
+      true,
+    ),
+    false,
+  );
+});

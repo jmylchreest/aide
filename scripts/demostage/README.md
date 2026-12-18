@@ -250,7 +250,19 @@ director:
         lookup: Please check the project record and cite the decision.
 ```
 
-The first matching view and prompt prefix wins. Older captures without prompts use view, chapter and one-based turn. Only shadow mode evaluates the optional `default` goal and prompts. Guided mode skips unmatched turns without calling the model. A timeout, invalid response, `abstain` or `continue` leaves the script in control. The timeout covers one call, including process startup. Remove `default` to check only named turns.
+The first matching view and prompt prefix wins. Older captures without prompts use view, chapter and one-based turn. Only shadow mode evaluates the optional `default` goal and prompts. Guided mode skips unmatched turns without calling the model. A timeout, invalid response or `abstain` leaves the script in control. The timeout covers one call, including process startup. Remove `default` to check only named turns.
+
+### Let Director skip a repeated question
+
+In [the Rust scenario](examples/live-new.yaml), the first code review has `optionalNext: review-notes`. The [producer](../hello-aide/demos/new-project/implementation.cjs) checks the returned `handled` field before asking its usual second review question. The checkpoint gives the model two ways to ask about gaps and explains when to use each.
+
+- If the review already covers the project decisions, `continue` skips that optional question.
+- If the review leaves a gap, Director sends one of the authored questions in its place.
+- If Director abstains, fails, times out or runs in shadow mode, the producer asks its usual question.
+
+The fresh-chat checkpoint also requires the producer to find the name Kestrel in a complete first answer. If the assistant only explains the retry policy, the script still asks for the name.
+
+An ordinary checkpoint without `optionalNext` can add a follow-up. It never marks a scripted turn as handled. The producer must explicitly recognise the same name. Keep required actions and checks outside this branch. Compare `handled`, `choice` and `sent` in the live log to see what happened.
 
 ### Choose a Director provider
 

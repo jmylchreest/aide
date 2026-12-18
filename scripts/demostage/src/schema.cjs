@@ -147,6 +147,7 @@ const directorBase = {
     object(
       {
         ...selector,
+        optionalNext: id,
         chapter: string,
         turn: { type: "integer", minimum: 1 },
         view: string,

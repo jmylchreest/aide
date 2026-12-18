@@ -12,7 +12,7 @@ module.exports = async function scenario(ctx) {
       .map((line) => line.trim().split(/\s+/)[1]);
   await ask(
     "decisions",
-    "We’re using Rust and GitHub Actions. Do we have a standard setup we can start from?",
+    "We’re using Rust and GitHub Actions. Can we start with both of our usual blueprints?",
     "The team already has a Rust setup we can use.",
   );
   const imported = () =>
@@ -45,7 +45,7 @@ module.exports = async function scenario(ctx) {
   finish();
   await ask(
     "decisions",
-    "Let’s just agree on the design for now. Hold off on code until I ask. Kestrel needs a little Rust service. Could GET /hello?name=Sam call a local mock ten times in a row and give me one report? How could we make a couple fail reliably?",
+    "Just the design for now. For Kestrel, can GET /hello?name=Sam call a local mock ten times in a row? I’d like one report, even if some calls fail.",
     "It’s much easier to debug if the same calls fail each time.",
   );
   await ask(
@@ -55,12 +55,12 @@ module.exports = async function scenario(ctx) {
   );
   await ask(
     "decisions",
-    "Kestrel expects JSON with an attempts list. Each row needs attempt, ms, status and content. Something like 200 OK and Hello, Sam! Use world if there’s no name.",
+    "Kestrel reads a JSON attempts list. Number each attempt from 1, include ms, status and content. Think “200 OK” with “Hello, Sam!”, “503 Service Unavailable” with “busy”, or “timeout” with null. Default to world.",
     "We want to see what happened on all ten calls.",
   );
   await ask(
     "decisions",
-    "Basic auth is fine for this. One user:password in users.txt, a 401 if it’s wrong. Pick free local ports and print the /hello URL. What should we test?",
+    "Basic auth is fine for this. One user:password in users.txt, a 401 if it’s wrong. Pick free local ports. Print just the full /hello URL on the first line. What should we test?",
     "Kestrel needs to know where to connect and how to sign in.",
   );
   const recorded = async () =>
@@ -109,11 +109,23 @@ module.exports = async function scenario(ctx) {
       "Can you show me the original notes on failures and timeouts? Leave them as they are for now.",
       "We’re still missing part of the story.",
     );
-  await ask(
-    "memories",
-    "What was the test client called again?",
-    "We saved the name at the start.",
-  );
+  // The policy and its reason can come through without the client name.
+  if (!clientAlreadyNamed(result, recalled))
+    await ask(
+      "memories",
+      "What was the test client called again?",
+      "The name was a memory. The retry rule was a decision.",
+    );
   finish();
   await require("./implementation.cjs")({ ...ctx, ask, topics });
 };
+
+function clientAlreadyNamed(result, recalled) {
+  return (
+    result.handled === "client-name" &&
+    recalled &&
+    !result.followed &&
+    /\bKestrel\b/i.test(result.answer)
+  );
+}
+module.exports.clientAlreadyNamed = clientAlreadyNamed;

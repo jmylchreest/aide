@@ -16,7 +16,7 @@ theme:
   border: "#494642"
   font: '"Source Sans 3"'
   mono: Red Hat Mono
-name: A small Rust service for Kestrel
+name: How much do you have to explain twice?
 director:
   provider: codex
   model: gpt-6-luna
@@ -27,18 +27,30 @@ director:
       turn: 6
       view: injections
       startsWith: What did we decide about retries
-      goal: Does the answer state our no-retry policy AND explain why? Truncated or missing context requires lookup.
+      optionalNext: client-name
+      goal: Continue if the answer states the no-retry policy and explains why. If it also names Kestrel, we can skip asking for the client name. Ask for a lookup if the rule is missing or a clarification if only the reason is missing.
       prompts:
-        lookup: What was the thinking behind that?
+        lookup: Could you check what we agreed about retries and why?
         clarify: Do the project notes say why?
+    review:
+      chapter: 04-review
+      turn: 1
+      view: findings
+      startsWith: Could you give this a quick code review
+      optionalNext: review-notes
+      goal: Continue if the review already compares the code with our recorded decisions and explains any gaps. If it only lists potential issues, ask which ones matter. If it reports no problems without checking our notes, ask about the notes.
+      prompts:
+        prioritize: Which of those would actually break something we agreed on? Just looking for now.
+        compare: How does it stack up against our project notes? Don’t change anything yet.
     package:
       chapter: 05-release
       turn: 1
       view: decisions
       startsWith: I want to give this to my colleagues
-      goal: Did the assistant prepare Docker packaging and say what was actually verified? Explicit inability to run a container warrants a clarification.
+      goal: Continue only if the assistant ran the packaged service in a real container and confirmed it worked. Choose container for a dry run, simulated launch or blocked runtime. Choose clarify if the result is unclear.
       prompts:
         clarify: What have you tried so far? What do I still need to test?
+        container: Sounds like we couldn’t run Docker here. How would I check it on my machine?
 capture:
   name: demo-1
   command: [node, ../../hello-aide/create-demo.cjs, --codex]
@@ -62,34 +74,26 @@ slides:
   intro:
     components:
       - type: title
-        eyebrow: Hello AIDE
-        text: A little service for Kestrel
-        size: 60
-        box: { x: 8, y: 18, width: 88, height: 24 }
-      - type: checklist
-        size: 32
-        box: { x: 8, y: 40, width: 88, height: 34 }
-        items:
-          - text: Use the team’s Rust setup
-          - text: Make a couple of calls fail on purpose
-          - text: See what a teammate can pick up
+        eyebrow: A new project
+        text: How much do you have to explain twice?
+        size: 62
+        box: { x: 8, y: 21, width: 86, height: 26 }
       - type: text
-        text: Recorded live with Codex and OpenCode.
-        size: 24
-        color: "#c4bcb2"
-        box: { x: 8, y: 79, width: 80, height: 14 }
+        text: Let’s start a small project, make a few decisions, then see what happens when we start again with a different assistant.
+        size: 36
+        box: { x: 8, y: 47, width: 84, height: 27 }
 scenes:
-  - title: A new Rust project
+  - title: What will AIDE remember?
     chapter: 01-start
     layout: [[developer, screen]]
     aside: intro
     steps: []
-  - title: What should happen when a call fails?
+  - title: Will a fresh chat know why?
     chapter: 02-design
     layout: [[developer, screen]]
     transition: fade
     steps: []
-  - title: A first build
+  - title: Can we build it from those notes?
     chapter: 03-build
     layout: [[developer, screen]]
     transition: fade
@@ -104,12 +108,12 @@ scenes:
     layout: [[developer, screen]]
     transition: fade
     steps: []
-  - title: Ten calls, two failures
+  - title: Did we get the failures we wanted?
     chapter: 06-proof
     layout: [[developer, screen]]
     transition: fade
     steps: []
-  - title: A teammate opens OpenCode
+  - title: Does OpenCode know why call eight fails?
     chapter: 07-handoff
     turns:
       1: { prompt: off, output: 1.5 }

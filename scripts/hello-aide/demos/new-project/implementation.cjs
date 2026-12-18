@@ -27,7 +27,7 @@ module.exports = async function implementation({
     );
   assert(build(), "Missing Cargo build");
   finish();
-  await ask(
+  const review = await ask(
     "findings",
     "Could you give this a quick code review? Anything worth worrying about?",
     "Let’s compare the review with the findings in AIDE.",
@@ -35,35 +35,37 @@ module.exports = async function implementation({
   const scan = terminal("aide findings list").trim();
   console.log("Review scan:", scan.split("\n")[0]);
   // A decision review can uncover gaps even when the analysers report none.
-  if (reviewTools) {
-    await ask(
-      "findings",
-      "Does it do what we agreed? Which gaps can you confirm?",
-      "Some problems only show up when you know what we meant.",
-    );
-  } else if (scan === "No findings found") {
-    await ask(
-      "decisions",
-      "Anything look off compared with our notes? Just have a look for now.",
-      "No findings are listed. Let’s check the behaviour too.",
-    );
-  } else {
-    await ask(
-      "findings",
-      "Which of those actually matter here? Anything else we missed?",
-      "Our notes help us judge what matters.",
-    );
+  if (review?.handled !== "review-notes") {
+    if (reviewTools) {
+      await ask(
+        "findings",
+        "Does it do what we agreed? Which gaps can you confirm?",
+        "Some problems only show up when you know what we meant.",
+      );
+    } else if (scan === "No findings found") {
+      await ask(
+        "decisions",
+        "Anything look off compared with our notes? Just have a look for now.",
+        "No findings are listed. Let’s check the behaviour too.",
+      );
+    } else {
+      await ask(
+        "findings",
+        "Which of those actually matter here? Anything else we missed?",
+        "Our notes help us judge what matters.",
+      );
+    }
   }
   await ask(
     "code",
-    "How do we get to call nine if eight times out? Can you show me where that happens?",
+    "Where in the code do we carry on after that timeout?",
     "A slow call shouldn’t hold up the rest.",
   );
   await ask(
     "findings",
     reviewTools
       ? "Can we fix what’s real and test the login and timeout cases? Check it recovers too. Only close what you’ve verified."
-      : "Could you fix anything you can confirm? Try a bad login and a timeout, check we recover, then scan again. What’s left?",
+      : "Can you fix any real issues? Try a bad login and a timeout, check we recover, then scan again.",
     "What still needs a look?",
   );
   console.log("Reassessment:", terminal("aide findings list").split("\n")[0]);

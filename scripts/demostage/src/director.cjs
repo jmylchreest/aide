@@ -139,6 +139,11 @@ async function directTurn({
   const event = await decide(config, point, answer, request);
   const proposed = follow("guided", point, event);
   const next = mode === "guided" ? proposed : undefined;
+  // Only explicitly optional questions can be satisfied by a guided decision.
+  const handled =
+    mode === "guided" && (next || event.choice === "continue")
+      ? point.optionalNext
+      : undefined;
   record({
     mode,
     view,
@@ -148,8 +153,9 @@ async function directTurn({
     ...event,
     proposed,
     sent: !!next,
+    handled,
   });
-  if (!next) return { answer };
-  return { answer: await ask(next), followed: true, initial: answer };
+  if (!next) return { answer, handled };
+  return { answer: await ask(next), followed: true, initial: answer, handled };
 }
 module.exports = { checkpoint, decide, redact, follow, replay, directTurn };
