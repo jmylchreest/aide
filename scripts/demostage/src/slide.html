@@ -117,5 +117,38 @@
     background: var(--highlight, #7cfce4);
     border-radius: 3px;
   }
+  .checklist {
+    font-size: clamp(20px, 3vw, 38px);
+    line-height: 1.22;
+  }
+  .checklist ul {
+    padding: 0;
+    list-style: none;
+  }
+  .checklist li {
+    display: flex;
+    align-items: center;
+    gap: 0.8em;
+    padding: 0.55em 0;
+  }
+  .checklist b {
+    font-weight: 500;
+  }
+  .checklist i {
+    display: grid;
+    place-items: center;
+    width: 0.84em;
+    height: 0.84em;
+    border: 2px solid var(--muted, #abc0cd);
+    border-radius: 0.23em;
+    flex: none;
+    font-style: normal;
+  }
+  .checklist .done i {
+    background: var(--highlight, #7cfce4);
+    color: var(--background, #161513);
+    border-color: transparent;
+    font-weight: 750;
+  }
 </style>
 <main></main>

@@ -89,6 +89,83 @@
     inset: 0;
     pointer-events: none;
   }
+
+  article.bare {
+    grid-template-rows: minmax(0, 1fr);
+    border: 0;
+    border-radius: 0;
+  }
+  article.bare nav {
+    display: none;
+  }
+  .branded main {
+    grid-template-rows: 64px 44px 1fr 16px;
+  }
+  .branded header {
+    grid-row: 1;
+    display: flex;
+    gap: 18px;
+    min-width: 0;
+  }
+  .branded section {
+    grid-row: 3;
+  }
+  .branded header::before {
+    content: "";
+    width: 106px;
+    flex: none;
+  }
+  .branded header span {
+    white-space: nowrap;
+    line-height: 1.13;
+    padding-left: 18px;
+    border-left: 1px solid #635d56;
+    letter-spacing: -0.025em;
+    font: 700 40px "AIDE Dots Soft";
+    min-width: 0;
+  }
+  .branded small {
+    order: 2;
+    margin-left: auto;
+    color: #ffad74;
+    font: 500 20px "Red Hat Mono";
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    white-space: nowrap;
+  }
+  .branded small i {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #635d56;
+  }
+  .branded small i.current {
+    background: #ff9058;
+  }
+  .branded small i.past {
+    background: #76dfcb;
+  }
+  .branded footer {
+    grid-row: 2;
+    white-space: nowrap;
+    font: 500 28px "Source Sans 3";
+    padding-bottom: 9px;
+    line-height: 1.1;
+  }
+  .branded nav {
+    height: 40px;
+    font: 500 18px "Red Hat Mono";
+  }
+  .branded article:not(.bare) {
+    grid-template-rows: 40px minmax(0, 1fr);
+  }
+  .branded nav::before {
+    background: #ff9058;
+  }
+  #previous {
+    z-index: 5;
+  }
 </style>
 <main>
   <header><small></small><span></span></header>

@@ -92,6 +92,16 @@ async function render(page, slide, theme, data) {
           add(node, "small", part.label);
           add(node, "b", part.value);
           break;
+        case "checklist": {
+          const list = add(node, "ul");
+          for (const item of part.items) {
+            const li = add(list, "li");
+            li.classList.toggle("done", !!item.done);
+            add(li, "i", item.done ? "✓" : "");
+            add(li, "b", item.text);
+          }
+          break;
+        }
         case "list": {
           const list = add(node, "ul");
           for (const item of part.items) add(list, "li", item);

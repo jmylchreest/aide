@@ -55,13 +55,55 @@ function parse(yaml) {
       } else if (groupBy) throw Error("Grouping needs a paths dataset");
     }
   }
+  for (const pane of Object.values(plan.panes)) {
+    if (pane.type === "static" && !Object.hasOwn(plan.slides || {}, pane.slide))
+      throw Error("Unknown static slide " + pane.slide);
+  }
+  const chapters = plan.scenes
+    .filter((scene) => scene.chapter)
+    .map((scene) => scene.chapter);
+  if (
+    plan.capture &&
+    (!chapters.length || new Set(chapters).size !== chapters.length)
+  )
+    throw Error("A capture needs unique chapters");
   for (const scene of plan.scenes) {
+    if (
+      scene.columns &&
+      scene.layout.some((row) => row.length !== scene.columns.length)
+    )
+      throw Error("Column weights must match every row");
     const ids = scene.layout.flat();
     if (
       new Set(ids).size !== ids.length ||
       ids.some((k) => !Object.hasOwn(plan.panes, k))
     )
       throw Error(scene.title + ": repeated or unknown pane");
+    const tracks = ids.filter((id) => plan.panes[id] === "track");
+    if (scene.aside && !scene.chapter)
+      throw Error("An aside requires a captured chapter");
+    if (scene.chapter || tracks.length) {
+      if (
+        !scene.chapter ||
+        !plan.capture ||
+        tracks.length !== 2 ||
+        ids.length !== 2 ||
+        scene.steps.length
+      )
+        throw Error(
+          "A captured chapter needs exactly two track panes and no manual steps",
+        );
+      if (scene.aside && !Object.hasOwn(plan.slides || {}, scene.aside))
+        throw Error("Unknown aside slide");
+    }
+    const videos = ids.filter((id) => plan.panes[id].type === "video");
+    if (
+      videos.length &&
+      (videos.length !== 1 ||
+        scene.steps.length ||
+        ids.some((id) => !["static", "video"].includes(plan.panes[id].type)))
+    )
+      throw Error("Use one video with static panels and no steps");
     for (const step of scene.steps) {
       const group = step.parallel || [step];
       if (new Set(group.map((a) => a.pane)).size !== group.length)
@@ -70,7 +112,7 @@ function parse(yaml) {
         if (!ids.includes(a.pane))
           throw Error("Pane is not visible: " + a.pane);
         const type = plan.panes[a.pane];
-        if (!actions[type].some((k) => Object.hasOwn(a, k)))
+        if (!actions[type]?.some((k) => Object.hasOwn(a, k)))
           throw Error("Incompatible action for " + a.pane);
         if (a.show && !Object.hasOwn(plan.slides || {}, a.show))
           throw Error("Unknown slide " + a.show);

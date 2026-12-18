@@ -1,0 +1,75 @@
+# yaml-language-server: $schema=../demo.schema.json
+version: 1
+branding: aide
+output: { width: 1920, height: 1080, fps: 24 }
+theme:
+  background: "#1e1c1b"
+  surface: "#322e2a"
+  text: "#fcf4e5"
+  muted: "#e2dcd3"
+  accent: "#ff9058"
+  highlight: "#7cfce4"
+  border: "#494642"
+  font: '"Source Sans 3"'
+  mono: Red Hat Mono
+name: Fix a retry bug with AIDE
+capture:
+  name: demo-2
+  command: [node, ../../hello-aide/create-demo.cjs, --codex, --existing]
+  transition: swap
+  labels:
+    default: { left: Codex CLI / aide }
+    go-tests: { right: Go tests / pkg/httputil }
+    survey: { right: aide-web / survey }
+    decisions: { right: aide-web / decisions }
+    injections: { right: aide-web / injections }
+    code: { right: aide-web / code }
+panes:
+  developer: track
+  screen: track
+slides:
+  intro:
+    components:
+      - type: title
+        eyebrow: Existing project / aide
+        text: Fix a retry bug
+        size: 60
+        box: { x: 8, y: 18, width: 88, height: 24 }
+      - type: checklist
+        size: 32
+        box: { x: 8, y: 40, width: 88, height: 34 }
+        items:
+          - text: Trace the download to its callers
+          - text: Reproduce a wait that exceeds the limit
+          - text: Resume in a fresh session and verify the fix
+      - type: text
+        text: Terminal and browser footage recorded live in an isolated environment.
+        size: 24
+        color: "#c4bcb2"
+        box: { x: 8, y: 79, width: 80, height: 14 }
+scenes:
+  - title: Find your way around a new codebase
+    chapter: 01-survey
+    layout: [[developer, screen]]
+    aside: intro
+    steps: []
+  - title: Follow a download back to its callers
+    chapter: 02-trace
+    layout: [[developer, screen]]
+    transition: fade
+    steps: []
+  - title: Check what the tests miss
+    chapter: 03-reproduce
+    layout: [[developer, screen]]
+    transition: fade
+    steps: []
+  - title: Resume the investigation in a fresh session
+    chapter: 04-recall
+    layout: [[developer, screen]]
+    transition: fade
+    steps: []
+  - title: Prove the fix against the original code
+    chapter: 05-verify
+    layout: [[developer, screen]]
+    transition: fade
+    steps: []

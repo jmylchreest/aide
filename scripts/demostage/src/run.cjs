@@ -11,6 +11,10 @@ const drivers = require("./panes.cjs");
 const stage = require("./stage.cjs");
 const encode = require("./encode.cjs");
 
+const { openTake } = require("./take.cjs");
+const { playChapter } = require("./tracks.cjs");
+const { staticPane, videoFrames } = require("./media.cjs");
+
 async function film(plan, ctx) {
   const { home, env, children } = ctx;
   const { project, source, vars, data } = workspace(plan, ctx);
@@ -25,6 +29,26 @@ async function film(plan, ctx) {
   const panes = Object.create(null);
   const timings = [];
   let elapsed = 0; // Count video frames to avoid timing drift across short typing steps.
+  const cues = [];
+  const now = () => Number((elapsed / fps).toFixed(3));
+  async function paint(images, ticks, transition, pane) {
+    const before = frames.length;
+    await screen.paint(images, ticks / fps, transition, pane);
+    elapsed += ticks + frames.length - before - 1;
+  }
+  const common = {
+    ...ctx,
+    project,
+    browser,
+    vars,
+    data,
+    plan,
+    screen,
+    take: plan.take,
+    paint,
+    cues,
+    now,
+  };
   for (const [index, raw] of plan.scenes.entries()) {
     const scene = {
       ...raw,
@@ -32,7 +56,7 @@ async function film(plan, ctx) {
       caption: interpolate(raw.caption, vars),
     };
     console.log(index + 1, scene.title);
-    const start = Number((elapsed / fps).toFixed(3));
+    const start = now();
     const sizes = await screen.layout(
       scene,
       plan.panes,
@@ -40,29 +64,50 @@ async function film(plan, ctx) {
       plan.scenes.length,
     );
     const ids = scene.layout.flat();
+    if (scene.chapter) {
+      await playChapter({ ...common, scene, sizes });
+      timings.push({
+        chapter: scene.chapter,
+        title: scene.title,
+        start,
+        end: now(),
+      });
+      continue;
+    }
+    const video = ids.find((id) => plan.panes[id].type === "video");
     for (const id of ids) {
-      panes[id] ??= await drivers[plan.panes[id]](
-        { ...ctx, project, browser, vars, data, plan },
-        id,
-      );
+      if (id === video) continue;
+      const driver =
+        plan.panes[id].type === "static" ? staticPane : drivers[plan.panes[id]];
+      panes[id] ??= await driver(common, id);
       await panes[id].resize(sizes[id]);
     }
     let entering = true;
+    if (video) {
+      const images = {};
+      for (const id of ids)
+        if (id !== video) images["pane-" + id] = await panes[id].capture();
+      for (const read of videoFrames(common, plan.panes[video], sizes[video])) {
+        await paint(
+          { ...(entering ? images : {}), ["pane-" + video]: read() },
+          1,
+          entering ? scene.transition : "cut",
+        );
+        entering = false;
+      }
+    }
     async function snapshot(seconds, step = {}) {
       if (!Number.isFinite(seconds) || seconds <= 0)
         throw Error("A snapshot needs a positive duration");
       const images = await Promise.all(
         ids.map(async (id) => ["pane-" + id, await panes[id].capture()]),
       );
-      const before = frames.length;
-      const ticks = Math.max(1, Math.round(seconds * fps));
-      await screen.paint(
+      await paint(
         Object.fromEntries(images),
-        ticks / fps,
+        Math.max(1, Math.round(seconds * fps)),
         entering ? scene.transition : step.transition,
         entering ? undefined : step.pane,
       );
-      elapsed += ticks + (frames.length - before - 1);
       entering = false;
     }
     for (const [stepNumber, step] of scene.steps.entries()) {
@@ -83,19 +128,21 @@ async function film(plan, ctx) {
         );
       }
     }
-    await snapshot(scene.hold ?? 2);
+    if (!video) await snapshot(scene.hold ?? 2);
     timings.push({
       title: scene.title,
       caption: scene.caption,
       start,
-      end: Number((elapsed / fps).toFixed(3)),
+      end: now(),
     });
+    cues.push(timings.at(-1));
   }
   const output = join(home, "output");
   fs.mkdirSync(output);
   encode({
     home,
     env,
+    branding: plan.branding,
     frames,
     elapsed: (elapsed * 1000) / fps,
     fps,
@@ -114,7 +161,7 @@ async function film(plan, ctx) {
   fs.writeFileSync(
     join(output, "movie.vtt"),
     "WEBVTT\n\n" +
-      timings
+      cues
         .map(
           (s) =>
             stamp(s.start) +
@@ -146,12 +193,14 @@ async function main() {
       repository: { type: "string" },
       ref: { type: "string" },
       out: { type: "string" },
+      live: { type: "boolean" },
+      take: { type: "string" },
       validate: { type: "boolean" },
     },
   });
   if (positionals.length !== 1)
     throw Error(
-      "Usage: demostage demo.yaml [--validate] [--out directory] [--repository path] [--ref revision]",
+      "Usage: demostage demo.yaml [--validate] [--live | --take directory] [--out directory] [--repository path] [--ref revision]",
     );
   const plan = load(positionals[0], values);
   plan.destination = values.out || "renders";
@@ -159,6 +208,7 @@ async function main() {
     console.log("Validated", plan.scenes.length, "scenes");
     return;
   }
+  plan.take = await openTake(plan, values);
   const home = fs.mkdtempSync(join(tmpdir(), "demo-"));
   const env = {
     HOME: home,

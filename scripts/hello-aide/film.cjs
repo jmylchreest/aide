@@ -12,7 +12,9 @@ module.exports = async function film(
   children,
   total,
   repoName = "hello-aide",
+  captureDir,
 ) {
+  const recording = captureDir ? require("./capture.cjs")(captureDir) : null;
   const label =
     repoName === "aide" ? "Joining an existing project" : "Hello AIDE";
   const browser = await chromium.launch({
@@ -20,13 +22,17 @@ module.exports = async function film(
     executablePath: process.env.CHROME,
   });
   children.push(() => browser.close());
-  const stage = await browser.newPage({
-    viewport: { width: 1920, height: 1080 },
-  });
+  const stage = recording
+    ? null
+    : await browser.newPage({
+        viewport: { width: 1920, height: 1080 },
+      });
   const page = await browser.newPage({ viewport: { width: 926, height: 914 } });
-  await stage.setContent(readFileSync(join(__dirname, "stage.html"), "utf8"));
-  const fonts = await require("./theme.cjs")(stage, home);
-  if (turn) {
+  if (stage)
+    await stage.setContent(readFileSync(join(__dirname, "stage.html"), "utf8"));
+  const theme = require("./theme.cjs");
+  const fonts = recording ? theme.siteFonts() : await theme(stage, home);
+  if (stage && turn) {
     await stage.evaluate((repo) => {
       document.querySelector("article").innerHTML =
         "<nav><i></i>Codex CLI   /   " + repo + '</nav><img id="terminal">';
@@ -51,13 +57,13 @@ module.exports = async function film(
     guest,
   ) {
     const number = chapters.length + 1;
-    if (!frames.length) {
+    if (!recording && !frames.length) {
       await stage.evaluate((args) => window.showChapter(args), {
         number,
         total,
       });
     }
-    if (turn && number === 1 && !frames.length) {
+    if (!recording && turn && number === 1 && !frames.length) {
       const text =
         "All terminal and browser footage was captured live in an isolated environment.";
       await stage.evaluate((text) => {
@@ -138,6 +144,8 @@ module.exports = async function film(
     }
     if (!route && !guest) image = (await page.screenshot()).toString("base64");
 
+    if (recording)
+      return recording.shot({ title, route, takeaway, shots, revealAt, image });
     if (shots) {
       const duration = Math.round(
         shots.reduce((n, [, seconds]) => n + seconds, 0) * 1000,
@@ -268,6 +276,11 @@ module.exports = async function film(
     }
   }
   function finish(name, title) {
+    if (recording) {
+      chapters.push(name);
+      recording.finish(name, title);
+      return;
+    }
     if (!frames.length) throw Error("Cannot render an empty chapter: " + name);
     const file = join(out, name);
     require("./recorder/encode.cjs")({
@@ -325,8 +338,9 @@ module.exports = async function film(
     elapsed = 0;
   }
   return {
-    terminal: () =>
-      stage.locator("#terminal").evaluate((el) => el.src.split(",")[1]),
+    terminal:
+      recording?.terminal ??
+      (() => stage.locator("#terminal").evaluate((el) => el.src.split(",")[1])),
     fonts: () => fonts,
     shot,
     finish,

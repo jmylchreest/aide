@@ -5,33 +5,64 @@ module.exports = async function stage(
   browser,
   home,
   frames,
-  { output, theme },
+  { output, theme, branding },
 ) {
   const page = await browser.newPage({
     viewport: { width: output.width, height: output.height },
   });
   await page.setContent(readFileSync(join(__dirname, "stage.html"), "utf8"));
   await require("./slide.cjs").applyTheme(page, theme);
+  if (branding === "aide")
+    await require("./brand.cjs").install(page, home, output, theme?.background);
   let last;
   async function layout(scene, types, number, total) {
     return page.evaluate(
-      ({ scene, types, number, total }) => {
+      async ({ scene, types, number, total }) => {
         document.querySelector("small").textContent =
           String(number).padStart(2, "0") +
           " / " +
           String(total).padStart(2, "0");
         document.querySelector("span").textContent = scene.title;
         document.querySelector("footer").textContent = scene.caption || "";
+        if (document.body.classList.contains("branded")) {
+          const progress = document.querySelector("small");
+          for (let i = 1; i <= total; i++) {
+            const dot = document.createElement("i");
+            dot.className = i === number ? "current" : i < number ? "past" : "";
+            progress.append(dot);
+          }
+          await document.fonts.ready;
+          const title = document.querySelector("header span");
+          title.style.fontSize = "";
+          for (
+            let size = 40;
+            size > 18 && title.scrollWidth > title.clientWidth;
+            size--
+          )
+            title.style.fontSize = size - 1 + "px";
+          if (title.scrollWidth > title.clientWidth)
+            throw Error("Chapter title too long");
+        }
         const section = document.querySelector("section");
         section.replaceChildren();
         for (const row of scene.layout) {
           const group = document.createElement("div");
           section.append(group);
+          if (scene.columns)
+            group.style.gridTemplateColumns = scene.columns
+              .map((n) => "minmax(0," + n + "fr)")
+              .join(" ");
           for (const name of row) {
             const pane = document.createElement("article");
             const label = document.createElement("nav");
-            label.textContent = name;
-            label.className = types[name];
+            const spec = types[name];
+            label.textContent = spec.label || name;
+            label.className = spec.type || spec;
+            pane.classList.toggle(
+              "bare",
+              spec.frame === false ||
+                (spec.type === "static" && spec.frame !== true),
+            );
             const image = document.createElement("img");
             image.id = "pane-" + name;
             pane.append(label, image);
@@ -48,6 +79,7 @@ module.exports = async function stage(
       {
         scene: {
           layout: scene.layout,
+          columns: scene.columns,
           title: scene.title,
           caption: scene.caption,
         },
@@ -79,23 +111,26 @@ module.exports = async function stage(
       { images, previous },
     );
     if (previous) {
-      for (let i = 1; i <= 5; i++) {
+      const count = Math.max(2, Math.round(output.fps * 0.42));
+      for (let i = 1; i < count; i++) {
         await page.evaluate(
           ({ transition, t, pane }) => {
             const style = document.getElementById("previous").style;
             style.display = "block";
-            style.opacity = transition === "fade" ? 1 - t : 1;
+            t = t * t * (3 - 2 * t);
+            style.opacity = transition === "slide" ? 1 : 1 - t;
             // Crop the old frame to the moving pane, keeping neighbours unobscured.
             const target = pane
-              ? document.getElementById("pane-" + pane)
+              ? document.getElementById("pane-" + pane).parentElement
               : document.body;
             const { width, top, right, bottom, left } =
               target.getBoundingClientRect();
+            const dy = transition === "swap" ? Math.round(26 * t) : 0;
             const dx = transition === "slide" ? width * t : 0;
             style.clipPath =
               "inset(" +
               [
-                top,
+                top + dy,
                 window.innerWidth - right,
                 window.innerHeight - bottom,
                 left + dx,
@@ -103,9 +138,9 @@ module.exports = async function stage(
                 .map((n) => n + "px")
                 .join(" ") +
               ")";
-            style.transform = "translateX(" + -dx + "px)";
+            style.transform = "translate(" + -dx + "px," + -dy + "px)";
           },
-          { transition, t: i / 6, pane },
+          { transition, t: i / count, pane },
         );
         await save(1 / output.fps);
       }
@@ -116,5 +151,28 @@ module.exports = async function stage(
     await save(seconds);
   }
 
-  return { layout, paint };
+  async function describe(caption, panels) {
+    return page.evaluate(
+      ({ caption, panels }) => {
+        const footer = document.querySelector("footer");
+        footer.textContent = caption;
+        footer.style.fontSize = "";
+        for (
+          let size = 28;
+          size > 18 && footer.scrollWidth > footer.clientWidth;
+          size--
+        )
+          footer.style.fontSize = size - 1 + "px";
+        if (footer.scrollWidth > footer.clientWidth)
+          throw Error("Caption too long: " + caption);
+        for (const [id, label] of Object.entries(panels)) {
+          const pane = document.getElementById("pane-" + id).parentElement;
+          pane.classList.toggle("bare", !label);
+          pane.querySelector("nav").textContent = label || "";
+        }
+      },
+      { caption, panels },
+    );
+  }
+  return { layout, paint, describe };
 };

@@ -16,7 +16,7 @@ const dictionary = (values) => ({
   additionalProperties: values,
 });
 const ref = (name) => ({ $ref: "#/definitions/" + name });
-const transition = { enum: ["fade", "slide", "cut"] };
+const transition = { enum: ["fade", "slide", "swap", "cut"] };
 const color = { ...string, pattern: "^#[0-9a-fA-F]{6}$" };
 const theme = object({
   background: color,
@@ -32,6 +32,8 @@ const theme = object({
   gap: { type: "number", minimum: 0 },
 });
 const scalar = { type: ["string", "number", "boolean"] };
+const offset = { type: "integer", minimum: 0 };
+const dimension = { type: "integer", minimum: 1 };
 const unit = { type: "number", minimum: 0, maximum: 100 };
 const box = object({ x: unit, y: unit, width: unit, height: unit }, [
   "x",
@@ -53,6 +55,15 @@ function component(type, props, required) {
   ]);
 }
 const parts = [
+  component(
+    "checklist",
+    {
+      items: list(
+        object({ text: string, done: { type: "boolean" } }, ["text"]),
+      ),
+    },
+    ["items"],
+  ),
   component("title", { text: string, eyebrow: string, subtitle: string }, [
     "text",
   ]),
@@ -145,7 +156,45 @@ const schema = {
           ["command"],
         ),
       ),
-      panes: dictionary({ enum: ["terminal", "browser", "slide"] }),
+      capture: object(
+        {
+          command: list(string),
+          name: id,
+          transition,
+          labels: dictionary(object({ left: string, right: string })),
+        },
+        ["command", "name"],
+      ),
+      branding: { enum: ["aide"] },
+      panes: dictionary({
+        anyOf: [
+          { enum: ["terminal", "browser", "slide", "track"] },
+          object(
+            {
+              type: { const: "static" },
+              slide: id,
+              frame: { type: "boolean" },
+              label: string,
+            },
+            ["type", "slide"],
+          ),
+          object(
+            {
+              type: { const: "video" },
+              src: string,
+              crop: object(
+                { x: offset, y: offset, width: dimension, height: dimension },
+                ["x", "y", "width", "height"],
+              ),
+              frame: { type: "boolean" },
+              label: string,
+              start: { type: "number", minimum: 0 },
+              duration: seconds,
+            },
+            ["type", "src", "duration"],
+          ),
+        ],
+      }),
       slides: dictionary(
         object({ theme: ref("theme"), components: list(ref("component")) }, [
           "components",
@@ -165,6 +214,9 @@ const schema = {
         title: string,
         caption: string,
         layout: list(list(id)),
+        columns: list(seconds),
+        chapter: { ...string, pattern: "^[0-9]+-[a-z-]+$" },
+        aside: id,
         hold: seconds,
         transition,
         steps: list(

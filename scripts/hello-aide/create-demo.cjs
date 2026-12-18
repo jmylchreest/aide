@@ -19,6 +19,7 @@ const film = require("./film.cjs");
 process.umask(0o077);
 const { values: flags } = require("node:util").parseArgs({
   options: {
+    capture: { type: "string" },
     codex: { type: "boolean" },
     existing: { type: "boolean" },
     "hooks-only": { type: "boolean" },
@@ -33,8 +34,11 @@ const existing = flags.existing
   : null;
 const repoName = existing ? "aide" : "hello-aide";
 
-const home = mkdtempSync(existing ? "/var/tmp/aide-demo-" : "/tmp/aide-demo-");
-const out = join(home, "render");
+if (flags.capture && !live) throw Error("Capture requires a live session");
+const home = mkdtempSync(
+  existing || flags.capture ? "/var/tmp/aide-demo-" : "/tmp/aide-demo-",
+);
+const out = flags.capture || join(home, "render");
 let expected;
 const project = join(home, repoName);
 const env = {
@@ -232,6 +236,7 @@ async function run() {
     children,
     chapters.length,
     repoName,
+    flags.capture,
   );
   let chapter = 0;
   const show = (view, ...args) =>
@@ -392,6 +397,14 @@ async function run() {
       : proof
         ? "hooks"
         : "demo-1";
+  if (flags.capture) {
+    writeFileSync(
+      join(out, "complete.json"),
+      JSON.stringify({ name, chapters }),
+    );
+    console.log("Captured", out);
+    return;
+  }
   console.log("Output:", require("./latest.cjs")(out, name));
 }
 let shutdown;

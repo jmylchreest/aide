@@ -116,6 +116,65 @@
         "additionalProperties": false
       }
     },
+    "capture": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
+        },
+        "transition": {
+          "enum": [
+            "fade",
+            "slide",
+            "swap",
+            "cut"
+          ]
+        },
+        "labels": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "left": {
+                "type": "string",
+                "minLength": 1
+              },
+              "right": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "command",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "branding": {
+      "enum": [
+        "aide"
+      ]
+    },
     "panes": {
       "type": "object",
       "propertyNames": {
@@ -124,10 +183,101 @@
         "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
       },
       "additionalProperties": {
-        "enum": [
-          "terminal",
-          "browser",
-          "slide"
+        "anyOf": [
+          {
+            "enum": [
+              "terminal",
+              "browser",
+              "slide",
+              "track"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "static"
+              },
+              "slide": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
+              },
+              "frame": {
+                "type": "boolean"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "type",
+              "slide"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "video"
+              },
+              "src": {
+                "type": "string",
+                "minLength": 1
+              },
+              "crop": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "width": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "height": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "width",
+                  "height"
+                ],
+                "additionalProperties": false
+              },
+              "frame": {
+                "type": "boolean"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "start": {
+                "type": "number",
+                "minimum": 0
+              },
+              "duration": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "type",
+              "src",
+              "duration"
+            ],
+            "additionalProperties": false
+          }
         ]
       }
     },
@@ -266,6 +416,63 @@
     },
     "component": {
       "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "checklist"
+            },
+            "box": {
+              "$ref": "#/definitions/box"
+            },
+            "color": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "background": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "size": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "align": {
+              "enum": [
+                "left",
+                "center",
+                "right"
+              ]
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "done": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "type",
+            "items"
+          ],
+          "additionalProperties": false
+        },
         {
           "type": "object",
           "properties": {
@@ -590,6 +797,7 @@
           "enum": [
             "fade",
             "slide",
+            "swap",
             "cut"
           ]
         },
@@ -791,6 +999,24 @@
           },
           "minItems": 1
         },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "minItems": 1
+        },
+        "chapter": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[0-9]+-[a-z-]+$"
+        },
+        "aside": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
+        },
         "hold": {
           "type": "number",
           "exclusiveMinimum": 0
@@ -799,6 +1025,7 @@
           "enum": [
             "fade",
             "slide",
+            "swap",
             "cut"
           ]
         },
