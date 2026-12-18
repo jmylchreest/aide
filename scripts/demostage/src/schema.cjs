@@ -273,7 +273,7 @@ const schema = {
         },
         ["name"],
       ),
-      branding: { enum: ["aide"] },
+      branding: { type: "string", pattern: "^[a-z][a-z0-9-]*$" },
       panes: dictionary({
         anyOf: [
           { enum: ["terminal", "browser", "slide", "track"] },

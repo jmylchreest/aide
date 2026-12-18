@@ -12,8 +12,14 @@ module.exports = async function stage(
   });
   await page.setContent(readFileSync(join(__dirname, "stage.html"), "utf8"));
   await require("./slide.cjs").applyTheme(page, theme);
-  if (branding === "aide")
-    await require("./brand.cjs").install(page, home, output, theme?.background);
+  if (branding) {
+    const brand = await require("./brand.cjs").applyBrand(
+      page,
+      branding,
+      "stage",
+    );
+    await brand.install?.(page, home, output, theme?.background);
+  }
   let last;
   async function layout(scene, types, number, total) {
     return page.evaluate(

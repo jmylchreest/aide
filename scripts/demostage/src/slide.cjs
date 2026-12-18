@@ -75,10 +75,8 @@ async function render(
     };
   });
   await page.setContent(markup);
-  if (branding === "aide") {
-    await page.addStyleTag({ content: require("./brand.cjs").faces() });
-    await page.evaluate(() => document.body.classList.add("branded"));
-  }
+  if (branding)
+    await require("./brand.cjs").applyBrand(page, branding, "slide");
   await applyTheme(page, { ...theme, ...slide.theme });
   await page.evaluate((parts) => {
     function add(parent, tag, text) {

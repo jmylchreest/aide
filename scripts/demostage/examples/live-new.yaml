@@ -20,6 +20,10 @@ name: How much do you have to explain twice?
 director:
   provider: codex
   model: gpt-6-luna
+  # To use Gemma instead, replace the two lines above with these three.
+  # provider: local
+  # model: gemma
+  # endpoint: http://127.0.0.1:19374/v1/chat/completions
   timeoutMs: 15000
   checkpoints:
     recall:

@@ -207,7 +207,8 @@ async function film(plan, ctx) {
   encode({
     home,
     env,
-    branding: plan.branding,
+    overlay:
+      plan.branding && require("./brand.cjs").preset(plan.branding).overlay,
     frames,
     elapsed: (elapsed * 1000) / fps,
     fps,

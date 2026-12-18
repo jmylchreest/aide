@@ -1,50 +1,21 @@
-const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
-const root = join(__dirname, "../../..");
-const fonts = join(root, "contrib/fonts");
-const shared = join(root, "docs/themes/shared");
-function faces() {
-  return [
-    ["AIDE Dots Soft", join(fonts, "woff2/AIDEDotsSoft-Bold.woff2"), "700"],
-    [
-      "Source Sans 3",
-      join(shared, "source-sans-3-latin-wght-normal.woff2"),
-      "200 900",
-    ],
-    [
-      "Red Hat Mono",
-      join(shared, "red-hat-mono-latin-wght-normal.woff2"),
-      "300 700",
-    ],
-  ]
-    .map(
-      ([name, path, weight]) =>
-        '@font-face{font-family:"' +
-        name +
-        '";font-weight:' +
-        weight +
-        ";src:url(data:font/woff2;base64," +
-        readFileSync(path).toString("base64") +
-        ")}",
-    )
-    .join("\n");
+const { existsSync } = require("node:fs");
+
+// Only load installed presets. A scenario cannot name arbitrary JS files.
+function presetPath(name) {
+  if (!/^[a-z][a-z0-9-]*$/.test(name)) throw Error("Invalid branding preset");
+  const path = join(__dirname, "../brands", name + ".cjs");
+  if (!existsSync(path)) throw Error("Missing branding preset: " + name);
+  return path;
 }
-async function install(stage, home, output, background) {
-  await stage.addStyleTag({ content: faces() });
-  await stage.evaluate(async () => {
-    document.body.classList.add("branded");
-    await Promise.all(
-      ["AIDE Dots Soft", "Source Sans 3", "Red Hat Mono"].map((f) =>
-        document.fonts.load('700 40px "' + f + '"'),
-      ),
-    );
-  });
-  await require("../../hello-aide/theme.cjs").wordmark(stage, home, {
-    width: 106,
-    height: 46,
-    glyphWidth: 100,
-    fps: output.fps,
-    background,
-  });
+function preset(name) {
+  return require(presetPath(name));
 }
-module.exports = { install, faces };
+
+async function applyBrand(page, name, surface) {
+  const brand = preset(name);
+  await page.addStyleTag({ content: brand.styles(surface) });
+  await page.evaluate(() => document.body.classList.add("branded"));
+  return brand;
+}
+module.exports = { applyBrand, preset, presetPath };

@@ -24,5 +24,10 @@
   },
   "devDependencies": {
     "prettier": "^3.5.0"
-  }
+  },
+  "files": [
+    "src/",
+    "demo.schema.json",
+    "examples/workshop.yaml"
+  ]
 }

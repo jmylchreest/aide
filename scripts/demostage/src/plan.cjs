@@ -186,6 +186,7 @@ function parse(yaml) {
 function load(file, options = {}) {
   const base = dirname(resolve(file));
   const plan = parse(readFileSync(file, "utf8"));
+  if (plan.branding) require("./brand.cjs").presetPath(plan.branding);
   if (options.repository)
     plan.project = {
       repository: repositoryPath(options.repository, process.cwd()),

@@ -298,6 +298,10 @@ Use an existing capture directory for replay. Shadow replay reads final left-pan
 director:
   provider: codex
   model: gpt-6-luna
+  # To use Gemma instead, replace the two lines above with these three.
+  # provider: local
+  # model: gemma
+  # endpoint: http://127.0.0.1:19374/v1/chat/completions
   timeoutMs: 15000
   checkpoints:
     recall:
@@ -374,3 +378,22 @@ Run these examples from this directory with `bun run record examples/<name>.yaml
 - [A fresh checkout](examples/doctor.yaml) requires Git and an AIDE development build with the project link check. The 0.2.5 release predates that check.
 
 For a short clip, keep the original capture intact. Copy the selected shot events and their images into a separate take, add a chapter marker after each group, and match the scene IDs in the YAML and `complete.json`. Render with `--take` and publish chapters as above. Only use prompts and answers from the same recorded exchange.
+
+## Package boundary
+
+Run `npm pack` to build a local tarball. The CLI, schema and print workshop
+are self-contained. The workshop uses the system tools listed above.
+The tarball excludes live producers, repository presets, captures and media.
+Keep `private: true` until the package is ready for distribution.
+
+Use `theme` for colours, fonts and layout without writing code. In a source
+checkout, `branding: name` loads a trusted `brands/name.cjs` preset.
+It exports `styles(surface)` for `stage` and `slide`. An optional
+`install(page, home, output, background)` prepares the stage. A preset
+with `overlay: { x, y }` writes a numbered PNG loop named `logo-%d.png`
+into the temporary home. The AIDE preset reads the website fonts and
+wordmark from this repository. Generic scenarios omit `branding`.
+
+For the commented Gemma configuration, serve a Gemma model locally with
+the alias `gemma` on port 19374 or substitute the model ID and endpoint
+your local server advertises. Both examples keep the same checkpoints.

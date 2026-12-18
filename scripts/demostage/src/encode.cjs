@@ -7,7 +7,7 @@ module.exports = function encode({
   frames,
   elapsed,
   file,
-  branding,
+  overlay,
   fps,
 }) {
   writeFileSync(
@@ -23,7 +23,7 @@ module.exports = function encode({
       "concat",
       "-i",
       "shots.txt",
-      ...(branding === "aide"
+      ...(overlay
         ? [
             "-stream_loop",
             "-1",
@@ -32,7 +32,7 @@ module.exports = function encode({
             "-i",
             "logo-%d.png",
             "-filter_complex",
-            "[0:v]fps=" + fps + "[stage];[stage][1:v]overlay=24:17:shortest=1",
+            `[0:v]fps=${fps}[stage];[stage][1:v]overlay=${overlay.x}:${overlay.y}:shortest=1`,
           ]
         : ["-vf", "fps=" + fps]),
       "-t",
