@@ -210,7 +210,7 @@ export function SwarmOverview({
         </p>
       )}
       <div className="divide-y divide-aide-border mb-5">
-        {groups.map(({ key, rows, name, owners, focus, done }) => (
+        {groups.map(({ key, rows, name, owners, summary, done }) => (
           <button
             type="button"
             aria-pressed={key === selected.key}
@@ -250,6 +250,7 @@ export function SwarmOverview({
                   return (
                     <div
                       key={stage}
+                      data-stage={state}
                       className={"flex-1 min-w-0 text-xs " + colour}
                       title={stage + " · " + state}
                     >
@@ -277,9 +278,7 @@ export function SwarmOverview({
             ) : (
               <span>Shared tasks</span>
             )}
-            <span className="text-xs">
-              {focus ? focus.status + " · " + focus.label : "Complete"}
-            </span>
+            <span className="text-xs">{summary}</span>
           </button>
         ))}
       </div>
@@ -302,6 +301,7 @@ export function SwarmOverview({
           />
           <Inspector
             name="Worker tasks"
+            preferredId={selected.focus?.id ?? selected.rows.at(-1)?.id}
             key={selected.key}
             items={selected.rows.filter(
               (r) =>

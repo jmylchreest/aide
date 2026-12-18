@@ -1,5 +1,7 @@
 import { SessionActivity } from "./SessionActivity";
-import { useMemo } from "react";
+import { historyPage } from "../../lib/history";
+import { api } from "../../lib/api";
+import { useState, useMemo } from "react";
 import { useParams } from "react-router-dom";
 import { useObserveEvents } from "../../hooks/useObserveEvents";
 import { sessionsFromEvents } from "../../lib/liveSessions";
@@ -7,6 +9,12 @@ import { SessionsPage } from "./SessionsPage";
 
 export function ProjectSessionsPage() {
   const { project } = useParams<{ project: string }>();
+  return project ? <ProjectHistory key={project} project={project} /> : null;
+}
+function ProjectHistory({ project }: { project: string }) {
+  const [history, setHistory] = useState<ReturnType<typeof historyPage>>();
+  const [pending, request] = useState(false);
+  const [failed, mark] = useState(false);
   const { events, loading, error, liveTail, setLiveTail, streamStatus } =
     useObserveEvents({
       project,
@@ -14,7 +22,26 @@ export function ProjectSessionsPage() {
       initialLimit: 500,
       maxEvents: 1000,
     });
-  const sessions = useMemo(() => sessionsFromEvents(events), [events]);
+  const rows = history?.rows ?? events;
+  async function older() {
+    const until = rows.at(-1)?.timestamp;
+    if (!until || pending || liveTail) return;
+    request(true);
+    mark(false);
+    try {
+      const page = await api.listObserveEvents(project, {
+        kind: "session",
+        limit: 500,
+        until,
+      });
+      setHistory(historyPage(rows, page, 500));
+    } catch {
+      mark(true);
+    } finally {
+      request(false);
+    }
+  }
+  const sessions = useMemo(() => sessionsFromEvents(rows), [rows]);
   return (
     <>
       <div className="sessions">
@@ -24,15 +51,45 @@ export function ProjectSessionsPage() {
               ? "Could not load project events"
               : loading
                 ? "Loading…"
-                : events.length +
-                  " recent session events · Older turns may be outside this window"}
+                : rows.length +
+                  " session events" +
+                  (history?.status === "stalled"
+                    ? " · Cannot page past this timestamp"
+                    : history?.status === "end"
+                      ? " · End of available history"
+                      : rows.length >= 500
+                        ? " · Earlier turns may be outside this window"
+                        : "")}
           </small>
-          <button
-            aria-pressed={liveTail}
-            onClick={() => setLiveTail(!liveTail)}
-          >
-            {liveTail ? "Pause · " + streamStatus : "Follow events"}
-          </button>
+          {!liveTail &&
+            rows.length >= 500 &&
+            (!history || history.status === "more") && (
+              <button disabled={pending} onClick={older}>
+                {pending
+                  ? "Loading…"
+                  : failed
+                    ? "Retry older events"
+                    : "Load older events"}
+              </button>
+            )}
+          {history ? (
+            <button
+              onClick={() => {
+                setHistory(undefined);
+                mark(false);
+              }}
+            >
+              Back to recent events
+            </button>
+          ) : (
+            <button
+              disabled={pending}
+              aria-pressed={liveTail}
+              onClick={() => setLiveTail(!liveTail)}
+            >
+              {liveTail ? "Pause · " + streamStatus : "Follow events"}
+            </button>
+          )}
         </div>
       </div>
       <SessionsPage
@@ -42,7 +99,7 @@ export function ProjectSessionsPage() {
             key={session}
             session={session}
             turn={turn}
-            project={project!}
+            project={project}
             follow={liveTail}
           />
         )}

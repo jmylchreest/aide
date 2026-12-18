@@ -49,7 +49,20 @@ export function groupTasks(tasks: Task[]) {
       rows.find((r) => r.status === "blocked") ||
       rows.find((r) => r.status === "claimed") ||
       rows.find((r) => r.status !== "done");
+    const last = stages
+      .slice()
+      .reverse()
+      .find((stage) => rows.some((r) => r.stage === stage));
+    const complete =
+      !focus &&
+      (!last || stages.every((stage) => rows.some((r) => r.stage === stage)));
+    const summary = focus
+      ? focus.status + " · " + focus.label
+      : complete || !last
+        ? "Complete"
+        : last[0] + last.slice(1).toLowerCase() + " done";
     return {
+      summary,
       key,
       rows,
       owners,

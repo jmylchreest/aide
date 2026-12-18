@@ -260,36 +260,6 @@ header nav > div {
   background: #403128;
 }
 
-.symbol-map {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr auto 1fr;
-  gap: 0.5rem;
-  align-items: center;
-  margin: 1rem 0;
-  font-size: 13px;
-}
-.symbol-map > * {
-  min-width: 0;
-}
-.symbol-map small {
-  color: #cbbbad;
-}
-.symbol-map :is(button, span, strong) {
-  display: block;
-  width: 100%;
-  text-align: left;
-  background: #201c19;
-  border-radius: 5px;
-  margin: 0.25rem 0;
-  padding: 7px;
-  overflow-wrap: anywhere;
-}
-.symbol-map button:hover {
-  color: #7cdcc4;
-}
-.symbol-map :is(strong, b) {
-  color: #ffad7a;
-}
 .sessions .record-inspector button {
   padding: 6px 10px;
 }
@@ -297,16 +267,6 @@ header nav > div {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-@media (max-width: 600px) {
-  .symbol-map {
-    grid-template-columns: 1fr;
-  }
-  .symbol-map > b {
-    transform: rotate(90deg);
-    justify-self: center;
-  }
-}
-
 header nav > div {
   width: auto;
   overflow: visible;
@@ -335,14 +295,67 @@ header select {
     max-width: min(32vw, 22rem);
   }
 }
-.symbol-map > div {
-  max-height: 42vh;
-  overflow: auto;
+/* The wordmark palette distinguishes live, finished and selected items. */
+.aide-brand {
+  background: linear-gradient(
+    100deg,
+    #ff9852 12%,
+    #ef82a4 28%,
+    #ab96f7 45%,
+    #68bfe8 62%,
+    #66c8b5 78%,
+    #e5c953
+  );
+  background-clip: text;
+  color: transparent;
 }
-.symbol-map > div > small {
-  position: sticky;
-  top: 0;
-  display: block;
-  background: #2b2520;
-  padding: 4px 0;
+@media (forced-colors: active) {
+  .aide-brand {
+    color: CanvasText;
+  }
+}
+[data-stage="done"] {
+  color: #66c8b5;
+}
+[data-stage="active"] > div {
+  position: relative;
+  overflow: hidden;
+}
+.record-inspector > [role="group"] > button:focus-visible {
+  outline: 2px solid #68bfe8;
+  outline-offset: -2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .record-inspector > article {
+    animation: evidence-in 165ms ease-out;
+  }
+  .record-inspector > [role="group"] > button,
+  aside nav a,
+  header nav a {
+    transition:
+      background-color 0.14s ease,
+      color 0.14s ease;
+  }
+  [data-stage="active"] > div::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, #fff4de, transparent);
+    animation: stage-progress 2.5s ease-in-out infinite;
+  }
+  @keyframes evidence-in {
+    from {
+      opacity: 0.65;
+      transform: translateY(2px);
+    }
+  }
+  @keyframes stage-progress {
+    from {
+      transform: translateX(-110%);
+    }
+    70%,
+    to {
+      transform: translateX(110%);
+    }
+  }
 }

@@ -6,10 +6,18 @@ interface Props<T> {
   label: (item: T) => ReactNode;
   detail: (item: T) => ReactNode;
   name: string;
+  preferredId?: string;
 }
-export function Inspector<T>({ items, id, label, detail, name }: Props<T>) {
+export function Inspector<T>({
+  items,
+  id,
+  label,
+  detail,
+  name,
+  preferredId,
+}: Props<T>) {
   const [key, select] = useState("");
-  const current = items.find((x) => id(x) === key) ?? items[0];
+  const current = items.find((x) => id(x) === (key || preferredId)) ?? items[0];
   if (!current) return null;
   return (
     <div className="record-inspector">
@@ -25,7 +33,9 @@ export function Inspector<T>({ items, id, label, detail, name }: Props<T>) {
           </button>
         ))}
       </div>
-      <article aria-label={name + " detail"}>{detail(current)}</article>
+      <article key={id(current)} aria-label={name + " detail"}>
+        {detail(current)}
+      </article>
     </div>
   );
 }
