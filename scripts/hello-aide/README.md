@@ -1,5 +1,80 @@
 # AIDE recordings
 
+## Record a different project
+
+The [project tour](demos/project-tour) uses two Kitty terminals and two Chromium pages. It reads Git history and tracked paths without running the project's build or calling a model. It starts with a single pane, adds a second pane and ends with a 2×2 grid.
+
+From `scripts/hello-aide`, install the Node dependency and Chromium as described in [One-time setup](#one-time-setup). The tour needs Linux, Git, Bash, Node 22+, FFmpeg with libx264, Kitty with kitten, Xvfb with xvfb-run, xauth, woff2_decompress and ImageMagick import. It runs without an AIDE release or model credentials.
+
+```sh
+npm run record -- demos/project-tour --validate
+npm run record -- demos/project-tour
+npm run record -- demos/project-tour --repository /path/to/project --ref main
+npm run record -- demos/project-tour --repository https://github.com/jmylchreest/aide.git --ref v0.2.5
+```
+
+Each run creates a fresh ignored `renders/take-*/` folder with `movie.mp4`, `movie.vtt` and `recording.json`. The JSON records the exact revision and scene timings. The recorder uses a disposable shallow clone. Uncommitted files stay out of the recording.
+
+### Write a scenario
+
+Copy `demos/project-tour` to a new folder. [config.json](demos/project-tour/config.json) selects the repository and names each pane. [scenario.cjs](demos/project-tour/scenario.cjs) exports ordered scenes. [checks.cjs](demos/project-tour/checks.cjs) exports named assertions. The optional [views.cjs](demos/project-tour/views.cjs) shows how to script custom browser content from live Git data.
+
+```json
+{
+  "project": { "repository": "/path/to/project", "ref": "main" },
+  "panes": { "shell": "terminal", "site": "browser" }
+}
+```
+
+Config paths resolve from the demo directory. Command-line paths resolve from your current directory. A new `--repository` defaults to its `main` branch. Pass `--ref` for another branch, release tag, full Git ref or commit. An optional `project.commit` pins the expected full SHA. Either command-line override clears that pin for the run.
+
+For a project containing an `index.html`, try this `scenario.cjs`.
+
+```js
+module.exports = [
+  {
+    title: "Inspect the checkout",
+    layout: [["shell"]],
+    steps: [{ pane: "shell", run: "git status --short --branch" }],
+  },
+  {
+    title: "Open the homepage",
+    caption: "Check the page title against the source.",
+    layout: [["shell", "site"]],
+    transition: "fade",
+    steps: [
+      { pane: "site", goto: "index.html" },
+      { pane: "site", waitFor: "h1", seconds: 1 },
+      { check: "heading" },
+    ],
+    hold: 3,
+  },
+];
+```
+
+The corresponding `checks.cjs` can read the project directory, isolated process environment, selected source and live panes. Throw an error or return false to stop before publishing a take.
+
+```js
+const assert = require("node:assert/strict");
+module.exports = {
+  async heading({ panes }) {
+    assert.ok((await panes.site.page.locator("h1").first().innerText()).trim());
+  },
+};
+```
+
+Rows share height and each row divides its width equally among its named panes. Use `[["a"], ["b"]]` for a vertical split or `[["a", "b"], ["c", "d"]]` for four panes. Reusing a name preserves shell or page state, even across hidden scenes. Each scene accepts `cut` (default), `fade` or `slide`. The first frame uses the scene transition. On subsequent actions, add `transition` to animate just that pane, for example `{ pane: "site", scroll: 400, transition: "fade" }`. Steps run in order. The recorder captures after each action and holds the result for `seconds` (default 0.5), then holds the last frame for `hold` (default 2). Timing rounds to 12 fps.
+
+| Pane     | Actions                                                                                                                                                                                                          |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Terminal | `run` types a single Bash command and checks its exit status. Use `type` and `key` for interactive prompts. `waitFor` matches visible text.                                                                      |
+| Browser  | `goto` opens an HTTP(S) URL or checkout file. `click` and `waitFor` use Playwright selectors. `fill` and `press` take a pair such as `["input", "Enter"]`. `scroll` moves by a signed number of pixels.          |
+| Either   | `script` takes an async function receiving `{ pane, project, env, source, snapshot }`. Use `pane.page` for Playwright or `pane.text()` for the terminal. Call `await snapshot(seconds)` for intermediate frames. |
+
+Only run trusted demo files. Even validation loads JavaScript modules. Temporary directories and displays keep state separate, but scripts and terminal commands run with your operating system permissions. Review recordings for private content before sharing.
+
+The original `create-demo` and `create-demo-2` commands retain their specialised live Codex and AIDE workflows. The retry walkthrough requires the AIDE source and its Go package. Use `record` for unrelated repositories.
+
 ## Check the recorder
 
 Run `npm test` with Node 22 or later and Git. The tests use temporary folders and simulated services. They do not need model accounts or touch the preview library.
@@ -31,7 +106,7 @@ Run `npm run create-demo-2` from this directory, then [watch the second walkthro
 
 Use the same terminal, browser and Codex setup as Demo 1 with Go 1.27.5 or newer. This scenario needs neither Rust nor an OpenRouter key.
 
-Choose the source in [demo-2.json](demo-2.json). The default tag and commit pin the pre-fix version of AIDE so the retry bug is reproducible. To follow the local main branch, replace the whole file with `{"ref":"main"}`. You can also set `ref` to a local release tag such as `v0.2.5` or a full 40-character commit ID. The optional `commit` field checks that the chosen ref resolves to the expected commit.
+Choose the source in [demos/existing-project/config.json](demos/existing-project/config.json). The default tag and commit pin the pre-fix version of AIDE so the retry bug is reproducible. To follow the local main branch, keep `repository`, set `ref` to `main` and remove `commit`. You can also set `ref` to a local release tag such as `v0.2.5` or a full 40-character commit ID. The optional `commit` field checks that the chosen ref resolves to the expected commit.
 
 The recorder reads local Git history without fetching from GitHub or changing your checkout. It records the resolved revision in `instance.json` and checks for the bug before the first prompt. A revision that already contains the fix stops the scenario. The running AIDE tools still use the latest stable release unless you set `AIDE_RELEASE`.
 
@@ -43,7 +118,7 @@ The mirror, clone, Go caches and test terminals live in a disposable `/var/tmp/a
 4. Record the retry policy and open a fresh Codex conversation with the live Injections view.
 5. Fix the implementation in the clone and rerun the Go package tests.
 
-The runner also checks the first retry with an independent Go test overlay before and after the change. It removes the overlay before returning control to Codex. Edit the prompts in `existing.cjs`. The fix belongs only to the disposable clone.
+The runner also checks the first retry with an independent Go test overlay before and after the change. It removes the overlay before returning control to Codex. Edit the prompts in [scenario.cjs](demos/existing-project/scenario.cjs) and the retry checks in [checks.cjs](demos/existing-project/checks.cjs). The fix belongs only to the disposable clone.
 
 ## One-time setup
 
@@ -75,7 +150,7 @@ The live recorder installs the released AIDE package into the private Codex home
 
 The temporary Codex AGENTS.md covers brevity, verification, attribution and permission to accept findings and the restriction to local Rust builds and tests without deployment or publication. The review skill is available. The live prompts leave symbol discovery and tool selection to the model. Only the model-free rehearsal runs preselected symbol lookups.
 
-The recorder drives real terminals and Chromium, shortens waits and holds completed replies for reading. Codex imports the blueprints, records decisions, implements the service and packaging, assesses findings and fixes the code. The runner checks the results, repeats the offline tests and build, exercises the HTTP endpoint and handles the Git export and clone. Edit the live prompts in create-demo.cjs, scenario.cjs, implementation.cjs and handoff.cjs. Review before publishing because model replies vary. For a six-chapter rehearsal without model calls use `npm run scripted`. Only the rehearsal and standalone handoff test use prepared Rust code and decisions. The rehearsal skips the live opening and the OpenCode handoff.
+The recorder drives real terminals and Chromium, shortens waits and holds completed replies for reading. Codex imports the blueprints, records decisions, implements the service and packaging, assesses findings and fixes the code. The runner checks the results, repeats the offline tests and build, exercises the HTTP endpoint and handles the Git export and clone. Edit the live prompts in create-demo.cjs, demos/new-project/scenario.cjs, demos/new-project/implementation.cjs and handoff.cjs. Review before publishing because model replies vary. For a six-chapter rehearsal without model calls use `npm run scripted`. Only the rehearsal and standalone handoff test use prepared Rust code and decisions. The rehearsal skips the live opening and the OpenCode handoff.
 
 ## Isolation and cleanup
 

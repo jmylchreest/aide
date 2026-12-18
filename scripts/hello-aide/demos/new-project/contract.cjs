@@ -6,7 +6,7 @@ const { spawn } = require("node:child_process");
 const { once } = require("node:events");
 const { createInterface } = require("node:readline");
 const { setTimeout: delay } = require("node:timers/promises");
-const { onShutdown } = require("./process.cjs");
+const { onShutdown } = require("../../process.cjs");
 const { randomUUID } = require("node:crypto");
 async function probe(project, env) {
   const cwd = fs.mkdtempSync(join(env.HOME, "contract-"));

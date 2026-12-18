@@ -6,7 +6,13 @@ const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const assert = require("node:assert/strict");
 
-module.exports = async function display(home, env, children, profile) {
+module.exports = async function display(
+  home,
+  env,
+  children,
+  profile,
+  workspace,
+) {
   const displayEnv = {
     HOME: home,
     ...(env.GOPROXY
@@ -14,6 +20,9 @@ module.exports = async function display(home, env, children, profile) {
       : {}),
     TMPDIR: home,
     PS1: "$ ",
+    ...(workspace
+      ? { PROMPT_COMMAND: 'printf "%s" "$?" > "$HOME/.status"' }
+      : {}),
     PATH: env.PATH,
     LANG: "C.UTF-8",
     ...(profile ? { CODEX_HOME: profile } : {}),
@@ -38,7 +47,9 @@ module.exports = async function display(home, env, children, profile) {
     [
       "-a",
       "-s",
-      "-screen 0 926x914x24 -nolisten tcp",
+      workspace
+        ? "-screen 0 1920x1080x24 -nolisten tcp"
+        : "-screen 0 926x914x24 -nolisten tcp",
       "bash",
       "-c",
       'echo "$DISPLAY"; echo "$XAUTHORITY"; exec kitty --config NONE --listen-on "$KITTY_LISTEN_ON" "$@"',
@@ -56,6 +67,9 @@ module.exports = async function display(home, env, children, profile) {
         "font_family=Red Hat Mono",
         "window_padding_width=7",
       ].flatMap((v) => ["-o", v]),
+      ...(workspace
+        ? ["--directory", workspace, "-o", "shell_integration=disabled"]
+        : []),
       "bash",
       "--noprofile",
       "--norc",
@@ -118,12 +132,25 @@ module.exports = async function display(home, env, children, profile) {
       },
     );
   };
-  const capture = () =>
-    execFileSync("import", ["-window", "root", "-depth", "8", "png:-"], {
-      ...opts,
-      timeout: 4000,
-      maxBuffer: 4e6,
-    }).toString("base64");
+  const capture = (size) =>
+    execFileSync(
+      "import",
+      [
+        "-window",
+        "root",
+        ...(workspace && size
+          ? ["-crop", size.width + "x" + size.height + "+0+0"]
+          : []),
+        "-depth",
+        "8",
+        "png:-",
+      ],
+      {
+        ...opts,
+        timeout: 4000,
+        maxBuffer: 12e6,
+      },
+    ).toString("base64");
   await delay(2000);
   return { remote, capture };
 };

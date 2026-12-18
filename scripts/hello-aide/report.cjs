@@ -1,7 +1,7 @@
 const { readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { randomUUID } = require("node:crypto");
-const { verifyService } = require("./contract.cjs");
+const { verifyService } = require("./demos/new-project/contract.cjs");
 
 module.exports = async function report({
   project,

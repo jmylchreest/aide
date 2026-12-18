@@ -2,7 +2,8 @@
   "name": "hello-aide-demo",
   "private": true,
   "scripts": {
-    "test": "node recorder.test.cjs && node source.test.cjs",
+    "record": "node recorder/run.cjs",
+    "test": "node recorder.test.cjs && node source.test.cjs && node recorder/plan.test.cjs",
     "check-hooks": "node create-demo.cjs --codex --hooks-only",
     "opencode": "node opencode.cjs",
     "create-demo-2": "node create-demo.cjs --codex --existing",

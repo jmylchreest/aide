@@ -1,12 +1,17 @@
-// Use the configured Git revision, including its own shared decisions and tests.
-// Neither the current working tree nor the developer's .aide store is copied.
 const assert = require("node:assert/strict");
-const { execFileSync, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
-const { join, resolve } = require("node:path");
+const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
-const config = require("./demo-2.json");
-const pkg = "aide/pkg/httputil";
+const { checks, pkg } = require("./checks.cjs");
+const config = require("./config.json");
+const prepare = (home, env) =>
+  require("../../recorder/source.cjs").prepare(
+    home,
+    env,
+    config,
+    __dirname,
+    "aide.git",
+  );
 const chapters = [
   ["01-survey", "Find your way around a new codebase"],
   ["02-trace", "Follow a download back to its callers"],
@@ -15,123 +20,12 @@ const chapters = [
   ["05-verify", "Prove the fix against the original code"],
 ];
 
-function prepare(
-  home,
-  env,
-  { ref, commit } = config,
-  source = resolve(__dirname, "../.."),
-) {
-  const tag = /^v\d+\.\d+\.\d+$/.test(ref);
-  const sha = /^[0-9a-f]{40}$/;
-  assert(
-    typeof ref === "string" && (tag || ref === "main" || sha.test(ref)),
-    "Set demo-2.json ref to main, a release tag or a full Git commit",
-  );
-  const remoteRef = tag
-    ? "refs/tags/" + ref
-    : ref === "main"
-      ? "refs/heads/main"
-      : ref;
-
-  const mirror = join(home, "team/aide.git");
-  const git = (...args) =>
-    execFileSync("git", args, { cwd: home, env, encoding: "utf8" }).trim();
-  git("init", "-q", "--bare", "-b", "main", mirror);
-
-  git(
-    "-C",
-    mirror,
-    "fetch",
-    "--quiet",
-    "--no-tags",
-    "--depth=20",
-    source,
-    tag ? remoteRef + ":" + remoteRef : remoteRef,
-  );
-  // Resolve once so a moving branch cannot change the baseline mid-recording.
-  const revision = git("-C", mirror, "rev-parse", "FETCH_HEAD^{commit}");
-  if (commit !== undefined)
-    assert.equal(
-      revision,
-      commit,
-      "Demo 2 source does not match the configured commit",
-    );
-
-  git("-C", mirror, "update-ref", "refs/heads/main", revision);
-  fs.unlinkSync(join(mirror, "FETCH_HEAD"));
-  return { ref, revision };
-}
-
-// Overlay the same independent test on both revisions, outside the working tree.
-// A one-nanosecond ceiling makes the original bug observable without a slow sleep.
-function check(home, env, original) {
-  const cwd = join(home, "aide", pkg);
-  const probe = join(home, "ceiling_test.go");
-  const overlay = join(home, "probe.json");
-  fs.writeFileSync(
-    probe,
-    [
-      "package httputil",
-      'import ("testing"; "time")',
-      "func TestDemoDelayBound(t *testing.T) {",
-      " c := NewClient(WithBaseDelay(time.Second), WithMaxDelay(time.Nanosecond))",
-      " for i := 0; i < 16; i++ {",
-      '  if d := c.backoff(1); d < 0 || d > time.Nanosecond { t.Fatalf("first retry exceeded limit: %v", d) }',
-      " }",
-      "}",
-    ].join("\n"),
-  );
-  fs.writeFileSync(
-    overlay,
-    JSON.stringify({
-      Replace: {
-        [join(cwd, "demo_ceiling_test.go")]: probe,
-      },
-    }),
-  );
-  try {
-    const r = spawnSync(
-      "go",
-      [
-        "test",
-        "-count=1",
-        "-overlay",
-        overlay,
-        "-run",
-        "^TestDemoDelayBound$",
-        ".",
-      ],
-      { cwd, env, encoding: "utf8", timeout: 120000 },
-    );
-    if (r.error) throw r.error;
-    const output = r.stdout + r.stderr;
-    console.log(
-      original ? "Baseline probe:" : "Fixed probe:",
-      output.trim().slice(-380),
-    );
-    if (original) {
-      assert.notEqual(
-        r.status,
-        0,
-        "This checkout already caps the first retry. Choose a pre-fix revision in demo-2.json.",
-      );
-      assert.equal(r.status, 1);
-      assert.match(output, /first retry exceeded limit/);
-    } else assert.equal(r.status, 0, output.slice(-500));
-  } finally {
-    fs.unlinkSync(overlay);
-    fs.unlinkSync(probe);
-  }
-}
-
-module.exports = { prepare, chapters, check };
-
 // Film the actual package tests. Keep the Codex answer visible on the left.
 async function tests(ctx, before) {
   const { home, env, children, movie } = ctx;
   const dir = join(home, before ? "red" : "green");
   fs.mkdirSync(dir);
-  const { remote, capture } = await require("./display.cjs")(
+  const { remote, capture } = await require("../../display.cjs")(
     dir,
     env,
     children,
@@ -185,26 +79,16 @@ async function tests(ctx, before) {
 }
 
 async function record(ctx) {
-  const { show, finish, terminal, writeLog, home, env, project } = ctx;
+  const { show, finish, writeLog } = ctx;
   const ask = (view, prompt, narration, filter = "") =>
     show(view, prompt, "", "", narration, filter);
-  const go = () =>
-    execFileSync("go", ["test", "-count=1", "."], {
-      cwd: join(project, pkg),
-      env,
-      encoding: "utf8",
-      timeout: 120000,
-    });
+  const { go, unchanged, verified, hasMap, saved, checkTeam } = checks(ctx);
   const { ref, revision } = ctx.source;
-  assert.equal(terminal("git rev-parse HEAD"), revision);
-  check(home, env, true);
   await ask(
     "survey",
     "I’ve just joined the team. Can you survey this repo and give me a quick tour? Where should I start?",
     `A fresh clone of AIDE ${ref === revision ? revision.slice(0, 12) : ref}, with its own history and team decisions.`,
   );
-  const hasMap = () =>
-    /"kind"/.test(terminal("aide survey list --json --limit=2"));
   if (!hasMap())
     await ask(
       "survey",
@@ -213,10 +97,7 @@ async function record(ctx) {
     );
   assert(hasMap(), "Repository survey missing");
   const initial = await writeLog();
-  assert(
-    initial.decisions.some((d) => d.topic === "cross-platform-compatibility"),
-    "Team decisions missing",
-  );
+  checkTeam(initial);
   await ask(
     "decisions",
     "What conventions has the team already agreed on that I should know before changing anything?",
@@ -239,13 +120,6 @@ async function record(ctx) {
 
   console.log("Original tests:", go().trim());
 
-  const released = execFileSync(
-    "git",
-    ["show", revision + ":" + pkg + "/retry.go"],
-    { cwd: project, env },
-  );
-  const unchanged = () =>
-    fs.readFileSync(join(project, pkg, "retry.go")).equals(released);
   assert(unchanged(), "Source changed before reproduction");
   await ask(
     "code",
@@ -261,20 +135,13 @@ async function record(ctx) {
     "Before we touch the code, can you record our decision? The limit applies to every wait, including the first. Keep the jitter and retry count.",
     "The team records how the delay limit should work.",
   );
-  const previous = new Set(initial.decisions.map((d) => d.topic));
-  const saved = async () =>
-    (await writeLog()).decisions.some(
-      (d) =>
-        !previous.has(d.topic) &&
-        /retry|retries|backoff/i.test(d.decision + " " + d.topic),
-    );
-  if (!(await saved()))
+  if (!(await saved(initial)))
     await ask(
       "decisions",
       "Can you save that as a project decision for the next person?",
       "A future session needs the reasoning too.",
     );
-  assert(await saved(), "No new retry decision");
+  assert(await saved(initial), "No new retry decision");
   await ask(
     "injections",
     "I’m picking up the retry issue. What did we agree to change, and what should stay the same?",
@@ -289,16 +156,6 @@ async function record(ctx) {
       : "Can you check the fix against that decision and run the package tests?",
     "Checking the implementation against the saved decision.",
   );
-  const verified = () => {
-    try {
-      go();
-      check(home, env, false);
-      return !unchanged();
-    } catch (e) {
-      console.log("Check failed:", e.message.slice(0, 240));
-      return false;
-    }
-  };
   if (!verified()) {
     await ask(
       "code",
@@ -311,4 +168,4 @@ async function record(ctx) {
   finish();
 }
 
-module.exports.record = record;
+module.exports = { record, prepare, chapters };

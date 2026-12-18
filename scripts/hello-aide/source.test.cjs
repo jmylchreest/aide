@@ -4,7 +4,7 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const { join } = require("node:path");
 const { tmpdir } = require("node:os");
-const { prepare } = require("./existing.cjs");
+const { prepare } = require("./recorder/source.cjs");
 
 test("Demo 2 selects a release, a branch tip or an exact commit from local Git", (t) => {
   const root = fs.mkdtempSync(join(tmpdir(), "demo-source-"));
@@ -28,8 +28,8 @@ test("Demo 2 selects a release, a branch tip or an exact commit from local Git",
   const tip = git("rev-parse", "HEAD");
   const checkout = (options) => {
     const home = fs.mkdtempSync(join(root, "demo-"));
-    const source = prepare(home, env, options, root);
-    const mirror = join(home, "team/aide.git");
+    const source = prepare(home, env, { repository: root, ...options }, root);
+    const mirror = join(home, "team/project.git");
     assert.equal(git("-C", mirror, "rev-parse", "HEAD"), source.revision);
     return source.revision;
   };
@@ -37,5 +37,5 @@ test("Demo 2 selects a release, a branch tip or an exact commit from local Git",
   assert.equal(checkout({ ref: commit }), commit);
   assert.equal(checkout({ ref: "main" }), tip);
   assert.throws(() => checkout({ ref: "main", commit }), /configured commit/);
-  assert.throws(() => checkout({ ref: "--all" }), /demo-2.json/);
+  assert.throws(() => checkout({ ref: "--all" }), /Invalid Git ref/);
 });

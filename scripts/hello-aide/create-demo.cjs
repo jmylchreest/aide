@@ -28,7 +28,9 @@ const live = flags.codex;
 const proof = flags["hooks-only"];
 if (((proof || flags.existing) && !live) || (proof && flags.existing))
   throw Error("Use --codex with either --existing or --hooks-only");
-const existing = flags.existing ? require("./existing.cjs") : null;
+const existing = flags.existing
+  ? require("./demos/existing-project/scenario.cjs")
+  : null;
 const repoName = existing ? "aide" : "hello-aide";
 
 const home = mkdtempSync(existing ? "/var/tmp/aide-demo-" : "/tmp/aide-demo-");
@@ -331,7 +333,7 @@ async function run() {
     const memories = await dashboard("memories");
     assert(memories.memories.some((m) => /rust|hello world/i.test(m.content)));
     if (live) {
-      await require("./scenario.cjs")({
+      await require("./demos/new-project/scenario.cjs")({
         reviewTools,
         show,
         finish,

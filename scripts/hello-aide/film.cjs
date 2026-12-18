@@ -270,46 +270,15 @@ module.exports = async function film(
   function finish(name, title) {
     if (!frames.length) throw Error("Cannot render an empty chapter: " + name);
     const file = join(out, name);
-    writeFileSync(
-      join(home, "shots.txt"),
-      frames.join("\n") + "\n" + frames.at(-1).split("\n")[0],
-    );
-    execFileSync(
-      "ffmpeg",
-      [
-        "-loglevel",
-        "error",
-        "-f",
-        "concat",
-        "-i",
-        "shots.txt",
-        "-stream_loop",
-        "-1",
-        "-framerate",
-        "12",
-        "-i",
-        "logo-%d.png",
-        "-filter_complex",
-        "[0:v]fps=12[stage];[stage][1:v]overlay=24:12:shortest=1" +
-          (turn && !chapters.length ? ":enable=gte(t\\,4)" : ""),
-        "-t",
-        String(elapsed / 1000),
-        "-c:v",
-        "libx264",
-        "-threads",
-        "4",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "17",
-        "-pix_fmt",
-        "yuv420p",
-        "-movflags",
-        "+faststart",
-        file + ".mp4",
-      ],
-      { cwd: home, env },
-    );
+    require("./recorder/encode.cjs")({
+      home,
+      env,
+      frames,
+      elapsed,
+      file: file + ".mp4",
+      logo: true,
+      delayLogo: turn && !chapters.length,
+    });
     writeFileSync(file + ".vtt", "WEBVTT\n\n" + captions.join("\n\n") + "\n");
     chapters.push(
       `<h2>${title}</h2><video controls preload="metadata" src="${name}.mp4"><track kind="captions" srclang="en" src="${name}.vtt"></video>`,

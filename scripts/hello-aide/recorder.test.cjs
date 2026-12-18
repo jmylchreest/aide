@@ -6,7 +6,7 @@ const { tmpdir } = require("node:os");
 const { PassThrough } = require("node:stream");
 const { EventEmitter } = require("node:events");
 const publish = require("./latest.cjs");
-const { verifyService } = require("./contract.cjs");
+const { verifyService } = require("./demos/new-project/contract.cjs");
 const { readLine } = require("./process.cjs");
 const currentDecisions = require("./current-decisions.cjs");
 
