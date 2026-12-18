@@ -1,0 +1,172 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    background: #1e1c1b;
+    color: #fcf4e5;
+    font: 26px system-ui;
+    padding: 0 24px;
+    display: flex;
+    flex-direction: column;
+  }
+  header,
+  footer,
+  section,
+  nav {
+    display: flex;
+    align-items: center;
+  }
+  header {
+    height: 60px;
+    box-shadow: inset 0 -1px var(--case);
+    gap: 14px;
+  }
+  strong {
+    color: #ff9058;
+    letter-spacing: 5px;
+  }
+  h1 {
+    font-size: 34px;
+    margin: 0;
+    padding-left: 14px;
+    border-left: 1px solid #706962;
+    font-weight: 600;
+    letter-spacing: -1px;
+  }
+  small {
+    margin-left: auto;
+    font: 23px monospace;
+    color: #abc0cd;
+  }
+  section {
+    gap: 16px;
+    order: 2;
+  }
+  article {
+    background: #1e1c1b;
+    border: 1px solid #494642;
+    border-radius: 12px;
+    width: 928px;
+    overflow: hidden;
+    height: 956px;
+  }
+  nav {
+    height: 40px;
+    background: #322e2a;
+    padding: 0 16px;
+    gap: 16px;
+    font: 17px monospace;
+    color: #e1dbcf;
+  }
+  i {
+    width: 9px;
+    height: 9px;
+    background: #ff9058;
+    border-radius: 50%;
+  }
+
+  img {
+    height: 914px;
+    object-fit: contain;
+    object-position: top left;
+    width: 100%;
+    display: block;
+  }
+  aside {
+    padding: 32px;
+  }
+  label {
+    color: #ff9058;
+    font: bold 19px monospace;
+    letter-spacing: 3px;
+  }
+  p {
+    font-size: 32px;
+    line-height: 1.32;
+    margin: 12px 0 30px;
+  }
+  pre {
+    font: 24px/1.4 monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: #fcf4e5;
+    margin: 18px 0;
+  }
+  #cmd {
+    color: #f7ce87;
+  }
+  footer {
+    height: 44px;
+    order: 1;
+    padding-bottom: 10px;
+    gap: 30px;
+    color: #dce9ee;
+    font-size: 22px;
+  }
+  header {
+    position: relative;
+  }
+  #chapters {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  #chapters b {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #77716b;
+  }
+  #chapters .done {
+    background: #7cfce4;
+  }
+  #chapters .current {
+    width: 14px;
+    height: 14px;
+    background: var(--accent);
+  }
+</style>
+<header>
+  <h1></h1>
+  <div id="chapters"></div>
+</header>
+<section>
+  <article>
+    <nav><i></i>hello-aide &nbsp; / &nbsp; scripted walkthrough</nav>
+    <aside>
+      <label>YOU</label>
+      <p></p>
+      <pre id="cmd"></pre>
+      <pre id="result"></pre>
+    </aside>
+  </article>
+  <article>
+    <nav id="location"></nav>
+    <img alt="" />
+  </article>
+</section>
+<footer>
+  <span></span>
+</footer>
+
+<script>
+  function showChapter({ number, total }) {
+    const dots = document.querySelector("#chapters");
+    dots.replaceChildren(
+      ...Array.from({ length: total }, (_, i) => {
+        const dot = document.createElement("b");
+        dot.className =
+          i + 1 < number ? "done" : i + 1 === number ? "current" : "upcoming";
+        return dot;
+      }),
+    );
+  }
+</script>
