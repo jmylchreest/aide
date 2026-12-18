@@ -33,6 +33,20 @@ const severityOptions = [
   { value: "info", label: "Info" },
 ];
 
+function ReviewEvidence({ finding }: { finding: FindingItem }) {
+  if (finding.analyzer !== "review") return null;
+  return (
+    <div className="mb-3 space-y-2 break-words">
+      {finding.decision && (
+        <p className="text-aide-accent">Decision · {finding.decision}</p>
+      )}
+      <h4 className="font-semibold">Review evidence</h4>
+      <p className="whitespace-pre-wrap">{finding.evidence}</p>
+      <code className="text-xs text-aide-text-dim">{finding.id}</code>
+    </div>
+  );
+}
+
 export function FindingsPage() {
   const { project } = useParams<{ project: string }>();
   const [searchParams] = useSearchParams();
@@ -49,14 +63,25 @@ export function FindingsPage() {
     loading,
     error,
     refresh,
-  } = useApi(() => api.listFindings(project!, undefined, undefined), [project]);
+  } = useApi(
+    () =>
+      api.listFindings(
+        project!,
+        analyzerFilter || undefined,
+        severityFilter || undefined,
+        showAccepted,
+      ),
+    [project, analyzerFilter, severityFilter, showAccepted],
+  );
 
+  const [acceptError, setAcceptError] = useState("");
   async function handleAccept(id: string) {
     try {
+      setAcceptError("");
       await api.acceptFindings(project!, [id]);
       refresh();
     } catch {
-      // error surfaced by api layer
+      setAcceptError("Could not accept this finding. Refresh and try again.");
     }
   }
 
@@ -80,10 +105,13 @@ export function FindingsPage() {
     },
     {
       key: "analyzer",
-      label: "Analyzer",
+      label: "Source",
       width: "7rem",
       render: (row: FindingItem) => (
-        <Badge label={row.analyzer} variant="accent" />
+        <Badge
+          label={row.analyzer === "review" ? "Review" : row.analyzer}
+          variant="accent"
+        />
       ),
     },
     {
@@ -91,21 +119,33 @@ export function FindingsPage() {
       label: "Category",
       width: "8rem",
       render: (row: FindingItem) => (
-        <Badge label={row.category} variant="muted" />
+        <Badge
+          label={
+            row.analyzer === "review"
+              ? row.category.toUpperCase()
+              : row.category
+          }
+          variant="muted"
+        />
       ),
     },
     {
       key: "title",
       label: "Title",
       render: (row: FindingItem) => (
-        <span
-          className={cn(
-            "font-medium",
-            row.accepted ? "text-aide-text-dim line-through" : "text-aide-text",
-          )}
-        >
-          {row.title}
-        </span>
+        <>
+          <span
+            className={cn(
+              "font-medium",
+              row.accepted
+                ? "text-aide-text-dim line-through"
+                : "text-aide-text",
+            )}
+          >
+            {row.title}
+          </span>
+          <ReviewEvidence finding={row} />
+        </>
       ),
     },
     {
@@ -146,7 +186,7 @@ export function FindingsPage() {
           <button
             onClick={() => handleAccept(row.id)}
             className="p-1 rounded-sm text-aide-text-dim hover:text-aide-green hover:bg-aide-green/10 transition-colors"
-            title="Accept (mark as reviewed)"
+            title="Accept finding"
           >
             <Check className="w-3.5 h-3.5" />
           </button>
@@ -154,11 +194,24 @@ export function FindingsPage() {
     },
   ];
 
+  // Server-side filters must stay selectable even when the first page has no reviews.
   const analyzerOptions = useMemo(() => {
-    if (!findings) return [];
-    const unique = [...new Set(findings.map((f) => f.analyzer))].sort();
-    return unique.map((a) => ({ value: a, label: a }));
-  }, [findings]);
+    const sources = new Set([
+      "review",
+      "clones",
+      "complexity",
+      "coupling",
+      "deadcode",
+      "secrets",
+      "security",
+      "todos",
+    ]);
+    findings?.forEach((f) => sources.add(f.analyzer));
+    if (analyzerFilter) sources.add(analyzerFilter);
+    return [...sources]
+      .sort()
+      .map((a) => ({ value: a, label: a === "review" ? "Review" : a }));
+  }, [findings, analyzerFilter]);
 
   const ULID_RE = /^[0-9A-Z]{26}$/;
   const filtered = useMemo(() => {
@@ -173,6 +226,8 @@ export function FindingsPage() {
       if (
         q &&
         !f.title.toLowerCase().includes(q) &&
+        !f.evidence?.toLowerCase().includes(q) &&
+        !f.decision?.toLowerCase().includes(q) &&
         !f.file_path.toLowerCase().includes(q) &&
         !f.analyzer.toLowerCase().includes(q) &&
         !f.category.toLowerCase().includes(q) &&
@@ -187,6 +242,12 @@ export function FindingsPage() {
     <div>
       <h2 className="text-base font-semibold pb-1.5 border-b border-aide-border mb-3">
         Findings
+        <button
+          className="float-right text-xs font-normal text-aide-accent"
+          onClick={refresh}
+        >
+          Refresh
+        </button>
       </h2>
 
       <FilterBar
@@ -204,7 +265,7 @@ export function FindingsPage() {
             value: analyzerFilter,
             onChange: setAnalyzerFilter,
             options: analyzerOptions,
-            placeholder: "All analyzers",
+            placeholder: "All sources",
           },
         ]}
         right={
@@ -232,6 +293,11 @@ export function FindingsPage() {
         }
       />
 
+      {acceptError && (
+        <p role="alert" className="text-aide-red">
+          {acceptError}
+        </p>
+      )}
       {loading && <p className="text-aide-text-dim text-sm">Loading...</p>}
       {error && <p className="text-aide-red text-sm">{error}</p>}
 
@@ -264,8 +330,17 @@ export function FindingsPage() {
               detail={(r) => (
                 <>
                   <Badge label={r.analyzer} />{" "}
-                  {r.category !== r.analyzer && <Badge label={r.category} />}
+                  {r.category !== r.analyzer && (
+                    <Badge
+                      label={
+                        r.analyzer === "review"
+                          ? r.category.toUpperCase()
+                          : r.category
+                      }
+                    />
+                  )}
                   <h3 className="font-semibold my-3">{r.title}</h3>
+                  <ReviewEvidence finding={r} />
                   <button
                     className="block text-aide-accent mb-3"
                     onClick={() => {
@@ -311,17 +386,20 @@ export function FindingsPage() {
 
       {!loading && !error && filtered.length === 0 && (
         <div className="text-center py-12 text-aide-text-dim">
-          {findings && findings.length > 0 ? (
+          {query ||
+          analyzerFilter ||
+          severityFilter ||
+          (findings && findings.length > 0) ? (
             <p>No findings match your filters.</p>
           ) : (
             <>
               <p>No findings yet.</p>
               <p className="mt-1 text-[0.7rem]">
-                Findings are populated by static analysis — run{" "}
+                Run{" "}
                 <code className="text-aide-accent-light bg-aide-accent/10 px-1.5 py-0.5 rounded">
-                  aide findings
+                  aide findings run all
                 </code>{" "}
-                or enable file watching.
+                or record a review with <code>aide findings report</code>.
               </p>
             </>
           )}
