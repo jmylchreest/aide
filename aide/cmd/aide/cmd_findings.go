@@ -24,6 +24,8 @@ func getFindingsStorePath(dbPath string) (string, error) {
 // cmdFindingsDispatcher routes findings subcommands.
 func cmdFindingsDispatcher(dbPath string, args []string) error {
 	return dispatchSubcmd("findings", args, printFindingsUsage, []subcmd{
+		{name: "report", handler: func(a []string) error { return cmdReview(dbPath, a, false) }},
+		{name: "resolve", handler: func(a []string) error { return cmdReview(dbPath, a, true) }},
 		{name: "run", handler: func(a []string) error { return cmdFindingsRun(dbPath, a) }},
 		{name: "search", handler: func(a []string) error { return cmdFindingsSearch(dbPath, a) }},
 		{name: "list", handler: func(a []string) error { return cmdFindingsList(dbPath, a) }},
@@ -34,12 +36,15 @@ func cmdFindingsDispatcher(dbPath string, args []string) error {
 }
 
 func printFindingsUsage() {
-	fmt.Printf(`aide findings - Run analysers and manage static analysis findings
+	fmt.Printf(`aide findings - Run analysers and manage scan and review findings
 
 Usage:
   aide findings <subcommand> [arguments]
 
 Subcommands:
+  report     Record a review with --file=PATH --line=N --title=TEXT --evidence=TEXT
+             [--decision=TOPIC] [--severity=warning|info|critical] [--json]
+  resolve    Remove a verified fixed review by ID
   run        Run one or more static analysers
   search     Search findings by keyword
   list       List findings with optional filters
@@ -66,7 +71,7 @@ Options:
     --no-validate       Secrets: skip live validation (default)
 
   search <query>:
-    --analyser=NAME     Filter by analyser (complexity, coupling, secrets, clones, security, deadcode, todos)
+    --analyser=NAME     Filter by analyser (complexity, coupling, secrets, clones, security, deadcode, todos, review)
     --severity=LEVEL    Filter by severity (critical, warning, info)
     --file=PATH         Filter by file path pattern (substring)
     --category=CAT      Filter by category
@@ -773,6 +778,10 @@ func runDeadCodeAnalyzer(backend *Backend, includeExported bool) (int, error) {
 
 // printFindingLine prints a human-readable single-line summary of a finding.
 func printFindingLine(f *findings.Finding) {
+	if f.Analyzer == findings.AnalyzerReview || f.Accepted {
+		fmt.Print(formatFindingLine(f))
+		return
+	}
 	sev := strings.ToUpper(f.Severity)
 	loc := f.FilePath
 	if f.Line > 0 {

@@ -109,3 +109,40 @@ func TestPruneObsoleteFindings(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewSurvivesPruningAndReopensAfterResolution(t *testing.T) {
+	root := t.TempDir()
+	st, err := NewBoltStore(filepath.Join(root, "memory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	fs, err := NewCheckoutFindingsStore(filepath.Join(root, "cache"), st, checkout.Info{ID: "one", Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fs.Close()
+	report := func() *findings.Finding {
+		f := &findings.Finding{Analyzer: findings.AnalyzerReview, FilePath: "renamed.go", Line: 1, Title: "Missing timeout", Detail: "Request hangs"}
+		if err := fs.AddFinding(f); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	first := report()
+	if count, err := fs.PruneObsolete(root); err != nil || count != 0 {
+		t.Fatal(count, err)
+	}
+	if count, err := fs.AcceptFindings([]string{first.ID}); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+	if retry := report(); retry.ID != first.ID || !retry.Accepted {
+		t.Fatal(retry)
+	}
+	if err := fs.DeleteFinding(first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if next := report(); next.ID == first.ID || next.Accepted {
+		t.Fatal(next)
+	}
+}

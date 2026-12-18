@@ -1946,11 +1946,12 @@ func (s *findingsServiceImpl) Search(ctx context.Context, req *FindingSearchRequ
 	}
 
 	opts := findings.SearchOptions{
-		Analyzer: req.Analyzer,
-		Severity: req.Severity,
-		FilePath: req.FilePath,
-		Category: req.Category,
-		Limit:    int(req.Limit),
+		Analyzer:        req.Analyzer,
+		Severity:        req.Severity,
+		FilePath:        req.FilePath,
+		Category:        req.Category,
+		Limit:           int(req.Limit),
+		IncludeAccepted: req.IncludeAccepted,
 	}
 
 	results, err := fs.SearchFindings(req.Query, opts)
@@ -1979,11 +1980,12 @@ func (s *findingsServiceImpl) List(ctx context.Context, req *FindingListRequest)
 	}
 
 	opts := findings.SearchOptions{
-		Analyzer: req.Analyzer,
-		Severity: req.Severity,
-		FilePath: req.FilePath,
-		Category: req.Category,
-		Limit:    int(req.Limit),
+		Analyzer:        req.Analyzer,
+		Severity:        req.Severity,
+		FilePath:        req.FilePath,
+		Category:        req.Category,
+		Limit:           int(req.Limit),
+		IncludeAccepted: req.IncludeAccepted,
 	}
 
 	results, err := fs.ListFindings(opts)
@@ -2056,9 +2058,7 @@ func (s *findingsServiceImpl) Stats(ctx context.Context, req *FindingStatsReques
 		return nil, fmt.Errorf("findings store not available")
 	}
 
-	// Note: FindingStatsRequest proto has no include_accepted field,
-	// so we default to hiding accepted findings (matching CLI/MCP behaviour).
-	stats, err := fs.Stats(findings.SearchOptions{})
+	stats, err := fs.Stats(findings.SearchOptions{IncludeAccepted: req.IncludeAccepted})
 	if err != nil {
 		return nil, err
 	}
@@ -2809,6 +2809,7 @@ func findingToProto(f *findings.Finding) *Finding {
 		return nil
 	}
 	return &Finding{
+		Accepted:  f.Accepted,
 		Id:        f.ID,
 		Analyzer:  f.Analyzer,
 		Severity:  f.Severity,

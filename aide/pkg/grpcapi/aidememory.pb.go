@@ -5675,6 +5675,7 @@ type Finding struct {
 	Detail        string                 `protobuf:"bytes,9,opt,name=detail,proto3" json:"detail,omitempty"`
 	Metadata      map[string]string      `protobuf:"bytes,10,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	Accepted      bool                   `protobuf:"varint,12,opt,name=accepted,proto3" json:"accepted,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5784,6 +5785,13 @@ func (x *Finding) GetCreatedAt() *timestamppb.Timestamp {
 		return x.CreatedAt
 	}
 	return nil
+}
+
+func (x *Finding) GetAccepted() bool {
+	if x != nil {
+		return x.Accepted
+	}
+	return false
 }
 
 type FindingAddRequest struct {
@@ -6123,15 +6131,16 @@ func (x *FindingDeleteResponse) GetSuccess() bool {
 }
 
 type FindingSearchRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Query         string                 `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
-	Analyzer      string                 `protobuf:"bytes,2,opt,name=analyzer,proto3" json:"analyzer,omitempty"`                 // Optional: filter by analyzer
-	Severity      string                 `protobuf:"bytes,3,opt,name=severity,proto3" json:"severity,omitempty"`                 // Optional: filter by severity
-	FilePath      string                 `protobuf:"bytes,4,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"` // Optional: filter by file path pattern
-	Category      string                 `protobuf:"bytes,5,opt,name=category,proto3" json:"category,omitempty"`                 // Optional: filter by category
-	Limit         int32                  `protobuf:"varint,6,opt,name=limit,proto3" json:"limit,omitempty"`                      // Max results (default 20)
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Query           string                 `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
+	Analyzer        string                 `protobuf:"bytes,2,opt,name=analyzer,proto3" json:"analyzer,omitempty"`                 // Optional: filter by analyzer
+	Severity        string                 `protobuf:"bytes,3,opt,name=severity,proto3" json:"severity,omitempty"`                 // Optional: filter by severity
+	FilePath        string                 `protobuf:"bytes,4,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"` // Optional: filter by file path pattern
+	Category        string                 `protobuf:"bytes,5,opt,name=category,proto3" json:"category,omitempty"`                 // Optional: filter by category
+	Limit           int32                  `protobuf:"varint,6,opt,name=limit,proto3" json:"limit,omitempty"`                      // Max results (default 20)
+	IncludeAccepted bool                   `protobuf:"varint,7,opt,name=include_accepted,json=includeAccepted,proto3" json:"include_accepted,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *FindingSearchRequest) Reset() {
@@ -6206,6 +6215,13 @@ func (x *FindingSearchRequest) GetLimit() int32 {
 	return 0
 }
 
+func (x *FindingSearchRequest) GetIncludeAccepted() bool {
+	if x != nil {
+		return x.IncludeAccepted
+	}
+	return false
+}
+
 type FindingSearchResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Findings      []*Finding             `protobuf:"bytes,1,rep,name=findings,proto3" json:"findings,omitempty"`
@@ -6251,14 +6267,15 @@ func (x *FindingSearchResponse) GetFindings() []*Finding {
 }
 
 type FindingListRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Analyzer      string                 `protobuf:"bytes,1,opt,name=analyzer,proto3" json:"analyzer,omitempty"`                 // Optional: filter by analyzer
-	Severity      string                 `protobuf:"bytes,2,opt,name=severity,proto3" json:"severity,omitempty"`                 // Optional: filter by severity
-	FilePath      string                 `protobuf:"bytes,3,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"` // Optional: filter by file path pattern
-	Category      string                 `protobuf:"bytes,4,opt,name=category,proto3" json:"category,omitempty"`                 // Optional: filter by category
-	Limit         int32                  `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`                      // Max results (default 100)
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Analyzer        string                 `protobuf:"bytes,1,opt,name=analyzer,proto3" json:"analyzer,omitempty"`                 // Optional: filter by analyzer
+	Severity        string                 `protobuf:"bytes,2,opt,name=severity,proto3" json:"severity,omitempty"`                 // Optional: filter by severity
+	FilePath        string                 `protobuf:"bytes,3,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"` // Optional: filter by file path pattern
+	Category        string                 `protobuf:"bytes,4,opt,name=category,proto3" json:"category,omitempty"`                 // Optional: filter by category
+	Limit           int32                  `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`                      // Max results (default 100)
+	IncludeAccepted bool                   `protobuf:"varint,6,opt,name=include_accepted,json=includeAccepted,proto3" json:"include_accepted,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *FindingListRequest) Reset() {
@@ -6324,6 +6341,13 @@ func (x *FindingListRequest) GetLimit() int32 {
 		return x.Limit
 	}
 	return 0
+}
+
+func (x *FindingListRequest) GetIncludeAccepted() bool {
+	if x != nil {
+		return x.IncludeAccepted
+	}
+	return false
 }
 
 type FindingFileRequest struct {
@@ -6459,9 +6483,10 @@ func (x *FindingClearAnalyzerResponse) GetCount() int32 {
 }
 
 type FindingStatsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	IncludeAccepted bool                   `protobuf:"varint,1,opt,name=include_accepted,json=includeAccepted,proto3" json:"include_accepted,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *FindingStatsRequest) Reset() {
@@ -6492,6 +6517,13 @@ func (x *FindingStatsRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use FindingStatsRequest.ProtoReflect.Descriptor instead.
 func (*FindingStatsRequest) Descriptor() ([]byte, []int) {
 	return file_aidememory_proto_rawDescGZIP(), []int{111}
+}
+
+func (x *FindingStatsRequest) GetIncludeAccepted() bool {
+	if x != nil {
+		return x.IncludeAccepted
+	}
+	return false
 }
 
 type FindingStatsResponse struct {
@@ -13599,7 +13631,7 @@ const file_aidememory_proto_rawDesc = "" +
 	"\x0fsymbols_skipped\x18\x02 \x01(\x05R\x0esymbolsSkipped\x12%\n" +
 	"\x0efindings_count\x18\x03 \x01(\x05R\rfindingsCount\x12\x1f\n" +
 	"\vduration_ms\x18\x04 \x01(\x03R\n" +
-	"durationMs\"\x9e\x03\n" +
+	"durationMs\"\xba\x03\n" +
 	"\aFinding\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
 	"\banalyzer\x18\x02 \x01(\tR\banalyzer\x12\x1a\n" +
@@ -13613,7 +13645,8 @@ const file_aidememory_proto_rawDesc = "" +
 	"\bmetadata\x18\n" +
 	" \x03(\v2!.aidememory.Finding.MetadataEntryR\bmetadata\x129\n" +
 	"\n" +
-	"created_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x1a;\n" +
+	"created_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x1a\n" +
+	"\baccepted\x18\f \x01(\bR\baccepted\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xe7\x02\n" +
@@ -13640,29 +13673,32 @@ const file_aidememory_proto_rawDesc = "" +
 	"\x14FindingDeleteRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"1\n" +
 	"\x15FindingDeleteResponse\x12\x18\n" +
-	"\asuccess\x18\x01 \x01(\bR\asuccess\"\xb3\x01\n" +
+	"\asuccess\x18\x01 \x01(\bR\asuccess\"\xde\x01\n" +
 	"\x14FindingSearchRequest\x12\x14\n" +
 	"\x05query\x18\x01 \x01(\tR\x05query\x12\x1a\n" +
 	"\banalyzer\x18\x02 \x01(\tR\banalyzer\x12\x1a\n" +
 	"\bseverity\x18\x03 \x01(\tR\bseverity\x12\x1b\n" +
 	"\tfile_path\x18\x04 \x01(\tR\bfilePath\x12\x1a\n" +
 	"\bcategory\x18\x05 \x01(\tR\bcategory\x12\x14\n" +
-	"\x05limit\x18\x06 \x01(\x05R\x05limit\"H\n" +
+	"\x05limit\x18\x06 \x01(\x05R\x05limit\x12)\n" +
+	"\x10include_accepted\x18\a \x01(\bR\x0fincludeAccepted\"H\n" +
 	"\x15FindingSearchResponse\x12/\n" +
-	"\bfindings\x18\x01 \x03(\v2\x13.aidememory.FindingR\bfindings\"\x9b\x01\n" +
+	"\bfindings\x18\x01 \x03(\v2\x13.aidememory.FindingR\bfindings\"\xc6\x01\n" +
 	"\x12FindingListRequest\x12\x1a\n" +
 	"\banalyzer\x18\x01 \x01(\tR\banalyzer\x12\x1a\n" +
 	"\bseverity\x18\x02 \x01(\tR\bseverity\x12\x1b\n" +
 	"\tfile_path\x18\x03 \x01(\tR\bfilePath\x12\x1a\n" +
 	"\bcategory\x18\x04 \x01(\tR\bcategory\x12\x14\n" +
-	"\x05limit\x18\x05 \x01(\x05R\x05limit\"1\n" +
+	"\x05limit\x18\x05 \x01(\x05R\x05limit\x12)\n" +
+	"\x10include_accepted\x18\x06 \x01(\bR\x0fincludeAccepted\"1\n" +
 	"\x12FindingFileRequest\x12\x1b\n" +
 	"\tfile_path\x18\x01 \x01(\tR\bfilePath\"9\n" +
 	"\x1bFindingClearAnalyzerRequest\x12\x1a\n" +
 	"\banalyzer\x18\x01 \x01(\tR\banalyzer\"4\n" +
 	"\x1cFindingClearAnalyzerResponse\x12\x14\n" +
-	"\x05count\x18\x01 \x01(\x05R\x05count\"\x15\n" +
-	"\x13FindingStatsRequest\"\xd0\x02\n" +
+	"\x05count\x18\x01 \x01(\x05R\x05count\"@\n" +
+	"\x13FindingStatsRequest\x12)\n" +
+	"\x10include_accepted\x18\x01 \x01(\bR\x0fincludeAccepted\"\xd0\x02\n" +
 	"\x14FindingStatsResponse\x12\x14\n" +
 	"\x05total\x18\x01 \x01(\x05R\x05total\x12Q\n" +
 	"\vby_analyzer\x18\x02 \x03(\v20.aidememory.FindingStatsResponse.ByAnalyzerEntryR\n" +

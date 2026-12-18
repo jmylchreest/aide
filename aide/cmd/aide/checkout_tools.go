@@ -98,6 +98,8 @@ func checkoutFileArgument(input any) (*string, bool) {
 		return &i.FilePath, true
 	case *CodeReferencesInput:
 		return &i.FilePath, true
+	case *FindingsReportInput:
+		return &i.File, false
 	case *FindingsSearchInput:
 		return &i.FilePath, true
 	case *FindingsListInput:
