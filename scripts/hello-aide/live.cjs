@@ -12,6 +12,7 @@ module.exports = async function live(
   children,
   reviewTools,
   repoName,
+  { prepared = false, onReady } = {},
 ) {
   const existing = repoName === "aide";
   const project = join(home, repoName);
@@ -27,7 +28,7 @@ module.exports = async function live(
   writeFileSync(
     join(profile, "AGENTS.md"),
     "Keep replies concise and conversational. Verify claims before reporting them. Only take credit for work you performed. Only accept findings when explicitly asked. " +
-      (existing
+      (prepared || existing
         ? "Only use local tests. Do not deploy or publish anything."
         : "Limit builds and tests to the local Rust project. Do not deploy or publish anything."),
   );
@@ -120,18 +121,24 @@ module.exports = async function live(
     children,
     profile,
   );
-  const intro = await require("./intro.cjs")(remote, capture, existing);
+  let intro = [];
+  if (prepared) {
+    assert(/^[a-z][a-z0-9-]*$/.test(repoName));
+    remote("send-text", "cd " + repoName + " && codex");
+    remote("send-key", "enter");
+  } else intro = await require("./intro.cjs")(remote, capture, existing);
   for (let i = 0; i < 150 && !remote("get-text").includes("for shortcuts"); i++)
     await delay(300);
+  onReady?.({ remote, capture });
   let index = 0;
-  return async function turn(prompt, trace, tail) {
+  return async function turn(prompt, trace, tail, fresh = Boolean(tail)) {
     index++;
     const screen = () => remote("get-text").trim();
     if (!screen().includes("for shortcuts"))
       throw Error("Codex CLI is not ready");
     const shots = index === 1 ? intro : [];
     let verifyContext;
-    if (tail) {
+    if (fresh) {
       // Start an empty conversation so the previous answer is unavailable.
       const decisions = () =>
         (
@@ -148,12 +155,12 @@ module.exports = async function live(
         shots.push([capture(), seconds]),
       );
       await delay(200);
-      shots.push([capture(), 1, await tail.frame()]);
+      shots.push([capture(), 1, await tail?.frame()]);
       remote("send-key", "enter");
       let selected = false;
       for (let i = 0; i < 40; i++) {
         await delay(450);
-        shots.push([capture(), 0.35, await tail.frame()]);
+        shots.push([capture(), 0.35, await tail?.frame()]);
         if (!selected && /› 1\. Use current Git worktree/.test(screen())) {
           selected = true;
           remote("send-key", "enter");
@@ -186,7 +193,7 @@ module.exports = async function live(
         );
       };
       await delay(600);
-      shots.push([capture(), 2, await tail.frame()]);
+      shots.push([capture(), 2, await tail?.frame()]);
     }
     // Keep the code walkthrough legible even when the lookup is fast.
     if (trace) shots.push([capture(), 0.6]);
@@ -216,14 +223,15 @@ module.exports = async function live(
           ? idle + 1
           : 0;
       if (i < 6 || i % (i > 100 ? 12 : trace || index === 1 ? 2 : 4) === 0)
-        shots.push([capture(), 0.32, tail && (await tail.frame())]);
+        shots.push([capture(), 0.32, await tail?.frame()]);
       if (idle >= 2) {
         verifyContext?.();
-        if (index === 1 && !existing) assert(text.includes(repoName));
+        if (index === 1 && !existing && !prepared)
+          assert(text.includes(repoName));
         shots.push([
           capture(),
           index === 1 ? 12 : prompt.includes("assess") ? 10 : 6,
-          tail && (await tail.frame()),
+          await tail?.frame(),
         ]);
         // Status can appear once the opening command is running. For later
         // turns the post-turn snapshot is only accurate at completion.

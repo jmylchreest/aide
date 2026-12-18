@@ -25,6 +25,19 @@ Set `CHROME` to use an installed Chromium executable. Each completed run goes in
 | [Hello AIDE](examples/aide-new-project.yaml)       | A shorter, model-free adaptation of Demo 1. Requires Git and the AIDE CLI on PATH.                                                                                            |
 | [First retry](examples/aide-existing-project.yaml) | A shorter, model-free adaptation of Demo 2. Uses the local v0.2.5 tag, Go 1.27.5 or newer and GNU sed. The small fix illustrates the first-delay bound in a disposable clone. |
 
+## Ask Codex about Loom
+
+[The chat example](examples/loom-chat.yaml) opens with Maya asking Codex to remember how she likes reviews. In a new chat she asks the same question as Sam. Each has a disposable home and a separate copy of the same project rules and team guide. Only Maya saves a personal decision. The final chapter reads it back in a shell so a script can reuse it.
+
+Follow the [live setup](../hello-aide/README.md) and install jq. Live mode uses your signed-in Codex account and consumes model usage. The two profiles separate local state. Both use the same login. Use `--take` with the printed capture directory to edit the film without making new requests.
+
+```sh
+bun run record examples/loom-chat.yaml --live
+aide decision --layer=personal list --format=json | jq -r '.[].content'
+```
+
+The CLI line prints all personal decisions in the current profile. The demo starts with an empty personal store. Edit `variables` to change the questions and the example rules. The [producer](../hello-aide/loom-chat.cjs) checks the actual decision scopes, the fresh conversation and the CLI output before publishing. Review both replies for accuracy. For a walkthrough without model usage, run [the CLI example](examples/loom.yaml).
+
 ## Record the full AIDE demos
 
 [Build a Rust service](examples/live-new.yaml) follows seven chapters from an empty workspace through a live Codex session, independent Rust and HTTP checks and a handoff to OpenCode in another clone. [Fix a retry bug](examples/live-existing.yaml) follows five chapters of a Codex investigation, including a failing regression test, a fresh session and the passing test.
