@@ -148,7 +148,8 @@
   margin-top: 20px;
 }
 .turn-notebook nav {
-  max-height: 65vh;
+  position: relative;
+  max-height: clamp(12rem, 36vh, 30rem);
   overflow: auto;
 }
 .sessions .turn-notebook button {
@@ -251,7 +252,4 @@
 .sessions .turn-controls button:disabled {
   opacity: 0.4;
   cursor: default;
-}
-.turn-notebook nav {
-  position: relative;
 }

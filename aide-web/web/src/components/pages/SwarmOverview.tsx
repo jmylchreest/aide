@@ -54,7 +54,7 @@ function IntegrationPanel({ record }: { record: Integration }) {
         Integration into <code>{record.target}</code>
       </h3>
       <div className="flex flex-col md:flex-row items-stretch md:items-center">
-        <div className="md:w-[42%] min-w-0">
+        <div className="md:w-[46%] min-w-0">
           {workers.map((worker, i) => {
             const included = worker.inclusion === "included";
             return (
@@ -73,8 +73,8 @@ function IntegrationPanel({ record }: { record: Integration }) {
                     {worker.agent}
                   </div>
                   <code
-                    title={worker.branch}
-                    className="text-aide-text-muted text-xs truncate block"
+                    title={worker.branch + " · " + worker.commit}
+                    className="text-aide-text-muted text-xs block break-all"
                   >
                     {worker.branch} · {worker.commit.slice(0, 8)}
                   </code>
