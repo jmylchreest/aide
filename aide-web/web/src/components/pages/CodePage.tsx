@@ -3,7 +3,8 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
 import { FilterBar } from "../shared/FilterBar";
 import { Inspector } from "../shared/Inspector";
-import { neighbors, matchFields } from "@/lib/review";
+import { SymbolFlow } from "./SymbolFlow";
+import { matchFields } from "@/lib/review";
 import type { SurveyCallGraph } from "@/lib/types";
 import { Badge } from "../shared/ExpandableCard";
 import { CodeViewer } from "../shared/CodeViewer";
@@ -312,33 +313,6 @@ function SymbolDetail({
       clearTimeout(timer);
     };
   }, [project, row.name, row.line, row.file]);
-  const calls = neighbors(
-    row.name,
-    (graph?.edges ?? []).filter((e) => e.kind === "call"),
-  );
-  function column(title: string, list: string[]) {
-    return (
-      <div>
-        <small>
-          {title} · {list.length}
-        </small>
-        {list.map((name) => {
-          const n = graph?.nodes?.find((node) => node.name === name);
-          return n?.file ? (
-            <button
-              key={name}
-              title={n.file + ":" + n.line}
-              onClick={() => openViewer(n.file, n.line, n.name)}
-            >
-              {name}
-            </button>
-          ) : (
-            <span key={name}>{name}</span>
-          );
-        })}
-      </div>
-    );
-  }
   return (
     <>
       <div className="flex gap-2 items-center flex-wrap">
@@ -362,13 +336,7 @@ function SymbolDetail({
       ) : !graph ? (
         <p>Loading relationships…</p>
       ) : (
-        <div className="symbol-map">
-          {column("Callers", calls.incoming)}
-          <b>→</b>
-          <strong>{row.name}</strong>
-          <b>→</b>
-          {column("Calls", calls.outgoing)}
-        </div>
+        <SymbolFlow graph={graph} openViewer={openViewer} />
       )}
       <Link
         className="text-aide-accent text-sm"
