@@ -50,3 +50,11 @@ bun run check
 bunx vitest run
 bun run build
 ```
+
+## Long conversations
+
+The notebook shows 24 entries per page and keeps the original entry numbers when filtering. Search matches words across available prompts, answers, model names, record kinds and tool names. Text omitted during export is unavailable for search.
+
+Enter a number in the jump field and press Enter to open that entry. The histogram opens the first turn in the chosen interval. Both actions clear the search. The histogram and usage totals cover the entire loaded conversation, including pages outside the current view. Background records appear in the index and stay out of the turn histogram.
+
+The displayed range counts loaded entries. It cannot establish how many older responses the host still retains. Live selection follows a turn ID when available, so earlier arrivals can renumber entries without replacing the selected turn.
