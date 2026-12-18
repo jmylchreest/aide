@@ -3,12 +3,13 @@ import type { ObserveBatchEvent } from "../core/read-tracking.js";
 import type { V2Event } from "./v2-types.js";
 
 function key(value: unknown) {
-  return typeof value === "string" &&
-    value.length <= 512 &&
-    value.trim() === value &&
-    !/[\x00-\x1f]/.test(value)
-    ? value
-    : "";
+  if (typeof value !== "string" || value.length > 512 || value.trim() !== value) {
+    return "";
+  }
+  for (const char of value) {
+    if (char.charCodeAt(0) < 32) return "";
+  }
+  return value;
 }
 
 /** Scoped to one plugin location. Pin the prompt at step start so a queued

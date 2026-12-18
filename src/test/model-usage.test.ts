@@ -295,3 +295,16 @@ it("pins v2 tool ownership across a queued prompt and drops it after consumption
   meter.clear("session");
   expect(meter.current("session")).toBeUndefined();
 });
+
+it("rejects control characters in OpenCode keys and keeps printable IDs", async () => {
+  const { OpenCodeMeter } = await import("../opencode/meter.js");
+  const meter = new OpenCodeMeter();
+  for (const id of ["a\0b", "a\nb", "a\x1fb", " a", "a".repeat(513)]) {
+    meter.prompt("session", id);
+    expect(meter.current("session")).toBeUndefined();
+  }
+  for (const id of ["a b", "café", "a".repeat(512)]) {
+    meter.prompt("session", id);
+    expect(meter.current("session")).toBe(id);
+  }
+});
