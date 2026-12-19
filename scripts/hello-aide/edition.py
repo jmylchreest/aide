@@ -28,7 +28,7 @@ cues = {
     7: [
         "A busy server can make the downloader wait between attempts.",
         "Follow the shared client.",
-        "Codex finds four callers. A shared change would affect them all.",
+        "The downloader, updater and dashboard share the retry code.",
         "Check the other callers first.",
     ],
     8: [
@@ -44,8 +44,8 @@ cues = {
         "The notes explain the design.",
     ],
     11: [
-        "Can a request get through without valid credentials?",
-        "Codex confirms an authentication issue and a process left running by tests.",
+        "Does authentication run before the server checks the query?",
+        "A malformed request gets 400 before authentication. A failed test can leave the service running.",
         "Check both fixes.",
         "The service rejects invalid requests and keeps going after a timeout.",
         "Both findings are resolved.",

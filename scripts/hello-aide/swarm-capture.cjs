@@ -165,16 +165,16 @@ async function go() {
     "Use the AIDE swarm skill with two workers to turn this into a daily orders report. Flag bad rows and duplicates, and show net sales after refunds by currency. Merge here on feature/daily-report, test it and show me the report for orders.csv. Keep it local.";
   fs.writeFileSync(dir + "/request.txt", prompt);
   const frames = [{ left: cli(), seconds: 1 }];
-  for (const part of prompt.match(/.{1,4}/g)) {
-    remote("send-text", part);
-    await delay(95);
-    frames.push({ left: cli(), seconds: 0.19 });
-  }
+  await require("./typing.cjs")(remote, prompt, (seconds) =>
+    frames.push({ left: cli(), seconds }),
+  );
   frames.at(-1).seconds += 4;
   fs.writeFileSync(dir + "/intro.json", JSON.stringify(frames));
   enter();
   await p.goto(url);
   const log = dir + "/trace.jsonl";
+  let parent = "",
+    wide = false;
   let last = "",
     idle = 0;
   for (let i = 0; i < 360; i++) {
@@ -183,14 +183,34 @@ async function go() {
     if (i % 6 === 0) console.log("Sample", i);
     if (fs.existsSync(root + "/stop")) break;
     try {
-      if (i % 18 === 0) {
-        await p.reload();
-        await delay(450);
+      // This fixture starts empty. Pin the one orchestrator once the workers appear.
+      if (!parent) {
+        const session = p
+          .locator("button[title]")
+          .filter({ hasText: /^[a-f0-9]{8}…[a-f0-9]{8}/ })
+          .first();
+        if (await session.count()) {
+          const id = await session.getAttribute("title");
+          await session.click();
+          await p.getByText(id, { exact: true }).first().waitFor();
+          parent = id;
+        }
+      }
+      if (
+        parent &&
+        !wide &&
+        (await p.getByText(/^(?:[3-9]|10) of 10 tasks done$/).count())
+      ) {
+        await p.setViewportSize({ width: 1600, height: 900 });
+        await delay(400);
+        wide = true;
       }
       const body = await p.locator("body").innerText();
       const obj = {
         i,
         time: Date.now(),
+        parent,
+        wide,
         t,
         body,
         left: cli(),
@@ -209,6 +229,7 @@ async function go() {
       last = t;
     } catch (e) {
       console.warn(e.message);
+      parent = "";
       await p
         .goto(url, { waitUntil: "domcontentloaded", timeout: 12000 })
         .catch(() => {});
@@ -216,14 +237,12 @@ async function go() {
   }
   // Read only what the orchestrator actually submitted.
   git("bundle", "create", dir + "/orders.bundle", "--all");
-  const session = p.getByText(/^[0-9a-f]{8}…[0-9a-f]{8}/).first();
-  if (await session.count()) {
-    await session.click();
-    const panel = p.getByRole("region", { name: "Integration" });
-    await panel.waitFor({ timeout: 5000 }).catch(() => {});
-    if (await panel.isVisible())
-      await panel.screenshot({ path: dir + "/integration.png" });
-  }
+  assert(
+    parent && (await p.locator("body").innerText()).includes(parent),
+    "No selected swarm session",
+  );
+  const panel = p.getByRole("region", { name: "Integration" });
+  await panel.screenshot({ path: dir + "/integration.png" });
   console.log("Review the trace before selecting frames. Fixture:", repo);
 }
 go()

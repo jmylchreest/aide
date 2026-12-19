@@ -8,13 +8,27 @@ const trace = fs
   .trim()
   .split("\n")
   .map(JSON.parse);
+const final = trace.findLast(
+  (a) =>
+    a.body.includes("Reported checks passed") &&
+    a.body.includes("10 of 10 tasks done") &&
+    (a.body.match(/On feature\/daily-report/g) || []).length === 2,
+);
 if (
-  !trace[86]?.t.includes("1794d1b") ||
-  !trace[62]?.body.includes("10 of 10 tasks done")
+  !final?.parent ||
+  !final.body.includes(final.parent) ||
+  !final.body.includes("bdce0a9") ||
+  !final.t.includes("100.00")
 )
   throw Error(
-    "This cut list is specific to the reviewed December take. Review the new trace and update the frame selections first.",
+    "Review the new take and confirm both branches before selecting frames",
   );
+function board(i) {
+  const a = trace[i];
+  if (a.parent !== final.parent || !a.body.includes(final.parent))
+    throw Error("Session changed during recording");
+  return a;
+}
 const intro = JSON.parse(fs.readFileSync(d + "intro.json"));
 const plan = yaml.parse(
   fs.readFileSync(__dirname + "/daily-report.yaml", "utf8"),
@@ -52,62 +66,83 @@ scene(
   0,
   "cli",
   "One worker checks the rows. The other calculates net sales by currency.",
-  cli(10, 6),
+  cli(9, 6),
 );
 end(0);
 for (const [i, t] of [
+  [39, "Codex starts one worker for CSV validation and one for the report."],
   [
-    23,
-    "The validation worker starts testing while the totals worker is still designing.",
+    44,
+    "A duplicate and an invalid amount should leave £100 and €45 in net sales.",
   ],
-  [39, "Validation moves into development. Totals is writing tests."],
 ]) {
-  const { left, right } = trace[i];
-  scene(1, "pair", t, [{ left, right, seconds: 5 }]);
+  const { left, right } = board(i);
+  scene(1, "pair", t, [{ left, right, seconds: 6 }]);
 }
 end(1);
 for (const [i, t] of [
-  [43, "Both workers now have tests."],
-  [46, "Totals moves ahead to verification."],
-  [53, "Totals finishes first. Validation is still checking its code."],
-  [62, "All ten tasks are complete. The branches still need to be merged."],
+  [54, "Each worker is implementing its part of the report."],
+  [63, "Both have reached verification."],
+  [
+    67,
+    "Reporting moves on to documentation while validation finishes checking the CSV reader.",
+  ],
+  [72, "All ten tasks are done. Are both commits on the feature branch yet?"],
 ]) {
+  const a = board(i);
+  if (!a.wide) throw Error("Expected wide session view");
   scene(2, "web", t, [
     {
-      left: frame(
-        d + "images/" + trace[i].right + ".png",
-        "crop=712:350:200:326",
-      ),
-      seconds: 4.5,
+      left: frame(d + "images/" + a.right + ".png", "crop=1188:568:404:48"),
+      seconds: 5,
     },
   ]);
 }
 end(2);
-scene(3, "cli", "Codex checks both branches before merging them.", cli(71, 5));
+scene(
+  3,
+  "cli",
+  "Codex checks both workers’ changes before integrating them.",
+  cli(81, 6),
+);
+scene(
+  3,
+  "integration",
+  "AIDE has both worker commits. Git has yet to confirm them on the branch.",
+  [
+    {
+      left: frame(
+        d + "images/" + board(84).right + ".png",
+        "crop=1190:760:404:58",
+      ),
+      seconds: 6,
+    },
+  ],
+);
 scene(
   3,
   "proof",
-  "Git shows both merges on feature/daily-report. All nine tests pass.",
+  "Git shows both contributions on feature/daily-report. The combined tests pass.",
   [{ left: frame(d + "proof.png"), seconds: 8 }],
 );
 scene(
   3,
   "integration",
-  "AIDE verifies both worker commits against the feature branch.",
-  [{ left: frame(d + "integration.png", "crop=1130:550:404:232"), seconds: 7 }],
+  "The same session now shows all ten tasks, both commits and the test result.",
+  [
+    {
+      left: frame(d + "images/" + final.right + ".png", "crop=1190:760:404:58"),
+      seconds: 9,
+    },
+  ],
 );
 end(3);
-scene(
-  4,
-  "cli",
-  "Codex confirms the local merge and the test result.",
-  cli(81, 4.5),
-);
+scene(4, "cli", "Codex reports the results on the feature branch.", cli(94, 5));
 scene(
   4,
   "cli",
   "Four orders count. One duplicate and one invalid amount are skipped. Net sales are £100 and €45.",
-  cli(86, 10),
+  [{ left: final.left, seconds: 10 }],
 );
 end(4);
 fs.writeFileSync(d + "film.yaml", yaml.stringify(plan));
