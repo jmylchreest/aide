@@ -102,7 +102,9 @@ function conversation(key: string, reader: Reader, events: ObserveEventItem[]) {
   const seen = new Map<string, string>();
   let latestStep = 0,
     snapshotTime = 0;
-  for (const event of events) {
+  for (const event of events
+    .slice()
+    .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp))) {
     const a = event.attrs!;
     const time = Date.parse(event.timestamp);
     if (!Number.isFinite(time)) continue;
@@ -170,6 +172,13 @@ function conversation(key: string, reader: Reader, events: ObserveEventItem[]) {
         ? (turn.cost ?? 0) + cost
         : undefined;
     const model = [a.provider, a.model].filter(Boolean).join("/");
+    (turn.requests ??= []).push({
+      usage: values,
+      cost,
+      model,
+      reasoning: counter(a.reasoning_output_tokens),
+      effort: a.reasoning_effort,
+    });
     if (model)
       turn.model =
         turn.model && turn.model !== model ? "Multiple models" : model;

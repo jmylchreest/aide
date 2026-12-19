@@ -72,3 +72,20 @@ it("retains cost differences at session level and leaves unlinked responses out 
   expect(accounting(session).pricedGap).toBeCloseTo(0.000132, 8);
   expect(session.turns[0]).toMatchObject({ kind: "unlinked", cost: 0.000528 });
 });
+
+it("orders requests and keeps missing costs distinct from zero", () => {
+  const earlier = entry("a", 0);
+  earlier.timestamp = "2026-12-18T11:59:50Z";
+  const later = entry("b", 20);
+  Object.assign(later.attrs, {
+    cost_usd: undefined,
+    reasoning_effort: "high",
+    reasoning_output_tokens: "5",
+  });
+  const [session] = sessionsFromEvents([later, earlier, later]);
+  expect(session.turns[0].cost).toBeUndefined();
+  expect(session.turns[0].requests).toMatchObject([
+    { cost: 0 },
+    { effort: "high", reasoning: 5, usage: [0, 20, 0, 0] },
+  ]);
+});

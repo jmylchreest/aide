@@ -308,3 +308,26 @@ it("rejects control characters in OpenCode keys and keeps printable IDs", async 
     expect(meter.current("session")).toBe(id);
   }
 });
+
+it("associates explicit Codex effort with its turn only", () => {
+  const dir = mkdtempSync(join(tmpdir(), "aide-effort-"));
+  try {
+    const file = join(dir, "transcript.jsonl");
+    const usage = (turn_id: string) => ({
+      type: "token_usage_record",
+      payload: { thread_id: "s", turn_id, response_id: turn_id, usage: { reasoning_output_tokens: 3 } },
+    });
+    const rows = [
+      { type: "turn_context", payload: { turn_id: "one", effort: "high" } },
+      usage("one"),
+      { type: "event_msg", payload: { type: "task_started", turn_id: "two" } },
+      { type: "response_item", payload: { type: "configuration_update", reasoning: { effort: "medium" } } },
+      usage("two"), usage("three"),
+    ];
+    writeFileSync(file, rows.map(r => JSON.stringify(r)).join("\n")+"\n");
+    const result = collectTranscriptUsage(file, "codex", "s");
+    expect(result.events.map(e=>e.attrs?.reasoning_effort)).toEqual(["high","medium",undefined]);
+  } finally {
+    rmSync(dir, {recursive:true,force:true});
+  }
+});

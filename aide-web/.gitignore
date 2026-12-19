@@ -1,2 +1,3 @@
 .aide/
 web/node_modules/
+__pycache__/

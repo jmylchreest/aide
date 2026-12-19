@@ -206,6 +206,36 @@ export function codexUsageEvent(
   return result;
 }
 
+// Read configuration in transcript order. Effort is a setting, never inferred
+// from reasoning tokens. Only join to usage with a matching turn ID.
+function codexReader(session: string) {
+  let active: string | undefined;
+  const efforts = new Map<string, string>();
+  return (row: unknown) => {
+    const entry = object(row);
+    const p = object(entry?.payload);
+    if (entry?.type === "event_msg" && p?.type === "task_started")
+      active = id(p.turn_id) ? p.turn_id : undefined;
+    if (entry?.type === "event_msg" &&
+        (p?.type === "task_complete" || p?.type === "turn_aborted")) {
+      if (id(p.turn_id)) efforts.delete(p.turn_id);
+      if (!p.turn_id || active === p.turn_id) active = undefined;
+    }
+    const owner = id(p?.turn_id) ? p.turn_id : active;
+    const effort = entry?.type === "turn_context" ? p?.effort :
+      entry?.type === "response_item" && p?.type === "configuration_update"
+        ? object(p.reasoning)?.effort : undefined;
+    if (owner && typeof effort === "string" &&
+        /^(none|minimal|low|medium|high|xhigh|max)$/.test(effort))
+      efforts.set(owner, effort);
+
+    const next = codexUsageEvent(row, session);
+    const setting = efforts.get(next?.attrs?.turn_id ?? "");
+    if (next?.attrs && setting) next.attrs.reasoning_effort = setting;
+    return next;
+  };
+}
+
 export function openCodeUsageEvent(
   partValue: unknown,
 ): ObserveBatchEvent | null {
@@ -293,26 +323,23 @@ export function collectTranscriptUsage(
     text = end < 0 ? "" : text.slice(0, end);
     const lines = text.split("\n");
     result.status = "partial";
-    for (let i = lines.length - 1; i >= 0; i--) {
+    const readEvent = host === "codex" ? codexReader(session) :
+      (row: unknown) => claudeUsageEvent(row, session);
+    let total = 0;
+    for (let i = 0; i < lines.length; i++) {
       if (!lines[i].trim()) continue;
       try {
-        const row: unknown = JSON.parse(lines[i]);
-        const next =
-          host === "codex"
-            ? codexUsageEvent(row, session)
-            : claudeUsageEvent(row, session);
-        if (next) {
-          if (result.events.length === maxEvents) {
-            result.limited = true;
-            break;
-          }
-          result.events.push(next);
-        }
+        const next = readEvent(JSON.parse(lines[i]));
+        if (next) result.events[total++ % maxEvents] = next;
       } catch {
         result.malformed++;
       }
     }
-    result.events.reverse();
+    if (total > maxEvents) {
+      // Rotate the bounded buffer back into chronological order.
+      result.events.push(...result.events.splice(0, total % maxEvents));
+      result.limited = true;
+    }
   } catch {
     /* Missing, unreadable or unsupported source stays unavailable. */
   } finally {

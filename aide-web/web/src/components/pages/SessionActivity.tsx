@@ -1,3 +1,4 @@
+import { ToolFootprint } from "./TurnDetails";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useObserveEvents } from "@/hooks/useObserveEvents";
@@ -109,6 +110,15 @@ export function SessionActivity({
         detail={(e) => (
           <>
             <h3>{e.name}</h3>
+            {e.kind === "tool_call" &&
+              /^\d+$/.test(e.attrs?.payload_bytes ?? "") &&
+              Number.isSafeInteger(Number(e.attrs?.payload_bytes)) && (
+                <ToolFootprint
+                  results={[
+                    { name: e.name, bytes: Number(e.attrs?.payload_bytes) },
+                  ]}
+                />
+              )}
             <p>
               {[
                 e.category,
