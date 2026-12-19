@@ -2,7 +2,7 @@ name: Build and Release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
   schedule:
     - cron: 47 3 * * *
   workflow_dispatch:
@@ -21,6 +21,7 @@ jobs:
   # Prepare version information
   prepare:
     name: Prepare
+    if: github.event.deleted != true
     runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -39,12 +40,13 @@ jobs:
         run: |
           set -euo pipefail
           SHOULD_SKIP=false
+          stable_tag='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 
           # Recovery uses the workflow on the dispatched branch and the original
           # release assets. It must not rebuild or replace an existing release.
           RECOVER_NPM=false
           if [[ -n "$RECOVER_NPM_TAG" ]]; then
-            if [[ ! "$RECOVER_NPM_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            if [[ ! "$RECOVER_NPM_TAG" =~ $stable_tag ]]; then
               echo '::error::Recovery requires an existing stable release tag such as v0.2.1.'
               exit 1
             fi
@@ -54,16 +56,21 @@ jobs:
             SHOULD_SKIP=true
             VERSION="${RECOVER_NPM_TAG#v}"
             VERSION_TAG="$RECOVER_NPM_TAG"
-          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            if [[ "$GITHUB_EVENT_NAME" != push || ! "$GITHUB_REF_NAME" =~ $stable_tag ]]; then
+              echo '::error::Stable publication requires a pushed tag such as v0.3.0.'
+              exit 1
+            fi
             IS_RELEASE=true
             # Strip 'v' prefix from tag: v1.2.3 -> 1.2.3
             VERSION="${GITHUB_REF_NAME#v}"
             VERSION_TAG="${GITHUB_REF_NAME}"
+            python3 .github/scripts/release_assets.py "$VERSION" --check-manifests
           else
             IS_RELEASE=false
 
             # For main branch builds, check if this commit already has a release tag
-            if [[ "${{ github.ref }}" == refs/heads/main ]]; then
+            if [[ "$GITHUB_REF" == refs/heads/main ]]; then
               EXISTING_TAG=$(git tag --points-at HEAD | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
               if [[ -n "$EXISTING_TAG" ]]; then
                 echo "Commit already has release tag $EXISTING_TAG, skipping build"
@@ -117,7 +124,6 @@ jobs:
             fi
           fi
 
-  # Run tests
         env:
           GH_TOKEN: ${{ github.token }}
           RECOVER_NPM_TAG: ${{ inputs.recover_npm_tag }}
@@ -561,23 +567,12 @@ jobs:
           AIDE_TEST_GRAMMAR_VERSION: ${{ steps.gversion.outputs.tag }}
         run: go test ./pkg/code -run '^TestGrammarPacks$' -count=1
 
-      - name: Generate grammar checksums
-        working-directory: dist
-        run: |
-          if command -v sha256sum &>/dev/null; then
-            sha256sum aide-grammar-* > grammar-checksums-${{ matrix.os_name }}-${{ matrix.arch }}.txt
-          else
-            shasum -a 256 aide-grammar-* > grammar-checksums-${{ matrix.os_name }}-${{ matrix.arch }}.txt
-          fi
-
       - name: Upload grammar artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: grammars-${{ matrix.os_name }}-${{ matrix.arch }}
-          path: |
-            dist/aide-grammar-*
-            dist/grammar-checksums-*.txt
-          if-no-files-found: warn
+          path: dist/aide-grammar-*.tar.gz
+          if-no-files-found: error
           retention-days: 1
           compression-level: 9
 
@@ -600,12 +595,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
 
-      - name: Install dependencies
-        run: bun install
-
-      - name: Build TypeScript
-        run: bun run build
-
+      # CI already type-checked the project. The plugin ships TypeScript source.
       - name: Prepare OpenCode plugin package
         run: bun packages/opencode-plugin/scripts/copy-src.mjs
 
@@ -774,27 +764,10 @@ jobs:
         with:
           path: artifacts
 
-      - name: Exclude validation-only artifacts
-        run: rm -rf artifacts/ci-*
-      - name: Prepare release assets
-        run: |
-          mkdir -p release
-          # Copy aide binaries (exclude aide-web dirs matched by aide-*)
-          for dir in artifacts/aide-*/; do
-            [[ "$dir" == artifacts/aide-web-* ]] && continue
-            cp "$dir"/* release/ 2>/dev/null || true
-          done
-          # Copy aide-web binaries
-          for dir in artifacts/aide-web-*/; do
-            cp "$dir"/* release/ 2>/dev/null || true
-          done
-          # Copy grammar pack archives (.tar.gz)
-          for dir in artifacts/grammars-*/; do
-            cp "$dir"/aide-grammar-* release/ 2>/dev/null || true
-          done
-          # Copy npm tarball
-          cp artifacts/npm-package/*.tgz release/ 2>/dev/null || true
-          ls -la release/
+      - name: Verify and stage all release assets
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: python3 .github/scripts/release_assets.py "$VERSION"
 
       - name: Generate checksums
         working-directory: release
@@ -810,6 +783,7 @@ jobs:
           draft: false
           prerelease: false
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             release/aide-*
             release/jmylchreest-aide-plugin-*.tgz
@@ -1027,25 +1001,10 @@ jobs:
         with:
           path: artifacts
 
-      - name: Exclude validation-only artifacts
-        run: rm -rf artifacts/ci-*
-      - name: Prepare release assets
-        run: |
-          mkdir -p release
-          # Copy aide binaries
-          for dir in artifacts/aide-*/; do
-            cp "$dir"/* release/ 2>/dev/null || true
-          done
-          # Copy aide-web binaries
-          for dir in artifacts/aide-web-*/; do
-            cp "$dir"/* release/ 2>/dev/null || true
-          done
-          # Copy grammar pack archives (.tar.gz)
-          for dir in artifacts/grammars-*/; do
-            cp "$dir"/aide-grammar-* release/ 2>/dev/null || true
-          done
-          cp artifacts/npm-package/*.tgz release/ 2>/dev/null || true
-          ls -la release/
+      - name: Verify and stage all release assets
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: python3 .github/scripts/release_assets.py "$VERSION" --snapshot
 
       - name: Generate checksums
         working-directory: release
@@ -1074,7 +1033,8 @@ jobs:
             **Commit:** ${{ github.sha }}
             **Built:** ${{ github.event.head_commit.timestamp }}
 
-            This release is automatically updated with each push to main.
+            Scheduled builds refresh this snapshot when main changes.
+          fail_on_unmatched_files: true
           files: |
             release/aide-*
             release/jmylchreest-aide-plugin-*.tgz

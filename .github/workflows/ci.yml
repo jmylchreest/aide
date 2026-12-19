@@ -46,6 +46,16 @@ jobs:
       - name: Lint
         run: bun run lint
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-typescript
+          path: dist
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Test release checks
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+
       - name: Resolver guards
         run: bun run scripts/check-resolver-guards.ts
 
@@ -118,7 +128,11 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: aide/go.mod
-          cache-dependency-path: aide/go.sum
+          # Keep race-instrumented objects separate from ordinary builds.
+          cache-dependency-path: |
+            go.work
+            aide/go.mod
+            aide/go.sum
 
       - name: Download dependencies
         run: go mod download
@@ -174,7 +188,11 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: aide-web/go.mod
-          cache-dependency-path: aide-web/go.sum
+          # Keep race-instrumented objects separate from ordinary builds.
+          cache-dependency-path: |
+            go.work
+            aide-web/go.mod
+            aide-web/go.sum
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -201,6 +219,18 @@ jobs:
 
       - name: Run tests
         run: go test -v -race ./...
+
+      - name: Build and verify dashboard with the tested frontend
+        run: |
+          go build -ldflags "-s -w" -o ../bin/aide-web ./cmd/aide-web
+          ../bin/aide-web --help
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-aide-web-linux-amd64
+          path: bin/aide-web
+          if-no-files-found: error
+          retention-days: 1
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -232,9 +262,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: bufbuild/buf-setup-action@a47c93e0b1648d5651a065437926377d060baa99 # v1
+      - uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
         with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
+          setup_only: true
 
       - name: buf lint
         working-directory: aide
@@ -250,18 +280,8 @@ jobs:
   build:
     name: Build
     runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
-    needs: [typescript, go, go-web]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: '24'
-          package-manager-cache: false
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
@@ -269,48 +289,35 @@ jobs:
           go-version-file: aide/go.mod
           cache-dependency-path: aide/go.sum
 
-      - name: Install Bun dependencies
-        run: bun install
-
-      - name: Build TypeScript
-        run: bun run build
-
-      - name: Build aide
+      - name: Build and verify CLI
+        working-directory: aide
         run: |
-          cd aide
           go build -ldflags "-s -w" -o ../bin/aide ./cmd/aide
+          ../bin/aide --help
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: ci-web-assets
-          path: aide-web/internal/webdist/build
-      - name: Build aide-web (Astro + Go)
+      # All three isolated harnesses exercise the same synthetic upgrade.
+      - name: Build upgrade fixture
+        working-directory: aide
         run: |
-          cd aide-web
-          go build -ldflags "-s -w" -o ../bin/aide-web ./cmd/aide-web
+          go build -ldflags "-s -w -X github.com/jmylchreest/aide/aide/internal/version.Version=0.2.2" \
+            -o ../bin/upgrade-candidate ./cmd/aide
 
-      - name: Verify binaries
-        run: |
-          ./bin/aide --help
-          ./bin/aide-web --help
-
-      - name: Upload aide binary
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ci-aide-linux-amd64
           path: bin/aide
+          if-no-files-found: error
           retention-days: 1
-          compression-level: 9
 
-      - name: Upload aide-web binary
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: ci-aide-web-linux-amd64
-          path: bin/aide-web
+          name: ci-upgrade-candidate
+          path: bin/upgrade-candidate
+          if-no-files-found: error
           retention-days: 1
-          compression-level: 9
 
   plugin-upgrades:
+    needs: build
     name: Plugin upgrade (${{ matrix.harness }})
     runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
     timeout-minutes: 15
@@ -331,10 +338,10 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.4.4'
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          go-version-file: aide/go.mod
-          cache-dependency-path: aide/go.sum
+          name: ci-upgrade-candidate
+          path: ${{ runner.temp }}/candidate
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
@@ -377,6 +384,7 @@ jobs:
           HARNESS: ${{ matrix.harness }}
         run: |
           args=(--harness "$HARNESS"
+                --candidate-binary "$RUNNER_TEMP/candidate/upgrade-candidate"
                 --old-binary "$RUNNER_TEMP/aide-baseline/aide-linux-amd64"
                 --report-dir "$RUNNER_TEMP/aide-upgrade-report")
           case "$HARNESS" in
@@ -396,7 +404,7 @@ jobs:
   integration:
     name: Integration Tests
     runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
-    needs: build
+    needs: [build, typescript, go, go-web]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -409,17 +417,13 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
 
-      - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version-file: aide/go.mod
-          cache-dependency-path: aide/go.sum
-
       - name: Install dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
 
-      - name: Build TypeScript
-        run: bun run build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ci-typescript
+          path: dist
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
