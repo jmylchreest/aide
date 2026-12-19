@@ -63,7 +63,9 @@ To correct a released chapter, put the corrected Markdown under `errata/<version
 
 ## Publish a release
 
-Push a stable tag such as `v1.2.3` with the usual release process. The Pages workflow checks out the site from main with full history and uses the pinned Colophon setup action. It builds the manual on stable tag pushes and changes to the site. A manual deployment also picks up any missing tags. No snapshot commit is needed.
+Push a stable tag such as `v1.2.3` with the usual release process. Pages accepts deployments from `main` only. Site changes on `main` deploy immediately. After a successful tag build, the Pages workflow runs from `main` and checks whether the live site already includes the same checkout and stable tags. If the earlier build missed the tag, or the live revision is unavailable, it rebuilds all editions with full Git history.
+
+To force a rebuild, run **Deploy Documentation** on `main` manually. No snapshot commit is needed.
 
 The last Docusaurus release, `v0.2.5`, supplies the list of previously published versions. For each release, `site.ts` reads `docs/manual/` from the corresponding Git tag with `git archive`. Older tags use `docs/docs/`. The original tags contain Docusaurus frontmatter such as `slug: /` that Colophon's Git reader rejects. The build converts those files into Colophon revisions in the ignored staging directory and runs `colophon docs plan` before rendering.
 

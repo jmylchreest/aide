@@ -3,29 +3,42 @@ name: Deploy Documentation
 on:
   push:
     branches: [main]
-    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
     paths:
       - "docs/**"
       - "contrib/fonts/**"
       - ".github/workflows/docs.yml"
+  # Pages accepts main only. workflow_run uses the default branch even when
+  # the upstream build ran on a tag. Never check out the triggering ref.
+  workflow_run:
+    workflows: ["Build and Release"]
+    types: [completed]
   workflow_dispatch:
 
 permissions: {}
 
 # Allow only one concurrent deployment
 concurrency:
-  group: pages
+  # A skipped snapshot or failed release must not displace a pending site push.
+  group: >-
+    ${{ github.event_name == 'workflow_run' &&
+        (github.event.workflow_run.event != 'push' || github.event.workflow_run.conclusion != 'success')
+        && github.run_id || 'pages' }}
   cancel-in-progress: false
 
-# Trusted pushes/schedules/dispatches use ephemeral homelab ARC runners.
-# Pull requests stay on GitHub-hosted runners; no fork code runs in the homelab.
 jobs:
   build:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.conclusion == 'success'))
+    outputs:
+      published: ${{ steps.edition.outputs.published }}
     permissions:
       contents: read
       pages: read
     name: Build Documentation
-    runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
+    runs-on: lab-ubuntu-24.04
     defaults:
       run:
         working-directory: docs
@@ -37,35 +50,62 @@ jobs:
           ref: main
           persist-credentials: false
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-
-      - name: Install Colophon
-        uses: jmylchreest/colophon@d1cdef5927ae59bd0487b30b77fafc2077d7b32f # v0.0.49
-        with:
-          version: v0.0.49
-
       - name: Read the Pages URL
         id: pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
 
-      - name: Build and check all editions
+      - name: Check for an identical deployment
+        id: edition
+        shell: bash
         env:
           SITE_URL: ${{ steps.pages.outputs.base_url }}
-        run: bun run build
+        run: |
+          # A main push can race the tag. Compare both the checkout and the
+          # complete stable tag set used by site.ts, including backfilled tags.
+          {
+            git rev-parse HEAD
+            git tag --list --sort=refname --format='%(refname:short) %(objectname)' |
+              awk '/^v[0-9]+[.][0-9]+[.][0-9]+ /'
+          } | sha256sum | cut -d' ' -f1 > "$RUNNER_TEMP/docs-revision"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]] &&
+             curl -fsS --max-time 15 "${SITE_URL%/}/docs/revision.txt" |
+               cmp -s - "$RUNNER_TEMP/docs-revision"; then
+            echo "This checkout and its manual editions are already live"
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Bun
+        if: steps.edition.outputs.published != 'true'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      - name: Install Colophon
+        if: steps.edition.outputs.published != 'true'
+        uses: jmylchreest/colophon@d1cdef5927ae59bd0487b30b77fafc2077d7b32f # v0.0.49
+        with:
+          version: v0.0.49
+
+      - name: Build and check all editions
+        if: steps.edition.outputs.published != 'true'
+        env:
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          bun run build
+          cp "$RUNNER_TEMP/docs-revision" .site/public/docs/revision.txt
 
       - name: Upload artifact
+        if: steps.edition.outputs.published != 'true'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:
           path: docs/.site/public
 
   deploy:
+    if: needs.build.outputs.published != 'true'
     permissions:
       pages: write
       id-token: write
     name: Deploy to GitHub Pages
     needs: build
-    runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
+    runs-on: lab-ubuntu-24.04
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
