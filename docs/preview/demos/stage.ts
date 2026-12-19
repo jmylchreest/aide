@@ -2,9 +2,9 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 
-const release = "demo-media-2026-12-19";
+const release = "demo-media-2026-12-19-swarm";
 const digest =
-  "4105be5678d0c4098b291e2a63d02a1905e431137f408169d47e11ebf4630bed";
+  "e6282a64be3f1ba79feb820a08afc02461341d0b83385cace224f6bfdb10f9b3";
 const url = `https://github.com/jmylchreest/aide/releases/download/${release}/demos.tar`;
 
 // Only the published player assets belong in a theme. Raw takes contain

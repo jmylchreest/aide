@@ -120,8 +120,8 @@
     "key": "swarm",
     "id": "demo-4",
     "title": "Two workers, one daily report",
-    "note": "Ask Codex to use AIDE Swarm. Follow two workers from separate worktrees to a tested daily sales report.",
-    "total": 87.167,
+    "note": "Ask Codex to use AIDE Swarm. Follow both workers in one session and check their commits and test results on the feature branch.",
+    "total": 105.042,
     "chapters": [
       {
         "title": "Can we trust today’s numbers?",
@@ -131,22 +131,22 @@
       {
         "title": "Two workers, two worktrees",
         "slug": "two-workers-two-worktrees",
-        "start": 23.167
+        "start": 27.542
       },
       {
         "title": "Who’s ready first?",
         "slug": "who-s-ready-first",
-        "start": 33.542
+        "start": 39.917
       },
       {
         "title": "What made it onto the branch?",
         "slug": "what-made-it-onto-the-branch",
-        "start": 51.917
+        "start": 60.292
       },
       {
         "title": "The daily report",
         "slug": "the-daily-report",
-        "start": 72.292
+        "start": 89.667
       }
     ]
   },
