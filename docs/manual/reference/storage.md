@@ -15,6 +15,10 @@ need a rollback option. To roll back, stop the new processes and restore that
 backup before starting the older binary; changes made after the backup will
 not be present. Replacing the executable alone does not downgrade the database.
 
+## Checkout analysis
+
+When a daemon serves linked worktrees, it keeps generated analysis under `.aide/memory/checkouts/<checkout-id>/`. Each checkout has separate code, findings and survey stores. Shared project memory stays with the project. Use the dashboard checkout selector to inspect the branch you are editing.
+
 ## Directory Structure
 
 ```

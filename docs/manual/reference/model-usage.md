@@ -4,11 +4,30 @@ Aide reports captured model usage alongside text estimates and recorded aide wor
 
 ## Where to see it
 
-Run `aide token stats --session=<full-session-id> --details` or add `--json` to inspect `accounting.model_usage`. In the Dashboard, open **Telemetry → Tokens → Accounting**. Overview has a compact model-usage link when evidence exists. Date/session filters apply to the same report in every view. The existing activity chart continues to show estimated result text; it is not a chart of model usage.
+Run `aide token stats --session=<full-session-id> --details` or add `--json` to inspect `accounting.model_usage`. In the Dashboard, open **Activity → Accounting → Accounting**. Overview has a compact model-usage link when evidence exists. Date/session filters apply to the same report in every view. The existing activity chart continues to show estimated result text; it is not a chart of model usage.
 
 The version 1 report contains `observations`, `conflicts`, `invalid`, and `by_source`. Each source group identifies its host, adapter source, optional model/provider, timing coverage and counters. Each available counter contains `tokens` and `observations`. For example, 1,234 input tokens over 1 of 2 recorded observations means the other observation has unknown input. It does not mean 50% of all model calls were captured. Absent fields mean unknown; reported zero remains zero. Some hosts substitute zero for missing provider data.
 
 An older server without `model_usage` reports unavailable data. A supported report with no observations means no usage was recorded for the selection, not zero consumption. Model/provider remain unknown when the source does not establish them. There is no cross-source grand total or inferred price.
+
+## Local session reports
+
+For a private review, run the exporter from a source checkout with Python 3.11 or newer. Replace the example project path with the checkout where you ran the assistant.
+
+```sh
+umask 077
+python3 aide-web/session_report.py --project /path/to/project --limit 5 > ~/aide-sessions.json
+```
+
+Open **Activity → Sessions → Open local report** and select the JSON file. The dashboard reads the file in the browser tab. Choose **Back to project** to resume live activity. The exporter reads local Codex, Claude Code and OpenCode records. The OpenCode v2 file reader assumes sequential turns. Use live turn IDs to investigate overlapping requests.
+
+By default the file omits prompts, responses, tool arguments and raw tool outputs. **Adding `--include-text` includes unredacted prompts, replies and tool input previews, including commands.** Keep the file private, outside Git, and delete it after review.
+
+## Reading the costs
+
+A host may report prices for individual requests, a session total, both or neither. A dash means unavailable. A reported zero may reflect an unpriced model. Host rates can differ from the invoice. The inspector keeps unexplained usage at session level. An incomplete turn can show individual request prices while its total is withheld.
+
+Tool results show measured text bytes where available. The inspector estimates one token per four bytes, rounded up. Enter a USD rate per million uncached tokens to estimate one inclusion of that text. The estimate stays out of the reported totals. Cache counters cover the whole request. They cannot tell you whether a particular tool result was cached.
 
 ## Collection by host
 
@@ -16,9 +35,11 @@ An older server without `model_usage` reports unavailable data. A supported repo
 | --- | --- | --- | --- |
 | Codex | `token_usage_record` rows from explicit Stop and later lifecycle-hook transcript paths | Per-response input, cache read/write, output, reasoning and reported total, when supplied | Versioned adapter for an observed runtime record shape; unsupported runtimes remain unavailable. Cumulative `thread_token_usage` and `token_count` snapshots are never summed. |
 | Claude Code | Assistant usage from explicit parent Stop and child SubagentStop transcript paths, with bounded later catch-up | Uncached input and cache read/write; combined input only when all components are present | Assistant output can be a response-start placeholder, so output is omitted. Transcripts can lag the latest turn. |
-| OpenCode | Observed `message.part.updated` events containing `step-finish` | Input/cache components, reasoning and separately labelled reported output | Message-level usage can omit earlier steps. Output/reasoning overlap varies by host version, so combined output stays unknown. |
+| OpenCode | OpenCode v2 step completion and session usage updates, or legacy `message.part.updated` events containing `step-finish` | Input/cache components, reasoning and separately labelled reported output | Message-level usage can omit earlier steps. Output/reasoning overlap varies by host version, so combined output stays unknown. |
 
 Transcript collection reads only the explicitly supplied regular file, at most the latest 4 MiB and 1,000 usage records per Stop. Partial lines are not imported. Later Stops can retry delayed records or failed writes. Claude child collection also reads the explicit SubagentStop path; an internal compaction child may report a path the host never creates. There is no transcript-directory discovery or historical backfill. A long turn, unsupported source or unseen subagent can leave gaps. The collector extracts counter and identity metadata; it does not persist prompts, responses, tool arguments or reasoning text. Collection is bounded but adds local file parsing and one batch write when records exist; it does not call a model.
+
+Codex can record the requested effort in turn context or configuration updates. The inspector displays it only when explicitly available. Reasoning tokens do not establish the selected effort.
 
 ## Late transcript writes
 

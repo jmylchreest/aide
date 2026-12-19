@@ -1,6 +1,6 @@
 # Built-in Skills
 
-AIDE ships with 24 built-in skills covering the full development lifecycle. Each skill is a markdown file that injects structured instructions when triggered.
+AIDE ships with 26 built-in skills covering the full development lifecycle. Each skill is a markdown file that injects structured instructions when triggered.
 
 ## Planning & Design
 
@@ -119,6 +119,10 @@ Spawns N parallel agents with SDLC pipeline per story using git worktrees.
 | **Triggers** | `swarm`, `parallel agents`, `spawn agents`, `multi-agent`    |
 | **Use when** | You have multiple independent stories to execute in parallel |
 
+### swarm-status
+
+Ask “what are the agents doing?” or “swarm status” to inspect the current orchestrator’s workers, recent tasks, messages and paused agents.
+
 ### autopilot
 
 Works autonomously until it has verified every task.
@@ -147,6 +151,10 @@ Performance profiling and optimization workflow.
 | **Use when** | Diagnosing and fixing performance issues                                 |
 
 ## Knowledge Management
+
+### reflect
+
+Ask “reflect on the session” to review repeated patterns in observed activity. The skill checks candidate patterns against the session and proposes useful ones for review.
 
 ### memorise
 

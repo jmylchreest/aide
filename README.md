@@ -46,9 +46,9 @@ Install pins the exact version in `opencode.json`; re-run it with `@latest` to u
 | **Code Index**      | Fast symbol search, call graphs, and references via tree-sitter                  |
 | **Static Analysis** | Detects complexity, coupling, secrets, and code duplication                      |
 | **Survey**          | Maps codebase structure: modules, entry points, tech stack, churn hotspots       |
-| **Skills**          | 23 built-in workflows triggered by natural language                              |
+| **Skills**          | 26 built-in workflows triggered by natural language                              |
 | **Swarm**           | Parallel agents with full SDLC pipelines (design, test, implement, verify, docs) |
-| **34 MCP Tools**    | Full programmatic access to all capabilities above                               |
+| **MCP tools**       | Search, record and inspect project context from your assistant                   |
 
 ## Get Started
 
@@ -164,7 +164,9 @@ aide version                              # Check binary version
 
 ## AIDE Dashboard
 
-Run the dashboard from your project directory to inspect project status, memories, decisions, findings and code search.
+Run the dashboard from your project directory. Select a checkout to inspect symbols, findings and survey results. Open **Sessions** to trace model requests and cache usage, or **Swarm** to follow workers through integration.
+
+[Watch the 57-second session walkthrough](https://jmylchreest.github.io/aide/demos/#turns) · [Dashboard guide](docs/manual/features/status-dashboard.md)
 
 ```bash
 aide dashboard
@@ -177,7 +179,7 @@ AIDE downloads the dashboard if needed and opens it in your browser. Run `aide d
 Full documentation: **[jmylchreest.github.io/aide](https://jmylchreest.github.io/aide/)**
 
 - [Architecture](https://jmylchreest.github.io/aide/docs/reference/architecture) — Layered design, hooks, MCP read/write separation
-- [MCP Tools](https://jmylchreest.github.io/aide/docs/reference/mcp-tools) — All 34 tools: memory, decisions, code, findings, survey, tasks, tokens
+- [MCP Tools](https://jmylchreest.github.io/aide/docs/reference/mcp-tools) — Memory, decisions, code, findings, survey, tasks and tokens
 - [CLI Reference](https://jmylchreest.github.io/aide/docs/reference/cli) — Full command reference
 - [Swarm Mode](https://jmylchreest.github.io/aide/docs/modes/swarm) — SDLC pipeline, worktrees, agent coordination
 - [Skills](https://jmylchreest.github.io/aide/docs/skills) — Built-in and custom skill reference

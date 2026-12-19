@@ -75,6 +75,8 @@ The orchestrator breaks work into independent stories. Each story should be:
 
 ### 3. Create Worktrees
 
+Choose the integration branch before starting workers. For example, start the run on `feature/payments` to integrate there. The orchestrator records the explicit target or defaults to its current branch. On a detached HEAD, choose a target first.
+
 Each story gets an isolated git worktree:
 
 ```
@@ -98,7 +100,9 @@ Each agent runs its SDLC pipeline independently. Agents can coordinate through:
 
 ### 5. Monitor
 
-Track progress through:
+Open **Coordination → Swarm** and select the orchestrator session. Follow worker tasks, messages and the integration record together. Keep the orchestrator session ID in worker instructions so task creation and integration refer to the same run. A worker completing a task does not establish that its commit reached the target branch.
+
+You can also inspect progress from the CLI:
 
 ```bash
 aide task list                    # All tasks with status
@@ -118,6 +122,7 @@ Or manually:
 
 ```bash
 git worktree list
+git switch feature/payments  # Use the integration branch chosen for your run
 git merge feat/story-auth
 git merge feat/story-payments
 git worktree remove .aide/worktrees/story-auth

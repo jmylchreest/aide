@@ -99,7 +99,7 @@ estimate is a live tokenizer call. Provider/runtime counters, when available,
 remain separately identified rather than combined with estimated text totals.
 
 Recorded tool results and hint injections can be viewed with `aide token stats`
-or the Dashboard’s Tokens page. A suggested outline or an absence of a later read does
+or the dashboard’s Accounting page. A suggested outline or an absence of a later read does
 not itself create a measured saved-token event. See [retrieval experiments](../reference/retrieval-experiments.md)
 for the evidence boundaries and independent task comparisons.
 

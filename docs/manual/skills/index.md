@@ -60,6 +60,6 @@ Skills are **automatically reloaded** when files change. Edit a skill file and i
 ## Next Steps
 
 - [Built-in Skills](./built-in.md)\
-  Full reference of all 24 built-in skills
+  Full reference of all 26 built-in skills
 - [Custom Skills](./custom.md)\
   Create your own project-specific skills

@@ -5,6 +5,14 @@ the npm package used to launch MCP, the executable on disk, the running MCP
 process, and the primary process that owns the project's stores. Updating one
 does not replace the others automatically.
 
+## Moving from 0.2.5 to 0.3.0
+
+Update the plugin and its executable together, then restart the assistant and any older project daemon. Reopen the dashboard so it can use the new session and worktree data. Older sessions may lack request IDs, prices or tool links.
+
+Run `aide doctor` in the checkout to inspect the active setup. Use `aide doctor --list` to see checks and supported repairs. Review a finding before running a targeted fix such as `aide doctor --check binary --fix`. See [Doctor](../reference/cli.md#doctor).
+
+AIDE no longer injects model-tier recommendations. Select the model and effort in your assistant. Eco mode has been removed because it did not change how the assistant ran.
+
 ## Upgrade the distribution you use
 
 - **Claude Code:** update the aide marketplace plugin, then reload the plugin or
