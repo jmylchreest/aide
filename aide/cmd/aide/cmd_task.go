@@ -42,6 +42,7 @@ Subcommands:
 
 Options:
   create TITLE:
+    --parent-session=ID  Orchestrator session for this swarm
     --description=DESC   Task description
 
   claim TASK_ID:
@@ -51,6 +52,7 @@ Options:
     --result=RESULT      Completion result/summary
 
   list:
+    --parent-session=ID  Only tasks for this swarm
     --status=STATUS      Filter by status (pending, claimed, done)
     --json               Output as JSON
 

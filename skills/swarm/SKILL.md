@@ -23,6 +23,21 @@ Launch parallel agents, each working on a story through SDLC stages.
 3. **VERIFY failures trigger BUILD-FIX loop** - If VERIFY fails, invoke `/aide:build-fix` and re-verify until passing
 4. **Swarm MUST conclude with `/aide:worktree-resolve`** - All story branches must be merged before completion
 
+## Keep tasks and integration in the same session
+
+Before spawning workers, get the full orchestrator session ID from the host
+(in Codex, read `$CODEX_THREAD_ID` in the **parent** shell). Pass its literal
+value in every worker prompt. Never substitute a worker thread ID, branch,
+agent name or the project's latest session. If unavailable, establish the
+parent ID before creating swarm tasks.
+
+For Codex use AIDE's shared task tools for all five stages in each worker.
+Every creator must pass `parent_session_id="<orchestrator ID>"` to each
+`task_create` call, or `--parent-session=<orchestrator ID>` to `aide task create`.
+Check the returned `parentSessionId`. Monitor only this run with the same
+`parent_session_id` on `task_list` or `--parent-session` on `aide task list`.
+Use this exact ID for `swarm:integration:<orchestrator ID>` when resolving.
+
 ## Activation
 
 ```
@@ -150,6 +165,7 @@ Task({
 Worktree: /path/to/.aide/worktrees/story-auth
 Story ID: story-auth
 Agent ID: agent-auth
+Parent session: <full orchestrator ID> (pass as parent_session_id on every AIDE task_create)
 
 ## Your Mission
 Implement the Auth Module through the full SDLC pipeline.
@@ -498,14 +514,14 @@ The orchestrator (human or primary session):
 2. Create worktrees
 3. Create aide tasks for all SDLC stages upfront:
    ```
-   task_create: title="[story-auth][DESIGN] Design auth module"
-   task_create: title="[story-auth][TEST] Write auth tests"
-   task_create: title="[story-auth][DEV] Implement auth"
-   task_create: title="[story-auth][VERIFY] Verify auth"
-   task_create: title="[story-auth][DOCS] Document auth"
+   task_create: parent_session_id="<orchestrator ID>", title="[story-auth][DESIGN] Design auth module"
+   task_create: parent_session_id="<orchestrator ID>", title="[story-auth][TEST] Write auth tests"
+   task_create: parent_session_id="<orchestrator ID>", title="[story-auth][DEV] Implement auth"
+   task_create: parent_session_id="<orchestrator ID>", title="[story-auth][VERIFY] Verify auth"
+   task_create: parent_session_id="<orchestrator ID>", title="[story-auth][DOCS] Document auth"
    ```
 4. Launch terminal sessions with instructions (include agent ID and story assignment)
-5. Monitor progress via `task_list` (MCP tool) or `./.aide/bin/aide task list` (CLI)
+5. Monitor progress via `task_list` with `parent_session_id` or `./.aide/bin/aide task list --parent-session=<orchestrator ID>`
 6. When all tasks show `done`, run `/aide:worktree-resolve`
 
 ### Story Agent Workflow (OpenCode)
@@ -539,8 +555,8 @@ Each story agent follows the same SDLC pipeline. Use aide tasks for shared track
 
 ```
 # Shared task board — all agents see the same tasks
-task_list                                          # View all tasks
-task_list: status="pending"                        # View unclaimed work
+task_list: parent_session_id="<orchestrator ID>"   # View this swarm
+task_list: parent_session_id="<orchestrator ID>", status="pending"
 
 # Messages — real-time coordination
 message_send: from="agent-auth", type="status", content="[DESIGN] complete, starting TEST"
@@ -568,7 +584,7 @@ Swarm completion checklist - ALL REQUIRED:
 TaskList  # All story tasks must show [completed]
 
 # OpenCode:
-task_list  # All aide tasks must show [done]
+task_list: parent_session_id="<orchestrator ID>"  # All aide tasks must show [done]
 ```
 
 - Every story must have completed all 5 SDLC stages
