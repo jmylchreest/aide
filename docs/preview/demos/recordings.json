@@ -151,6 +151,35 @@
     ]
   },
   {
+    "key": "turns",
+    "id": "demo-14",
+    "title": "What did that turn cost?",
+    "note": "Trace a revenue bug in Codex and OpenCode. Compare cache reads, then see how OpenCode’s reported costs differ from tool estimates.",
+    "total": 57.125,
+    "chapters": [
+      {
+        "title": "Why is revenue too high?",
+        "slug": "revenue",
+        "start": 0.0
+      },
+      {
+        "title": "Which tools did OpenCode use?",
+        "slug": "tools",
+        "start": 15.5
+      },
+      {
+        "title": "How much did the follow-up cost?",
+        "slug": "follow-up",
+        "start": 33.875
+      },
+      {
+        "title": "What’s the correct revenue?",
+        "slug": "total",
+        "start": 45.25
+      }
+    ]
+  },
+  {
     "key": "recall",
     "id": "demo-5",
     "title": "What survives a fresh chat?",
