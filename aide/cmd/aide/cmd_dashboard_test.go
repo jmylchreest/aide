@@ -59,3 +59,20 @@ func TestDashboardDownloadProtectsSelectedBuild(t *testing.T) {
 		t.Fatal("download through an alias would overwrite the selected local build")
 	}
 }
+
+func TestDashboardIgnoresSelectionFromDeletedCheckout(t *testing.T) {
+	dir := t.TempDir()
+	pointer := filepath.Join(dir, "dashboard-dev.path")
+	if err := os.WriteFile(pointer, []byte(filepath.Join(dir, "deleted", "bin", "aide-web")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if path, err := readDashboardDevPath(pointer); path != "" || err != nil {
+		t.Fatalf("wanted release fallback, got %q, %v", path, err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "deleted"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readDashboardDevPath(pointer); err == nil {
+		t.Fatal("missing build in live checkout should be reported")
+	}
+}

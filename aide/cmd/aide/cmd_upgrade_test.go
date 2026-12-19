@@ -106,3 +106,39 @@ func TestCompareVersionsRejectsMalformedComponents(t *testing.T) {
 		}
 	}
 }
+
+func TestStandaloneUpgradePath(t *testing.T) {
+	dir := t.TempDir()
+	release := filepath.Join(dir, "aide")
+	managed := filepath.Join(dir, "node_modules", "pkg", "bin", "aide")
+	for _, p := range []string{release, managed} {
+		if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("binary"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resolved, err := filepath.EvalSymlinks(release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := standaloneUpgradePath(release, false); err != nil || got != resolved {
+		t.Fatal(got, err)
+	}
+	if _, err := standaloneUpgradePath(release, true); err == nil {
+		t.Fatal("accepted snapshot")
+	}
+	if _, err := standaloneUpgradePath(managed, false); err == nil {
+		t.Fatal("accepted npm binary")
+	}
+	t.Run("linked npm binary", func(t *testing.T) {
+		alias := filepath.Join(dir, "link")
+		if err := os.Symlink(managed, alias); err != nil {
+			t.Skip(err)
+		}
+		if _, err := standaloneUpgradePath(alias, false); err == nil {
+			t.Fatal("accepted link to npm binary")
+		}
+	})
+}
