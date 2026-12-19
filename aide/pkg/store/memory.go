@@ -15,7 +15,7 @@ import (
 
 // AddMemory stores a new memory entry. If the memory has no ID, one is generated automatically.
 func (s *BoltStore) AddMemory(m *memory.Memory) error {
-	if err := writeguard.Check(s, writeguard.MemoryAdd, m); err != nil {
+	if err := writeguard.Prepare(s, writeguard.MemoryAdd, m, &m.Content); err != nil {
 		return err
 	}
 
@@ -54,7 +54,7 @@ func (s *BoltStore) GetMemory(id string) (*memory.Memory, error) {
 
 // UpdateMemory updates an existing memory entry (replaces content in place).
 func (s *BoltStore) UpdateMemory(m *memory.Memory) error {
-	if err := writeguard.Check(s, writeguard.MemoryUpdate, m); err != nil {
+	if err := writeguard.Prepare(s, writeguard.MemoryUpdate, m, &m.Content); err != nil {
 		return err
 	}
 	return s.db.Update(func(tx *bolt.Tx) error {

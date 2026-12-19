@@ -2,6 +2,7 @@ package findings
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -249,5 +250,26 @@ func TestSecretsBatchReleasesScannerAndCancelledJobs(t *testing.T) {
 	r.Stop()
 	if batch.remaining != 0 {
 		t.Fatal("cancelled job leaked batch ownership")
+	}
+}
+
+func TestSecretFindingKeepsSourceAndOmitsCredential(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "settings.ini")
+	const source = "environment=staging\npassword=ottercanary42\npassword=[REDACTED-SECRET]\n"
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	findings, _, err := AnalyzeSecrets(SecretsConfig{Paths: []string{root}, SkipValidation: true})
+	if err != nil || len(findings) != 1 || findings[0].Line != 2 || findings[0].Metadata["rule_id"] != "aide.generic.assignment" {
+		t.Fatalf("expected source finding on line 2, count %d, err %v", len(findings), err)
+	}
+	result, err := json.Marshal(findings)
+	if err != nil || strings.Contains(string(result), "ottercanary42") {
+		t.Fatal("credential in findings")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != source {
+		t.Fatal("analyser rewrote file")
 	}
 }

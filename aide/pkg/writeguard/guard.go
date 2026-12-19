@@ -43,6 +43,22 @@ func Check(target any, op Operation, record any) error {
 	return err
 }
 
+// Prepare sanitizes authored text. Imports and exports use Check to preserve
+// the exact contents of shared records.
+func Prepare(target any, op Operation, record any, fields ...*string) error {
+	changed, err := secrets.Sanitize(record, fields...)
+	if err != nil {
+		RecordScanError(target, op, err)
+	} else if changed {
+		Redacted(target, op)
+	}
+	return err
+}
+
+func Redacted(target any, op Operation) {
+	emit(target, op, Secret, observe.KindRedaction)
+}
+
 // RecordScanError can also run after a transaction rolls back. Recording inside
 // the failed transaction would either deadlock or lose the event.
 func RecordScanError(target any, op Operation, err error) {
@@ -61,12 +77,16 @@ func RecordScanError(target any, op Operation, err error) {
 
 // Record is best effort. Only fixed labels are safe to persist or print.
 func Record(target any, op Operation, reason Reason) {
-	e := &observe.Event{Kind: observe.KindRejection, Name: string(op), Category: string(reason)}
+	emit(target, op, reason, observe.KindRejection)
+}
+
+func emit(target any, op Operation, reason Reason, kind observe.Kind) {
+	e := &observe.Event{Kind: kind, Name: string(op), Category: string(reason)}
 	if !Known(e) {
 		return
 	}
 	if debug := os.Getenv("AIDE_DEBUG"); debug == "1" || debug == "true" {
-		log.Printf("write rejected operation=%s reason=%s", op, reason)
+		log.Printf("writeguard %s operation=%s reason=%s", kind, op, reason)
 	}
 	if w, ok := target.(writer); ok {
 		_ = w.AddObserveEvent(e)

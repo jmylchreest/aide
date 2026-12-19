@@ -55,7 +55,7 @@ func (g *StoreAdapter) Close() error {
 
 func (g *StoreAdapter) AddMemory(m *memory.Memory) error {
 	// Older daemons may lack the persistence guard.
-	if err := writeguard.Check(g, writeguard.MemoryAdd, m); err != nil {
+	if err := writeguard.Prepare(g, writeguard.MemoryAdd, m, &m.Content); err != nil {
 		return err
 	}
 	ctx, cancel := g.rpcCtx()
@@ -99,6 +99,9 @@ func (g *StoreAdapter) GetMemory(id string) (*memory.Memory, error) {
 
 // UpdateMemory must leave the old record intact if validation fails.
 func (g *StoreAdapter) UpdateMemory(m *memory.Memory) error {
+	if err := writeguard.Prepare(g, writeguard.MemoryUpdate, m, &m.Content); err != nil {
+		return err
+	}
 	ctx, cancel := g.rpcCtx()
 	defer cancel()
 	req := &grpcapi.MemoryAddRequest{
@@ -337,7 +340,7 @@ func (g *StoreAdapter) CleanupStaleState(maxAge time.Duration) (int, error) {
 
 func (g *StoreAdapter) SetDecision(d *memory.Decision) error {
 	// Older daemons may lack the persistence guard.
-	if err := writeguard.Check(g, writeguard.DecisionSet, d); err != nil {
+	if err := writeguard.Prepare(g, writeguard.DecisionSet, d, &d.Decision, &d.Rationale, &d.Details); err != nil {
 		return err
 	}
 	ctx, cancel := g.rpcCtx()

@@ -3,6 +3,7 @@ package loom
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,7 +25,7 @@ func TestPersonalSecretGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	bad := "password=" + "blue-otter-42"
-	if _, err := addMemory(home, &personalcontext.MemoryAddInput{Content: bad}); err == nil {
+	if _, err := addMemory(home, &personalcontext.MemoryAddInput{Content: "safe", Tags: []string{bad}}); err == nil {
 		t.Fatal("accepted personal memory")
 	}
 	d := memory.Decision{Topic: "test", Decision: "safe", Details: bad, CreatedAt: time.Now()}
@@ -45,5 +46,32 @@ func TestPersonalSecretGuard(t *testing.T) {
 	}
 	if err := AuditSecrets(&report); err != nil || len(report.Issues) != 1 {
 		t.Fatalf("missing legacy decision: %v %v", report, err)
+	}
+
+	saved, err := addMemory(home, &personalcontext.MemoryAddInput{Content: "Run with " + bad})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(home, ".aide", "personal")
+	assertMasked := func(path string) {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil || strings.Contains(string(data), "otter") || !strings.Contains(string(data), "[REDACTED-SECRET]") {
+			t.Fatal("unsafe personal file")
+		}
+	}
+	assertMasked(contextshare.MemoryPath(root, saved.ID))
+	d.Topic = "new"
+	if _, err := applyDecision(home, &personalcontext.ApplyInput{Markdown: string(contextshare.MarshalDecision(&d))}); err != nil {
+		t.Fatal(err)
+	}
+	files := observeDecisionSources(root).Decisions
+	if len(files) != 2 {
+		t.Fatal("missing decision")
+	}
+	for _, f := range files {
+		if f.Path != path {
+			assertMasked(f.Path)
+		}
 	}
 }

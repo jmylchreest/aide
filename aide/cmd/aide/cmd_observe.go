@@ -44,7 +44,7 @@ record options:
                    line ({"kind","name","category","subtype","tokens",
                    "saved","file","session","error","attrs"}); other
                    flags are ignored
-  --kind=K         tool_call | span | hook | injection | session | rejection   (required)
+  --kind=K         tool_call | span | hook | injection | session | rejection | redaction   (required)
   --name=NAME      Event identifier (e.g., skill name, hook name)  (required)
   --category=C     consume / navigate / inject / coordinate / ...
   --subtype=S      Sub-class within category
@@ -56,7 +56,7 @@ record options:
   --attr=K=V       Repeatable extra metadata
 
 Options for list / summary:
-  --kind=K         Filter by kind: tool_call | span | hook | injection | session | rejection
+  --kind=K         Filter by kind: tool_call | span | hook | injection | session | rejection | redaction
   --name=N         Filter by event name (e.g. "code_outline", "AnalyzeDeadCode")
   --category=C     Filter by category (consume / navigate / search / modify / execute / network / coordinate / inject / analyzer / indexer)
   --session=ID     Filter by session ID

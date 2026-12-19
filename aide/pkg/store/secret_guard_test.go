@@ -27,7 +27,7 @@ func TestGuardPersistence(t *testing.T) {
 			t.Fatalf("expected safe rejection, got %v", err)
 		}
 	}
-	m := &memory.Memory{Content: bad}
+	m := &memory.Memory{Content: "ghp_" + strings.Repeat("aB12cD", 6)}
 	blocked(s.AddMemory(m))
 	m.Content = "safe"
 	if err := s.AddMemory(m); err != nil {
@@ -98,7 +98,7 @@ func TestRejectionsAreCountedAndLoggedWithoutInput(t *testing.T) {
 	}
 	defer s.Close()
 	bad := "password=" + "blue-otter-42"
-	if err := s.AddMemory(&memory.Memory{Content: bad}); err == nil {
+	if err := s.AddMemory(&memory.Memory{Content: "safe", Tags: []string{bad}}); err == nil {
 		t.Fatal("accepted unsafe memory")
 	}
 	logPath := filepath.Join(dir, "_logs", "debug.log")
@@ -130,5 +130,54 @@ func TestRejectionsAreCountedAndLoggedWithoutInput(t *testing.T) {
 	data, err := os.ReadFile(logPath)
 	if err != nil || strings.Contains(string(data), "otter") || strings.Count(string(data), "\n") != 1 || !strings.Contains(string(data), "operation=decision_set reason=secret_detected") {
 		t.Fatal("missing or unsafe debug entry")
+	}
+}
+
+func TestRedactBeforePersistenceAndIndex(t *testing.T) {
+	s, err := NewCombinedStore(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const raw = "password=ottercanary42"
+	const masked = "password=[REDACTED-SECRET]"
+	m := &memory.Memory{Category: memory.CategorySession, Content: "Staging " + raw}
+	if err := s.AddMemory(m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Content != "Staging "+masked {
+		t.Fatal("returned raw memory")
+	}
+	got, err := s.GetMemory(m.ID)
+	if err != nil || got.Content != m.Content {
+		t.Fatal("stored memory differs")
+	}
+	hits, err := s.SearchMemories("ottercanary42", 10)
+	if err != nil || len(hits) != 0 {
+		t.Fatal("credential in search")
+	}
+	m.Content = "Updated " + raw
+	if err := s.UpdateMemory(m); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.GetMemory(m.ID)
+	if err != nil || got.Content != "Updated "+masked {
+		t.Fatal("unsafe update")
+	}
+	d := &memory.Decision{Topic: "safe", Decision: "Use " + raw, Rationale: raw, Details: "Details " + raw}
+	if err := s.SetDecision(d); err != nil {
+		t.Fatal(err)
+	}
+	history, err := s.GetDecisionHistory("safe")
+	if err != nil || len(history) != 1 || history[0].Decision != "Use "+masked || history[0].Details != "Details "+masked || history[0].Rationale != masked {
+		t.Fatal("unsafe history")
+	}
+	events, err := s.ListObserveEvents(ObserveFilter{Kind: observe.KindRedaction})
+	if err != nil || len(events) != 3 {
+		t.Fatal("expected one redaction per record")
+	}
+	report, err := s.AuditSecrets(t.Context())
+	if err != nil || report.Scanned != 2 || len(report.Issues) != 0 {
+		t.Fatal("sanitized records failed audit")
 	}
 }

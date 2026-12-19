@@ -104,7 +104,7 @@ func TestIncompleteScanDiscardsMatcher(t *testing.T) {
 		t.Fatal("expected fresh scan after warning")
 	}
 	g.warned.Store(true)
-	if hits, err := g.scan([]byte("password=" + "blue-otter-42")); err != nil || len(hits) == 0 || g.engine != nil {
+	if hits, err := g.scan([]byte("password=" + "blue-otter-42")); !errors.Is(err, errIncomplete) || len(hits) == 0 || g.engine != nil {
 		t.Fatal("detection should fail closed without retry")
 	}
 }

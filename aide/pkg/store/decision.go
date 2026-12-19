@@ -16,7 +16,7 @@ import (
 // SetDecision stores a decision (append-only, allows multiple per topic).
 // Decisions are stored with composite key: topic:timestamp.
 func (s *BoltStore) SetDecision(d *memory.Decision) error {
-	if err := writeguard.Check(s, writeguard.DecisionSet, d); err != nil {
+	if err := writeguard.Prepare(s, writeguard.DecisionSet, d, &d.Decision, &d.Rationale, &d.Details); err != nil {
 		return err
 	}
 

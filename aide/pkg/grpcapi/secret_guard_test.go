@@ -20,15 +20,16 @@ func TestRejectedUpdateAndSecretAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := created.Memory.Id
-	if _, err := svc.Update(ctx, &MemoryAddRequest{Id: id, Content: "password=" + "blue-otter-42"}); err == nil {
+	if _, err := svc.Update(ctx, &MemoryAddRequest{Id: id, Content: "original", Tags: []string{"password=" + "blue-otter-42"}}); err == nil {
 		t.Fatal("unsafe update succeeded")
 	}
 	m, err := db.GetMemory(id)
 	if err != nil || m.Content != "original" {
 		t.Fatal("lost original")
 	}
-	if _, err := svc.Update(ctx, &MemoryAddRequest{Id: id, Content: "edited"}); err != nil {
-		t.Fatal(err)
+	updated, err := svc.Update(ctx, &MemoryAddRequest{Id: id, Content: "edited password=ottercanary42"})
+	if err != nil || updated.Memory.Content != "edited password=[REDACTED-SECRET]" {
+		t.Fatal("update response was not sanitised")
 	}
 	report, err := svc.AuditSecrets(ctx, &AuditSecretsRequest{})
 	if err != nil || report.Scanned != 1 || len(report.Issues) != 0 {

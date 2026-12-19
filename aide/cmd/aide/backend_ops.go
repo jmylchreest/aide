@@ -457,7 +457,7 @@ func (b *Backend) SetDecision(topic, decision, rationale, details, decidedBy str
 		if precedence != nil {
 			req.Precedence = proto.Int32(int32(*precedence))
 		}
-		if err := writeguard.Check(b.store, writeguard.DecisionSet, req); err != nil {
+		if err := writeguard.Prepare(b.store, writeguard.DecisionSet, req, &req.Decision, &req.Rationale, &req.Details); err != nil {
 			return nil, err
 		}
 		resp, err := b.grpcClient.Decision.Set(ctx, req)

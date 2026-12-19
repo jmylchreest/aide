@@ -17,6 +17,7 @@ import (
 )
 
 type Match struct {
+	start, end                   int
 	RuleID, RuleName, Validation string
 	Line, Column                 int
 	Valid                        bool
@@ -57,12 +58,12 @@ func (s *Scanner) Scan(ctx context.Context, data []byte) ([]Match, error) {
 	if err != nil {
 		return nil, errors.New("secret scan failed")
 	}
-	return safeMatches(raw, data), ctx.Err()
+	return distinctMatches(safeMatches(raw, data)), ctx.Err()
 }
 
 func safeMatches(raw []*titus.Match, data []byte) []Match {
 	var hits []Match
-	seen := map[int]bool{}
+
 	// The portable Titus matcher supplies byte offsets without source positions.
 	var newlines []int
 	if len(raw) > 0 {
@@ -73,7 +74,7 @@ func safeMatches(raw []*titus.Match, data []byte) []Match {
 		}
 	}
 	for _, m := range raw {
-		if strings.HasPrefix(m.RuleID, "aide.") && len(m.Groups) > 0 && reference.Match(m.Groups[0]) {
+		if len(m.Groups) == 1 && (placeholder(string(m.Groups[0])) || strings.HasPrefix(m.RuleID, "aide.") && reference.Match(m.Groups[0])) {
 			continue
 		}
 		p := m.Location.Source.Start
@@ -90,20 +91,29 @@ func safeMatches(raw []*titus.Match, data []byte) []Match {
 			hit.Validation = string(v.Status)
 			hit.Valid = v.Status == titus.StatusValid
 		}
+		hit.start, hit.end = credentialSpan(m, data)
 		hits = append(hits, hit)
-		if !strings.HasPrefix(m.RuleID, "aide.") {
-			seen[p.Line] = true
-		}
 	}
-	// Prefer a specific provider finding when a contextual rule also matched.
-	filtered := hits[:0]
-	for _, hit := range hits {
-		if strings.HasPrefix(hit.RuleID, "aide.") && seen[hit.Line] {
+	return hits
+}
+
+// Keep distinct secrets on the same line. Only collapse identical ranges for
+// display, after giving the provider-specific detector precedence.
+func distinctMatches(hits []Match) []Match {
+	seen := map[[2]int]int{}
+	out := hits[:0]
+	for _, h := range hits {
+		key := [2]int{h.start, h.end}
+		if i, ok := seen[key]; ok {
+			if strings.HasPrefix(out[i].RuleID, "aide.") {
+				out[i] = h
+			}
 			continue
 		}
-		filtered = append(filtered, hit)
+		seen[key] = len(out)
+		out = append(out, h)
 	}
-	return filtered
+	return out
 }
 
 func loadRules() ([]*titus.Rule, error) {
@@ -135,7 +145,7 @@ func (g *guardScanner) scan(data []byte) ([]Match, error) {
 	defer g.mu.Unlock()
 	hits, err := g.attempt(data)
 	// Retry only an incomplete match pass, never a detection or a database write.
-	if errors.Is(err, errIncomplete) || errors.Is(err, ErrTimeout) {
+	if len(hits) == 0 && (errors.Is(err, errIncomplete) || errors.Is(err, ErrTimeout)) {
 		return g.attempt(data)
 	}
 	return hits, err
@@ -173,7 +183,7 @@ func (g *guardScanner) attempt(data []byte) ([]Match, error) {
 			return nil, errors.New("secret scan failed")
 		}
 		if hits := safeMatches(raw, data); len(hits) > 0 {
-			return hits, nil
+			return hits, errIncomplete
 		}
 		if g.timedOut.Load() {
 			return nil, ErrTimeout

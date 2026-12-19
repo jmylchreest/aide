@@ -1,0 +1,59 @@
+package secrets
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestRedaction(t *testing.T) {
+	marker := RedactedSecret
+	token := "ghp_" + strings.Repeat("aB12cD", 6)
+	for _, tc := range []struct{ input, want string }{
+		{"Deploy with " + token + " tomorrow", "Deploy with " + marker + " tomorrow"},
+		{"écran DB_PASSWORD=blue-otter-42", "écran DB_PASSWORD=" + marker},
+		{"password=\"blue otter 42\"", "password=\"" + marker + "\""},
+		{"--password 'blue otter 42'", "--password '" + marker + "'"},
+		{"Authorization: Bearer blue-otter-42", "Authorization: Bearer " + marker},
+		{"postgres://admin:blue-otter-42@db:5432/app", "postgres://admin:" + marker + "@db:5432/app"},
+		{"postgres://user:blue-otter-42@localhost/db", "postgres://user:" + marker + "@localhost/db"},
+		{"https://admin:blue-otter-42@localhost/", "https://admin:" + marker + "@localhost/"},
+		{"one password=\"blue-otter-42\" token=second-456", "one password=\"" + marker + "\" token=" + marker},
+		{"token=" + token + " password=other-9", "token=" + marker + " password=" + marker},
+		{"key:\n-----BEGIN PRIVATE KEY-----\nnot-real\n-----END PRIVATE KEY-----\nend", "key:\n" + marker + "\nend"},
+	} {
+		s := tc.input
+		changed, err := Sanitize(&s, &s)
+		if err != nil || !changed || s != tc.want {
+			t.Errorf("%q => %q, want %q: %v", tc.input, s, tc.want, err)
+			continue
+		}
+		if changed, err := Sanitize(&s, &s); changed || err != nil || s != tc.want {
+			t.Errorf("not idempotent: %v", err)
+		}
+	}
+}
+func TestSafePlaceholders(t *testing.T) {
+	for _, marker := range []string{"[REDACTED]", RedactedSecret} {
+		for _, s := range []string{"password=\"" + marker + "\"", "Authorization: Bearer " + marker, "postgres://admin:" + marker + "@db/app"} {
+			if err := Check(s); err != nil {
+				t.Errorf("%s: %v", s, err)
+			}
+		}
+	}
+}
+
+func TestUnsafeRedactionLeavesOriginalIntact(t *testing.T) {
+	record := struct {
+		Content string
+		Tag     string
+	}{"staging password=blue-otter-42", "token=unsafe-value"}
+	before := record
+	if changed, err := Sanitize(&record, &record.Content); changed || err == nil || record != before {
+		t.Fatal("partial edit escaped")
+	}
+	for _, s := range []string{"password=\"unterminated\nmore text", "-----BEGIN PRIVATE KEY-----\nremaining material", "ghp_" + strings.Repeat("aB12cD", 6)} {
+		if changed, err := Sanitize(&s, &s); changed || err == nil {
+			t.Fatal("expected unsafe or empty redaction to fail")
+		}
+	}
+}

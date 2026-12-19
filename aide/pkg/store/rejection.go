@@ -12,7 +12,7 @@ import (
 
 // Log after commit so local and daemon-routed observations use the same
 // project debug file. Never write arbitrary event fields supplied over RPC.
-func (s *BoltStore) debugRejection(e *observe.Event) {
+func (s *BoltStore) debugGuardEvent(e *observe.Event) {
 	if !writeguard.Known(e) {
 		return
 	}
@@ -38,5 +38,9 @@ func (s *BoltStore) debugRejection(e *observe.Event) {
 		return
 	}
 	defer file.Close()
-	_, _ = fmt.Fprintf(file, "[%s] [writeguard      ] write rejected operation=%s reason=%s\n", time.Now().UTC().Format(time.RFC3339Nano), e.Name, e.Category)
+	action := "rejected"
+	if e.Kind == observe.KindRedaction {
+		action = "redacted"
+	}
+	_, _ = fmt.Fprintf(file, "[%s] [writeguard      ] write %s operation=%s reason=%s\n", time.Now().UTC().Format(time.RFC3339Nano), action, e.Name, e.Category)
 }

@@ -50,7 +50,7 @@ func addMemory(home string, input *personalcontext.MemoryAddInput) (personalcont
 		ID: id.String(), Category: category, Content: input.Content,
 		Tags: input.Tags, CreatedAt: created, UpdatedAt: created,
 	}
-	if err := writeguard.Check(nil, writeguard.MemoryAdd, m); err != nil {
+	if err := writeguard.Prepare(nil, writeguard.MemoryAdd, m, &m.Content); err != nil {
 		return result, err
 	}
 	data := contextshare.MarshalMemory(m)

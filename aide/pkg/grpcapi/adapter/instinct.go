@@ -232,7 +232,7 @@ func protoToObserve(e *grpcapi.ObserveEvent) *observe.Event {
 func (a *InstinctAdapter) AcceptInstinctProposal(id, content string, supersedes []string) (*memory.Memory, error) {
 	ctx, cancel := a.rpcCtx()
 	defer cancel()
-	if err := writeguard.Check(NewStoreAdapter(a.client), writeguard.Promote, content); err != nil {
+	if err := writeguard.Prepare(NewStoreAdapter(a.client), writeguard.Promote, &content, &content); err != nil {
 		return nil, err
 	}
 	resp, err := a.client.Instinct.Accept(ctx, &grpcapi.InstinctAcceptRequest{Id: id, Content: content, Supersedes: supersedes})

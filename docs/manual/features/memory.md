@@ -13,13 +13,17 @@ AI: Based on your preferences, you prefer vitest for testing.
 
 ## Keeping credentials out of stored context
 
-AIDE scans memories and decisions locally before saving them. This includes metadata, personal stores, promoted memories and shared records. AIDE rejects detected credentials immediately. If a matcher warning interrupts a scan without a detection, AIDE retries the scan once with a fresh matcher. An incomplete scan blocks the write. Use a reference such as `$DB_PASSWORD` instead of pasting a credential. Session capture omits raw shell commands, task descriptions and verbatim user messages.
+AIDE scans new and edited memories and decisions locally. It replaces detected credentials in memory content, decision text, rationale and details with `[REDACTED-SECRET]` and scans the whole record again before saving. This also covers session capture, promoted memories and personal stores. Use a reference such as `$DB_PASSWORD` where possible.
+
+AIDE rejects unsafe metadata, incomplete private keys, records whose primary text would be empty after masking, and any record that fails the second scan. A matcher warning without a detection triggers one retry with a fresh matcher. Shared imports and exports reject flagged records to preserve their exact contents. The secrets analyser reports findings without changing source files. Session capture omits raw shell commands, task descriptions and verbatim user messages.
 
 Run `aide secrets audit` to check the current project and configured personal stores. The audit reads forgotten memories and historical decision revisions too. It reports the record kind, a short SHA-256 digest of the database key or personal file path, the field and the first matching rule. It exits with a nonzero status if it finds a match or cannot finish. It leaves stored records unchanged. Restart older daemons after upgrading to enable audits and in-place edits.
 
 Detection is heuristic. An unlabelled password may look like ordinary text. The audit does not cover separate copies in old exports, backups, search indexes or external includes.
 
-### Rejection counts
+### Redaction and rejection counts
+
+Run `aide observe summary --kind=redaction --since=24h` to count project records sanitised before writing. This measures redactions, including those before a subsequent storage failure. It counts a record once even when multiple values change.
 
 Run `aide observe summary --kind=rejection --since=24h` to see project counts by reason and operation. Add `--json` for scripts. Use `aide observe list --kind=rejection --category=scan_timeout` to inspect recent timeouts.
 

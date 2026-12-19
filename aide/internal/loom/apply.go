@@ -61,6 +61,9 @@ func applyDecision(home string, input *personalcontext.ApplyInput) (personalcont
 				decision.CreatedAt = current.CreatedAt.Add(time.Nanosecond)
 			}
 		}
+		if err := writeguard.Prepare(nil, writeguard.DecisionSet, decision, &decision.Decision, &decision.Rationale, &decision.Details); err != nil {
+			return result, err
+		}
 		data = contextshare.MarshalDecision(decision)
 	}
 	if !time.Unix(0, decision.CreatedAt.UnixNano()).Equal(decision.CreatedAt) {
