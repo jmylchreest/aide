@@ -47,17 +47,65 @@ def inventory(version, snapshot, grammars):
     return groups
 
 
+def check_pins(manifest, version, path):
+    expected = {f"@jmylchreest/aide-binary-{target}": version for target in TARGETS}
+    if manifest.get("optionalDependencies") != expected:
+        raise ValueError(f"Incorrect platform dependencies in {path}")
+
+
+def check_manifests(version, root=Path(".")):
+    """Check the tagged checkout before packaging rewrites npm versions."""
+    files = [
+        "package.json",
+        ".claude-plugin/plugin.json",
+        ".codex-plugin/plugin.json",
+        "packages/opencode-plugin/package.json",
+        *(f"packages/aide-binary-{target}/package.json" for target in TARGETS),
+    ]
+    for path in files:
+        manifest = json.loads((root / path).read_text())
+        if manifest.get("version") != version:
+            raise ValueError(f"Expected {version} in {path}")
+        if path == "packages/opencode-plugin/package.json":
+            check_pins(manifest, version, path)
+
+    marketplace = root / ".claude-plugin/marketplace.json"
+    plugins = json.loads(marketplace.read_text())["plugins"]
+    if [p.get("version") for p in plugins if p.get("name") == "aide"] != [version]:
+        raise ValueError(f"Expected one aide entry at {version} in {marketplace}")
+
+
 def check_package(path, version):
-    with tarfile.open(path, "r:gz") as archive:
-        manifest = json.load(archive.extractfile("package/package.json"))
     group = path.parent.name
     package = "aide-plugin" if group == "npm-package" else group.removeprefix("npm-")
-    if manifest["version"] != version or manifest["name"] != f"@jmylchreest/{package}":
-        raise ValueError(f"Incorrect package identity in {path}")
-    if path.parent.name == "npm-package":
-        expected = {f"@jmylchreest/aide-binary-{target}": version for target in TARGETS}
-        if manifest.get("optionalDependencies") != expected:
-            raise ValueError(f"Incorrect platform dependencies in {path}")
+    with tarfile.open(path, "r:gz") as archive:
+        files = {member.name: member for member in archive}
+
+        def require(name, executable=False):
+            member = files.get(f"package/{name}")
+            if not member or not member.isfile() or not member.size:
+                raise ValueError(f"Missing or empty {name} in {path}")
+            if executable and not member.mode & 0o111:
+                raise ValueError(f"Non-executable {name} in {path}")
+            return member
+
+        manifest = json.load(archive.extractfile(require("package.json")))
+        if manifest.get("version") != version or manifest.get("name") != f"@jmylchreest/{package}":
+            raise ValueError(f"Incorrect package identity in {path}")
+        if group != "npm-package":
+            windows = package.startswith("aide-binary-windows-")
+            require("bin/aide.exe" if windows else "bin/aide", executable=not windows)
+            return
+
+        check_pins(manifest, version, path)
+        main = manifest.get("main")
+        commands = manifest.get("bin", {})
+        if not main or not all(commands.get(cmd) for cmd in ("aide-plugin", "aide-wrapper")):
+            raise ValueError(f"Missing plugin entry points in {path}")
+        require(main.removeprefix("./"))
+        for command in commands.values():
+            require(command.removeprefix("./"), executable=True)
+        require(manifest["exports"]["."]["import"].removeprefix("./"))
 
 
 def stage(artifacts, output, version, snapshot):
@@ -93,6 +141,11 @@ def stage(artifacts, output, version, snapshot):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version")
-    parser.add_argument("--snapshot", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--snapshot", action="store_true")
+    mode.add_argument("--check-manifests", action="store_true")
     args = parser.parse_args()
-    stage(Path("artifacts"), Path("release"), args.version, args.snapshot)
+    if args.check_manifests:
+        check_manifests(args.version)
+    else:
+        stage(Path("artifacts"), Path("release"), args.version, args.snapshot)

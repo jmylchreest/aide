@@ -15,20 +15,95 @@ class ReleaseAssetsTests(unittest.TestCase):
         self.root = Path(temp.name)
         self.output = self.root / "release"
 
-    def package(self, path, version, wrong_pin=False):
+    def package(self, path, version, wrong_pin=False, *, omit=None, empty=None, mode=0o755):
         package = path.name.removesuffix(f"-{version}.tgz").removeprefix("jmylchreest-")
         manifest = {"name": f"@jmylchreest/{package}", "version": version}
         if package == "aide-plugin":
+            manifest["main"] = "./src/opencode/index.ts"
+            manifest["exports"] = {".": {"import": manifest["main"]}}
+            manifest["bin"] = {
+                "aide-plugin": "./src/cli/index.ts",
+                "aide-wrapper": "./bin/aide-wrapper.ts",
+            }
+            payload = ["src/opencode/index.ts", "src/cli/index.ts", "bin/aide-wrapper.ts"]
             manifest["optionalDependencies"] = {
                 f"@jmylchreest/aide-binary-{target}": version for target in assets.TARGETS
             }
             if wrong_pin:
                 manifest["optionalDependencies"]["@jmylchreest/aide-binary-linux-amd64"] = "latest"
-        data = json.dumps(manifest).encode()
-        member = tarfile.TarInfo("package/package.json")
-        member.size = len(data)
+        else:
+            payload = ["bin/aide.exe" if "windows" in package else "bin/aide"]
         with tarfile.open(path, "w:gz") as archive:
-            archive.addfile(member, io.BytesIO(data))
+            files = {"package.json": json.dumps(manifest).encode()}
+            files.update({name: b"fixture" for name in payload if name != omit})
+            for name, data in files.items():
+                member = tarfile.TarInfo("package/" + name)
+                member.mode = mode
+                member.size = 0 if name == empty else len(data)
+                archive.addfile(member, io.BytesIO(data))
+
+    def test_required_payload(self):
+        for group, name in [
+            ("npm-package", "src/opencode/index.ts"),
+            ("npm-package", "src/cli/index.ts"),
+            ("npm-package", "bin/aide-wrapper.ts"),
+            ("npm-aide-binary-linux-amd64", "bin/aide"),
+            ("npm-aide-binary-windows-arm64", "bin/aide.exe"),
+        ]:
+            package = "aide-plugin" if group == "npm-package" else group[4:]
+            folder = self.root / group
+            folder.mkdir(exist_ok=True)
+            path = folder / f"jmylchreest-{package}-1.2.3.tgz"
+            for error in ("omit", "empty"):
+                with self.subTest(group=group, name=name, error=error):
+                    self.package(path, "1.2.3", **{error: name})
+                    with self.assertRaisesRegex(ValueError, "Missing or empty"):
+                        assets.check_package(path, "1.2.3")
+
+    def test_non_executable_unix_binary(self):
+        folder = self.root / "npm-aide-binary-darwin-arm64"
+        folder.mkdir()
+        path = folder / "jmylchreest-aide-binary-darwin-arm64-1.2.3.tgz"
+        self.package(path, "1.2.3", mode=0o644)
+        with self.assertRaisesRegex(ValueError, "Non-executable"):
+            assets.check_package(path, "1.2.3")
+
+    def test_stable_version_matches_every_manifest(self):
+        # Use the real manifest shapes, including the nested marketplace entry.
+        version = json.loads(Path("package.json").read_text())["version"]
+        assets.check_manifests(version)
+        with self.assertRaisesRegex(ValueError, "Expected"):
+            assets.check_manifests("1" + version)
+        paths = [
+            Path("package.json"),
+            Path(".claude-plugin/plugin.json"),
+            Path(".claude-plugin/marketplace.json"),
+            Path(".codex-plugin/plugin.json"),
+            Path("packages/opencode-plugin/package.json"),
+            *Path("packages").glob("aide-binary-*/package.json"),
+        ]
+        for path in paths:
+            copy = self.root / path
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            copy.write_bytes(path.read_bytes())
+        for path in paths:
+            with self.subTest(path=path):
+                copy = self.root / path
+                data = json.loads(copy.read_text())
+                entry = data
+                if path.name == "marketplace.json":
+                    entry = next(p for p in data["plugins"] if p["name"] == "aide")
+                entry["version"] = "stale"
+                copy.write_text(json.dumps(data))
+                with self.assertRaisesRegex(ValueError, "Expected"):
+                    assets.check_manifests(version, self.root)
+                copy.write_bytes(path.read_bytes())
+        plugin = self.root / "packages/opencode-plugin/package.json"
+        data = json.loads(plugin.read_text())
+        data["optionalDependencies"]["@jmylchreest/aide-binary-linux-amd64"] = "stale"
+        plugin.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "platform dependencies"):
+            assets.check_manifests(version, self.root)
 
     def prepare(self, version="1.2.3", snapshot=False):
         groups = assets.inventory(version, snapshot, assets.grammar_names())

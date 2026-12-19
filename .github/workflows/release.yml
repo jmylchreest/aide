@@ -65,6 +65,7 @@ jobs:
             # Strip 'v' prefix from tag: v1.2.3 -> 1.2.3
             VERSION="${GITHUB_REF_NAME#v}"
             VERSION_TAG="${GITHUB_REF_NAME}"
+            python3 .github/scripts/release_assets.py "$VERSION" --check-manifests
           else
             IS_RELEASE=false
 
