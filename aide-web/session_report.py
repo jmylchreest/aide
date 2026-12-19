@@ -6,6 +6,8 @@ from pathlib import Path
 import sqlite3
 import sys
 
+from session_steps import counts, open_v2, output_size, price, request, tool
+
 
 def records(file):
     with file.open(encoding="utf8") as stream:
@@ -37,7 +39,8 @@ def add(turn, counters):
     turn["usage"] = [a+b for a, b in zip(turn["usage"] or [0]*4, counters)]
 
 
-def codex(rows, text):
+def codex(rows, text, session=None):
+    calls, effort = {}, {}
     turns, seen = {}, set()
     active = None
     for row in rows:
@@ -47,21 +50,49 @@ def codex(rows, text):
             active = p.get("turn_id")
             if active:
                 turns.setdefault(active, new(ms(row)))
-        turn = turns.get(p.get("turn_id") or active)
+        owner = p.get("turn_id") or active
+        turn = turns.get(owner)
+        if row["type"] == "token_usage_record":
+            key = p.get("response_id")
+            if key in seen:
+                continue
+            if key:
+                seen.add(key)
+            # Even an unusable response supersedes the previous thread total.
+            if session is not None:
+                session.pop("snapshot", None)
+            if not turn or not key or not p.get("turn_id"):
+                if turn:
+                    turn["incomplete"] = True
+                continue
+            total = (p.get("thread_token_usage") or {}).get("total_tokens")
+            if session is not None and counts([total]):
+                session["snapshot"] = dict(total=total)
+            u = p.get("usage") or {}
+            cached = u.get("cached_input_tokens", 0)
+            written = u.get("cache_write_input_tokens", 0)
+            if not counts([cached, written, u.get("input_tokens"), u.get("output_tokens")]):
+                turn["incomplete"] = True
+                continue
+            request(turn, [cached, u["input_tokens"]-cached-written, written, u["output_tokens"]],
+                    p.get("model"), u.get("reasoning_output_tokens"), effort=effort.get(owner))
+            continue
         if not turn:
             continue
-        if row["type"] == "token_usage_record":
-            # Exclude cumulative thread counters and duplicate token_count events.
-            key = p.get("response_id")
-            if not key or key in seen or not p.get("turn_id"):
-                continue
-            seen.add(key)
-            u = p["usage"]
-            cached = u.get("cached_input_tokens", 0)
-            add(turn, [cached, u["input_tokens"]-cached, 0, u["output_tokens"]])
+        if row["type"] == "turn_context" and p.get("effort"):
+            effort[owner] = p["effort"]
+        elif kind == "configuration_update" and isinstance(p.get("reasoning"), dict):
+            effort[owner] = p["reasoning"].get("effort")
         elif row["type"] == "response_item":
             if kind in ("function_call", "custom_tool_call"):
                 record_tool(turn, p.get("name"))
+                call = tool(turn, p.get("name"), p.get("arguments") or p.get("input"), text)
+                if p.get("call_id"):
+                    calls[p["call_id"]] = call
+            if kind in ("function_call_output", "custom_tool_call_output"):
+                call = calls.pop(p.get("call_id"), None)
+                if call is not None:
+                    output_size(call, p.get("output"))
             if kind == "message" and p.get("role") == "assistant":
                 turn["replies"] += 1
         elif row["type"] == "event_msg":
@@ -175,13 +206,14 @@ def collect(root, limit, text):
                 meta = next(records(f), {}).get("payload", {})
                 if meta.get("cwd") != str(root) or isinstance(meta.get("source"), dict) and "subagent" in meta["source"]:
                     continue
-                turns = codex(records(f), text)
+                session = {}
+                turns = codex(records(f), text, session)
             else:
                 if next((r["cwd"] for r in records(f) if "cwd" in r), None) != str(root):
                     continue
                 turns = claude(records(f), text)
             if turns:
-                result.append(dict(host=host, turns=turns))
+                result.append(dict(host=host, turns=turns, **(session if host == "Codex" else {})))
                 count += 1
             if count >= limit:
                 break
@@ -190,13 +222,29 @@ def collect(root, limit, text):
         db = sqlite3.connect(path.as_uri()+"?mode=ro", uri=True)
         try:
             db.execute("BEGIN")
-            for (sid,) in db.execute(
-                "SELECT id FROM session WHERE directory=? AND parent_id IS NULL ORDER BY time_updated DESC LIMIT ?",
-                (str(root), limit)
-            ):
-                turns = opencode(db, sid, text)
-                if turns:
-                    result.append(dict(host="OpenCode", turns=turns))
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if {"session_v2", "session_message", "session_part"} <= tables:
+                for sid, cost, *mix in db.execute(
+                    "SELECT id,cost,tokens_cache_read,tokens_input,tokens_cache_write,tokens_output "
+                    "FROM session_v2 WHERE directory=? AND parent_id IS NULL ORDER BY time_updated DESC LIMIT ?",
+                    (str(root), limit)
+                ):
+                    turns = open_v2(db, sid, text, new)
+                    if turns:
+                        record = dict(host="OpenCode", turns=turns)
+                        if counts(mix):
+                            record["snapshot"] = dict(counts=mix, total=sum(mix))
+                            if price(cost):
+                                record["snapshot"]["cost"] = cost
+                        result.append(record)
+            if {"session", "message", "part"} <= tables:
+                for (sid,) in db.execute(
+                    "SELECT id FROM session WHERE directory=? AND parent_id IS NULL ORDER BY time_updated DESC LIMIT ?",
+                    (str(root), limit)
+                ):
+                    turns = opencode(db, sid, text)
+                    if turns:
+                        result.append(dict(host="OpenCode", turns=turns))
         finally:
             db.close()
     return dict(version=1, project=root.name, sessions=result)
@@ -206,7 +254,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", type=Path, default=Path.cwd())
     parser.add_argument("--limit", type=int, default=5, choices=range(1, 51), metavar="1..50")
-    parser.add_argument("--include-text", action="store_true", help="Include private prompts and answers without redaction")
+    parser.add_argument("--include-text", action="store_true", help="Include private prompts, tool inputs and answers without redaction")
     args = parser.parse_args()
     report = collect(args.project.resolve(), args.limit, args.include_text)
     json.dump(report, sys.stdout)

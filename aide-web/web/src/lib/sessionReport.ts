@@ -1,5 +1,20 @@
 export type Counts = [number, number, number, number];
+export interface RequestUsage {
+  usage: Counts;
+  model?: string;
+  reasoning?: number;
+  effort?: string;
+  cost?: number;
+}
+export interface ToolResult {
+  name: string;
+  input?: string;
+  bytes?: number;
+}
 export interface Turn {
+  incomplete?: boolean;
+  requests?: RequestUsage[];
+  results?: ToolResult[];
   key?: string;
   start: number;
   end: number | null;
@@ -56,7 +71,30 @@ function validTurn(t: Turn) {
       t.kind === "compaction") &&
     (t.failures === undefined || count(t.failures)) &&
     (t.key === undefined || typeof t.key === "string") &&
+    (t.incomplete === undefined || typeof t.incomplete === "boolean") &&
     validPrice(t.cost) &&
+    (t.requests === undefined ||
+      (Array.isArray(t.requests) &&
+        t.requests.every(
+          (r) =>
+            r &&
+            Array.isArray(r.usage) &&
+            r.usage.length === 4 &&
+            r.usage.every(count) &&
+            validPrice(r.cost) &&
+            (r.reasoning === undefined || count(r.reasoning)) &&
+            (r.model === undefined || typeof r.model === "string") &&
+            (r.effort === undefined || typeof r.effort === "string"),
+        ))) &&
+    (t.results === undefined ||
+      (Array.isArray(t.results) &&
+        t.results.every(
+          (r) =>
+            r &&
+            typeof r.name === "string" &&
+            (r.input === undefined || typeof r.input === "string") &&
+            (r.bytes === undefined || count(r.bytes)),
+        ))) &&
     (t.model === undefined || typeof t.model === "string") &&
     count(t.start) &&
     t.start < 8640000000000000 &&
@@ -123,7 +161,15 @@ export function turnMatches(turns: Turn[], query: string) {
   const indices: number[] = [];
   turns.forEach((t, i) => {
     if (terms.length) {
-      const text = [t.prompt, t.answer, t.model, t.kind, ...(t.tools ?? [])]
+      const text = [
+        t.prompt,
+        t.answer,
+        t.model,
+        t.kind,
+        ...(t.tools ?? []),
+        ...(t.results ?? []).map((r) => r.input),
+        ...(t.requests ?? []).map((r) => r.effort),
+      ]
         .join(" ")
         .toLowerCase();
       if (!terms.every((term) => text.includes(term))) return;

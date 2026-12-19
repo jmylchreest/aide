@@ -1,3 +1,4 @@
+import { TurnDetails, usd } from "./TurnDetails";
 import type { ReactNode } from "react";
 type Activity = (session: string, turn?: string) => ReactNode;
 import { accounting } from "../../lib/liveSessions";
@@ -53,14 +54,6 @@ function Stack({ values }: { values: Counts }) {
     </span>
   );
 }
-const usd = (v?: number) =>
-  v === undefined
-    ? "Unavailable"
-    : v.toLocaleString("en-US", {
-        style: "currency",
-        currency: "USD",
-        maximumFractionDigits: 8,
-      });
 function Reconciliation({ session }: { session: Conversation }) {
   const { seen, gap, total, cost, pricedGap } = accounting(session);
   return (
@@ -158,7 +151,9 @@ function Notebook({
         {turnLabel(session)} · {session.turns.filter((t) => t.kind).length}{" "}
         other records · {measured} with usage
       </p>
-      {session.observed && <Reconciliation session={session} />}
+      {(session.observed || session.snapshot) && (
+        <Reconciliation session={session} />
+      )}
       <p>Observed · {usageText(sum)}</p>
       {session.turns.some((row) => !row.kind) && (
         <>
@@ -281,11 +276,17 @@ function Notebook({
             </h3>
             <p>
               {date(t.start)} ·{" "}
-              {session.observed
+              {session.observed || t.model
                 ? t.model || "Model unknown"
                 : t.calls + " tool calls"}{" "}
-              · {t.replies} assistant records
-              {t.cost !== undefined && " · " + usd(t.cost)}{" "}
+              ·{" "}
+              {t.requests
+                ? t.requests.length +
+                  (t.requests.length === 1
+                    ? " model request"
+                    : " model requests")
+                : t.replies + " assistant records"}
+              {t.cost !== undefined && " · Reported " + usd(t.cost)}{" "}
               {t.end !== null
                 ? " · " + ((t.end - t.start) / 1000).toFixed(1) + " s"
                 : ""}{" "}
@@ -307,7 +308,7 @@ function Notebook({
             ) : (
               <p>Usage unavailable</p>
             )}
-            {!!t.tools?.length && (
+            {!t.results?.length && !!t.tools?.length && (
               <>
                 <h4>Tools called</h4>
                 <div className="flex flex-wrap gap-2">
@@ -319,19 +320,13 @@ function Notebook({
                 </div>
               </>
             )}
-            {t.prompt || t.answer ? (
-              <>
-                <h4>Request</h4>
-                <p>{t.prompt || "Unavailable"}</p>
-                <h4>Response</h4>
-                <p>{t.answer || "Unavailable"}</p>
-              </>
-            ) : (
-              <p>
+            <TurnDetails turn={t} />
+            {!t.prompt && !t.answer && (
+              <small>
                 {session.observed
-                  ? "Times mark the first recorded response."
+                  ? "Transcript text is not collected in the live view."
                   : "Transcript text omitted from this report."}
-              </p>
+              </small>
             )}
           </article>
         </div>

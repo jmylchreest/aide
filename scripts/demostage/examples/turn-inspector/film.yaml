@@ -1,0 +1,43 @@
+version: 1
+branding: aide
+name: What did that turn cost?
+output:
+  width: 1920
+  height: 1080
+  fps: 24
+theme:
+  background: "#1e1c1b"
+  surface: "#322e2a"
+  mono: Red Hat Mono
+capture:
+  name: usage
+  labels:
+    default:
+      left: AIDE Web   /   Sessions
+panes:
+  dashboard: track
+scenes:
+  - chapter: 01-usage
+    title: Why is revenue too high?
+    layout:
+      - - dashboard
+    transition: fade
+    steps: []
+  - chapter: 02-usage
+    title: Which tools did OpenCode use?
+    layout:
+      - - dashboard
+    transition: fade
+    steps: []
+  - chapter: 03-usage
+    title: How much did the follow-up cost?
+    layout:
+      - - dashboard
+    transition: fade
+    steps: []
+  - chapter: 04-usage
+    title: What’s the correct revenue?
+    layout:
+      - - dashboard
+    transition: fade
+    steps: []
