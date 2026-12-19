@@ -17,13 +17,11 @@
   src: url("AIDEDotsSoft-Bold.woff2") format("woff2");
 }
 body.site-type {
-  --type: "AIDE Dots Soft";
+  --type: var(--heading-face);
   --weight: 700;
   --spacing: -0.025em;
   --hero-size: 12cqw;
   --dashboard-size: max(4.7vw, 40px);
-  --body-face: "Source Sans 3";
-  --code-face: "Red Hat Mono";
 }
 body.site-type {
   font-family: var(--body-face), sans-serif;

@@ -107,76 +107,62 @@ export function TokenContributionOverview({
           Contribution evidence →
         </button>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="rounded-md border border-aide-border bg-aide-surface p-4 min-w-0">
-          <h4 className="text-xs text-aide-text-muted">
-            {isProposed
-              ? "Proposed output reduction"
-              : "Measured output reduction"}
-          </h4>
-          {measured && proposed && (
-            <select
-              aria-label="Output comparison source"
-              value={isProposed ? "proposed" : "measured"}
-              onChange={(e) => setPreferProposed(e.target.value === "proposed")}
-              className="text-xs mt-2 w-full min-w-0 bg-aide-bg border border-aide-border rounded px-2 py-1"
-            >
-              <option value="measured">Measured changes</option>
-              <option value="proposed">Proposed rewrites</option>
-            </select>
-          )}
-          {change ? (
-            <TextChange change={change} />
-          ) : (
-            <>
-              <div className="text-xl font-semibold mt-1">Not measured</div>
-              <p className="text-[11px] text-aide-text-muted mt-1">
-                No supported before/after pairs
-              </p>
-            </>
-          )}
-          {change && (
-            <p className="text-[11px] text-aide-text-dim mt-3">
-              {change.events.toLocaleString()} recorded{" "}
-              {change.events === 1 ? "pair" : "pairs"} ·{" "}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-3">
+        {change && (
+          <div className="rounded-md border border-aide-border bg-aide-surface p-4 min-w-0">
+            <h4 className="text-xs text-aide-text-muted">
               {isProposed
-                ? "host may ignore proposals"
-                : "before later host processing"}
-            </p>
-          )}
-        </div>
-        <div className="rounded-md border border-aide-border bg-aide-surface p-4 min-w-0">
-          <h4 className="text-xs text-aide-text-muted">
-            Potential retrieval reduction
-          </h4>
-          {retrieval?.change ? (
-            <TextChange change={retrieval.change} />
-          ) : (
-            <>
-              <div className="text-xl font-semibold mt-1">Not established</div>
-              <p className="text-[11px] text-aide-text-muted mt-1">
-                {retrieval
-                  ? "No comparable context windows"
-                  : "Comparison evidence unavailable"}
+                ? "Proposed output reduction"
+                : "Measured output reduction"}
+            </h4>
+            {measured && proposed && (
+              <select
+                aria-label="Output comparison source"
+                value={isProposed ? "proposed" : "measured"}
+                onChange={(e) =>
+                  setPreferProposed(e.target.value === "proposed")
+                }
+                className="text-xs mt-2 w-full min-w-0 bg-aide-bg border border-aide-border rounded px-2 py-1"
+              >
+                <option value="measured">Measured changes</option>
+                <option value="proposed">Proposed rewrites</option>
+              </select>
+            )}
+            <TextChange change={change} />
+            {change && (
+              <p className="text-[11px] text-aide-text-dim mt-3">
+                {change.events.toLocaleString()} recorded{" "}
+                {change.events === 1 ? "pair" : "pairs"} ·{" "}
+                {isProposed
+                  ? "host may ignore proposals"
+                  : "before later host processing"}
               </p>
-            </>
-          )}
-          {retrieval && (
-            <p className="text-[11px] text-aide-text-dim mt-3">
-              {retrieval.eligible_windows}/{retrieval.shown_windows} shown
-              windows comparable
-              {retrieval.windows_limited ? " · more windows omitted" : ""}
-              {retrieval.unwindowed_events > 0
-                ? " · unassigned observations"
-                : ""}
-            </p>
-          )}
-          {retrieval?.change && (
-            <p className="text-[11px] text-aide-text-muted mt-1">
-              Conditional full-file baseline; avoided reads unproven.
-            </p>
-          )}
-        </div>
+            )}
+          </div>
+        )}
+        {retrieval?.change && (
+          <div className="rounded-md border border-aide-border bg-aide-surface p-4 min-w-0">
+            <h4 className="text-xs text-aide-text-muted">
+              Potential retrieval reduction
+            </h4>
+            <TextChange change={retrieval.change} />
+            {retrieval && (
+              <p className="text-[11px] text-aide-text-dim mt-3">
+                {retrieval.eligible_windows}/{retrieval.shown_windows} shown
+                windows comparable
+                {retrieval.windows_limited ? " · more windows omitted" : ""}
+                {retrieval.unwindowed_events > 0
+                  ? " · unassigned observations"
+                  : ""}
+              </p>
+            )}
+            {retrieval?.change && (
+              <p className="text-[11px] text-aide-text-muted mt-1">
+                Conditional full-file baseline; avoided reads unproven.
+              </p>
+            )}
+          </div>
+        )}
         <div className="rounded-md border border-aide-border bg-aide-surface p-4 min-w-0">
           <h4 className="text-xs text-aide-text-muted">
             Work performed by aide
@@ -198,8 +184,15 @@ export function TokenContributionOverview({
       </div>
       <div className="flex flex-wrap justify-between gap-2 mt-3 text-[11px] text-aide-text-dim">
         <p>
-          Partial coverage. Text comparisons can overlap; they are not model or
-          billing savings.
+          {!retrieval
+            ? "Comparison evidence unavailable. "
+            : !retrieval.change
+              ? retrieval.eligible_windows +
+                "/" +
+                retrieval.shown_windows +
+                " shown windows comparable. "
+              : ""}
+          Partial coverage. Text comparisons can overlap and are not model or billing savings.
         </p>
         <button
           type="button"

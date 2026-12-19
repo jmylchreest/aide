@@ -242,3 +242,39 @@ func TestLookupDoesNotRegisterCheckouts(t *testing.T) {
 		}
 	}
 }
+
+func TestGitHeadReadOnly(t *testing.T) {
+	root, wt := fixture(t)
+	branch, commit := GitHead(wt)
+	if branch != "feature" || commit != "" {
+		t.Fatalf("unborn branch: %q %q", branch, commit)
+	}
+	admin := filepath.Join(root, ".git", "worktrees", "test")
+	if _, err := os.Stat(filepath.Join(admin, "aide-checkout-id")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected checkout registration: %v", err)
+	}
+	hash := strings.Repeat("c", 40)
+	if err := os.WriteFile(filepath.Join(admin, "HEAD"), []byte(hash+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if branch, commit := GitHead(wt); branch != "" || commit != hash {
+		t.Fatalf("detached: %q %q", branch, commit)
+	}
+}
+
+func TestLinkedWorktrees(t *testing.T) {
+	root, wt := fixture(t)
+	rows := Linked(root)
+	if len(rows) != 1 || rows[0].Root != canonical(wt) || rows[0].Branch != "feature" || rows[0].ID != "" {
+		t.Fatalf("linked checkouts: %+v", rows)
+	}
+	if len(Linked(wt)) != 0 {
+		t.Fatal("linked checkout listed its siblings")
+	}
+	if err := os.Remove(filepath.Join(wt, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if len(Linked(root)) != 0 {
+		t.Fatal("dangling registration")
+	}
+}

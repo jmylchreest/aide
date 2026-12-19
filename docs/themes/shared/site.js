@@ -91,33 +91,12 @@ const topics = [
     "Memory",
   ],
 ];
-// One colour per key, in visual order: Find, Import, Check, Decide, Tokens, Recall, Loom.
-const defaultPalette = [
-  "#9b78ff",
-  "#7cfce4",
-  "#ff5487",
-  "#70bdf5",
-  "#fff76a",
-  "#a4d67b",
-  "#f49022",
-];
+const defaultPalette = getComputedStyle(document.body)
+  .getPropertyValue("--aide-spectrum")
+  .trim()
+  .split(/\s+/);
 let colours = defaultPalette;
 let wordmark;
-function prismPalette() {
-  // Follow the spectrum even when the keys are reassigned to different hues.
-  function hue(hex) {
-    const [r, g, b] = hex
-      .slice(1)
-      .match(/../g)
-      .map((part) => parseInt(part, 16));
-    const high = Math.max(r, g, b);
-    const range = high - Math.min(r, g, b);
-    if (!range) return 6;
-    if (high === r) return ((g - b) / range + 6) % 6;
-    return high === g ? (b - r) / range + 2 : (r - g) / range + 4;
-  }
-  return [...colours].sort((a, b) => hue(a) - hue(b));
-}
 function validPalette(palette) {
   return (
     Array.isArray(palette) &&
@@ -161,7 +140,7 @@ function setPalette(palette) {
     key.style.setProperty("--key-ink", keyInk(colour));
   }
   activeColour();
-  wordmark?.set({ palette: prismPalette() });
+  wordmark?.setPalette(colours);
 }
 function guide(ref) {
   const [slug, anchor] = ref.split("#");
@@ -386,27 +365,13 @@ document.addEventListener("keydown", (e) => {
 });
 
 async function mountWordmark() {
-  const [{ createPrism }, font] = await Promise.all([
-    import(base + "prism.js"),
+  const [{ mountAideWordmark }, font] = await Promise.all([
+    import(base + "wordmark.js"),
     fetch(base + "aide-dots.json").then((response) => response.json()),
   ]);
   const brand = $("#brand");
-  const logo = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  logo.setAttribute("aria-hidden", "true");
   const home = document.body.classList.contains("home");
-  const prism = createPrism(font, {
-    effect: home ? "Block drop" : "Colour only",
-    palette: prismPalette(),
-    cycleMs: 3500,
-    direction: "scatter",
-    jitter: 0.75,
-    strength: 1.4,
-    look: "soft",
-  });
-  wordmark = prism;
-  prism.mount(logo, brand, { atDestination: home });
-  brand.classList.add("prism-brand");
-  brand.replaceChildren(logo);
+  wordmark = mountAideWordmark(brand, font, home, colours);
   if (home) {
     const label = () =>
       brand.setAttribute(

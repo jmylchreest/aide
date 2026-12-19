@@ -34,6 +34,7 @@ interface HookInput {
   cwd: string;
   tool_name?: string;
   tool_use_id?: string;
+  turn_id?: string;
   agent_id?: string;
   tool_input?: Record<string, unknown>;
   tool_result?: { success: boolean };
@@ -81,6 +82,7 @@ async function main(): Promise<void> {
       sessionId: data.session_id,
       host: detectPlatform(),
       invocationId: data.tool_use_id,
+      turnId: data.turn_id,
       actorId: data.agent_id,
     });
   } catch (err) {

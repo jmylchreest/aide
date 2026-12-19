@@ -1,13 +1,21 @@
+import { Inspector } from "../shared/Inspector";
 import { useEffect, useState, useMemo } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api } from "@/lib/api";
 import { useApi } from "@/hooks/use-api";
 import { FilterBar } from "../shared/FilterBar";
 import { ExpandableCard, Badge } from "../shared/ExpandableCard";
-import { Modal, ConfirmDialog, FormField, inputClass, textareaClass, ModalFooterButtons } from "../shared/Modal";
-import { Trash2, Copy, Plus, ArrowDownAZ, Clock } from "lucide-react";
-import { useClipboard } from "@/context/ClipboardContext";
-import { ClipboardBanner } from "../shared/ClipboardBanner";
+import {
+  Modal,
+  ConfirmDialog,
+  FormField,
+  inputClass,
+  textareaClass,
+  ModalFooterButtons,
+} from "../shared/Modal";
+import { Trash2, Plus, ArrowDownAZ, Clock } from "lucide-react";
+import { DecisionTransfer } from "./DecisionTransfer";
+import { matchFields } from "@/lib/review";
 import type { DecisionItem } from "@/lib/types";
 
 type SortMode = "newest" | "alpha";
@@ -34,11 +42,15 @@ function InheritedDecisions({
     (async () => {
       try {
         const instances = await api.listInstances();
-        const me = instances.find((i) => i.slug === slug);
+        const me = instances.find(
+          (i) => i.slug === slug || i.worktrees?.some((w) => w.slug === slug),
+        );
         if (!me?.parents?.length) return;
         const byRoot = new Map(instances.map((i) => [i.project_root, i]));
         const seen = new Set(localTopics);
-        const acc: Array<DecisionItem & { originName: string; originSlug: string }> = [];
+        const acc: Array<
+          DecisionItem & { originName: string; originSlug: string }
+        > = [];
         for (const parentRoot of me.parents) {
           const parent = byRoot.get(parentRoot);
           if (!parent || parent.status !== "connected") continue;
@@ -51,7 +63,11 @@ function InheritedDecisions({
           for (const [topic, d] of [...latest.entries()].sort()) {
             if (seen.has(topic)) continue;
             seen.add(topic);
-            acc.push({ ...d, originName: parent.project_name, originSlug: parent.slug });
+            acc.push({
+              ...d,
+              originName: parent.project_name,
+              originSlug: parent.slug,
+            });
           }
         }
         if (!cancelled) setInherited(acc);
@@ -101,16 +117,15 @@ export function DecisionsPage() {
   const [formDecision, setFormDecision] = useState("");
   const [formRationale, setFormRationale] = useState("");
   const [creating, setCreating] = useState(false);
-  const [pasteConfirmOpen, setPasteConfirmOpen] = useState(false);
-
+  const [status, setStatus] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("newest");
 
-  const { item: clipboardItem, copy, clear } = useClipboard();
-
-  const { data: decisions, loading, error, refresh } = useApi(
-    () => api.listDecisions(project!),
-    [project]
-  );
+  const {
+    data: decisions,
+    loading,
+    error,
+    refresh,
+  } = useApi(() => api.listDecisions(project!), [project]);
 
   const localTopics = useMemo(
     () => new Set((decisions ?? []).map((d) => d.topic)),
@@ -137,27 +152,37 @@ export function DecisionsPage() {
     return superseded;
   }, [decisions]);
 
-  const lowerQuery = query.toLowerCase();
   const filtered = useMemo(() => {
     if (!decisions) return undefined;
     const matched = decisions
       .map((d, i) => ({ ...d, _idx: i }))
       .filter(
         (d) =>
-          !query ||
-          d.topic.toLowerCase().includes(lowerQuery) ||
-          d.decision.toLowerCase().includes(lowerQuery) ||
-          d.rationale?.toLowerCase().includes(lowerQuery)
+          (!status || (status === "history") === supersededSet.has(d._idx)) &&
+          matchFields(query, [
+            d.topic,
+            d.decision,
+            d.rationale,
+            d.details,
+            d.references,
+            d.decided_by,
+          ]),
       );
 
     const sorted = [...matched];
     if (sortMode === "newest") {
-      sorted.sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
+      sorted.sort((a, b) =>
+        (b.created_at || "").localeCompare(a.created_at || ""),
+      );
     } else {
-      sorted.sort((a, b) => a.topic.localeCompare(b.topic) || (b.created_at || "").localeCompare(a.created_at || ""));
+      sorted.sort(
+        (a, b) =>
+          a.topic.localeCompare(b.topic) ||
+          (b.created_at || "").localeCompare(a.created_at || ""),
+      );
     }
     return sorted;
-  }, [decisions, query, lowerQuery, sortMode]);
+  }, [decisions, query, status, supersededSet, sortMode]);
 
   async function handleDelete() {
     if (!deleteTarget) return;
@@ -177,27 +202,21 @@ export function DecisionsPage() {
     if (!formTopic.trim() || !formDecision.trim()) return;
     setCreating(true);
     try {
-      await api.createDecision(project!, { topic: formTopic.trim(), decision: formDecision.trim(), rationale: formRationale.trim() || undefined, decided_by: "user" });
+      await api.createDecision(project!, {
+        topic: formTopic.trim(),
+        decision: formDecision.trim(),
+        rationale: formRationale.trim() || undefined,
+        decided_by: "user",
+      });
       setCreateOpen(false);
-      setFormTopic(""); setFormDecision(""); setFormRationale("");
+      setFormTopic("");
+      setFormDecision("");
+      setFormRationale("");
       refresh();
     } catch {
       // error is surfaced by the api layer
     } finally {
       setCreating(false);
-    }
-  }
-
-  async function handlePaste() {
-    if (!clipboardItem || clipboardItem.type !== "decision") return;
-    try {
-      await api.createDecision(project!, clipboardItem.data as any);
-      clear();
-      refresh();
-    } catch {
-      // error surfaced by api layer
-    } finally {
-      setPasteConfirmOpen(false);
     }
   }
 
@@ -210,15 +229,36 @@ export function DecisionsPage() {
       <FilterBar
         query={query}
         onQueryChange={setQuery}
-        placeholder="Filter by topic, decision, or rationale..."
+        placeholder="Search topics, rationale, references or author"
+        dropdowns={[
+          {
+            value: status,
+            onChange: setStatus,
+            placeholder: "All revisions",
+            options: [
+              { value: "current", label: "Current" },
+              { value: "history", label: "Superseded" },
+            ],
+          },
+        ]}
         right={
           <div className="flex items-center gap-1.5">
             <button
-              onClick={() => setSortMode(sortMode === "newest" ? "alpha" : "newest")}
+              onClick={() =>
+                setSortMode(sortMode === "newest" ? "alpha" : "newest")
+              }
               className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-aide-text-muted border border-aide-border rounded-sm hover:bg-aide-surface transition-colors shrink-0"
-              title={sortMode === "newest" ? "Sort: newest first" : "Sort: alphabetical"}
+              title={
+                sortMode === "newest"
+                  ? "Sort: newest first"
+                  : "Sort: alphabetical"
+              }
             >
-              {sortMode === "newest" ? <Clock className="w-3.5 h-3.5" /> : <ArrowDownAZ className="w-3.5 h-3.5" />}
+              {sortMode === "newest" ? (
+                <Clock className="w-3.5 h-3.5" />
+              ) : (
+                <ArrowDownAZ className="w-3.5 h-3.5" />
+              )}
               {sortMode === "newest" ? "Newest" : "A\u2013Z"}
             </button>
             <button
@@ -232,17 +272,37 @@ export function DecisionsPage() {
         }
       />
 
-      <ClipboardBanner accepts={["decision"]} onPaste={() => setPasteConfirmOpen(true)} />
-
+      {project && decisions && (
+        <DecisionTransfer
+          key={project}
+          project={project}
+          refresh={refresh}
+          rows={decisions.filter((_, i) => !supersededSet.has(i))}
+        />
+      )}
       {loading && <p className="text-aide-text-dim text-sm">Loading...</p>}
       {error && <p className="text-aide-red text-sm">{error}</p>}
 
       {filtered && filtered.length > 0 ? (
-        <div className="flex flex-col gap-2">
-          {filtered.map((d) => {
+        <Inspector
+          name="Decisions"
+          items={filtered}
+          id={(d) => d.topic + "-" + d._idx}
+          label={(d) => (
+            <>
+              <b>{d.topic}</b>
+              <small>
+                {supersededSet.has(d._idx) ? "Superseded · " : ""}
+                {d.decided_by && d.decided_by + " · "}
+                {d.decision}
+              </small>{" "}
+            </>
+          )}
+          detail={(d) => {
             const isSuperseded = supersededSet.has(d._idx);
             return (
               <ExpandableCard
+                defaultExpanded
                 key={`${d.topic}-${d._idx}`}
                 className={isSuperseded ? "opacity-50" : undefined}
                 header={
@@ -259,16 +319,6 @@ export function DecisionsPage() {
                 }
                 headerRight={
                   <>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        copy({ type: "decision", sourceInstance: project!, data: { topic: d.topic, decision: d.decision, rationale: d.rationale, details: d.details, references: d.references, decided_by: d.decided_by, precedence: d.precedence }, label: d.topic });
-                      }}
-                      className="p-1 rounded-sm text-aide-text-dim hover:text-aide-accent hover:bg-aide-accent/10 transition-colors"
-                      title="Copy decision"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                    </button>
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
@@ -298,7 +348,9 @@ export function DecisionsPage() {
                               : `Precedence ${d.precedence} — ordered above default decisions; claims no override`
                           }
                         >
-                          {d.precedence >= 100 ? `overrides · ${d.precedence}` : `p${d.precedence}`}
+                          {d.precedence >= 100
+                            ? `overrides · ${d.precedence}`
+                            : `p${d.precedence}`}
                         </span>
                       )}
                     </span>
@@ -328,8 +380,8 @@ export function DecisionsPage() {
                 </div>
               </ExpandableCard>
             );
-          })}
-        </div>
+          }}
+        />
       ) : (
         !loading && (
           <div className="text-center py-12 text-aide-text-dim">
@@ -391,17 +443,9 @@ export function DecisionsPage() {
         loading={deleting}
       />
 
-      {/* Paste Confirm Dialog */}
-      <ConfirmDialog
-        open={pasteConfirmOpen}
-        onClose={() => setPasteConfirmOpen(false)}
-        onConfirm={handlePaste}
-        title="Paste Decision"
-        message={`Paste decision "${clipboardItem?.label ?? ""}" from ${clipboardItem?.sourceInstance ?? ""} into ${project}?`}
-        confirmLabel="Paste"
-      />
-
-      {project && <InheritedDecisions slug={project} localTopics={localTopics} />}
+      {project && (
+        <InheritedDecisions slug={project} localTopics={localTopics} />
+      )}
     </div>
   );
 }

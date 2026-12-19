@@ -10,17 +10,17 @@ export function AppLayout() {
     <div className="min-h-screen flex flex-col">
       <Header />
       <main className="flex-1 w-full max-w-full px-3 sm:px-6 pb-8">
-        <ProjectRootProvider project={project}>
-        {project ? (
-          <div className="flex flex-col md:flex-row items-start gap-0">
-            <Sidebar project={project} />
-            <div className="w-full flex-1 min-w-0">
-              <Outlet />
+        <ProjectRootProvider key={project} project={project}>
+          {project ? (
+            <div className="flex flex-col md:flex-row items-start gap-0">
+              <Sidebar project={project} />
+              <div className="w-full flex-1 min-w-0">
+                <Outlet />
+              </div>
             </div>
-          </div>
-        ) : (
-          <Outlet />
-        )}
+          ) : (
+            <Outlet />
+          )}
         </ProjectRootProvider>
       </main>
     </div>

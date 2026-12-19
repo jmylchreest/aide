@@ -11,8 +11,6 @@ triggers:
 
 # Plan Swarm
 
-**Recommended model tier:** smart (opus) - this skill requires careful reasoning
-
 Structured planning interview to decompose work into independent stories before running a swarm.
 
 ## Quick Reference

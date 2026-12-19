@@ -346,6 +346,25 @@ func (c *CombinedStore) ReindexMemories(ctx context.Context) (uint64, error) {
 	return c.search.Count()
 }
 
+// CheckMemorySearch compares counts under the same lock as dual writes.
+// Release the lock before the existing batched repair takes it per page.
+func (c *CombinedStore) CheckMemorySearch(ctx context.Context) error {
+	c.memoryMu.RLock()
+	stored, err := c.bolt.memoryCount()
+	if err != nil {
+		c.memoryMu.RUnlock()
+		return err
+	}
+	indexed, err := c.search.Count()
+	c.memoryMu.RUnlock()
+	if err != nil || indexed == uint64(stored) {
+		return err
+	}
+	log.Printf("store: memory index drift (%d records, %d documents)", stored, indexed)
+	_, err = c.ReindexMemories(ctx)
+	return err
+}
+
 // SearchCount returns the number of documents in the search index.
 func (c *CombinedStore) SearchCount() (uint64, error) {
 	c.memoryMu.RLock()

@@ -1,6 +1,8 @@
 package store
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/blevesearch/bleve/v2/analysis/tokenizer/unicode"
 	"github.com/blevesearch/bleve/v2/mapping"
 	"github.com/blevesearch/bleve/v2/search/query"
+	"github.com/jmylchreest/aide/aide/pkg/aideignore"
 	"github.com/jmylchreest/aide/aide/pkg/checkout"
 	"github.com/jmylchreest/aide/aide/pkg/findings"
 )
@@ -325,4 +328,51 @@ func (s *FindingsStoreImpl) ReplaceFindingsForAnalyzerAndFile(analyzer, filePath
 // Clear removes all findings.
 func (s *FindingsStoreImpl) Clear() error {
 	return s.searchableStore.Clear()
+}
+
+// PruneObsolete drops generated results missed by incremental analysis when
+// paths disappear or become ignored. Keep user acceptances and project rows.
+func (s *FindingsStoreImpl) PruneObsolete(root string) (int, error) {
+	if _, err := os.Stat(root); err != nil {
+		return 0, err
+	}
+	ignore, err := aideignore.New(root)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := s.ListFindings(findings.SearchOptions{Limit: -1})
+	if err != nil {
+		return 0, err
+	}
+	// Resolve paths outside the write lock, then prune only the rows inspected.
+	obsolete := make(map[string]string)
+	seen := make(map[string]bool)
+	for _, f := range rows {
+		p := f.FilePath
+		if p == "" || p == "<project>" {
+			continue
+		}
+		if _, ok := seen[p]; !ok {
+			abs, rel, err := checkout.SourcePath(root, p)
+			if err != nil {
+				continue
+			}
+			_, statErr := os.Stat(abs)
+			drop := os.IsNotExist(statErr) || ignore.ShouldIgnoreFile(rel)
+			for dir := filepath.Dir(rel); !drop && dir != "."; dir = filepath.Dir(dir) {
+				drop = ignore.ShouldIgnoreDir(dir)
+			}
+			seen[p] = drop
+		}
+		if seen[p] {
+			obsolete[f.ID] = p
+		}
+	}
+	if len(obsolete) == 0 {
+		return 0, nil
+	}
+	return s.replaceCount(func(f *findings.Finding) bool {
+		path, ok := obsolete[f.ID]
+		return ok && !f.Accepted && f.FilePath == path
+	}, nil)
 }

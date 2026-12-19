@@ -60,7 +60,7 @@ func NewManager() (*Manager, error) {
 func (m *Manager) Close() {
 	close(m.done)
 	if m.watcher != nil {
-		m.watcher.Close()
+		_ = m.watcher.Close()
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -166,7 +166,9 @@ func (m *Manager) run() {
 				continue
 			}
 			if event.Has(fsnotify.Create) || event.Has(fsnotify.Write) || event.Has(fsnotify.Remove) {
-				m.loadFromRegistry()
+				if err := m.loadFromRegistry(); err != nil {
+					log.Printf("warning: failed to reload registry: %v", err)
+				}
 			}
 
 		case err, ok := <-m.watcherErrors():

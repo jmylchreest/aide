@@ -14,14 +14,15 @@ import (
 // newest revision: a round-trip that dropped them would permanently destroy the
 // body of a blueprint-imported decision, where nearly all the guidance lives.
 type DecisionItem struct {
-	Topic      string   `json:"topic"`
-	Decision   string   `json:"decision"`
-	Rationale  string   `json:"rationale"`
-	Details    string   `json:"details,omitempty"`
-	References []string `json:"references,omitempty"`
-	DecidedBy  string   `json:"decided_by"`
-	Precedence int      `json:"precedence,omitempty"`
-	CreatedAt  string   `json:"created_at"`
+	Context    memory.DecisionContext `json:"context"`
+	Topic      string                 `json:"topic"`
+	Decision   string                 `json:"decision"`
+	Rationale  string                 `json:"rationale"`
+	Details    string                 `json:"details,omitempty"`
+	References []string               `json:"references,omitempty"`
+	DecidedBy  string                 `json:"decided_by"`
+	Precedence int                    `json:"precedence,omitempty"`
+	CreatedAt  string                 `json:"created_at"`
 }
 
 // ListDecisionsOutput is the response body for APIListDecisions.
@@ -52,6 +53,7 @@ func (h *Handler) APIListDecisions(ctx context.Context, input *struct {
 	out := &ListDecisionsOutput{}
 	for _, d := range decisions {
 		out.Body.Decisions = append(out.Body.Decisions, DecisionItem{
+			Context:    d.DecisionContext,
 			Topic:      d.Topic,
 			Decision:   d.Decision,
 			Rationale:  d.Rationale,

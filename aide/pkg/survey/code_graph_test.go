@@ -444,3 +444,19 @@ func TestBuildCallGraph_GetContainingSymbolError_Resilient(t *testing.T) {
 		t.Errorf("expected 1 node (root only), got %d", len(graph.Nodes))
 	}
 }
+
+func TestGraphSelectedCaller(t *testing.T) {
+	cg := newMockCodeGrapher()
+	caller := SymbolHit{Name: "receiptEvidence", FilePath: "src/retrieval.ts", Line: 141, EndLine: 150}
+	cg.containing["src/retrieval.ts:141"] = &caller
+	cg.symbols[caller.Name] = []SymbolHit{{Name: caller.Name, FilePath: "other.ts", Line: 5}}
+	opts := GraphOptions{File: caller.FilePath, Line: caller.Line}
+	graph, err := BuildCallGraph(cg, caller.Name, opts)
+	if err != nil || graph.Nodes[0].FilePath != caller.FilePath {
+		t.Fatalf("wrong root: %v, %v", graph, err)
+	}
+	opts.Line++
+	if _, err := BuildCallGraph(cg, caller.Name, opts); err == nil {
+		t.Fatal("stale coordinates resolved to a different definition")
+	}
+}

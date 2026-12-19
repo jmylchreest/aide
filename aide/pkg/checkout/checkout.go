@@ -99,18 +99,25 @@ func resolve(project, path string, create bool) (Info, error) {
 		return Info{}, err
 	}
 	c := Info{ID: id, Root: root, GitDir: admin, CommonDir: common}
+	c.Branch, c.Commit = GitHead(root)
+	return c, nil
+}
+
+// GitHead reads the current checkout without registering an AIDE identity.
+// An unborn branch has no commit and a detached HEAD has no branch.
+func GitHead(root string) (branch, commit string) {
 	if repo, e := git.PlainOpenWithOptions(root, &git.PlainOpenOptions{EnableDotGitCommonDir: true}); e == nil {
 		if ref, e := repo.Reference(plumbing.HEAD, false); e == nil && ref.Type() == plumbing.SymbolicReference && ref.Target().IsBranch() {
-			c.Branch = ref.Target().Short()
+			branch = ref.Target().Short()
 		}
 		if head, e := repo.Head(); e == nil {
-			c.Commit = head.Hash().String()
+			commit = head.Hash().String()
 			if head.Name().IsBranch() {
-				c.Branch = head.Name().Short()
+				branch = head.Name().Short()
 			}
 		}
 	}
-	return c, nil
+	return branch, commit
 }
 
 // MayExist conservatively checks a recorded checkout without creating an ID.
@@ -278,4 +285,42 @@ func identity(path string) (string, error) {
 		return "", err
 	}
 	return readIdentity(path)
+}
+
+// Linked returns live Git worktrees without creating AIDE identities or
+// opening indexes. Verify both sides of the Git link before exposing a root.
+func Linked(project string) []Info {
+	root, admin, common, err := locate(project)
+	if err != nil || root != canonical(project) || admin != common {
+		return nil
+	}
+	dir := filepath.Join(common, "worktrees")
+	dirs, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var result []Info
+	for _, entry := range dirs {
+		if !entry.IsDir() {
+			continue
+		}
+		gitdir := filepath.Join(dir, entry.Name())
+		data, err := os.ReadFile(filepath.Join(gitdir, "gitdir"))
+		if err != nil {
+			continue
+		}
+		marker := strings.TrimSpace(string(data))
+		if !filepath.IsAbs(marker) {
+			marker = filepath.Join(gitdir, marker)
+		}
+		path := filepath.Dir(marker)
+		wt, actual, parent, err := locate(path)
+		if err != nil || parent != common || actual != gitdir || wt != canonical(path) || wt == root {
+			continue
+		}
+		id, _ := readIdentity(filepath.Join(actual, "aide-checkout-id"))
+		branch, commit := GitHead(wt)
+		result = append(result, Info{ID: id, Root: wt, GitDir: actual, CommonDir: common, Branch: branch, Commit: commit})
+	}
+	return result
 }

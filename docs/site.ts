@@ -71,6 +71,7 @@ function stage(file: string, target: string) {
 }
 const prismFiles = [
   "prism.js",
+  "wordmark.js",
   "prism.css",
   "aide-dots.json",
   ...(preview ? ["marks.js", "marks.css"] : []),

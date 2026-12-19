@@ -15,8 +15,6 @@ triggers:
 
 # Context Usage Analysis
 
-**Recommended model tier:** balanced (sonnet) - straightforward SQL queries
-
 Analyze the current session's context window consumption, tool usage breakdown,
 and token costs by querying the OpenCode SQLite database directly.
 

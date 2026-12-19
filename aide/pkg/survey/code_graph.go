@@ -10,6 +10,10 @@ const DefaultGraphLimit = 50
 
 // GraphOptions configures the call-graph traversal.
 type GraphOptions struct {
+	// File and Line identify a previously selected definition, including
+	// callers discovered by containment that name search may not return.
+	File string
+	Line int
 	// MaxDepth limits BFS hops from the root (0 = DefaultGraphDepth).
 	MaxDepth int
 	// MaxNodes caps total graph nodes (0 = DefaultGraphLimit).
@@ -31,22 +35,9 @@ func BuildCallGraph(cg CodeGrapher, symbolName string, opts GraphOptions) (*Call
 		opts.Direction = "both"
 	}
 
-	// Resolve the root symbol.
-	hits, err := cg.FindSymbols(symbolName, "", 10)
+	root, err := graphRoot(cg, symbolName, opts)
 	if err != nil {
-		return nil, fmt.Errorf("finding root symbol: %w", err)
-	}
-	if len(hits) == 0 {
-		return nil, fmt.Errorf("symbol %q not found in code index", symbolName)
-	}
-
-	// Pick the best match (exact name match preferred, then first hit).
-	root := hits[0]
-	for _, h := range hits {
-		if h.Name == symbolName {
-			root = h
-			break
-		}
+		return nil, err
 	}
 
 	graph := &CallGraph{
@@ -263,4 +254,26 @@ func findCallers(cg CodeGrapher, sym SymbolHit) ([]callerResult, error) {
 	}
 
 	return results, nil
+}
+
+func graphRoot(cg CodeGrapher, name string, opts GraphOptions) (SymbolHit, error) {
+	if opts.File != "" && opts.Line > 0 {
+		sym, err := cg.GetContainingSymbol(opts.File, opts.Line)
+		if err == nil && sym != nil && sym.Name == name && sym.Line == opts.Line && sym.FilePath == opts.File {
+			return *sym, nil
+		}
+	}
+	hits, err := cg.FindSymbols(name, "", 10)
+	if err != nil {
+		return SymbolHit{}, fmt.Errorf("finding root symbol: %w", err)
+	}
+	for _, h := range hits {
+		if h.Name == name && (opts.File == "" || (h.FilePath == opts.File && (opts.Line == 0 || h.Line == opts.Line))) {
+			return h, nil
+		}
+	}
+	if opts.File == "" && len(hits) > 0 {
+		return hits[0], nil
+	}
+	return SymbolHit{}, fmt.Errorf("symbol %q not found in code index", name)
 }

@@ -16,8 +16,6 @@ triggers:
 
 # Pattern Analysis
 
-**Recommended model tier:** balanced (sonnet) - this skill combines search with structured analysis
-
 Analyze codebase patterns using static analysis findings. Surface complexity hotspots, code
 duplication, coupling issues, and potential secrets. Use this skill to understand code health
 and identify areas that need attention.

@@ -2,14 +2,17 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/go-chi/chi/v5"
 	"github.com/jmylchreest/aide/aide-web/internal/instance"
 	"github.com/jmylchreest/aide/aide/pkg/grpcapi"
 )
@@ -23,43 +26,88 @@ type CodeStatsOutput struct {
 
 // CodeSearchJSON returns JSON symbol search results.
 func (h *Handler) CodeSearchJSON(w http.ResponseWriter, r *http.Request) {
-	inst := h.getInstance(r)
-	if inst == nil {
+	project, _ := url.PathUnescape(chi.URLParam(r, "project"))
+	inst, release, err := h.analysisInstance(project)
+	if err != nil {
 		http.Error(w, `{"symbols":[]}`, http.StatusNotFound)
 		return
 	}
+	defer release()
 	query := r.URL.Query().Get("q")
 	if query == "" {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"symbols":[]}`)
+		_, _ = io.WriteString(w, `{"symbols":[]}`)
 		return
 	}
 	client := inst.Client()
 	if client == nil {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"symbols":[]}`)
+		_, _ = io.WriteString(w, `{"symbols":[]}`)
 		return
 	}
 	limit := int32(100)
 	if query == "*" {
 		limit = 10000 // return all symbols for browsing
 	}
-	resp, err := client.Code.Search(r.Context(), &grpcapi.CodeSearchRequest{Query: query, Limit: limit})
-	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"symbols":[]}`)
-		return
+	var symbols []*grpcapi.Symbol
+	if file := r.URL.Query().Get("file"); file != "" {
+		// The file RPC can parse on a cache miss. Only pass local source files.
+		if !localSource(inst.ProjectRoot(), file) {
+			http.Error(w, "Invalid source file", http.StatusBadRequest)
+			return
+		}
+		resp, err := client.Code.Symbols(r.Context(), &grpcapi.CodeSymbolsRequest{FilePath: file})
+		if err != nil {
+			http.Error(w, "File symbols unavailable", http.StatusUnprocessableEntity)
+			return
+		}
+		symbols = resp.Symbols
+	} else {
+		resp, err := client.Code.Search(r.Context(), &grpcapi.CodeSearchRequest{Query: query, Limit: limit})
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"symbols":[]}`)
+			return
+		}
+		symbols = resp.Symbols
 	}
 	w.Header().Set("Content-Type", "application/json")
-	fmt.Fprint(w, `{"symbols":[`)
-	for i, s := range resp.Symbols {
-		if i > 0 {
-			fmt.Fprint(w, ",")
-		}
-		fmt.Fprintf(w, `{"name":%q,"kind":%q,"language":%q,"file":%q,"line":%d,"signature":%q}`,
-			s.Name, s.Kind, s.Language, s.FilePath, s.StartLine, s.Signature)
+	type symbol struct {
+		Name      string `json:"name"`
+		Kind      string `json:"kind"`
+		Language  string `json:"language"`
+		File      string `json:"file"`
+		Line      int    `json:"line"`
+		Signature string `json:"signature"`
 	}
-	fmt.Fprint(w, `]}`)
+	rows := make([]symbol, 0, len(symbols))
+	for _, s := range symbols {
+		rows = append(rows, symbol{s.Name, s.Kind, s.Language, s.FilePath, int(s.StartLine), s.Signature})
+	}
+	_ = json.NewEncoder(w).Encode(struct {
+		Symbols []symbol `json:"symbols"`
+	}{rows})
+
+}
+
+func localSource(root, file string) bool {
+	if !filepath.IsLocal(file) {
+		return false
+	}
+	base, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false
+	}
+	path, err := filepath.EvalSymlinks(filepath.Join(base, file))
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(base, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // TopReferencedSymbolItem is one row of APICodeTopReferences.
@@ -84,10 +132,11 @@ func (h *Handler) APICodeTopReferences(ctx context.Context, input *struct {
 	Limit   int    `query:"limit" minimum:"1" maximum:"50" default:"10"`
 	Kind    string `query:"kind"`
 }) (*TopReferencesOutput, error) {
-	inst := h.findInstance(input.Project)
-	if inst == nil {
-		return nil, huma.Error404NotFound("instance not found")
+	inst, release, scopeErr := h.analysisInstance(input.Project)
+	if scopeErr != nil {
+		return nil, scopeErr
 	}
+	defer release()
 	cs := inst.CodeStore()
 	if cs == nil {
 		return nil, huma.Error503ServiceUnavailable("instance not connected")
@@ -112,10 +161,11 @@ func (h *Handler) APICodeTopReferences(ctx context.Context, input *struct {
 func (h *Handler) APIListCode(ctx context.Context, input *struct {
 	Project string `path:"project"`
 }) (*CodeStatsOutput, error) {
-	inst := h.findInstance(input.Project)
-	if inst == nil {
-		return nil, huma.Error404NotFound("instance not found")
+	inst, release, scopeErr := h.analysisInstance(input.Project)
+	if scopeErr != nil {
+		return nil, scopeErr
 	}
+	defer release()
 	out := &CodeStatsOutput{}
 	out.Body.Available = inst.Status() == instance.StatusConnected
 	return out, nil
@@ -134,10 +184,11 @@ type CodeIndexOutput struct {
 func (h *Handler) APIRunCodeIndex(ctx context.Context, input *struct {
 	Project string `path:"project"`
 }) (*CodeIndexOutput, error) {
-	inst := h.findInstance(input.Project)
-	if inst == nil {
-		return nil, huma.Error404NotFound("instance not found")
+	inst, release, scopeErr := h.analysisInstance(input.Project)
+	if scopeErr != nil {
+		return nil, scopeErr
 	}
+	defer release()
 	client := inst.Client()
 	if client == nil {
 		return nil, huma.Error503ServiceUnavailable("instance not connected")
@@ -178,26 +229,19 @@ func (h *Handler) APIReadFile(ctx context.Context, input *struct {
 	Project string `path:"project"`
 	Path    string `query:"path" required:"true"`
 }) (*ReadFileOutput, error) {
-	inst := h.findInstance(input.Project)
-	if inst == nil {
-		return nil, huma.Error404NotFound("instance not found")
+	inst, release, scopeErr := h.analysisInstance(input.Project)
+	if scopeErr != nil {
+		return nil, scopeErr
 	}
+	defer release()
 
-	// Security: resolve and ensure the path stays within project root
-	root := inst.ProjectRoot()
-	abs, err := validatePath(root, input.Path)
+	clean, err := validatePath(input.Path)
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-
-	data, err := os.ReadFile(abs)
+	data, err := readSource(inst.ProjectRoot(), clean)
 	if err != nil {
-		return nil, huma.Error404NotFound("file not found")
-	}
-
-	// Cap at 500KB to avoid blowing up the response
-	if len(data) > 500*1024 {
-		return nil, huma.Error400BadRequest("file too large (>500KB)")
+		return nil, err
 	}
 
 	content := string(data)
@@ -206,7 +250,6 @@ func (h *Handler) APIReadFile(ctx context.Context, input *struct {
 		lineCount++
 	}
 
-	clean := filepath.Clean(input.Path)
 	out := &ReadFileOutput{}
 	out.Body.Path = clean
 	out.Body.Content = content
@@ -215,17 +258,40 @@ func (h *Handler) APIReadFile(ctx context.Context, input *struct {
 	return out, nil
 }
 
-// validatePath checks that reqPath stays within root and returns the absolute path.
-func validatePath(root, reqPath string) (string, error) {
-	clean := filepath.Clean(reqPath)
-	if filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") {
+func validatePath(reqPath string) (string, error) {
+	if !filepath.IsLocal(reqPath) {
 		return "", fmt.Errorf("invalid path")
 	}
-	abs := filepath.Join(root, clean)
-	if !strings.HasPrefix(abs, root) {
-		return "", fmt.Errorf("path traversal denied")
+	return filepath.Clean(reqPath), nil
+}
+
+const maxSourceBytes = 500 * 1024
+
+func readSource(root, path string) ([]byte, error) {
+	// Resolve links inside the selected checkout even if the tree changes
+	// between checking the file type and opening it.
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, huma.Error404NotFound("checkout unavailable")
 	}
-	return abs, nil
+	defer func() { _ = dir.Close() }()
+	info, err := dir.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, huma.Error404NotFound("file not found")
+	}
+	f, err := dir.Open(path)
+	if err != nil {
+		return nil, huma.Error404NotFound("file not found")
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxSourceBytes+1))
+	if err != nil {
+		return nil, huma.Error404NotFound("file not found")
+	}
+	if len(data) > maxSourceBytes {
+		return nil, huma.Error400BadRequest("file too large (>500KB)")
+	}
+	return data, nil
 }
 
 func langFromExt(ext string) string {

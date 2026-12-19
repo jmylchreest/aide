@@ -1,49 +1,9 @@
 import { useState } from "react";
 import { Search } from "lucide-react";
 import { api } from "@/lib/api";
-import { SortableTable, type Column } from "../shared/SortableTable";
+import { Inspector } from "../shared/Inspector";
 import { Badge } from "../shared/ExpandableCard";
 import type { SearchResult } from "@/lib/types";
-
-const columns: Column<SearchResult & { _idx: number }>[] = [
-  {
-    key: "instance",
-    label: "Instance",
-    sortable: true,
-    render: (row) => (
-      <span className="text-aide-accent font-medium">{row.instance}</span>
-    ),
-  },
-  {
-    key: "type",
-    label: "Type",
-    sortable: true,
-    render: (row) => <Badge label={row.type} variant="muted" />,
-  },
-  {
-    key: "title",
-    label: "Title",
-    sortable: true,
-    render: (row) =>
-      row.link ? (
-        <a
-          href={row.link}
-          className="text-aide-accent hover:text-aide-accent-dark font-medium"
-        >
-          {row.title}
-        </a>
-      ) : (
-        <span className="text-aide-text font-medium">{row.title}</span>
-      ),
-  },
-  {
-    key: "detail",
-    label: "Detail",
-    sortable: true,
-    className: "[overflow-wrap:anywhere]",
-    render: (row) => <>{row.detail}</>,
-  },
-];
 
 export function SearchPage() {
   const [query, setQuery] = useState("");
@@ -58,6 +18,8 @@ export function SearchPage() {
     try {
       const r = await api.search(query);
       setResults(r);
+      choose("");
+      limit("");
     } catch (e) {
       console.error(e);
     } finally {
@@ -65,7 +27,13 @@ export function SearchPage() {
     }
   };
 
-  const indexedResults = results.map((r, i) => ({ ...r, _idx: i }));
+  const [project, choose] = useState(""),
+    [type, limit] = useState("");
+  const indexedResults = results
+    .filter(
+      (r) => (!project || r.instance === project) && (!type || r.type === type),
+    )
+    .map((r, i) => ({ ...r, _idx: i }));
 
   return (
     <div>
@@ -97,12 +65,56 @@ export function SearchPage() {
       {loading && <p className="text-aide-text-dim text-sm">Searching...</p>}
 
       {!loading && searched && (
-        <SortableTable
-          data={indexedResults}
-          columns={columns}
-          keyFn={(row) => row._idx}
-          emptyMessage="No results found."
-        />
+        <>
+          <div className="flex gap-2 flex-wrap mb-3">
+            <select
+              aria-label="Project"
+              value={project}
+              onChange={(e) => choose(e.target.value)}
+            >
+              <option value="">All projects</option>
+              {[...new Set(results.map((r) => r.instance))].map((v) => (
+                <option key={v}>{v}</option>
+              ))}
+            </select>
+            <select
+              aria-label="Result type"
+              value={type}
+              onChange={(e) => limit(e.target.value)}
+            >
+              <option value="">All types</option>
+              {[...new Set(results.map((r) => r.type))].map((v) => (
+                <option key={v}>{v}</option>
+              ))}
+            </select>
+          </div>
+          {!indexedResults.length && <p>No results found.</p>}
+          <Inspector
+            name="Results"
+            items={indexedResults}
+            id={(r) => JSON.stringify([r.instance, r.type, r.title, r._idx])}
+            label={(r) => (
+              <>
+                <b>{r.title}</b>
+                <small>
+                  {r.instance} · {r.type}
+                </small>
+              </>
+            )}
+            detail={(r) => (
+              <>
+                <Badge label={r.type} />
+                <h3 className="my-2 text-lg">{r.title}</h3>
+                <p className="whitespace-pre-wrap mb-4">{r.detail}</p>
+                {r.link && (
+                  <a className="text-aide-accent" href={r.link}>
+                    Open in {r.instance} ↗
+                  </a>
+                )}
+              </>
+            )}
+          />
+        </>
       )}
 
       {!loading && !searched && (

@@ -1,0 +1,70 @@
+body {
+  --bg: #faf6ed;
+  --ink: #2d251f;
+  --accent: #aa3b17;
+  --surface: #fffcf4;
+  --active: #9b78ff;
+  /* Topic order on the site. Prism sorts these by hue for the wordmark. */
+  --aide-spectrum: #9b78ff #7cfce4 #ff5487 #70bdf5 #fff76a #a4d67b #f49022;
+  --muted: color-mix(in srgb, var(--ink) 78%, var(--bg));
+  --line: color-mix(in srgb, var(--ink) 23%, transparent);
+  --body-face: "Source Sans 3";
+  --code-face: "Red Hat Mono";
+  --heading-face: "AIDE Dots Soft";
+  --control-radius: 8px;
+}
+body.dark {
+  --bg: #201c19;
+  --ink: #fff4de;
+  --surface: #2e2721;
+  --accent: #ffad7a;
+  color-scheme: dark;
+}
+#brand {
+  --wordmark-height: 32px;
+}
+.wordmark {
+  display: block;
+  aspect-ratio: 3;
+  height: var(--wordmark-height);
+  background: currentColor;
+  mask: url("square-regular.svg") center/contain no-repeat;
+  flex: none;
+}
+@media (max-width: 700px) {
+  #brand {
+    --wordmark-height: 23px;
+  }
+}
+@media (max-width: 365px) {
+  #brand {
+    --wordmark-height: 20px;
+  }
+}
+
+#version {
+  font:
+    500 12px/1.3 var(--body-face),
+    system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--muted);
+  padding: 2px 0 2px 14px;
+  border-left: 1px solid var(--line);
+}
+.signature {
+  gap: 14px;
+}
+
+.prism-brand svg {
+  height: var(--wordmark-height);
+  max-width: 24vw;
+  width: auto;
+  stroke: none;
+  overflow: visible;
+  filter: saturate(1.26) brightness(0.78) drop-shadow(0 0.5px 1.4px #37212755);
+}
+.dark .prism-brand svg {
+  filter: drop-shadow(0 0 2px #ffd59a30);
+}

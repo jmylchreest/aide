@@ -14,8 +14,6 @@ triggers:
 
 # Assess Findings
 
-**Recommended model tier:** balanced (sonnet) - this skill requires reading code and making judgement calls
-
 Triage static analysis findings by reading the actual code, assessing whether each finding
 is genuine or noise, and accepting (dismissing) irrelevant ones using `findings_accept`.
 Accepted findings are hidden from future output by default.

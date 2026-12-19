@@ -1231,3 +1231,46 @@ func TestTopReferencedSymbols_DefaultLimit(t *testing.T) {
 		t.Errorf("expected 25 results with default limit, got %d", len(results))
 	}
 }
+func TestCodeSearchRebuildsIncompleteIndex(t *testing.T) {
+	for _, mode := range []string{"missing", "partial"} {
+		t.Run(mode, func(t *testing.T) {
+			d := t.TempDir()
+			dbPath, searchPath := filepath.Join(d, "index.db"), filepath.Join(d, "search.bleve")
+			open := func() *CodeStore {
+				t.Helper()
+				cs, err := NewCodeStore(dbPath, searchPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { cs.Close() })
+				return cs
+			}
+			cs := open()
+			sym := &code.Symbol{Name: "receiptEvidence", FilePath: "src/core/retrieval-evidence.ts", StartLine: 141, Kind: code.KindFunction}
+			for _, s := range []*code.Symbol{sym, {Name: "other", FilePath: "other.ts"}} {
+				if err := cs.AddSymbol(s); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The mapping and clean flag survive loss of the derived index.
+			if mode == "partial" {
+				if err := cs.search.Delete(sym.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := cs.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "missing" {
+				if err := os.RemoveAll(searchPath); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reopened := open()
+			results, err := reopened.SearchSymbols("receiptEvidence", code.SearchOptions{})
+			if err != nil || len(results) != 1 || results[0].Symbol.ID != sym.ID {
+				t.Fatalf("missing original symbol after reopen: %v, %v", results, err)
+			}
+		})
+	}
+}

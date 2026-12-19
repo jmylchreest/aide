@@ -221,3 +221,90 @@ describe("host model usage observations", () => {
     }
   });
 });
+
+it("preserves Codex response and turn identity without adding thread totals", () => {
+  const row = {
+    type: "token_usage_record",
+    payload: {
+      thread_id: "s",
+      response_id: "r",
+      turn_id: "t",
+      model: "astra",
+      usage: {
+        input_tokens: 12,
+        cached_input_tokens: 8,
+        cache_write_input_tokens: 0,
+        output_tokens: 3,
+      },
+      thread_token_usage: { total_tokens: 55 },
+    },
+  };
+  expect(codexUsageEvent(row, "s")?.attrs).toMatchObject({
+    turn_id: "t",
+    usage_id: "r",
+    model: "astra",
+    session_total_tokens: "55",
+    input_tokens: "12",
+  });
+});
+it("keeps v2 running totals separate from billable steps", async () => {
+  const { OpenCodeMeter } = await import("../opencode/meter.js");
+  const m = new OpenCodeMeter();
+  const tokens = { input: 80, output: 12, cache: { read: 40, write: 0 } };
+  m.prompt("s", "p");
+  m.observe("s", {
+    type: "session.step.started",
+    data: {
+      assistantMessageID: "a",
+      model: { providerID: "local", id: "probe" },
+    },
+  });
+  m.prompt("s", "next");
+  const step = m.observe("s", {
+    type: "session.step.ended",
+    data: { assistantMessageID: "a", tokens, cost: 0.0003 },
+  });
+  expect(step?.attrs).toMatchObject({
+    usage_id: "a",
+    model: "probe",
+    provider: "local",
+    turn_id: "p",
+    cost_usd: "0.0003",
+  });
+  const snap = m.observe("s", {
+    type: "session.usage.updated",
+    created: 1700000000000,
+    data: { tokens, cost: 0.0003 },
+  });
+  expect(snap?.name).toBe("usage_snapshot");
+  expect(snap?.attrs).toMatchObject({
+    uncached_input_tokens: "80",
+    cost_usd: "0.0003",
+  });
+  expect(snap?.attrs?.model_usage_version).toBeUndefined();
+});
+
+it("pins v2 tool ownership across a queued prompt and drops it after consumption", async () => {
+  const { OpenCodeMeter } = await import("../opencode/meter.js");
+  const meter = new OpenCodeMeter();
+  meter.prompt("session", "first");
+  meter.beginCall("session", "call");
+  meter.prompt("session", "second");
+  expect(meter.endCall("session", "call")).toBe("first");
+  expect(meter.endCall("session", "call")).toBeUndefined();
+  meter.clear("session");
+  expect(meter.current("session")).toBeUndefined();
+});
+
+it("rejects control characters in OpenCode keys and keeps printable IDs", async () => {
+  const { OpenCodeMeter } = await import("../opencode/meter.js");
+  const meter = new OpenCodeMeter();
+  for (const id of ["a\0b", "a\nb", "a\x1fb", " a", "a".repeat(513)]) {
+    meter.prompt("session", id);
+    expect(meter.current("session")).toBeUndefined();
+  }
+  for (const id of ["a b", "café", "a".repeat(512)]) {
+    meter.prompt("session", id);
+    expect(meter.current("session")).toBe(id);
+  }
+});

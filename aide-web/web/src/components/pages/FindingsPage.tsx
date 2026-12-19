@@ -1,5 +1,6 @@
+import { Inspector } from "../shared/Inspector";
 import { useState, useMemo } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api } from "@/lib/api";
 import { useApi } from "@/hooks/use-api";
 import { cn } from "@/lib/utils";
@@ -43,10 +44,12 @@ export function FindingsPage() {
   const [viewerLine, setViewerLine] = useState<number | undefined>();
   const [viewerTitle, setViewerTitle] = useState<string | undefined>();
 
-  const { data: findings, loading, error, refresh } = useApi(
-    () => api.listFindings(project!, undefined, undefined),
-    [project]
-  );
+  const {
+    data: findings,
+    loading,
+    error,
+    refresh,
+  } = useApi(() => api.listFindings(project!, undefined, undefined), [project]);
 
   async function handleAccept(id: string) {
     try {
@@ -57,6 +60,7 @@ export function FindingsPage() {
     }
   }
 
+  const [table, showTable] = useState(false);
   const columns: Column<FindingItem>[] = [
     {
       key: "severity",
@@ -64,7 +68,12 @@ export function FindingsPage() {
       width: "6rem",
       sortValue: (row: FindingItem) => severityOrder[row.severity] ?? 99,
       render: (row: FindingItem) => (
-        <span className={cn("text-xs", severityStyles[row.severity] ?? "text-aide-text-muted")}>
+        <span
+          className={cn(
+            "text-xs",
+            severityStyles[row.severity] ?? "text-aide-text-muted",
+          )}
+        >
           {row.severity}
         </span>
       ),
@@ -73,19 +82,28 @@ export function FindingsPage() {
       key: "analyzer",
       label: "Analyzer",
       width: "7rem",
-      render: (row: FindingItem) => <Badge label={row.analyzer} variant="accent" />,
+      render: (row: FindingItem) => (
+        <Badge label={row.analyzer} variant="accent" />
+      ),
     },
     {
       key: "category",
       label: "Category",
       width: "8rem",
-      render: (row: FindingItem) => <Badge label={row.category} variant="muted" />,
+      render: (row: FindingItem) => (
+        <Badge label={row.category} variant="muted" />
+      ),
     },
     {
       key: "title",
       label: "Title",
       render: (row: FindingItem) => (
-        <span className={cn("font-medium", row.accepted ? "text-aide-text-dim line-through" : "text-aide-text")}>
+        <span
+          className={cn(
+            "font-medium",
+            row.accepted ? "text-aide-text-dim line-through" : "text-aide-text",
+          )}
+        >
           {row.title}
         </span>
       ),
@@ -196,11 +214,19 @@ export function FindingsPage() {
               "flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-sm border transition-colors shrink-0",
               showAccepted
                 ? "text-aide-accent border-aide-accent/30 bg-aide-accent/10"
-                : "text-aide-text-dim border-aide-border hover:text-aide-text-muted"
+                : "text-aide-text-dim border-aide-border hover:text-aide-text-muted",
             )}
-            title={showAccepted ? "Showing accepted findings" : "Accepted findings hidden"}
+            title={
+              showAccepted
+                ? "Showing accepted findings"
+                : "Accepted findings hidden"
+            }
           >
-            {showAccepted ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+            {showAccepted ? (
+              <Eye className="w-3.5 h-3.5" />
+            ) : (
+              <EyeOff className="w-3.5 h-3.5" />
+            )}
             Accepted
           </button>
         }
@@ -210,13 +236,77 @@ export function FindingsPage() {
       {error && <p className="text-aide-red text-sm">{error}</p>}
 
       {!loading && !error && filtered.length > 0 && (
-        <SortableTable
-          data={filtered}
-          columns={columns}
-          minWidth="56rem"
-          keyFn={(row) => row.id}
-          emptyMessage="No findings match your filters."
-        />
+        <>
+          <button
+            className="text-aide-accent mb-3"
+            onClick={() => showTable(!table)}
+          >
+            {table ? "Inspect findings" : "Sortable table"}
+          </button>
+          {!table ? (
+            <Inspector
+              name="Findings"
+              items={filtered}
+              id={(r) => r.id}
+              label={(r) => (
+                <>
+                  <b>
+                    <span className={severityStyles[r.severity]}>
+                      {r.severity}{" "}
+                    </span>
+                    {r.title}
+                  </b>
+                  <small className="truncate">
+                    {r.analyzer} · {r.file_path}:{r.line}
+                  </small>
+                </>
+              )}
+              detail={(r) => (
+                <>
+                  <Badge label={r.analyzer} />{" "}
+                  {r.category !== r.analyzer && <Badge label={r.category} />}
+                  <h3 className="font-semibold my-3">{r.title}</h3>
+                  <button
+                    className="block text-aide-accent mb-3"
+                    onClick={() => {
+                      setViewerFile(r.file_path);
+                      setViewerLine(r.line);
+                      setViewerTitle(r.title);
+                    }}
+                  >
+                    {r.file_path}:{r.line} →
+                  </button>
+                  <Link
+                    className="block mb-3 text-aide-accent"
+                    to={
+                      "/instances/" +
+                      encodeURIComponent(project!) +
+                      "/code?file=" +
+                      encodeURIComponent(r.file_path)
+                    }
+                  >
+                    Explore file symbols and callers →
+                  </Link>
+                  {r.accepted ? (
+                    "Accepted"
+                  ) : (
+                    <button onClick={() => handleAccept(r.id)}>
+                      Accept finding
+                    </button>
+                  )}
+                </>
+              )}
+            />
+          ) : (
+            <SortableTable
+              data={filtered}
+              columns={columns}
+              minWidth="56rem"
+              keyFn={(row) => row.id}
+              emptyMessage="No findings match your filters."
+            />
+          )}
+        </>
       )}
 
       {!loading && !error && filtered.length === 0 && (

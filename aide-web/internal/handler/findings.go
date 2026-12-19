@@ -33,10 +33,11 @@ func (h *Handler) APIListFindings(ctx context.Context, input *struct {
 	Severity string `query:"severity"`
 	Limit    int    `query:"limit" minimum:"1" maximum:"500" default:"100"`
 }) (*ListFindingsOutput, error) {
-	inst := h.findInstance(input.Project)
-	if inst == nil {
-		return nil, huma.Error404NotFound("instance not found")
+	inst, release, scopeErr := h.analysisInstance(input.Project)
+	if scopeErr != nil {
+		return nil, scopeErr
 	}
+	defer release()
 	fs := inst.FindingsStore()
 	if fs == nil {
 		return nil, huma.Error503ServiceUnavailable("instance not connected")
@@ -74,10 +75,11 @@ func (h *Handler) APIAcceptFindings(ctx context.Context, input *struct {
 		IDs []string `json:"ids" required:"true"`
 	}
 }) (*struct{}, error) {
-	inst := h.findInstance(input.Project)
-	if inst == nil {
-		return nil, huma.Error404NotFound("instance not found")
+	inst, release, scopeErr := h.analysisInstance(input.Project)
+	if scopeErr != nil {
+		return nil, scopeErr
 	}
+	defer release()
 	fs := inst.FindingsStore()
 	if fs == nil {
 		return nil, huma.Error503ServiceUnavailable("instance not connected")

@@ -68,7 +68,7 @@ Returns all versions of a decision in chronological order. Useful for understand
 
 ### state_get
 
-Retrieves a state value. Common keys: `mode`, `modelTier`, `activeSkill`.
+Retrieves a state value. Common keys: `mode`, `activeSkill`.
 
 **Parameters:** `key` (string), `agent_id` (optional)
 

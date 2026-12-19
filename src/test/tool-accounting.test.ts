@@ -1,4 +1,6 @@
-vi.mock("../lib/background-observability.js", () => ({ enqueueObservation: vi.fn(() => true) }));
+vi.mock("../lib/background-observability.js", () => ({
+  enqueueObservation: vi.fn(() => true),
+}));
 import { enqueueObservation } from "../lib/background-observability.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("child_process", () => ({ execFileSync: vi.fn() }));
@@ -26,7 +28,10 @@ afterEach(() =>
 );
 
 function recorded() {
-  return (vi.mocked(enqueueObservation).mock.calls.at(-1)?.[0] as { args: string[] } | undefined)?.args as string[];
+  return (
+    vi.mocked(enqueueObservation).mock.calls.at(-1)?.[0] as
+      { args: string[] } | undefined
+  )?.args as string[];
 }
 beforeEach(() => vi.clearAllMocks());
 describe("observed tool accounting", () => {
@@ -227,6 +232,7 @@ describe("observed tool accounting", () => {
         host,
         sessionId: "s",
         invocationId: "call",
+        turnId: "turn-1",
       });
       expect(recorded()).toEqual(
         expect.arrayContaining([
@@ -234,6 +240,7 @@ describe("observed tool accounting", () => {
           "--attr=observation_stage=host_result",
           "--attr=payload_bytes=2",
           "--attr=invocation_id=call",
+          "--attr=turn_id=turn-1",
           "--session=s",
           "--attr=retrieval_id=receipt",
           "--attr=retrieval_status=referenced",

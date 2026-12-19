@@ -22,8 +22,6 @@ triggers:
 
 # Codebase Survey
 
-**Recommended model tier:** balanced (sonnet) - this skill performs structured queries
-
 Understand the structure, technology, entry points, and change hotspots of a codebase.
 Survey describes WHAT the codebase IS — not code problems (use `findings` for that).
 

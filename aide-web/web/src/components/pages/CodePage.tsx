@@ -1,11 +1,14 @@
 import { useState, useEffect, useMemo } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
 import { FilterBar } from "../shared/FilterBar";
-import { SortableTable, type Column } from "../shared/SortableTable";
+import { Inspector } from "../shared/Inspector";
+import { SymbolFlow } from "./SymbolFlow";
+import { matchFields } from "@/lib/review";
+import type { SurveyCallGraph } from "@/lib/types";
 import { Badge } from "../shared/ExpandableCard";
 import { CodeViewer } from "../shared/CodeViewer";
-import { PathLabel } from "../shared/PathLabel";
+
 import { api } from "../../lib/api";
 
 interface CodeSymbol {
@@ -19,6 +22,8 @@ interface CodeSymbol {
 
 export function CodePage() {
   const { project } = useParams<{ project: string }>();
+  const [params] = useSearchParams();
+  const file = params.get("file");
   const [filter, setFilter] = useState("");
   const [allSymbols, setAllSymbols] = useState<CodeSymbol[]>([]);
   const [loading, setLoading] = useState(true);
@@ -39,91 +44,25 @@ export function CodePage() {
     setViewerTitle(name);
   }
 
-  type IndexedSymbol = CodeSymbol & { _i: number };
-
-  const columns: Column<IndexedSymbol>[] = [
-    {
-      key: "name",
-      label: "Name",
-      width: "22%",
-      render: (row: IndexedSymbol) => (
-        <button
-          onClick={() => openViewer(row.file, row.line, row.name)}
-          className="font-medium text-aide-accent hover:text-aide-accent-light hover:underline transition-colors text-left"
-        >
-          {row.name}
-        </button>
-      ),
-    },
-    {
-      key: "kind",
-      label: "Kind",
-      width: "7rem",
-      render: (row: IndexedSymbol) => <Badge label={row.kind} variant="muted" />,
-    },
-    {
-      key: "language",
-      label: "Language",
-      width: "6rem",
-    },
-    {
-      key: "file",
-      label: "File",
-      width: "32%",
-      render: (row: IndexedSymbol) => (
-        <button
-          onClick={() => openViewer(row.file, row.line, row.name)}
-          className="block w-full min-w-0 bg-transparent px-0 text-aide-text-dim hover:text-aide-accent transition-colors text-left text-[inherit]"
-        >
-          <PathLabel path={row.file} />
-        </button>
-      ),
-    },
-    {
-      key: "line",
-      label: "Line",
-      width: "4rem",
-      sortValue: (row: IndexedSymbol) => row.line,
-    },
-    {
-      key: "_graph",
-      width: "4rem",
-      label: "",
-      render: (row: IndexedSymbol) => (
-        <Link
-          to={`/instances/${project}/survey?view=graph&symbol=${encodeURIComponent(row.name)}`}
-          title={`Call graph for ${row.name}`}
-          className="text-aide-text-dim hover:text-aide-accent text-xs whitespace-nowrap"
-        >
-          graph &rarr;
-        </Link>
-      ),
-    },
-    {
-      key: "signature",
-      label: "Signature",
-      className: "whitespace-pre-wrap",
-      render: (row: IndexedSymbol) => (
-        <code className="bg-transparent px-0 text-aide-text-dim text-[0.65rem]">
-          {row.signature}
-        </code>
-      ),
-    },
-  ];
-
+  const [kind, byKind] = useState(""),
+    [lang, byLang] = useState("");
+  const options = (key: "language" | "kind") =>
+    Array.from(new Set(allSymbols.map((x) => x[key]).filter(Boolean)))
+      .sort()
+      .map((value) => ({ value, label: value }));
   const fetchSymbols = async () => {
     setLoading(true);
     try {
-      // Use wildcard to get all symbols
+      setIndexError(null);
       const res = await fetch(
-        `/instances/${encodeURIComponent(project!)}/code/search.json?q=*`
+        `/instances/${encodeURIComponent(project!)}/code/search.json?q=*${file ? "&file=" + encodeURIComponent(file) : ""}`,
       );
-      if (res.ok) {
-        const data = await res.json();
-        setAllSymbols(data.symbols ?? []);
-      }
-    } catch (e) {
-      console.error(e);
+      if (!res.ok) throw Error("Could not load symbols");
+      const data = await res.json();
+      setAllSymbols(data.symbols ?? []);
+    } catch {
+      setAllSymbols([]);
+      setIndexError("Could not load symbols for this selection.");
     } finally {
       setLoading(false);
     }
@@ -131,7 +70,7 @@ export function CodePage() {
 
   useEffect(() => {
     fetchSymbols();
-  }, [project]);
+  }, [project, file]);
 
   const handleIndex = async () => {
     if (!project) return;
@@ -150,25 +89,65 @@ export function CodePage() {
     }
   };
 
-  const filtered = useMemo(() => {
-    if (!filter) return allSymbols;
-    const q = filter.toLowerCase();
-    return allSymbols.filter(
-      (s) =>
-        s.name.toLowerCase().includes(q) ||
-        s.kind.toLowerCase().includes(q) ||
-        s.language.toLowerCase().includes(q) ||
-        s.file.toLowerCase().includes(q) ||
-        s.signature.toLowerCase().includes(q)
+  const filtered = useMemo(
+    () =>
+      allSymbols.filter(
+        (s) =>
+          (!kind || kind === s.kind) &&
+          (!lang || s.language === lang) &&
+          matchFields(filter, [
+            s.name,
+            s.file,
+            s.kind,
+            s.language,
+            s.signature,
+          ]),
+      ),
+    [allSymbols, filter, kind, lang],
+  );
+  const [matches, setMatches] = useState<CodeSymbol[]>([]);
+  const term = filter.trim();
+  useEffect(() => {
+    setMatches([]);
+    if (file || !term || filtered.length || !project) return;
+    let active = true;
+    const timer = setTimeout(
+      () =>
+        api
+          .codeSearchSymbols(project, term.split(/\s+/)[0])
+          .then((rows) => {
+            if (active)
+              setMatches(
+                rows.filter(
+                  (s) =>
+                    (!kind || kind === s.kind) &&
+                    (!lang || s.language === lang) &&
+                    matchFields(term, [
+                      s.name,
+                      s.file,
+                      s.kind,
+                      s.language,
+                      s.signature,
+                    ]),
+                ),
+              );
+          })
+          .catch(() => {
+            if (active) setIndexError("Symbol search failed.");
+          }),
+      180,
     );
-  }, [allSymbols, filter]);
-
-  const indexed = filtered.map((r, i) => ({ ...r, _i: i }));
-
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [term, filtered, file, project, kind, lang]);
+  const shown = filtered.length ? filtered : matches;
+  const [limit, more] = useState(120);
   return (
     <div>
       <h2 className="text-base font-semibold pb-1.5 border-b border-aide-border mb-3">
-        Code Index
+        Symbols
         {!loading && (
           <span className="text-xs font-normal text-aide-text-dim ml-2">
             {allSymbols.length} symbols
@@ -176,8 +155,33 @@ export function CodePage() {
         )}
       </h2>
 
+      {file && (
+        <div className="mb-3">
+          {file} ·{" "}
+          <Link
+            className="text-aide-accent"
+            to={"/instances/" + encodeURIComponent(project!) + "/code"}
+          >
+            All files
+          </Link>
+        </div>
+      )}
       <FilterBar
         query={filter}
+        dropdowns={[
+          {
+            placeholder: "All kinds",
+            value: kind,
+            onChange: byKind,
+            options: options("kind"),
+          },
+          {
+            placeholder: "All languages",
+            value: lang,
+            onChange: byLang,
+            options: options("language"),
+          },
+        ]}
         onQueryChange={setFilter}
         placeholder="Filter symbols by name, kind, language, or file..."
         right={
@@ -186,7 +190,9 @@ export function CodePage() {
             disabled={indexing}
             className="border border-aide-border text-aide-text-dim px-3 py-1.5 rounded-sm text-xs font-semibold hover:border-aide-accent hover:text-aide-accent transition-all disabled:opacity-50 flex items-center gap-1.5 shrink-0"
           >
-            <RefreshCw className={`w-3 h-3 ${indexing ? "animate-spin" : ""}`} />
+            <RefreshCw
+              className={`w-3 h-3 ${indexing ? "animate-spin" : ""}`}
+            />
             {indexing ? "Indexing..." : "Run Index"}
           </button>
         }
@@ -194,9 +200,13 @@ export function CodePage() {
 
       {indexResult && (
         <div className="mb-3 px-3 py-2 rounded border border-aide-accent/30 bg-aide-accent/5 text-xs text-aide-text">
-          Index complete: <span className="font-semibold">{indexResult.files_indexed}</span> files indexed,{" "}
-          <span className="font-semibold">{indexResult.symbols_indexed}</span> symbols indexed,{" "}
-          <span className="font-semibold">{indexResult.files_skipped}</span> files skipped.
+          Index complete:{" "}
+          <span className="font-semibold">{indexResult.files_indexed}</span>{" "}
+          files indexed,{" "}
+          <span className="font-semibold">{indexResult.symbols_indexed}</span>{" "}
+          symbols indexed,{" "}
+          <span className="font-semibold">{indexResult.files_skipped}</span>{" "}
+          files skipped.
         </div>
       )}
 
@@ -206,22 +216,50 @@ export function CodePage() {
         </div>
       )}
 
-      {loading && <p className="text-aide-text-dim text-sm">Loading symbols...</p>}
-
-      {!loading && (
-        <SortableTable
-          data={indexed}
-          columns={columns}
-          minWidth="60rem"
-          keyFn={(row) => row._i}
-          emptyMessage={
-            allSymbols.length === 0
-              ? "No symbols indexed yet. Click Run Index to build the code index."
-              : "No symbols match your filter."
-          }
-        />
+      {loading && (
+        <p className="text-aide-text-dim text-sm">Loading symbols...</p>
       )}
 
+      {!loading && (
+        <>
+          <Inspector
+            name="Symbols"
+            items={shown.slice(0, limit)}
+            id={(r) => JSON.stringify([r.name, r.kind, r.file, r.line])}
+            label={(r) => (
+              <>
+                <b>{r.name}</b>
+                <small title={r.file}>
+                  {r.kind} · {r.language} · {r.file.split("/").pop()}:{r.line}
+                </small>
+              </>
+            )}
+            detail={(r) => (
+              <SymbolDetail
+                key={JSON.stringify([project, r.name, r.file, r.line])}
+                row={r}
+                project={project!}
+                openViewer={openViewer}
+              />
+            )}
+          />
+          {!shown.length && (
+            <p>
+              {allSymbols.length
+                ? "No matching symbols."
+                : "No indexed symbols for this selection."}
+            </p>
+          )}
+          {shown.length > limit && (
+            <button
+              className="text-aide-accent py-2"
+              onClick={() => more(limit + 120)}
+            >
+              Show more · {limit} of {shown.length}
+            </button>
+          )}
+        </>
+      )}
       {viewerFile && (
         <CodeViewer
           open={!!viewerFile}
@@ -233,5 +271,79 @@ export function CodePage() {
         />
       )}
     </div>
+  );
+}
+function SymbolDetail({
+  project,
+  row,
+  openViewer,
+}: {
+  project: string;
+  row: CodeSymbol;
+  openViewer: (file: string, line: number, name: string) => void;
+}) {
+  const [graph, show] = useState<SurveyCallGraph>();
+  const [error, fail] = useState("");
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(
+      () =>
+        api
+          .surveyGraph(project, row.name, "both", 1, 48, row)
+          .then((g) => {
+            if (!active) return;
+            const root = g.nodes?.[0];
+            if (
+              g.root !== row.name ||
+              root?.file !== row.file ||
+              root.line !== row.line
+            ) {
+              fail("The index could not resolve this exact definition.");
+              return;
+            }
+            show(g);
+          })
+          .catch(() => {
+            if (active) fail("Call graph unavailable for this project.");
+          }),
+      120,
+    );
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [project, row.name, row.line, row.file]);
+  return (
+    <>
+      <div className="flex gap-2 items-center flex-wrap">
+        <h3 className="font-semibold text-lg">{row.name}</h3>
+        <Badge label={row.kind} />
+        <small>{row.language}</small>
+      </div>
+      <button
+        onClick={() => openViewer(row.file, row.line, row.name)}
+        className="text-aide-accent text-sm break-all"
+      >
+        {row.file}:{row.line} ↗
+      </button>
+      {row.signature && (
+        <pre className="text-xs my-3 whitespace-pre-wrap bg-aide-bg p-3">
+          {row.signature}
+        </pre>
+      )}
+      {error ? (
+        <p>{error}</p>
+      ) : !graph ? (
+        <p>Loading relationships…</p>
+      ) : (
+        <SymbolFlow graph={graph} openViewer={openViewer} />
+      )}
+      <Link
+        className="text-aide-accent text-sm"
+        to={`/instances/${project}/survey?view=graph&symbol=${encodeURIComponent(row.name)}&file=${encodeURIComponent(row.file)}&line=${row.line}`}
+      >
+        Explore in Survey ↗
+      </Link>
+    </>
   );
 }

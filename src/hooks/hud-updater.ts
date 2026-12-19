@@ -3,7 +3,7 @@
  * HUD Updater Hook (PostToolUse)
  *
  * Updates the terminal status line with current aide state.
- * Shows: mode, model tier, active agents, context usage
+ * Shows: mode, active agents, context usage
  *
  * Output is written to .aide/state/hud.txt for the terminal to display.
  */

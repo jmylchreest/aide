@@ -30,23 +30,8 @@ export function SurveyOverview({ entries, onModuleSelect }: Props) {
           topDir: (e.metadata?.top_dirs ?? "").split(",")[0] ?? "",
         }))
         .sort((a, b) => b.size - a.size),
-    [entries]
+    [entries],
   );
-
-  const analyzers = useMemo(() => {
-    const byAnalyzer = new Map<string, { count: number; commit: string }>();
-    for (const e of entries) {
-      const cur = byAnalyzer.get(e.analyzer) ?? { count: 0, commit: "" };
-      cur.count++;
-      if (!cur.commit && e.metadata?.run_commit) {
-        cur.commit = e.metadata.run_commit.slice(0, 8);
-      }
-      byAnalyzer.set(e.analyzer, cur);
-    }
-    return [...byAnalyzer.entries()].sort((a, b) =>
-      a[0].localeCompare(b[0])
-    );
-  }, [entries]);
 
   const churn = useMemo(
     () =>
@@ -58,7 +43,7 @@ export function SurveyOverview({ entries, onModuleSelect }: Props) {
         }))
         .sort((a, b) => b.commits - a.commits)
         .slice(0, 6),
-    [entries]
+    [entries],
   );
 
   const total = modules.reduce((a, m) => a + m.size, 0);
@@ -66,39 +51,22 @@ export function SurveyOverview({ entries, onModuleSelect }: Props) {
   if (entries.length === 0) {
     return (
       <p className="text-aide-text-dim text-sm">
-        No survey data yet. Run <code>aide survey run</code> (or the
-        survey_run MCP tool) to populate it.
+        No survey data yet. Run <code>aide survey run</code> (or the survey_run
+        MCP tool) to populate it.
       </p>
     );
   }
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap gap-2">
-        {analyzers.map(([name, info]) => (
-          <span
-            key={name}
-            className="inline-flex items-center gap-2 px-2.5 py-1 rounded border border-aide-border bg-aide-surface text-xs"
-          >
-            <span className="text-aide-text font-medium">{name}</span>
-            <span className="text-aide-text-dim">{info.count} entries</span>
-            {name === "entrypoints" ? (
-              <span className="text-aide-text-dim">Commit per file</span>
-            ) : info.commit && (
-              <span className="text-aide-accent-dim">@ {info.commit}</span>
-            )}
-          </span>
-        ))}
-      </div>
-
       {modules.length > 0 && (
         <div>
           <h3 className="text-sm font-medium text-aide-text mb-2">
             Module map
             <span className="text-aide-text-dim font-normal ml-2">
               {modules.length} structural modules from clustering the import
-              graph — files that belong together, regardless of directory.
-              Click a module to browse its entries.
+              graph — files that belong together, regardless of directory. Click
+              a module to browse its entries.
             </span>
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
@@ -117,7 +85,10 @@ export function SurveyOverview({ entries, onModuleSelect }: Props) {
                     {m.size} files
                   </span>
                 </div>
-                <div className="flex min-w-0 gap-1 text-[11px] text-aide-text-dim mt-0.5"><span>hub</span><PathLabel path={m.hub} /></div>
+                <div className="flex min-w-0 gap-1 text-[11px] text-aide-text-dim mt-0.5">
+                  <span>hub</span>
+                  <PathLabel path={m.hub} />
+                </div>
                 <div
                   className="mt-2 h-1 bg-aide-surface-hover rounded-full overflow-hidden"
                   title={`${Math.round((m.size / total) * 100)}% of clustered files`}
@@ -145,7 +116,10 @@ export function SurveyOverview({ entries, onModuleSelect }: Props) {
             {churn.map((c) => {
               const max = churn[0].commits || 1;
               return (
-                <div key={c.file} className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)_auto] items-center gap-3 text-xs">
+                <div
+                  key={c.file}
+                  className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)_auto] items-center gap-3 text-xs"
+                >
                   <PathLabel path={c.file} className="text-aide-text-muted" />
                   <div className="h-3 bg-aide-surface rounded-sm overflow-hidden">
                     <div

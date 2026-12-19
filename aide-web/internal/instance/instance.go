@@ -223,6 +223,23 @@ func (i *Instance) Connect() error {
 
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	i.attach(client)
+	return nil
+}
+
+// ForCheckout owns a request-local client. Never switch the root on the
+// shared connection while another browser may be using it.
+func (i *Instance) ForCheckout(root string) (*Instance, error) {
+	c, err := grpcapi.NewClientForCheckout(i.DBPath(), root)
+	if err != nil {
+		return nil, err
+	}
+	scoped := NewInstance(root, i.ProjectName(), i.SocketPath(), i.DBPath(), i.Version())
+	scoped.attach(c)
+	return scoped, nil
+}
+
+func (i *Instance) attach(client *grpcapi.Client) {
 	i.client = client
 	i.store = adapter.NewStoreAdapter(client)
 	i.findings = adapter.NewFindingsAdapter(client)
@@ -231,7 +248,6 @@ func (i *Instance) Connect() error {
 	i.code = adapter.NewCodeAdapter(client)
 	i.status = StatusConnected
 	i.lastSeen = time.Now()
-	return nil
 }
 
 // Disconnect closes the gRPC connection.
@@ -240,7 +256,7 @@ func (i *Instance) Disconnect() {
 	defer i.mu.Unlock()
 
 	if i.client != nil {
-		i.client.Close()
+		_ = i.client.Close()
 		i.client = nil
 	}
 	i.store = nil
@@ -267,7 +283,7 @@ func (i *Instance) HealthCheck() bool {
 		i.mu.Lock()
 		i.status = StatusDisconnected
 		if i.client != nil {
-			i.client.Close()
+			_ = i.client.Close()
 		}
 		i.client = nil
 		i.store = nil

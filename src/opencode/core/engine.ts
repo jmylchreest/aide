@@ -181,11 +181,11 @@ export interface AideEngine {
     { args: Record<string, unknown> }
   >;
   toolAfter: Handler<
-    { tool: string; sessionID: string; callID: string; args?: Record<string, unknown> },
+    { tool: string; sessionID: string; callID: string; turnId?: string; args?: Record<string, unknown> },
     OpenCodeToolResult
   >;
   compaction: Handler<{ sessionID: string }, { context: string[]; prompt?: string }>;
-  systemTransform: Handler<{ sessionID?: string }, { system: string[] }>;
+  systemTransform: Handler<{ sessionID?: string; turnId?: string }, { system: string[] }>;
   permission: Handler<
     { sessionID?: string; agent?: string; permission?: string; tool?: unknown },
     { status: "ask" | "deny" | "allow" }
@@ -674,6 +674,7 @@ function createToolAfterHandler(state: AideState): (
     tool: string;
     sessionID: string;
     callID: string;
+    turnId?: string;
     args?: Record<string, unknown>;
   },
   output: OpenCodeToolResult,
@@ -781,6 +782,7 @@ function createToolAfterHandler(state: AideState): (
         sessionId: input.sessionID,
         host: "opencode",
         invocationId: input.callID,
+        turnId: input.turnId,
       });
     } catch (err) {
       debug(SOURCE, `Tool observe recording failed (non-fatal): ${err}`);
@@ -982,6 +984,7 @@ function recordPreparedContext(
   source: string,
   sessionId: string | undefined,
   contents: string[],
+  turnId?: string,
 ): void {
   if (!state.binary || contents.length === 0) return;
   const session = sessionId ? state.sessions.get(sessionId) : undefined;
@@ -1002,6 +1005,7 @@ function recordPreparedContext(
         redactPreview: sources.some(loomPreviewPrivate),
         attrs: {
           host: "opencode",
+          ...(turnId ? { turn_id: turnId } : {}),
           ...(provenance.length ? { loom_provenance: JSON.stringify(provenance) } : {}),
         },
       });
@@ -1012,7 +1016,7 @@ function recordPreparedContext(
 function createSystemTransformHandler(
   state: AideState,
 ): (
-  input: { sessionID?: string },
+  input: { sessionID?: string; turnId?: string },
   output: { system: string[] },
 ) => Promise<void> {
   return async (_input, output) => {
@@ -1069,6 +1073,7 @@ Use aide MCP tools to coordinate with other agents or sessions:
       "system",
       _input.sessionID,
       output.system.slice(previousLength),
+      _input.turnId,
     );
   };
 }

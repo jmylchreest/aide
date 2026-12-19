@@ -1,3 +1,4 @@
+import { Inspector } from "../shared/Inspector";
 import { useCallback, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "@/lib/api";
@@ -7,7 +8,7 @@ import { FilterBar } from "../shared/FilterBar";
 import { LiveTailButton } from "../shared/LiveTailButton";
 import { formatTimestamp } from "@/lib/format";
 import type { InstinctProposalItem, InstinctStatus } from "@/lib/types";
-import { Check, X, ChevronRight, ChevronDown, Sparkles } from "lucide-react";
+import { Check, X, Sparkles } from "lucide-react";
 import { PathLabel } from "../shared/PathLabel";
 
 type Tab = "open" | "accepted" | "rejected";
@@ -35,7 +36,6 @@ export function InstinctsPage() {
   const [textQuery, setTextQuery] = useState("");
   const [shapeFilter, setShapeFilter] = useState("");
   const [liveTail, setLiveTail] = useState(false);
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const {
     data: initial,
@@ -54,7 +54,9 @@ export function InstinctsPage() {
     [project, tab, shapeFilter],
   );
 
-  const [liveAdditions, setLiveAdditions] = useState<InstinctProposalItem[]>([]);
+  const [liveAdditions, setLiveAdditions] = useState<InstinctProposalItem[]>(
+    [],
+  );
   const handleStreamEvent = useCallback(
     (p: InstinctProposalItem) => {
       if (p.status !== TAB_STATUS[tab]) {
@@ -71,14 +73,20 @@ export function InstinctsPage() {
   const watchUrl = useMemo(
     () =>
       project
-        ? api.instinctWatchUrl(project, { status: TAB_STATUS[tab], shape: shapeFilter || undefined })
+        ? api.instinctWatchUrl(project, {
+            status: TAB_STATUS[tab],
+            shape: shapeFilter || undefined,
+          })
         : "",
     [project, tab, shapeFilter],
   );
-  const { status: streamStatus } = useEventStream<InstinctProposalItem>(watchUrl, {
-    enabled: liveTail && !!project,
-    onEvent: handleStreamEvent,
-  });
+  const { status: streamStatus } = useEventStream<InstinctProposalItem>(
+    watchUrl,
+    {
+      enabled: liveTail && !!project,
+      onEvent: handleStreamEvent,
+    },
+  );
 
   const combined = useMemo(() => {
     const seen = new Set<string>();
@@ -184,19 +192,28 @@ export function InstinctsPage() {
       )}
 
       {!loading && filtered.length > 0 && (
-        <div className="border border-aide-border rounded overflow-hidden">
-          {filtered.map((p) => (
+        <Inspector
+          name="Instincts"
+          items={filtered}
+          id={(p) => String(p.id)}
+          label={(p) => (
+            <>
+              <span className="line-clamp-2">{p.summary}</span>
+              <small>
+                {p.shape} · {formatTimestamp(p.proposed_at)}
+              </small>
+            </>
+          )}
+          detail={(p) => (
             <ProposalRow
               key={p.id}
               proposal={p}
               tab={tab}
-              expanded={!!expanded[p.id]}
-              onToggle={() => setExpanded((m) => ({ ...m, [p.id]: !m[p.id] }))}
               onChange={refresh}
               project={project!}
             />
-          ))}
-        </div>
+          )}
+        />
       )}
     </div>
   );
@@ -205,30 +222,36 @@ export function InstinctsPage() {
 interface ProposalRowProps {
   proposal: InstinctProposalItem;
   tab: Tab;
-  expanded: boolean;
-  onToggle: () => void;
+
   onChange: () => void;
   project: string;
 }
 
-function ProposalRow({ proposal, tab, expanded, onToggle, onChange, project }: ProposalRowProps) {
+function ProposalRow({ proposal, tab, onChange, project }: ProposalRowProps) {
   const [busy, setBusy] = useState<"accept" | "reject" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editContent, setEditContent] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState("");
 
-  const colourClass = SHAPE_COLOURS[proposal.shape] ?? "bg-aide-surface text-aide-text-muted";
+  const colourClass =
+    SHAPE_COLOURS[proposal.shape] ?? "bg-aide-surface text-aide-text-muted";
 
   const proposed = proposal.proposed_instinct;
   const reviewed = (editContent ?? proposed.content).trim();
-  const needsReview = !reviewed || reviewed.startsWith("[DRAFT") ||
+  const needsReview =
+    !reviewed ||
+    reviewed.startsWith("[DRAFT") ||
     (proposed.tags?.includes("draft") && reviewed === proposed.content.trim());
 
   async function doAccept() {
     setBusy("accept");
     setError(null);
     try {
-      await api.acceptInstinctProposal(project, proposal.id, editContent ?? undefined);
+      await api.acceptInstinctProposal(
+        project,
+        proposal.id,
+        editContent ?? undefined,
+      );
       onChange();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -241,7 +264,11 @@ function ProposalRow({ proposal, tab, expanded, onToggle, onChange, project }: P
     setBusy("reject");
     setError(null);
     try {
-      await api.rejectInstinctProposal(project, proposal.id, rejectReason || undefined);
+      await api.rejectInstinctProposal(
+        project,
+        proposal.id,
+        rejectReason || undefined,
+      );
       onChange();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -252,59 +279,41 @@ function ProposalRow({ proposal, tab, expanded, onToggle, onChange, project }: P
 
   return (
     <div className="border-b border-aide-border last:border-b-0">
-      <button
-        type="button"
-        onClick={onToggle}
-        className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-aide-accent/5 text-left"
-      >
-        {expanded ? (
-          <ChevronDown className="w-3 h-3 text-aide-text-dim shrink-0" />
-        ) : (
-          <ChevronRight className="w-3 h-3 text-aide-text-dim shrink-0" />
-        )}
-        <span className="hidden sm:inline text-[0.6rem] text-aide-text-dim tabular-nums shrink-0">
-          {formatTimestamp(proposal.proposed_at)}
-        </span>
-        <span className={`text-[0.6rem] rounded px-1.5 py-0.5 shrink-0 ${colourClass}`}>
-          {proposal.shape}
-        </span>
-        <span title={proposal.summary} className="min-w-0 text-xs text-aide-text flex-1 truncate">{proposal.summary}</span>
-        {proposal.rejection_count ? (
-          <span className="text-[0.6rem] text-aide-text-dim shrink-0">×{proposal.rejection_count}</span>
-        ) : null}
-      </button>
-
-      {expanded && (
-        <div className="px-3 pb-3 bg-aide-surface/40 space-y-2 border-t border-aide-border">
-          <section className="pt-2">
-            <h3 className="text-[0.65rem] uppercase tracking-wide text-aide-text-dim mb-1">
-              Proposed memory
-            </h3>
-            {tab === "open" ? (
-              <textarea
-                value={editContent ?? proposal.proposed_instinct.content}
-                onChange={(e) => setEditContent(e.target.value)}
-                rows={4}
-                className="w-full bg-aide-surface border border-aide-border rounded px-2 py-1 text-xs text-aide-text font-mono focus:border-aide-accent outline-hidden"
-              />
-            ) : (
-              <p className="text-xs text-aide-text-muted whitespace-pre-wrap font-mono">
-                {proposal.proposed_instinct.content}
-              </p>
-            )}
-            <div className="text-[0.6rem] text-aide-text-dim mt-1">
-              tags: {proposal.proposed_instinct.tags?.join(", ") || "(none)"} · priority:{" "}
-              {proposal.proposed_instinct.priority?.toFixed(2) ?? "—"}
-            </div>
-          </section>
-
-          {!!proposal.evidence.cross_session_ids?.length && (
-            <p className="text-xs text-aide-text-muted">
-              Observed across {1 + proposal.evidence.cross_session_ids.length} sessions
+      <h3 className="p-3 font-semibold">
+        <span className={colourClass}>{proposal.shape}</span> {proposal.summary}
+      </h3>
+      <div className="px-3 pb-3 bg-aide-surface/40 space-y-2 border-t border-aide-border">
+        <section className="pt-2">
+          <h3 className="text-[0.65rem] uppercase tracking-wide text-aide-text-dim mb-1">
+            Proposed memory
+          </h3>
+          {tab === "open" ? (
+            <textarea
+              value={editContent ?? proposal.proposed_instinct.content}
+              onChange={(e) => setEditContent(e.target.value)}
+              rows={4}
+              className="w-full bg-aide-surface border border-aide-border rounded px-2 py-1 text-xs text-aide-text font-mono focus:border-aide-accent outline-hidden"
+            />
+          ) : (
+            <p className="text-xs text-aide-text-muted whitespace-pre-wrap font-mono">
+              {proposal.proposed_instinct.content}
             </p>
           )}
+          <div className="text-[0.6rem] text-aide-text-dim mt-1">
+            tags: {proposal.proposed_instinct.tags?.join(", ") || "(none)"} ·
+            priority: {proposal.proposed_instinct.priority?.toFixed(2) ?? "—"}
+          </div>
+        </section>
 
-          {proposal.evidence.snapshot && proposal.evidence.snapshot.length > 0 && (
+        {!!proposal.evidence.cross_session_ids?.length && (
+          <p className="text-xs text-aide-text-muted">
+            Observed across {1 + proposal.evidence.cross_session_ids.length}{" "}
+            sessions
+          </p>
+        )}
+
+        {proposal.evidence.snapshot &&
+          proposal.evidence.snapshot.length > 0 && (
             <section>
               <h3 className="text-[0.65rem] uppercase tracking-wide text-aide-text-dim mb-1">
                 Evidence snapshot ({proposal.evidence.snapshot.length})
@@ -320,7 +329,10 @@ function ProposalRow({ proposal, tab, expanded, onToggle, onChange, project }: P
                     </span>
                     <span className="font-mono text-aide-text">{ev.name}</span>
                     {ev.file_path && (
-                      <PathLabel path={ev.file_path} className="flex-1 text-aide-text-dim" />
+                      <PathLabel
+                        path={ev.file_path}
+                        className="flex-1 text-aide-text-dim"
+                      />
                     )}
                   </li>
                 ))}
@@ -328,63 +340,66 @@ function ProposalRow({ proposal, tab, expanded, onToggle, onChange, project }: P
             </section>
           )}
 
-          {tab === "rejected" && proposal.rejection_reason && (
-            <section>
-              <h3 className="text-[0.65rem] uppercase tracking-wide text-aide-text-dim mb-1">
-                Rejection reason
-              </h3>
-              <p className="text-xs text-aide-text-muted">{proposal.rejection_reason}</p>
-            </section>
-          )}
+        {tab === "rejected" && proposal.rejection_reason && (
+          <section>
+            <h3 className="text-[0.65rem] uppercase tracking-wide text-aide-text-dim mb-1">
+              Rejection reason
+            </h3>
+            <p className="text-xs text-aide-text-muted">
+              {proposal.rejection_reason}
+            </p>
+          </section>
+        )}
 
-          {tab === "accepted" && proposal.accepted_memory_id && (
-            <section>
-              <h3 className="text-[0.65rem] uppercase tracking-wide text-aide-text-dim mb-1">
-                Promoted to memory
-              </h3>
-              <a
-                href={`/instances/${encodeURIComponent(project)}/memories?q=${encodeURIComponent(proposal.accepted_memory_id)}`}
-                className="text-xs text-aide-accent hover:underline font-mono"
-              >
-                {proposal.accepted_memory_id} →
-              </a>
-            </section>
-          )}
+        {tab === "accepted" && proposal.accepted_memory_id && (
+          <section>
+            <h3 className="text-[0.65rem] uppercase tracking-wide text-aide-text-dim mb-1">
+              Promoted to memory
+            </h3>
+            <a
+              href={`/instances/${encodeURIComponent(project)}/memories?q=${encodeURIComponent(proposal.accepted_memory_id)}`}
+              className="text-xs text-aide-accent hover:underline font-mono"
+            >
+              {proposal.accepted_memory_id} →
+            </a>
+          </section>
+        )}
 
-          {tab === "open" && (
-            <div className="flex items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={doAccept}
-                title={needsReview ? "Rewrite the draft before accepting" : undefined}
-                disabled={busy !== null || needsReview}
-                className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs bg-aide-accent text-white hover:opacity-90 disabled:opacity-50"
-              >
-                <Check className="w-3 h-3" />
-                {busy === "accept" ? "Accepting..." : "Accept"}
-              </button>
-              <input
-                type="text"
-                placeholder="Rejection reason (optional)"
-                value={rejectReason}
-                onChange={(e) => setRejectReason(e.target.value)}
-                className="bg-aide-surface border border-aide-border rounded px-2 py-1 text-xs flex-1 outline-hidden focus:border-aide-accent"
-              />
-              <button
-                type="button"
-                onClick={doReject}
-                disabled={busy !== null}
-                className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs border border-aide-border text-aide-text hover:bg-aide-accent/5 disabled:opacity-50"
-              >
-                <X className="w-3 h-3" />
-                {busy === "reject" ? "Rejecting..." : "Reject"}
-              </button>
-            </div>
-          )}
+        {tab === "open" && (
+          <div className="flex items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={doAccept}
+              title={
+                needsReview ? "Rewrite the draft before accepting" : undefined
+              }
+              disabled={busy !== null || needsReview}
+              className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs bg-aide-accent text-white hover:opacity-90 disabled:opacity-50"
+            >
+              <Check className="w-3 h-3" />
+              {busy === "accept" ? "Accepting..." : "Accept"}
+            </button>
+            <input
+              type="text"
+              placeholder="Rejection reason (optional)"
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              className="bg-aide-surface border border-aide-border rounded px-2 py-1 text-xs flex-1 outline-hidden focus:border-aide-accent"
+            />
+            <button
+              type="button"
+              onClick={doReject}
+              disabled={busy !== null}
+              className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs border border-aide-border text-aide-text hover:bg-aide-accent/5 disabled:opacity-50"
+            >
+              <X className="w-3 h-3" />
+              {busy === "reject" ? "Rejecting..." : "Reject"}
+            </button>
+          </div>
+        )}
 
-          {error && <p className="text-aide-red text-xs">{error}</p>}
-        </div>
-      )}
+        {error && <p className="text-aide-red text-xs">{error}</p>}
+      </div>
     </div>
   );
 }
