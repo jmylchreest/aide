@@ -9,6 +9,9 @@ func TestRedaction(t *testing.T) {
 	marker := RedactedSecret
 	token := "ghp_" + strings.Repeat("aB12cD", 6)
 	for _, tc := range []struct{ input, want string }{
+		{`{"password":"blue-otter-42","field":"ok"}`, `{"password":"` + marker + `","field":"ok"}`},
+		{"Use `password=blue-otter-42` repeat blue-otter-42", "Use `password=" + marker + "` repeat " + marker},
+		{"https://example.invalid/?token=&password=blue-otter-42&mode=readonly", "https://example.invalid/?token=&password=" + marker + "&mode=readonly"},
 		{"password=blue-otter-42 (repeat blue-otter-42)", "password=" + marker + " (repeat " + marker + ")"},
 		{"Use https://example.invalid/?token=blue-otter-42&mode=readonly#help", "Use https://example.invalid/?token=" + marker + "&mode=readonly#help"},
 		{"https://example.invalid/?v=1&api_key=blue%20otter&token=other-987#help", "https://example.invalid/?v=1&api_key=" + marker + "&token=" + marker + "#help"},
@@ -36,6 +39,37 @@ func TestRedaction(t *testing.T) {
 		}
 	}
 }
+
+func TestEmptyQueryCredentials(t *testing.T) {
+	for _, s := range []string{"https://example.invalid/?token=&mode=readonly", "https://example.invalid/?token=#help"} {
+		original := s
+		if changed, err := Sanitize(&s, &s); changed || err != nil || s != original {
+			t.Errorf("unexpected empty query edit %q: %v", s, err)
+		}
+	}
+}
+
+func TestIncompleteCredentials(t *testing.T) {
+	for _, input := range []string{
+		"password: |\n  blue-otter-42",
+		"DB_PASSWORD: >-\r\n  blue-otter-42",
+		"password: |2+ # comment\n  blue-otter-42",
+		"DB_PASSWORD=\"blue-otter-42\"tail789",
+		"Use --password 'blue-otter'\"tail789\"",
+		"password=\"[REDACTED-SECRET]\"tail789",
+		"password=&tail789",
+		"password=\"\"tail789",
+		"password=\"blue-otter-42\",tail789",
+		"DB_PASSWORD=\"blue-otter-42\",\"tail789\"",
+		"Use --password \"blue-otter-42\",\"tail789\"",
+	} {
+		s := input
+		if changed, err := Sanitize(&s, &s); changed || err == nil || s != input {
+			t.Errorf("expected rejection for %q", input)
+		}
+	}
+}
+
 func TestSafePlaceholders(t *testing.T) {
 	for _, marker := range []string{"[REDACTED]", RedactedSecret} {
 		for _, s := range []string{"password=\"" + marker + "\"", "Authorization: Bearer " + marker, "postgres://admin:" + marker + "@db/app"} {

@@ -42,6 +42,9 @@ func credentialSpan(m *titus.Match, data []byte) (int, int) {
 		}
 	case "aide.generic.assignment", "aide.generic.prose", "aide.generic.flag", "aide.generic.auth",
 		"np.generic.5", "np.generic.6", "np.generic.11", "np.generic.12", "np.http.1", "np.http.2":
+		if strings.HasPrefix(m.RuleID, "aide.") && (span[len(span)-1] == '"' || span[len(span)-1] == '\'') && !quotedBoundary(span, data[b:]) {
+			return -1, -1
+		}
 		if len(m.Groups) == 1 && len(m.Groups[0]) > 0 {
 			v := m.Groups[0]
 			// An unmatched opening quote can hide a multiline value.
@@ -49,14 +52,66 @@ func credentialSpan(m *titus.Match, data []byte) (int, int) {
 				return -1, -1
 			}
 			if i := bytes.LastIndex(span, v); i >= 0 {
-				if strings.HasPrefix(m.RuleID, "aide.") && i+len(v) == len(span) && ambiguousEnd(data, a, b) {
-					return -1, -1
+				if strings.HasPrefix(m.RuleID, "aide.") {
+					return contextualSpan(data, a, b, a+i, a+i+len(v))
 				}
 				return a + i, a + i + len(v)
 			}
 		}
 	}
 	return a, b
+}
+
+var yamlBlock = regexp.MustCompile(`^[|>][+-]?[1-9]?[+-]?$`)
+
+// Quoted captures exclude the closing quote. A shell can append more
+// characters to that same argument, so check beyond the entire match.
+func quotedBoundary(span, tail []byte) bool {
+	if len(tail) == 0 || unicode.IsSpace(rune(tail[0])) {
+		return true
+	}
+	// Allow closing delimiters and separators in structured records.
+	if !strings.ContainsRune(",;}])", rune(tail[0])) {
+		return false
+	}
+	if len(tail) == 1 || unicode.IsSpace(rune(tail[1])) {
+		return true
+	}
+	// A compact object may continue with another key. In shell arguments
+	// a comma followed by another quoted fragment is still one value.
+	key, _, ok := bytes.Cut(span, []byte(":"))
+	return ok && !bytes.ContainsAny(key, "= \t") && strings.ContainsRune("\"'}],", rune(tail[1]))
+}
+
+func contextualSpan(data []byte, a, b, start, end int) (int, int) {
+	if end < b {
+		return start, end
+	}
+	v := data[start:end]
+	// A YAML block indicator describes the value on subsequent lines.
+	if yamlBlock.Match(v) {
+		return -1, -1
+	}
+	if len(v) == 1 && (v[0] == '&' || v[0] == '#') {
+		if inURLQuery(data[:a]) {
+			return start, start
+		}
+		return -1, -1
+	}
+	if ambiguousEnd(data, a, b) {
+		return -1, -1
+	}
+	// Keep paired Markdown delimiters out of the credential and its copies.
+	if a > 0 && data[a-1] == '`' && len(v) > 1 && v[len(v)-1] == '`' {
+		end--
+	}
+	return start, end
+}
+
+func inURLQuery(before []byte) bool {
+	prefix := before[bytes.LastIndexAny(before, " \t\r\n\"'")+1:]
+	scheme, rest, ok := bytes.Cut(prefix, []byte("://"))
+	return ok && len(scheme) > 0 && bytes.ContainsRune(rest, '?') && !bytes.ContainsRune(rest, '#')
 }
 
 // A delimiter can be part of an unquoted password. Only treat & and #
@@ -70,9 +125,7 @@ func ambiguousEnd(data []byte, a, b int) bool {
 	}
 	switch data[b] {
 	case '&', '#':
-		prefix := data[bytes.LastIndexAny(data[:a], " \t\r\n\"'")+1 : a]
-		scheme, rest, ok := bytes.Cut(prefix, []byte("://"))
-		return !ok || len(scheme) == 0 || !bytes.ContainsRune(rest, '?') || bytes.ContainsRune(rest, '#')
+		return !inURLQuery(data[:a])
 	case ',', ';', '\'', '"':
 		return b+1 < len(data) && !unicode.IsSpace(rune(data[b+1]))
 	}
@@ -126,7 +179,15 @@ func Sanitize(record any, fields ...*string) (bool, error) {
 		if h.start < 0 || h.end > len(text) || h.end <= h.start || !utf8.ValidString(text[h.start:h.end]) {
 			return false, err
 		}
-		values[text[h.start:h.end]] = struct{}{}
+		value := text[h.start:h.end]
+		values[value] = struct{}{}
+		// Keep masking the full match, including punctuation that may belong
+		// to a password. Also cover bare copies in prose and metadata.
+		if strings.HasPrefix(h.RuleID, "aide.generic.") && h.start > 0 && text[h.start-1] != '"' && text[h.start-1] != '\'' {
+			if bare := strings.TrimRight(value, ".!?)]}`"); bare != "" {
+				values[bare] = struct{}{}
+			}
+		}
 	}
 	originals := make([]string, len(fields))
 	for i, f := range fields {

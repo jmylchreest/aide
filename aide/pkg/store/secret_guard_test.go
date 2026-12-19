@@ -219,6 +219,14 @@ func TestSecretCopiesAndAmbiguousBoundaries(t *testing.T) {
 	if err != nil || saved.Decision != "Use "+marker || saved.Rationale != "Also "+marker || saved.Details != "https://example.invalid/?token="+marker+"&mode=readonly" {
 		t.Fatal("unexpected stored decision")
 	}
+	d = &memory.Decision{Topic: "punctuation", Decision: "Use " + value, Details: "password=" + value + "."}
+	if err := db.SetDecision(d); err != nil {
+		t.Fatal(err)
+	}
+	saved, err = db.GetDecision(d.Topic)
+	if err != nil || saved.Decision != "Use "+marker || strings.Contains(saved.Details, value) {
+		t.Fatal("punctuated credential survived")
+	}
 }
 
 func TestDeleteLegacySecretTopic(t *testing.T) {

@@ -77,7 +77,10 @@ func safeMatches(raw []*titus.Match, data []byte) []Match {
 		// Only exempt a complete reference. An ambiguous suffix may still
 		// contain part of a credential.
 		start, end := credentialSpan(m, data)
-		if start >= 0 && len(m.Groups) == 1 && (placeholder(string(m.Groups[0])) || strings.HasPrefix(m.RuleID, "aide.") && reference.Match(m.Groups[0])) {
+		if start >= 0 && start == end {
+			continue // Empty query parameter.
+		}
+		if start >= 0 && len(m.Groups) == 1 && (placeholder(string(data[start:end])) || strings.HasPrefix(m.RuleID, "aide.") && reference.Match(data[start:end])) {
 			continue
 		}
 		p := m.Location.Source.Start
