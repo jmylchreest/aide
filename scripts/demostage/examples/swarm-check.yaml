@@ -1,0 +1,111 @@
+# yaml-language-server: $schema=../demo.schema.json
+version: 1
+branding: aide
+output: { width: 1920, height: 1080, fps: 24 }
+theme: { background: "#1e1c1b", surface: "#322e2a", mono: Red Hat Mono }
+name: Can we work on this together?
+panes: { lead: terminal, reader: terminal, writer: terminal }
+files:
+  setup.sh: |
+    set -eu
+    git init -q -b main
+    git config user.name Fixture
+    git config user.email demo@example.invalid
+    echo ".aide/" > .gitignore
+    git add .gitignore
+    git commit -qm 'Initialise export fixture'
+    for role in reader writer; do
+      git worktree add -qb "feat/$role" ".aide/worktrees/$role"
+    done
+    aide decision set export-clock 'Use UTC for export dates'
+    aide task create 'Read UTC timestamps'
+    aide task create 'Write UTC timestamps'
+    aide task list --json | jq -r '.[] | [.title,.id] | @tsv' > tasks
+    awk '/^Read/{print $NF}' tasks > read.id
+    awk '/^Write/{print $NF}' tasks > write.id
+  worker.sh: |
+    set -eu
+    role="$1"
+    root="$PWD"
+    cd ".aide/worktrees/$role"
+    test "$(git branch --show-current)" = "feat/$role"
+    aide decision get export-clock | grep -F 'Use UTC'
+    id="$(cat "$root/$2.id")"
+    aide task claim "$id" --agent="$role"
+    aide state set "progress-$role" verifying
+    printf '%s\n' "$role uses UTC" > "$role.txt"
+    git add "$role.txt"
+    git commit -qm "Record $role contract"
+    aide message send "$role ready" --from="$role" --to=lead
+    aide task complete "$id" --result="$role committed"
+    aide state set "progress-$role" done
+  verify.sh: |
+    set -eu
+    aide task list --json | jq -e 'length == 2 and all(.[]; .status=="done")' >/dev/null
+    for role in reader writer; do
+      aide state get "progress-$role" | grep -F done
+      aide message list --agent=lead | grep -F "$role ready"
+      git merge --quiet --no-edit "feat/$role"
+      grep -Fx "$role uses UTC" "$role.txt"
+    done
+    echo 'Verification passed'
+  check.sh: |
+    set -eu
+    bash setup.sh
+    aide agent register --agent=reader --parent=demo
+    aide agent register --agent=writer --parent=demo
+    aide agent pause reader
+    (cd .aide/worktrees/reader && aide agent signals --agent=reader | jq -e '.paused')
+    (cd .aide/worktrees/writer && aide agent signals --agent=writer | jq -e '.paused == false')
+    aide agent resume reader
+    aide agent deadline reader 30m
+    aide agent signals --agent=reader | jq -e '(.paused == false) and (.deadline_remaining_sec > 0)'
+    aide message send 'Boundary at midnight'  --from=lead --to=reader
+    (cd .aide/worktrees/reader && aide message list --agent=reader | grep -F 'Boundary at midnight' && aide message ack 1 --agent=reader)
+    if aide message list --agent=writer | grep -q 'Boundary at midnight'; then exit 1; fi
+    bash worker.sh reader read & a=$!
+    bash worker.sh writer write & b=$!
+    wait "$a"
+    wait "$b"
+    bash verify.sh
+    aide message send 'Check the UTC boundary' --from=lead --to=reader --priority=high
+    aide agent halt reader --reason=complete
+    (cd .aide/worktrees/reader && aide agent signals --agent=reader | jq -e '.halt and .reason == "complete" and any(.high_priority_messages[]; .content == "Check the UTC boundary")')
+    aide task create 'One owner only'
+    id=$(aide task list --json | jq -r '.[]|select(.title=="One owner only")|.id')
+    for role in reader writer; do
+      (cd ".aide/worktrees/$role" && aide task claim "$id" --agent="$role") > "$role.log" 2>&1 &
+    done
+    wait
+    test "$(grep -h -c 'Claimed task:' reader.log writer.log | awk '{n+=$1}END{print n}')" = 1
+    grep -h 'already claimed' reader.log writer.log
+scenes:
+  - title: Who’s doing what?
+    caption: Two scripted workers share a task board. Each has its own Git worktree.
+    layout: [[lead]]
+    steps:
+      - { pane: lead, run: "bash setup.sh", seconds: 3 }
+      - { pane: lead, run: "git worktree list && aide task list", seconds: 4 }
+  - title: One reads, one writes
+    caption: Both workers need to agree on which time zone to use.
+    transition: fade
+    layout: [[reader, writer]]
+    steps:
+      - parallel:
+          - { pane: reader, run: "bash worker.sh reader read" }
+          - { pane: writer, run: "bash worker.sh writer write" }
+        seconds: 6
+      - { pane: reader, expect: "Completed task" }
+      - { pane: writer, expect: "Completed task" }
+  - title: Did both changes make it in?
+    caption: We’ll check the messages, merge the branches and look for both files.
+    layout: [[lead]]
+    transition: fade
+    steps:
+      - {
+          pane: lead,
+          run: "clear && aide task list && aide message list --agent=lead",
+          seconds: 4,
+        }
+      - { pane: lead, run: "bash verify.sh", seconds: 4 }
+      - { pane: lead, expect: "Verification passed" }

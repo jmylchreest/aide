@@ -1,0 +1,194 @@
+# yaml-language-server: $schema=../demo.schema.json
+version: 1
+branding: aide
+output: { width: 1920, height: 1080, fps: 24 }
+theme: { background: "#1e1c1b", surface: "#322e2a", mono: Red Hat Mono }
+name: Will my review settings affect my teammate?
+panes:
+  Maya: terminal
+  Sam: terminal
+  notes: { type: static, slide: scope }
+  shared: { type: static, slide: team }
+  recap: { type: static, slide: result }
+slides:
+  scope:
+    components:
+      - &heading
+        type: title
+        text: Who sees what?
+        size: 52
+        box: { x: 8, y: 5, width: 86, height: 16 }
+      - &clock
+        type: title
+        text: Who uses UTC for exports?
+        size: 36
+        box: { x: 8, y: 25, width: 88, height: 7 }
+      - &review
+        type: title
+        text: Who checks dates at month end?
+        size: 36
+        box: { x: 8, y: 47, width: 88, height: 7 }
+      - &priority
+        type: title
+        text: Who wants the biggest issue first?
+        size: 36
+        box: { x: 8, y: 69, width: 88, height: 7 }
+  project:
+    components:
+      - *heading
+      - *clock
+      - *review
+      - *priority
+      - &projectAnswer
+        type: text
+        text: Everyone on this project. It’s a decision in AIDE.
+        color: "#7cfce4"
+        size: 29
+        box: { x: 8, y: 32, width: 86, height: 11 }
+  team:
+    components:
+      - *heading
+      - *clock
+      - *review
+      - *priority
+      - *projectAnswer
+      - &teamAnswer
+        type: text
+        text: Our exports team. Loom loads our review guide.
+        color: "#7cfce4"
+        size: 29
+        box: { x: 8, y: 54, width: 86, height: 11 }
+  personal:
+    components:
+      - *heading
+      - *clock
+      - *review
+      - *priority
+      - *projectAnswer
+      - *teamAnswer
+      - type: text
+        text: Just Maya. She saved it in her personal Loom store.
+        color: "#7cfce4"
+        size: 29
+        box: { x: 8, y: 76, width: 86, height: 11 }
+  result:
+    components:
+      - type: title
+        text: Maya’s preference stays with her.
+        size: 68
+        box: { x: 11, y: 11, width: 82, height: 22 }
+      - type: title
+        text: Maya and Sam
+        size: 42
+        color: "#7cfce4"
+        box: { x: 11, y: 38, width: 78, height: 8 }
+      - type: text
+        text: |-
+          {{projectRule}}
+          {{teamRule}}
+        size: 38
+        box: { x: 11, y: 46, width: 78, height: 16 }
+      - type: title
+        text: Maya only
+        size: 42
+        color: "#ff9058"
+        box: { x: 11, y: 67, width: 78, height: 8 }
+      - type: text
+        text: "{{preference}}"
+        size: 38
+        box: { x: 11, y: 75, width: 78, height: 10 }
+files:
+  load-team-guide.sh: |
+    set -eu
+    mkdir -p "$HOME/.aide/config"
+    echo '{"loom":{"enabled":true,"teams":["exports"],"includes":[{"id":"review","provider":"file","path":"~/review.md","kind":"guidance","scope":"team","scope_id":"exports"}]}}' > "$HOME/.aide/config/aide.json"
+    cp review.md "$HOME/review.md"
+    aide decision context | grep -F 'Check month-end'
+  review.sh: |
+    set -eu
+    # Only show the relevant lines from AIDE. Leave out the ranking details.
+    context="$(aide decision context)"
+    printf '%s\n' "$context" | grep -E 'Use UTC|Check month-end|highest impact' | sed 's/.*— //'
+  review.md: |
+    Check month-end dates before approving a patch.
+  check.sh: |
+    set -eu
+    root="$HOME"
+    git init -q -b main
+    aide decision set export-clock 'Use UTC for export dates.'
+    for role in reader writer; do
+      export HOME="$root/$role"
+      bash load-team-guide.sh
+      if [ "$role" = reader ]; then
+        aide decision --layer=personal set review-summary 'Lead with the highest impact finding.'
+      fi
+      context="$(aide decision context)"
+      grep -qF 'Use UTC' <<< "$context"
+      grep -qF 'Check month-end' <<< "$context"
+      if [ "$role" = reader ]; then
+        grep -qF 'highest impact' <<< "$context"
+      elif grep -qF 'highest impact' <<< "$context"; then
+        exit 1
+      fi
+      bash review.sh
+    done
+    echo 'Verification passed'
+scenes:
+  - title: What do we share?
+    caption: Maya and Sam review the same export. AIDE knows the project rules. Loom adds their team’s review guide.
+    layout: [[Maya, notes]]
+    steps:
+      - { pane: Maya, run: "git init -q -b main", seconds: 0.5 }
+      - {
+          pane: Maya,
+          run: "aide decision set export-clock 'Use UTC for export dates.'",
+          seconds: 2,
+        }
+      - { pane: Maya, expect: "Set decision: export-clock" }
+      - { pane: notes, show: project, transition: fade, seconds: 4 }
+      - { pane: Maya, run: "bash load-team-guide.sh", seconds: 2 }
+      - { pane: Maya, expect: "Check month-end dates" }
+      - { pane: notes, show: team, transition: fade, seconds: 4 }
+    hold: 1
+  - title: Can I change just my reviews?
+    caption: Maya wants the most important finding first. She saves that preference with --layer=personal.
+    layout: [[Maya, shared]]
+    steps:
+      - pane: Maya
+        run: "aide decision --layer=personal set review-summary 'Lead with the highest impact finding.'"
+        seconds: 2
+      - { pane: Maya, expect: "Saved personal decision" }
+      - { pane: shared, show: personal, transition: fade, seconds: 4 }
+    hold: 1
+  - title: Did Sam’s settings change?
+    caption: We’ll ask AIDE for each person’s review instructions. Look for the extra line on Maya’s side.
+    layout: [[Maya, Sam]]
+    transition: fade
+    steps:
+      - { pane: Sam, run: "bash load-team-guide.sh", seconds: 2 }
+      - { pane: Maya, run: "clear && bash review.sh", seconds: 3 }
+      - { pane: Maya, expect: "Use UTC for export dates." }
+      - { pane: Maya, expect: "Check month-end dates" }
+      - pane: Maya
+        capture:
+          { pattern: "Lead with the highest impact finding[.]", as: preference }
+      - { pane: Sam, run: "clear && bash review.sh", seconds: 5 }
+      - pane: Sam
+        capture:
+          {
+            pattern: '(?<![\s\S])(?![\s\S]*highest impact)[\s\S]*?(Use UTC for export dates[.])',
+            as: projectRule,
+          }
+      - pane: Sam
+        capture:
+          {
+            pattern: "Check month-end dates before approving a patch[.]",
+            as: teamRule,
+          }
+    hold: 1
+  - title: Same project, different preferences
+    caption: AIDE combines the project decision with the guidance Loom loads for each person.
+    layout: [[recap]]
+    transition: fade
+    steps: []
+    hold: 7

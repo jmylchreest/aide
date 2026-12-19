@@ -1,0 +1,9 @@
+{
+  "project": { "repository": "../../../..", "ref": "main" },
+  "panes": {
+    "shell": "terminal",
+    "history": "terminal",
+    "folders": "browser",
+    "types": "browser"
+  }
+}

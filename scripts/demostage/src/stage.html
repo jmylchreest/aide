@@ -1,0 +1,110 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    background: var(--background, #161513);
+    color: var(--text, #fcf4e5);
+    font: 24px var(--font, system-ui);
+    overflow: hidden;
+  }
+  main {
+    height: 100vh;
+    display: grid;
+    grid-template-rows: 76px 1fr 60px;
+    padding: 0 24px;
+  }
+  header,
+  footer,
+  nav {
+    display: flex;
+    align-items: center;
+    gap: var(--gap, 16px);
+  }
+  header {
+    font-size: 32px;
+    font-weight: 600;
+    letter-spacing: -0.6px;
+  }
+  small,
+  nav {
+    font: 18px var(--mono, monospace);
+  }
+  small {
+    color: var(--accent, #ff985f);
+  }
+  footer {
+    font-size: 22px;
+    color: var(--muted, #e2dcd3);
+  }
+  section,
+  div {
+    display: grid;
+    gap: var(--gap, 16px);
+    min-height: 0;
+    min-width: 0;
+  }
+  section {
+    grid-auto-rows: minmax(0, 1fr);
+  }
+  div {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+  article {
+    border: 1px solid var(--border, #504b44);
+    border-radius: var(--radius, 12px);
+    overflow: hidden;
+    display: grid;
+    grid-template-rows: 38px minmax(0, 1fr);
+  }
+  nav {
+    background: var(--surface, #322e2a);
+    padding: 0 16px;
+    color: var(--text, #f4eadb);
+  }
+  nav::before {
+    content: "";
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--accent, #ff9058);
+  }
+  nav.browser::before,
+  nav.slide::before {
+    background: var(--highlight, #7cfce4);
+  }
+  img {
+    width: 100%;
+    height: 100%;
+    display: block;
+    min-height: 0;
+    min-width: 0;
+  }
+  #previous {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  article.bare {
+    grid-template-rows: minmax(0, 1fr);
+    border: 0;
+    border-radius: 0;
+  }
+  article.bare nav {
+    display: none;
+  }
+  #previous {
+    z-index: 5;
+  }
+</style>
+<main>
+  <header><small></small><span></span></header>
+  <section></section>
+  <footer></footer>
+</main>
+<img id="previous" style="display: none" alt="" />

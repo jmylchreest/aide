@@ -1,0 +1,91 @@
+# yaml-language-server: $schema=../demo.schema.json
+version: 1
+name: Print workshop
+theme:
+  background: "#101a26"
+  text: "#fff8ee"
+  muted: "#c0ceda"
+  accent: "#ffab73"
+  highlight: "#86e4d0"
+  border: "#374956"
+  surface: "#182836"
+  radius: 18
+variables:
+  studio: Tide Press
+panes:
+  display: slide
+  desk: browser
+  printer: terminal
+files:
+  order.html: |
+    <!doctype html>
+    <style>
+    body{background:#fff6e6;color:#192837;font:28px system-ui;margin:10%}
+    h1{font: bold 60px Georgia;margin:20px 0 50px}
+    input,button{font:inherit;border:1px solid #204448;padding:18px;border-radius:10px}
+    button{color:white;background:#195e57;cursor:pointer}
+    output{display:block;margin-top:42px;color:#195e57}
+    </style>
+    TIDE PRESS / STOCKROOM
+    <h1>Reserve a print</h1>
+    <form><input placeholder="Edition number" required><button>Reserve</button></form>
+    <output></output>
+    <script>
+      document.querySelector('form').onsubmit = event => {
+        event.preventDefault();
+        const code = document.querySelector('input').value;
+        document.querySelector('output').textContent = 'Reserved · ' + code;
+      };
+    </script>
+slides:
+  intro:
+    components:
+      - type: title
+        box: { x: 6, y: 10, width: 57, height: 76 }
+        eyebrow: "{{studio}} / Studio notes"
+        text: |-
+          A short run
+          of sea prints
+        subtitle: From the print queue to the stockroom.
+      - type: metric
+        box: { x: 66, y: 20, width: 28, height: 55 }
+        label: Edition size
+        value: "100"
+        align: center
+        background: "#264450"
+  receipt:
+    theme: { surface: "#143d3f", highlight: "#ffc297" }
+    components:
+      - type: title
+        eyebrow: "{{studio}} / Confirmation"
+        text: "{{receipt}}"
+        subtitle: One numbered print is ready for collection.
+        box: { x: 8, y: 18, width: 84, height: 64 }
+        align: center
+scenes:
+  - title: The print run
+    layout: [[display]]
+    steps: [{ pane: display, show: intro }]
+  - title: Find a print
+    layout: [[printer, desk]]
+    transition: slide
+    caption: Take the next edition number from the queue.
+    steps:
+      - parallel:
+          - { pane: desk, goto: order.html }
+          - { pane: printer, paste: 'printf "Edition %03d\n" 42' }
+      - { pane: printer, key: enter }
+      - { pane: printer, waitFor: "Edition 042" }
+      - pane: printer
+        capture: { pattern: 'Edition (\d+)', as: edition }
+      - { pane: desk, fill: [input, "{{edition}}"] }
+      - { pane: desk, click: button }
+      - { pane: desk, expect: "Reserved · 042" }
+      - pane: desk
+        capture: { selector: output, pattern: "Reserved . [0-9]+", as: receipt }
+  - title: Confirmation
+    transition: fade
+    layout: [[display]]
+    caption: "Edition {{edition}} is reserved."
+    steps:
+      - { pane: display, show: receipt }

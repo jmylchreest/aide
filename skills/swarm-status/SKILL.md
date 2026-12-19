@@ -97,8 +97,8 @@ Both are sent via `aide` CLI:
 
 ```bash
 ./.aide/bin/aide agent halt <agent-id> --reason="..."
-./.aide/bin/aide message send --from=orchestrator --to=<agent-id> \
-  --priority=high "redirect: focus on auth.ts only"
+./.aide/bin/aide message send "Focus on auth.ts only" \
+  --from=orchestrator --to=agent-auth --priority=high
 ```
 
 ## Not for

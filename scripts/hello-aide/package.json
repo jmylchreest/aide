@@ -1,0 +1,17 @@
+{
+  "name": "hello-aide-demo",
+  "private": true,
+  "scripts": {
+    "record": "node recorder/run.cjs",
+    "test": "node recorder.test.cjs && node source.test.cjs && node recorder/plan.test.cjs && node outcomes.test.cjs",
+    "check-hooks": "node create-demo.cjs --codex --hooks-only",
+    "opencode": "node opencode.cjs",
+    "create-demo-2": "node create-demo.cjs --codex --existing",
+    "create-demo": "node create-demo.cjs --codex",
+    "preview": "python3 -m http.server 8794 --bind 127.0.0.1 --directory hello-aide-preview",
+    "scripted": "node create-demo.cjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.58.2"
+  }
+}

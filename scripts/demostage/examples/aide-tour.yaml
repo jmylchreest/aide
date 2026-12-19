@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=../demo.schema.json
+version: 1
+name: AIDE project tour
+project:
+  repository: ../../..
+  ref: main
+panes:
+  shell: terminal
+  history: terminal
+  folders: slide
+  types: slide
+data:
+  files:
+    command: [git, ls-files, -z]
+    format: paths
+slides:
+  directories:
+    components:
+      - type: bars
+        title: Files by directory
+        note: "{{filesCount}} tracked files"
+        values: files
+        groupBy: directory
+  extensions:
+    components:
+      - type: bars
+        title: Files by extension
+        note: "{{filesCount}} tracked files"
+        values: files
+        groupBy: extension
+scenes:
+  - title: Explore the checkout
+    caption: Start with a clean copy of the selected revision.
+    layout: [[shell]]
+    steps:
+      - { pane: shell, run: "git --no-pager log -1 --oneline" }
+      - { pane: shell, run: "ls -1 | head -12" }
+      - { pane: shell, expect: "{{shortRevision}}" }
+  - title: Map the project
+    caption: The bars count tracked files under each top-level directory.
+    layout: [[shell, folders]]
+    transition: fade
+    steps:
+      - { pane: folders, show: directories }
+      - { pane: folders, waitFor: h1 }
+      - { pane: folders, expect: "{{filesCount}} tracked files" }
+  - title: Trace the changes
+    caption: Compare recent commits with the mix of files in this checkout.
+    layout:
+      - [shell, folders]
+      - [history, types]
+    transition: slide
+    hold: 3
+    steps:
+      - { pane: types, show: extensions }
+      - { pane: history, run: "git --no-pager log -5 --oneline" }
+      - { pane: history, expect: "{{shortRevision}}" }
+      - { pane: folders, scroll: 260, transition: fade }

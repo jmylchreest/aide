@@ -1,0 +1,33 @@
+{
+  "name": "demostage",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Orchestrate terminal, browser and slide recordings from YAML",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "demostage": "src/run.cjs"
+  },
+  "scripts": {
+    "record": "node src/run.cjs",
+    "test": "node --test test/*.test.cjs",
+    "schema": "node src/schema.cjs",
+    "format": "prettier --write .",
+    "check": "prettier --check ."
+  },
+  "dependencies": {
+    "yaml": "^2.8.1",
+    "ajv": "^8.17.1",
+    "playwright-core": "1.58.2",
+    "@fontsource-variable/red-hat-mono": "^5.2.0"
+  },
+  "devDependencies": {
+    "prettier": "^3.5.0"
+  },
+  "files": [
+    "src/",
+    "demo.schema.json",
+    "examples/workshop.yaml"
+  ]
+}

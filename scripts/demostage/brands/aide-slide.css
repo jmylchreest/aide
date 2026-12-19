@@ -1,0 +1,29 @@
+.branded {
+  font-family: "Source Sans 3", sans-serif;
+}
+.branded :is(.title > b, h1) {
+  font:
+    700 1em/1.22 "AIDE Dots Soft",
+    sans-serif;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+.branded .title {
+  line-height: 1.22;
+}
+.branded .title p {
+  font-family: "Source Sans 3", sans-serif;
+}
+.branded main:not(:has(.placed)) {
+  box-sizing: border-box;
+  min-height: 100vh;
+  align-content: center;
+  justify-items: center;
+  padding: 5% 7%;
+  gap: var(--gap, 3vh);
+  text-align: center;
+  text-wrap: balance;
+}
+.branded :is(.checklist, .list, .code) {
+  text-align: left;
+}

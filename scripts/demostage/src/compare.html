@@ -1,0 +1,115 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Compare recordings</title>
+<style>
+  body {
+    background: #1e1c1b;
+    color: #fcf4e5;
+    margin: 2.5vw;
+    font: 16px system-ui;
+  }
+  main {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1vw;
+  }
+  section {
+    min-width: 0;
+  }
+  video {
+    width: 100%;
+    aspect-ratio: 16/9;
+    background: #121111;
+  }
+  h1 {
+    font-size: 26px;
+  }
+  h2 {
+    font-size: 18px;
+    color: #ecbe99;
+  }
+  section + section h2 {
+    color: #7cfce4;
+  }
+  button,
+  a {
+    color: inherit;
+    background: #322e2a;
+    border: 1px solid #625c54;
+    border-radius: 7px;
+    padding: 10px 15px;
+    cursor: pointer;
+    font: inherit;
+    margin: 4px 6px 5px 0;
+    text-decoration: none;
+    display: inline-block;
+  }
+  button:hover,
+  a:hover,
+  button[aria-pressed="true"] {
+    border-color: #7cfce4;
+    color: #7cfce4;
+  }
+  p {
+    color: #d6c8bd;
+  }
+  nav {
+    margin-top: 16px;
+  }
+  @media (max-width: 760px) {
+    main {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
+<h1></h1>
+<main>
+  <section>
+    <h2>Original</h2>
+    <video controls muted></video>
+  </section>
+  <section>
+    <h2>DemoStage</h2>
+    <video controls muted src="movie.mp4"></video>
+  </section>
+</main>
+<nav>
+  <button id="play">Play both</button><button id="pause">Pause both</button>
+</nav>
+<p>
+  Choose a chapter to align both recordings. They play at normal speed and live
+  responses vary in length.
+</p>
+<div></div>
+<script>
+  const data = __RECORDINGS__;
+  document.querySelector("h1").textContent = data.name;
+  const videos = [...document.querySelectorAll("video")];
+  videos[0].src = data.source;
+  const play = () => videos.forEach((v) => v.play());
+  document.querySelector("#play").onclick = play;
+  document.querySelector("#pause").onclick = () =>
+    videos.forEach((v) => v.pause());
+  if (data.highlights) {
+    const link = document.createElement("a");
+    link.href = "comparison.mp4";
+    link.textContent = "Watch highlights";
+    document.querySelector("nav").append(link);
+  }
+  data.chapters.forEach(({ title, original, current }, index) => {
+    const button = document.createElement("button");
+    button.textContent = index + 1 + " · " + title;
+    button.setAttribute("aria-pressed", "false");
+    button.onclick = () => {
+      document
+        .querySelector('[aria-pressed="true"]')
+        ?.setAttribute("aria-pressed", "false");
+      button.setAttribute("aria-pressed", "true");
+      videos[0].currentTime = original;
+      videos[1].currentTime = current;
+      play();
+    };
+    document.querySelector("div").append(button);
+  });
+</script>

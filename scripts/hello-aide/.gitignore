@@ -1,0 +1,8 @@
+hello-aide-preview/
+.publish-*/
+fixture/target/
+node_modules/
+
+renders/
+*.mp4
+*.webm
