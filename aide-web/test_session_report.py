@@ -95,3 +95,35 @@ class RequestDetailTest(unittest.TestCase):
         self.assertNotIn("cost",a)
         self.assertEqual(b["kind"],"unlinked")
         self.assertEqual(open_v2(db,1,True,new)[0]["prompt"],"private")
+
+    def test_codex_replaces_or_clears_snapshot_even_when_new_usage_is_partial(self):
+        start = dict(type="event_msg", timestamp="2026-01-01T12:00:00Z",
+                     payload=dict(type="task_started", turn_id="a"))
+        first = dict(type="token_usage_record", payload=dict(
+            turn_id="a", response_id="first", usage=dict(input_tokens=100, output_tokens=5),
+            thread_token_usage=dict(total_tokens=105)))
+        for total in (310, None):
+            with self.subTest(total=total):
+                last = dict(type="token_usage_record", payload=dict(
+                    turn_id="a", response_id="last", usage=dict(input_tokens=200),
+                    thread_token_usage=dict(total_tokens=total)))
+                session = {}
+                turn, = codex([start, first, last, first], False, session)
+                self.assertTrue(turn["incomplete"])
+                self.assertEqual(session.get("snapshot"), dict(total=total) if total else None)
+
+    def test_opencode_v2_preserves_ordered_response_parts_only_when_opted_in(self):
+        from session_steps import open_v2
+        from session_report import new
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE session_message(id,session_id,type,time_created,data,seq);
+            CREATE TABLE session_part(message_id,session_id,type,data,ordinal);
+            INSERT INTO session_message VALUES(1,1,'user',1,'{}',1),(2,1,'assistant',2,'{}',2);
+        """)
+        for ordinal, kind, value in [(3,"text","second"), (2,"reasoning","hidden"), (1,"text","first")]:
+            db.execute("INSERT INTO session_part VALUES(2,1,?,?,?)",
+                       (kind, json.dumps(dict(type=kind, text=value)), ordinal))
+        self.assertEqual(open_v2(db, 1, True, new)[0]["answer"], "first\nsecond")
+        self.assertEqual(open_v2(db, 1, False, new)[0]["answer"], "")

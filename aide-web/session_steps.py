@@ -98,9 +98,10 @@ def open_v2(db, sid, text, new_turn):
             tokens = data.get("tokens") or {}
             request(current, token_mix(tokens), "/".join(filter(None, [
                 model.get("providerID"), model.get("id")])), tokens.get("reasoning"), data.get("cost"))
+            answer = []
             for part in parts.get(mid, []):
                 if part["type"] == "text" and text:
-                    current["answer"] = part.get("text", "")
+                    answer.append(part.get("text", ""))
                 elif part["type"] == "tool":
                     state = part.get("state") or {}
                     name = part.get("name") or "Tool"
@@ -109,4 +110,6 @@ def open_v2(db, sid, text, new_turn):
                     current["failures"] += state.get("status") == "error"
                     call = tool(current, name, state.get("input"), text)
                     output_size(call, state.get("content"))
+            if answer:
+                current["answer"] = "\n".join(answer)
     return turns

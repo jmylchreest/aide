@@ -74,6 +74,8 @@ export function accounting(s: Conversation) {
   if (!snapshot || s.conflict || snapshot.total < seen) return partial;
   if (snapshot.counts && snapshot.counts.some((n, i) => n < mix[i]))
     return partial;
+  if (snapshot.total === seen && s.turns.some((t) => t.incomplete))
+    return partial;
   const prices = s.turns.map((t) => t.cost);
   const observed = prices.reduce<number>((n, v) => n + (v ?? 0), 0);
   const delta =
@@ -99,7 +101,8 @@ function conversation(key: string, reader: Reader, events: ObserveEventItem[]) {
     observed: true,
   };
   const turns = new Map<string, Turn>();
-  const seen = new Map<string, string>();
+  const seen = new Map<string, { fingerprint: string; turnId: string }>();
+  const incomplete = new Set<string>();
   let latestStep = 0,
     snapshotTime = 0;
   for (const event of events
@@ -122,25 +125,33 @@ function conversation(key: string, reader: Reader, events: ObserveEventItem[]) {
       }
       continue;
     }
-    if (
-      event.name !== "model_usage" ||
-      a.usage_source !== reader.source ||
-      !a.usage_id
-    )
+    if (event.name !== "model_usage" || a.usage_source !== reader.source)
       continue;
+    if (!a.usage_id) {
+      result.conflict = true;
+      incomplete.add(a.turn_id || "");
+      continue;
+    }
     const fingerprint = JSON.stringify([
       values,
       price(a),
       a.turn_id,
       a.session_total_tokens,
     ]);
-    if (seen.has(a.usage_id)) {
-      if (seen.get(a.usage_id) !== fingerprint) result.conflict = true;
+    const id = a.turn_id || "";
+    const previous = seen.get(a.usage_id);
+    if (previous) {
+      if (previous.fingerprint !== fingerprint) {
+        result.conflict = true;
+        incomplete.add(previous.turnId);
+        incomplete.add(id);
+      }
       continue;
     }
-    seen.set(a.usage_id, fingerprint);
+    seen.set(a.usage_id, { fingerprint, turnId: id });
     if (!values) {
       result.conflict = true;
+      incomplete.add(id);
       continue;
     }
     latestStep = Math.max(latestStep, time);
@@ -150,7 +161,6 @@ function conversation(key: string, reader: Reader, events: ObserveEventItem[]) {
       snapshotTime = time;
     }
     // Without a prompt ID we can report responses, never infer a turn by proximity.
-    const id = a.turn_id || "";
     const turn: Turn = turns.get(id) ?? {
       key: id,
       start: time,
@@ -184,6 +194,13 @@ function conversation(key: string, reader: Reader, events: ObserveEventItem[]) {
         turn.model && turn.model !== model ? "Multiple models" : model;
     turn.replies++;
     turns.set(id, turn);
+  }
+  // A bad request can arrive before or after the usable records for a turn.
+  for (const id of incomplete) {
+    const turn = turns.get(id);
+    if (!turn) continue;
+    turn.incomplete = true;
+    delete turn.cost;
   }
   if (latestStep > snapshotTime) result.snapshot = undefined;
   result.turns = [...turns.values()].sort((a, b) => a.start - b.start);
