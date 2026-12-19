@@ -56,7 +56,7 @@ function install(home, profile, version) {
           hook.command === prefix + " " + name,
         "Unexpected AIDE hook",
       );
-      hook.command = "bunx -y " + plugin(version) + " hook " + name;
+      if (!source) hook.command = "bunx -y " + plugin(version) + " hook " + name;
       commands.add(hook.command);
     }
   fs.writeFileSync(path, JSON.stringify(manifest));
