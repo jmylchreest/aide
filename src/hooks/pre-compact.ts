@@ -127,10 +127,10 @@ async function main(): Promise<void> {
             `Saved pre-compaction checkpoint for ${sessionId.slice(0, 8)}`,
           );
         }
-      } catch (err) {
+      } catch {
         debug(
           SOURCE,
-          `Failed to save pre-compaction summary (non-fatal): ${err}`,
+          "Failed to save pre-compaction summary (non-fatal)",
         );
       }
     }

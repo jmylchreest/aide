@@ -23,7 +23,6 @@ interface TranscriptBlock {
 interface TranscriptData {
   filesModified: Set<string>;
   toolsUsed: Set<string>;
-  userMessages: string[];
 }
 
 /**
@@ -32,7 +31,6 @@ interface TranscriptData {
 function parseTranscript(lines: string[]): TranscriptData {
   const filesModified = new Set<string>();
   const toolsUsed = new Set<string>();
-  const userMessages: string[] = [];
   const pendingWrites = new Map<string, string>();
   for (const line of lines) {
     try {
@@ -58,21 +56,11 @@ function parseTranscript(lines: string[]): TranscriptData {
           pendingWrites.delete(block.tool_use_id);
         }
       }
-      if (entry.type === "human" || entry.type === "user") {
-        const texts =
-          typeof content === "string"
-            ? [content]
-            : blocks.filter((b) => b.type === "text").map((b) => b.text);
-        for (const text of texts) {
-          if (text && text.length > 10 && text.length < 500)
-            userMessages.push(text.slice(0, 200));
-        }
-      }
     } catch {
       // A transcript may end mid-write.
     }
   }
-  return { filesModified, toolsUsed, userMessages };
+  return { filesModified, toolsUsed };
 }
 
 /**
@@ -88,10 +76,9 @@ export function buildSessionSummary(transcriptPath: string): string | null {
     const transcript = readFileSync(transcriptPath, "utf-8");
     const lines = transcript.split("\n").filter((l) => l.trim());
 
-    const { filesModified, toolsUsed, userMessages } = parseTranscript(lines);
+    const { filesModified, toolsUsed } = parseTranscript(lines);
 
     const summaryParts = [
-      renderBulletSection("Tasks", userMessages, 3),
       renderBulletSection("Files Modified", Array.from(filesModified), 10),
       // Tools Used is a comma-joined line, not a bullet list.
       toolsUsed.size > 0

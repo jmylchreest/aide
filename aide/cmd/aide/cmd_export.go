@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 
+	"github.com/jmylchreest/aide/aide/pkg/secrets"
+
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 )
 
@@ -37,6 +39,11 @@ func cmdExport(dbPath string, args []string) error {
 		return fmt.Errorf("failed to list memories: %w", err)
 	}
 
+	for _, m := range memories {
+		if err := secrets.Check(m); err != nil {
+			return err
+		}
+	}
 	// Output to stdout if --stdout flag is set
 	if toStdout {
 		switch format {

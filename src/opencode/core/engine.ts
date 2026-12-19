@@ -934,10 +934,10 @@ function createCompactionHandler(
             `Saved pre-compaction partial session summary for ${input.sessionID.slice(0, 8)}`,
           );
         }
-      } catch (err) {
+      } catch {
         debug(
           SOURCE,
-          `Failed to save pre-compaction summary (non-fatal): ${err}`,
+          "Failed to save pre-compaction summary (non-fatal)",
         );
       }
     }

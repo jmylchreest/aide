@@ -25,6 +25,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmylchreest/aide/aide/pkg/secrets"
+
 	"github.com/jmylchreest/aide/aide/pkg/config"
 	"github.com/jmylchreest/aide/aide/pkg/contextshare"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
@@ -458,6 +460,9 @@ func shareExportDecisions(b *Backend, outputDir string) (int, error) {
 	expectedFiles := make(map[string]bool)
 	count := 0
 	for _, d := range latest {
+		if err := secrets.Check(d); err != nil {
+			return 0, err
+		}
 		filename := sanitizeFilename(d.Topic) + ".md"
 		expectedFiles[filename] = true
 		fullPath := filepath.Join(dir, filename)
@@ -606,6 +611,9 @@ func shareExportMemories(b *Backend, outputDir string, includeAll bool) (int, er
 	// Group by category
 	categories := map[memory.Category][]*memory.Memory{}
 	for _, m := range shareable {
+		if err := secrets.Check(m); err != nil {
+			return 0, err
+		}
 		categories[m.Category] = append(categories[m.Category], m)
 	}
 
@@ -913,6 +921,9 @@ func shareImportDecisions(b *Backend, inputDir string, dryRun bool) (imported, s
 			continue
 		}
 
+		if err := secrets.Check(d); err != nil {
+			return imported, skipped, err
+		}
 		// Check if decision already exists with same content
 		existing, getErr := b.GetDecision(d.Topic)
 		if getErr == nil && existing.Decision == d.Decision {
@@ -1085,6 +1096,9 @@ func shareImportMemories(b *Backend, inputDir string, dryRun bool) (imported, sk
 		}
 
 		for _, m := range memories {
+			if err := secrets.Check(m); err != nil {
+				return imported, skipped, err
+			}
 			// Existing memory with same ID: resolve via UpdatedAt (newer wins).
 			// If incoming has no `updated` field (or is not newer), skip — keeping
 			// memory sync additive-by-default and only letting explicit edits propagate.

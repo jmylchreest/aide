@@ -11,6 +11,14 @@ You: what testing framework should I use?
 AI: Based on your preferences, you prefer vitest for testing.
 ```
 
+## Keeping credentials out of stored context
+
+AIDE scans memories and decisions locally before saving them. This includes metadata, personal stores, promoted memories and shared records. AIDE rejects detected credentials immediately. If a matcher warning interrupts a scan without a detection, AIDE retries the scan once with a fresh matcher. An incomplete scan blocks the write. Use a reference such as `$DB_PASSWORD` instead of pasting a credential. Session capture omits raw shell commands, task descriptions and verbatim user messages.
+
+Run `aide secrets audit` to check the current project and configured personal stores. The audit reads forgotten memories and historical decision revisions too. It reports the record kind, a short SHA-256 digest of the database key or personal file path, the field and the first matching rule. It exits with a nonzero status if it finds a match or cannot finish. It leaves stored records unchanged. Restart older daemons after upgrading to enable audits and in-place edits.
+
+Detection is heuristic. An unlabelled password may look like ordinary text. The audit does not cover separate copies in old exports, backups, search indexes or external includes.
+
 ## Memory Categories
 
 Memories are organized by category:

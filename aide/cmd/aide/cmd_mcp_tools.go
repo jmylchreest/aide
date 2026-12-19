@@ -217,7 +217,7 @@ func (s *MCPServer) handleMemoryList(_ context.Context, _ *mcp.CallToolRequest, 
 }
 
 func (s *MCPServer) handleMemoryAdd(_ context.Context, _ *mcp.CallToolRequest, input MemoryAddInput) (*mcp.CallToolResult, any, error) {
-	mcpLog.Printf("tool: memory_add category=%q tags=%v", input.Category, input.Tags)
+	mcpLog.Printf("tool: memory_add tag_count=%d", len(input.Tags))
 
 	if strings.TrimSpace(input.Content) == "" {
 		return errorResult("'content' is required"), nil, nil

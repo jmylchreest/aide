@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmylchreest/aide/aide/pkg/secrets"
+
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 )
 
@@ -274,6 +276,9 @@ func importDecisions(tgt Target, tombs TombstoneAccess, root string, now time.Ti
 				stats.DecisionsSkipped++
 				continue
 			}
+			if err := secrets.Check(d); err != nil {
+				return err
+			}
 			blocked, err := blockedByLocalTombstone(tombs, memory.TombstoneKindDecisionTopic, d.Topic, d.CreatedAt, now, ttl)
 			if err != nil {
 				return err
@@ -317,6 +322,9 @@ func importMemories(tgt Target, tombs TombstoneAccess, root string, now time.Tim
 		if !filter.Match(MemoryTokens(m)) {
 			stats.MemoriesSkipped++
 			continue
+		}
+		if err := secrets.Check(m); err != nil {
+			return err
 		}
 		blocked, err := blockedByLocalTombstone(tombs, memory.TombstoneKindMemory, m.ID, recordTimeMemory(m), now, ttl)
 		if err != nil {

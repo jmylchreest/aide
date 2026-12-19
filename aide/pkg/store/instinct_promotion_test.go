@@ -23,7 +23,7 @@ func TestPromotionRetryAndDraft(t *testing.T) {
 	if err := st.AddMemory(old); err != nil {
 		t.Fatal(err)
 	}
-	for _, text := range []string{"", "  ", p.ProposedInstinct.Content} {
+	for _, text := range []string{"", "  ", p.ProposedInstinct.Content, "password=" + "blue-otter-42"} {
 		if _, err := st.AcceptInstinctProposal(p.ID, text, nil); err == nil {
 			t.Fatalf("accepted draft %q", text)
 		}

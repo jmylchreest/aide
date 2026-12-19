@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmylchreest/aide/aide/pkg/secrets"
+
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 
 	"github.com/jmylchreest/aide/aide/pkg/instinct"
@@ -315,6 +317,12 @@ func (s *BoltStore) AcceptInstinctProposal(id, content string, manual []string) 
 }
 
 func putPromotionRecord(bucket *bolt.Bucket, id string, value any) error {
+	if m, ok := value.(*memory.Memory); ok {
+		if err := secrets.Check(m); err != nil {
+			return err
+		}
+	}
+
 	data, err := json.Marshal(value)
 	if err != nil {
 		return err

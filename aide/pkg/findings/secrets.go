@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/jmylchreest/aide/aide/pkg/aideignore"
-	"github.com/praetorian-inc/titus"
+	"github.com/jmylchreest/aide/aide/pkg/secrets"
 )
 
 // SecretsConfig configures the secrets analyzer.
@@ -86,12 +86,7 @@ func AnalyzeSecrets(cfg SecretsConfig) ([]*Finding, *SecretsResult, error) {
 	result := &SecretsResult{}
 
 	// Create Titus scanner — no validation by default (no network calls).
-	var opts []titus.Option
-	if !cfg.SkipValidation {
-		opts = append(opts, titus.WithValidation())
-	}
-
-	scanner, err := titus.NewScanner(opts...)
+	scanner, err := secrets.New(!cfg.SkipValidation)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create secrets scanner: %w", err)
 	}
@@ -143,7 +138,7 @@ func AnalyzeSecrets(cfg SecretsConfig) ([]*Finding, *SecretsResult, error) {
 				result.FilesSkipped++
 				return nil
 			}
-			matches, scanErr := scanner.ScanBytes(content)
+			matches, scanErr := scanner.Scan(context.Background(), content)
 			if scanErr != nil {
 				result.FilesSkipped++
 				return nil
@@ -221,17 +216,17 @@ func readAnalysisFile(path string, maxSize int64) ([]byte, error) {
 	return content, err
 }
 
-func secretFindings(matches []*titus.Match, relPath string) []*Finding {
+func secretFindings(matches []secrets.Match, relPath string) []*Finding {
 	findings := make([]*Finding, 0, len(matches))
 	for _, match := range matches {
 		line := 0
-		if match.Location.Source.Start.Line > 0 {
-			line = match.Location.Source.Start.Line
+		if match.Line > 0 {
+			line = match.Line
 		}
 
 		severity := SevWarning
 		// Elevated severity for validated active secrets.
-		if match.ValidationResult != nil && match.ValidationResult.Status == titus.StatusValid {
+		if match.Valid {
 			severity = SevCritical
 		}
 
@@ -241,8 +236,8 @@ func secretFindings(matches []*titus.Match, relPath string) []*Finding {
 			"rule_id":   match.RuleID,
 			"rule_name": match.RuleName,
 		}
-		if match.ValidationResult != nil {
-			metadata["validation"] = string(match.ValidationResult.Status)
+		if match.Validation != "" {
+			metadata["validation"] = match.Validation
 		}
 		if line > 0 {
 			metadata["line"] = strconv.Itoa(line)
@@ -271,7 +266,7 @@ func secretFindings(matches []*titus.Match, relPath string) []*Finding {
 type secretsBatch struct {
 	mu        sync.Mutex
 	remaining int
-	scanner   *titus.Scanner
+	scanner   *secrets.Scanner
 }
 
 func (b *secretsBatch) scan(ctx context.Context, content []byte, path string) ([]*Finding, error) {
@@ -282,12 +277,12 @@ func (b *secretsBatch) scan(ctx context.Context, content []byte, path string) ([
 	}
 	if b.scanner == nil {
 		var err error
-		b.scanner, err = titus.NewScanner()
+		b.scanner, err = secrets.New(false)
 		if err != nil {
 			return nil, fmt.Errorf("create secrets scanner: %w", err)
 		}
 	}
-	matches, err := b.scanner.ScanBytesWithContext(ctx, content)
+	matches, err := b.scanner.Scan(ctx, content)
 	if err != nil {
 		return nil, err
 	}
@@ -353,49 +348,23 @@ func categorizeSecretRule(ruleID string) string {
 }
 
 // buildSecretDetail generates a detailed explanation for a secret finding.
-func buildSecretDetail(match *titus.Match, filePath string) string {
+func buildSecretDetail(match secrets.Match, filePath string) string {
 	var sb strings.Builder
 
 	fmt.Fprintf(&sb, "Rule: %s (%s)\n", match.RuleName, match.RuleID)
 	fmt.Fprintf(&sb, "File: %s\n", filePath)
 
-	if match.Location.Source.Start.Line > 0 {
-		fmt.Fprintf(&sb, "Line: %d", match.Location.Source.Start.Line)
-		if match.Location.Source.Start.Column > 0 {
-			fmt.Fprintf(&sb, ", Column: %d", match.Location.Source.Start.Column)
+	if match.Line > 0 {
+		fmt.Fprintf(&sb, "Line: %d", match.Line)
+		if match.Column > 0 {
+			fmt.Fprintf(&sb, ", Column: %d", match.Column)
 		}
 		sb.WriteString("\n")
 	}
 
-	if match.ValidationResult != nil {
-		fmt.Fprintf(&sb, "Validation: %s", match.ValidationResult.Status)
-		if match.ValidationResult.Message != "" {
-			fmt.Fprintf(&sb, " (%s)", match.ValidationResult.Message)
-		}
+	if match.Validation != "" {
+		fmt.Fprintf(&sb, "Validation: %s", match.Validation)
 		sb.WriteString("\n")
 	}
-
-	// Show a redacted snippet context (avoid leaking the actual secret).
-	if len(match.Snippet.Before) > 0 {
-		sb.WriteString("\nContext:\n")
-		sb.WriteString("  ...")
-		// Only show context lines, NOT the matching line (which contains the secret).
-		beforeLines := strings.Split(strings.TrimSpace(string(match.Snippet.Before)), "\n")
-		for _, line := range beforeLines {
-			if len(line) > DefaultSnippetTruncateLen {
-				line = line[:DefaultSnippetTruncateLen] + "..."
-			}
-			fmt.Fprintf(&sb, "  %s\n", line)
-		}
-		sb.WriteString("  [REDACTED SECRET]\n")
-		afterLines := strings.Split(strings.TrimSpace(string(match.Snippet.After)), "\n")
-		for _, line := range afterLines {
-			if len(line) > DefaultSnippetTruncateLen {
-				line = line[:DefaultSnippetTruncateLen] + "..."
-			}
-			fmt.Fprintf(&sb, "  %s\n", line)
-		}
-	}
-
 	return sb.String()
 }

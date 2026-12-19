@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmylchreest/aide/aide/pkg/secrets"
+
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 	bolt "go.etcd.io/bbolt"
 )
@@ -14,6 +16,10 @@ import (
 // SetDecision stores a decision (append-only, allows multiple per topic).
 // Decisions are stored with composite key: topic:timestamp.
 func (s *BoltStore) SetDecision(d *memory.Decision) error {
+	if err := secrets.Check(d); err != nil {
+		return err
+	}
+
 	if err := d.Validate(d.Topic); err != nil {
 		return err
 	}

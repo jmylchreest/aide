@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmylchreest/aide/aide/pkg/secrets"
+
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 )
 
@@ -310,6 +312,9 @@ func exportDecisions(src Source, root string, live map[string]*memory.Tombstone,
 		if shadowed(live, memory.TombstoneKindDecisionTopic, d.Topic, recordTimeDecision(d)) {
 			continue
 		}
+		if err := secrets.Check(d); err != nil {
+			return res, err
+		}
 		path := DecisionPath(root, d)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return res, err
@@ -347,6 +352,9 @@ func exportMemories(src Source, root string, live map[string]*memory.Tombstone, 
 		}
 		if shadowed(live, memory.TombstoneKindMemory, m.ID, recordTimeMemory(m)) {
 			continue
+		}
+		if err := secrets.Check(m); err != nil {
+			return res, err
 		}
 		path := MemoryPath(root, m.ID)
 		data := MarshalMemory(m)

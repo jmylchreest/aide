@@ -1,0 +1,170 @@
+// Package secrets detects credentials without returning matched text or surrounding context.
+package secrets
+
+import (
+	"context"
+	"embed"
+	"errors"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/praetorian-inc/titus"
+	"github.com/praetorian-inc/titus/pkg/matcher"
+	"github.com/praetorian-inc/titus/pkg/rule"
+)
+
+type Match struct {
+	RuleID, RuleName, Validation string
+	Line, Column                 int
+	Valid                        bool
+}
+
+type Scanner struct{ engine *titus.Scanner }
+
+// New creates a scanner for findings. Only explicit file scans may enable validation.
+func New(validate bool) (*Scanner, error) {
+	rules, err := loadRules()
+	if err != nil {
+		return nil, err
+	}
+	// WithRules replaces the complete set, so always retain provider rules.
+	options := []titus.Option{titus.WithRules(rules)}
+	if validate {
+		options = append(options, titus.WithValidation())
+	}
+	s, err := titus.NewScanner(options...)
+	if err != nil {
+		return nil, errors.New("secret scanner unavailable")
+	}
+	return &Scanner{engine: s}, nil
+}
+func (s *Scanner) Close() error   { return s.engine.Close() }
+func (s *Scanner) RuleCount() int { return s.engine.RuleCount() }
+
+//go:embed rules/*.yml
+var custom embed.FS
+
+var reference = regexp.MustCompile(`(?i)^(?:\$[a-z_][a-z0-9_]*|\$\{[a-z_][a-z0-9_]*\}|process\.env\.[a-z_][a-z0-9_]*|<[^>]+>|\[redacted\]|\*+|(?:op|vault|secret)://.+)$`)
+
+func (s *Scanner) Scan(ctx context.Context, data []byte) ([]Match, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	raw, err := s.engine.ScanBytesWithContext(ctx, data)
+	if err != nil {
+		return nil, errors.New("secret scan failed")
+	}
+	return safeMatches(raw, data), ctx.Err()
+}
+
+func safeMatches(raw []*titus.Match, data []byte) []Match {
+	var hits []Match
+	seen := map[int]bool{}
+	// The portable Titus matcher supplies byte offsets without source positions.
+	var newlines []int
+	if len(raw) > 0 {
+		for i, b := range data {
+			if b == '\n' {
+				newlines = append(newlines, i)
+			}
+		}
+	}
+	for _, m := range raw {
+		if strings.HasPrefix(m.RuleID, "aide.") && len(m.Groups) > 0 && reference.Match(m.Groups[0]) {
+			continue
+		}
+		p := m.Location.Source.Start
+		if p.Line == 0 {
+			start := int(m.Location.Offset.Start)
+			before := sort.SearchInts(newlines, start)
+			p.Line, p.Column = before+1, start+1
+			if before > 0 {
+				p.Column = start - newlines[before-1]
+			}
+		}
+		hit := Match{RuleID: m.RuleID, RuleName: m.RuleName, Line: p.Line, Column: p.Column}
+		if v := m.ValidationResult; v != nil {
+			hit.Validation = string(v.Status)
+			hit.Valid = v.Status == titus.StatusValid
+		}
+		hits = append(hits, hit)
+		if !strings.HasPrefix(m.RuleID, "aide.") {
+			seen[p.Line] = true
+		}
+	}
+	// Prefer a specific provider finding when a contextual rule also matched.
+	filtered := hits[:0]
+	for _, hit := range hits {
+		if strings.HasPrefix(hit.RuleID, "aide.") && seen[hit.Line] {
+			continue
+		}
+		filtered = append(filtered, hit)
+	}
+	return filtered
+}
+
+func loadRules() ([]*titus.Rule, error) {
+	builtins, err := titus.LoadBuiltinRules()
+	if err != nil {
+		return nil, errors.New("cannot load built-in secret rules")
+	}
+	extra, err := rule.NewLoaderWithFS(custom).LoadBuiltinRules()
+	if err != nil || len(extra) == 0 {
+		return nil, errors.New("cannot load AIDE secret rules")
+	}
+	return append(builtins, extra...), nil
+}
+
+// The high-level Titus scanner silently skips timed-out rules. For persistence
+// use its local matcher directly, fail on warnings and discard any retry queue
+// and disabled rules before the next request.
+type guardScanner struct {
+	mu     sync.Mutex
+	engine matcher.Matcher
+	warned atomic.Bool
+}
+
+var offline guardScanner
+
+func (g *guardScanner) scan(data []byte) ([]Match, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	hits, err := g.attempt(data)
+	// Retry only an incomplete match pass, never a detection or a database write.
+	if errors.Is(err, errIncomplete) {
+		return g.attempt(data)
+	}
+	return hits, err
+}
+
+var errIncomplete = errors.New("secret scan incomplete after matcher warning")
+
+func (g *guardScanner) attempt(data []byte) ([]Match, error) {
+	if g.engine == nil {
+		rules, err := loadRules()
+		if err != nil {
+			return nil, err
+		}
+		g.warned.Store(false)
+		g.engine, err = matcher.New(matcher.Config{Rules: rules, WarnFunc: func(string, ...any) { g.warned.Store(true) }})
+		if err != nil {
+			return nil, errors.New("secret scanner unavailable")
+		}
+	}
+	raw, err := g.engine.Match(data)
+	if err != nil || g.warned.Load() {
+		_ = g.engine.Close()
+		g.engine = nil
+		if err != nil {
+			return nil, errors.New("secret scan failed")
+		}
+		if hits := safeMatches(raw, data); len(hits) > 0 {
+			return hits, nil
+		}
+		return nil, errIncomplete
+	}
+	return safeMatches(raw, data), nil
+}

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmylchreest/aide/aide/pkg/secrets"
+
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -52,6 +54,10 @@ func (g *StoreAdapter) Close() error {
 // =============================================================================
 
 func (g *StoreAdapter) AddMemory(m *memory.Memory) error {
+	// Older daemons may lack the persistence guard.
+	if err := secrets.Check(m); err != nil {
+		return err
+	}
 	ctx, cancel := g.rpcCtx()
 	defer cancel()
 	req := &grpcapi.MemoryAddRequest{
@@ -91,17 +97,10 @@ func (g *StoreAdapter) GetMemory(id string) (*memory.Memory, error) {
 	return ProtoToMemory(resp.Memory), nil
 }
 
-// UpdateMemory simulates an in-place update over the existing gRPC API surface
-// by deleting and re-adding. The ID and timestamps are sent through the
-// MemoryAddRequest so the resulting record keeps the same identity as the
-// original; a dedicated Update RPC would be cleaner and is a potential future
-// change.
+// UpdateMemory must leave the old record intact if validation fails.
 func (g *StoreAdapter) UpdateMemory(m *memory.Memory) error {
 	ctx, cancel := g.rpcCtx()
 	defer cancel()
-	if _, err := g.client.Memory.Delete(ctx, &grpcapi.MemoryDeleteRequest{Id: m.ID}); err != nil {
-		return err
-	}
 	req := &grpcapi.MemoryAddRequest{
 		Content:  m.Content,
 		Category: string(m.Category),
@@ -114,7 +113,7 @@ func (g *StoreAdapter) UpdateMemory(m *memory.Memory) error {
 	if !m.UpdatedAt.IsZero() {
 		req.UpdatedAt = timestamppb.New(m.UpdatedAt)
 	}
-	_, err := g.client.Memory.Add(ctx, req)
+	_, err := g.client.Memory.Update(ctx, req)
 	return err
 }
 
@@ -337,6 +336,10 @@ func (g *StoreAdapter) CleanupStaleState(maxAge time.Duration) (int, error) {
 // =============================================================================
 
 func (g *StoreAdapter) SetDecision(d *memory.Decision) error {
+	// Older daemons may lack the persistence guard.
+	if err := secrets.Check(d); err != nil {
+		return err
+	}
 	ctx, cancel := g.rpcCtx()
 	defer cancel()
 	req := &grpcapi.DecisionSetRequest{
