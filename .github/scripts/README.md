@@ -26,3 +26,27 @@ Run the helper's integrity checks locally with:
 ```sh
 python3 -m unittest discover -s .github/scripts -p 'test_*.py'
 ```
+
+## Checking a release before publication
+
+Stable publication requires a pushed `vMAJOR.MINOR.PATCH` tag. A manual run on
+main can build a snapshot or recover npm packages. It cannot create a new stable
+release. Keep the CI gate on the tagged revision. Integration tests and upgrade
+rehearsals reuse artifacts only within their own workflow run.
+
+The platform jobs compile and package their own files. Both publication jobs
+then use `release_assets.py` to check all six targets, including Loom and Web,
+every dynamic grammar and the plugin tarball. Stable releases also require six
+platform npm packages. Only the GitHub downloads enter the checksum manifest.
+
+To rehearse staging from a fresh checkout, download artifacts from a completed
+build into `artifacts/` with one directory per artifact. Run from the repository
+root with an unused `release/` directory name.
+
+```sh
+python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+python3 .github/scripts/release_assets.py 0.3.0
+```
+
+For a snapshot pass its full development version and `--snapshot`. Neither
+command contacts the registry or publishes files.
