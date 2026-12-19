@@ -346,6 +346,10 @@ func (s *searchableStore[T]) writeRow(tx *bolt.Tx, id, data []byte, item *T) err
 func (s *searchableStore[T]) Add(item *T) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	return s.addLocked(item)
+}
+
+func (s *searchableStore[T]) addLocked(item *T) error {
 	if s.idx == nil {
 		return s.errSearchIndexClosed()
 	}
@@ -386,27 +390,6 @@ func (s *searchableStore[T]) Get(id string) (*T, error) {
 		return nil, err
 	}
 	return &item, nil
-}
-
-// updateItem re-stores an entity and re-indexes it. Used for in-place mutations
-// (e.g. marking a finding as accepted) where the caller already has the modified entity.
-func (s *searchableStore[T]) updateItem(item *T) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if s.idx == nil {
-		return s.errSearchIndexClosed()
-	}
-	id := s.cfg.GetID(item)
-	data, err := json.Marshal(item)
-	if err != nil {
-		return fmt.Errorf("marshal %s: %w", s.cfg.StoreName, err)
-	}
-	if err := s.db.Update(func(tx *bolt.Tx) error {
-		return s.writeRow(tx, []byte(id), data, item)
-	}); err != nil {
-		return err
-	}
-	return s.idx.Index(id, s.cfg.ToSearchDoc(item))
 }
 
 // Delete removes an entity by ID from both BoltDB and the search index.

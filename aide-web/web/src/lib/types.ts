@@ -88,6 +88,8 @@ export interface StateItem {
 }
 
 export interface FindingItem {
+  evidence?: string;
+  decision?: string;
   id: string;
   analyzer: string;
   severity: string;

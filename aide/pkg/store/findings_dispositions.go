@@ -17,7 +17,11 @@ var bucketFindingDispositions = []byte("finding_dispositions")
 
 func dispositionKey(checkoutID string, f *findings.Finding) []byte {
 	evidence := *f
-	evidence.ID = ""
+	// Scanner results get new IDs on rescan. A review keeps its ID until
+	// resolved, after which a regression must start open.
+	if f.Analyzer != findings.AnalyzerReview {
+		evidence.ID = ""
+	}
 	evidence.CreatedAt = time.Time{}
 	evidence.Accepted = false
 	data, _ := json.Marshal(evidence)

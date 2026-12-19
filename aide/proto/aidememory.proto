@@ -694,6 +694,7 @@ message Finding {
   string detail = 9;
   map<string, string> metadata = 10;
   google.protobuf.Timestamp created_at = 11;
+  bool accepted = 12;
 }
 
 message FindingAddRequest {
@@ -736,6 +737,7 @@ message FindingSearchRequest {
   string file_path = 4;    // Optional: filter by file path pattern
   string category = 5;     // Optional: filter by category
   int32 limit = 6;         // Max results (default 20)
+  bool include_accepted = 7;
 }
 
 message FindingSearchResponse {
@@ -748,6 +750,7 @@ message FindingListRequest {
   string file_path = 3;    // Optional: filter by file path pattern
   string category = 4;     // Optional: filter by category
   int32 limit = 5;         // Max results (default 100)
+  bool include_accepted = 6;
 }
 
 message FindingFileRequest {
@@ -762,7 +765,9 @@ message FindingClearAnalyzerResponse {
   int32 count = 1;
 }
 
-message FindingStatsRequest {}
+message FindingStatsRequest {
+  bool include_accepted = 1;
+}
 
 message FindingStatsResponse {
   int32 total = 1;

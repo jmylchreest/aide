@@ -222,6 +222,7 @@ func ProtoToFinding(pf *grpcapi.Finding) *findings.Finding {
 		createdAt = pf.CreatedAt.AsTime()
 	}
 	return &findings.Finding{
+		Accepted:  pf.Accepted,
 		ID:        pf.Id,
 		Analyzer:  pf.Analyzer,
 		Severity:  pf.Severity,

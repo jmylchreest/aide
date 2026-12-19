@@ -1,6 +1,7 @@
 package store
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -155,7 +156,32 @@ func (s *FindingsStoreImpl) AddFinding(f *findings.Finding) error {
 	if err := s.applyDispositions([]*findings.Finding{f}); err != nil {
 		return err
 	}
-	return s.Add(f)
+	if f.Analyzer != findings.AnalyzerReview {
+		return s.Add(f)
+	}
+	// A tool retry must preserve the original ID, timestamp and acceptance.
+	// Serialize the lookup with the write, including concurrent daemon clients.
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	matches, err := s.list(func(old *findings.Finding) bool {
+		return old.Analyzer == f.Analyzer &&
+			old.Category == f.Category &&
+			old.FilePath == f.FilePath &&
+			old.Line == f.Line &&
+			old.EndLine == f.EndLine &&
+			old.Title == f.Title &&
+			old.Severity == f.Severity &&
+			old.Detail == f.Detail &&
+			maps.Equal(old.Metadata, f.Metadata)
+	}, 1, 1)
+	if err != nil {
+		return err
+	}
+	if len(matches) > 0 {
+		*f = *matches[0]
+		return nil
+	}
+	return s.addLocked(f)
 }
 
 // AddFindings persists a batch with the same disposition and ID handling as AddFinding.
@@ -240,6 +266,9 @@ func (s *FindingsStoreImpl) ClearAnalyzer(analyzer string) (int, error) {
 
 // AcceptFindings marks findings with the given IDs as accepted.
 func (s *FindingsStoreImpl) AcceptFindings(ids []string) (int, error) {
+	// Serialize the read and write so acceptance cannot resurrect a resolved review.
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	accepted := 0
 	for _, id := range ids {
 		f, err := s.Get(id)
@@ -255,7 +284,7 @@ func (s *FindingsStoreImpl) AcceptFindings(ids []string) (int, error) {
 			}
 		}
 		f.Accepted = true
-		if err := s.updateItem(f); err != nil {
+		if err := s.addLocked(f); err != nil {
 			return accepted, err
 		}
 		accepted++
@@ -349,7 +378,8 @@ func (s *FindingsStoreImpl) PruneObsolete(root string) (int, error) {
 	seen := make(map[string]bool)
 	for _, f := range rows {
 		p := f.FilePath
-		if p == "" || p == "<project>" {
+		// Reviews require explicit resolution even if a file moves or becomes ignored.
+		if f.Analyzer == findings.AnalyzerReview || p == "" || p == "<project>" {
 			continue
 		}
 		if _, ok := seen[p]; !ok {

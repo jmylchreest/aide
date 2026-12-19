@@ -148,10 +148,10 @@ export const api = {
   acceptFindings: (project: string, ids: string[]) =>
     post(`${BASE}/instances/${encodeURIComponent(project)}/findings/accept`, { ids }),
 
-  listFindings: (project: string, analyzer?: string, severity?: string) =>
+  listFindings: (project: string, analyzer?: string, severity?: string, includeAccepted = false) =>
     get<{ findings: FindingItem[] }>(
       `${BASE}/instances/${encodeURIComponent(project)}/findings`,
-      { ...(analyzer && { analyzer }), ...(severity && { severity }) }
+      { ...(analyzer && { analyzer }), ...(severity && { severity }), ...(includeAccepted && { include_accepted: "true" }) }
     ).then((r) => r.findings ?? []),
 
   codeTopReferences: (project: string, limit = 10, kind = "function") =>

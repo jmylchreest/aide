@@ -19,13 +19,13 @@ The security analyser uses regex-based pattern matching with rules from [languag
 ## Running Analysis
 
 ```bash
-aide findings run                         # Run all analysers
-aide findings run --analyser=complexity   # Run specific analyser
-aide findings run --analyser=security     # Run security analyser
-aide findings run --path=src/             # Scope to directory
+aide findings run all                     # Run all analysers
+aide findings run complexity              # Run specific analyser
+aide findings run security                # Run security analyser
+aide findings run all src/                # Scope to directory
 ```
 
-Both `--analyser=` and `--analyzer=` are accepted on all commands.
+When filtering results, both `--analyser=` and `--analyzer=` are accepted.
 
 ## Querying Findings
 
@@ -51,15 +51,38 @@ aide findings list --include-accepted         # Show accepted findings too
 aide findings stats --include-accepted        # Include accepted in counts
 ```
 
-## MCP Tools
+## Code review findings
 
-4 findings-related MCP tools make analysis available to the AI during code review and debugging:
+Record a confirmed issue when a review uncovers something the analysers missed.
+For example, a client may lack a deadline required by the project's decisions.
+
+```bash
+aide findings report --file=src/client.rs --line=42 --title="Missing request deadline" \
+  --evidence="The client waits indefinitely when the mock stalls." \
+  --decision=client-timeout --severity=warning
+aide findings list --analyzer=review
+```
+
+In aide-web, select **Review** under **All sources**. Select a finding to see
+its evidence and ID in the detail panel. The category identifies the reporting interface
+(MCP or CLI). A decision topic is an optional reference supplied by the reviewer.
+Keep sensitive data out of evidence.
+
+Reports belong to the current checkout. Repeating the same report through the
+same interface returns its existing ID. Running the analysers leaves reviews
+intact, even after a file moves. After verifying a fix, run `aide findings resolve ID` to remove that
+review. It may be reported again if the bug returns. Accepting a finding keeps
+it on record and hides it by default. Clearing all findings also clears reviews.
+
+## MCP Tools
 
 | Tool              | Purpose                                                         |
 | ----------------- | --------------------------------------------------------------- |
 | `findings_search` | Full-text search across findings                                |
 | `findings_list`   | List findings filtered by analyser, severity, file, or category |
 | `findings_stats`  | Codebase health overview with counts by analyser and severity   |
+| `findings_report` | Record an evidence-backed review issue |
+| `findings_resolve` | Remove a verified fixed review by ID |
 | `findings_accept` | Accept (dismiss) findings by ID or filter                       |
 
 ## Auto-Run

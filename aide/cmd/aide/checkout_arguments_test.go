@@ -155,6 +155,8 @@ func TestCheckoutArgumentsWithoutClientRoots(t *testing.T) {
 		{"file conflict", "code_symbols", map[string]any{"file": filepath.Join(wt, "same.go"), "checkout_root": root}, nil, "conflicting checkout hints", "", true},
 		{"metadata conflict", "code_search", map[string]any{"query": "Only", "checkout_root": wt}, mcp.Meta{"aide/checkout_root": root}, "conflicting checkout hints", "", true},
 		{"relative root", "code_search", map[string]any{"query": "Only", "checkout_root": "../other"}, nil, "absolute checkout path", "", true},
+		{"review report", "findings_report", map[string]any{"file": filepath.Join(wt, "same.go"), "line": 2, "title": "Missing deadline", "evidence": "Unbounded request", "decision": "client-deadline"}, nil, "review via mcp, decision client-deadline", "file", false},
+		{"review list", "findings_list", map[string]any{"checkout_root": wt, "analyzer": "review"}, nil, "Unbounded request", "argument", false},
 		{"findings filter", "findings_list", map[string]any{"file": filepath.Join(wt, "same.go")}, nil, "OtherFinding", "file", false},
 		{"survey filter", "survey_list", map[string]any{"file": filepath.Join(wt, "same.go")}, nil, "OtherModule", "file", false},
 		{"stats", "code_stats", map[string]any{"checkout_root": wt}, nil, "Files indexed: 1", "argument", false},
