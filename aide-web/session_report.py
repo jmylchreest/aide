@@ -50,20 +50,24 @@ def codex(rows, text, session=None):
             active = p.get("turn_id")
             if active:
                 turns.setdefault(active, new(ms(row)))
-        turn = turns.get(p.get("turn_id") or active)
-        if not turn:
-            continue
         owner = p.get("turn_id") or active
-        if row["type"] == "turn_context" and p.get("effort"):
-            effort[owner] = p["effort"]
-        if kind == "configuration_update" and isinstance(p.get("reasoning"), dict):
-            effort[owner] = p["reasoning"].get("effort")
+        turn = turns.get(owner)
         if row["type"] == "token_usage_record":
-            # Exclude cumulative thread counters and duplicate token_count events.
             key = p.get("response_id")
-            if not key or key in seen or not p.get("turn_id"):
+            if key in seen:
                 continue
-            seen.add(key)
+            if key:
+                seen.add(key)
+            # Even an unusable response supersedes the previous thread total.
+            if session is not None:
+                session.pop("snapshot", None)
+            if not turn or not key or not p.get("turn_id"):
+                if turn:
+                    turn["incomplete"] = True
+                continue
+            total = (p.get("thread_token_usage") or {}).get("total_tokens")
+            if session is not None and counts([total]):
+                session["snapshot"] = dict(total=total)
             u = p.get("usage") or {}
             cached = u.get("cached_input_tokens", 0)
             written = u.get("cache_write_input_tokens", 0)
@@ -72,9 +76,13 @@ def codex(rows, text, session=None):
                 continue
             request(turn, [cached, u["input_tokens"]-cached-written, written, u["output_tokens"]],
                     p.get("model"), u.get("reasoning_output_tokens"), effort=effort.get(owner))
-            total = (p.get("thread_token_usage") or {}).get("total_tokens")
-            if session is not None and counts([total]):
-                session["snapshot"] = dict(total=total)
+            continue
+        if not turn:
+            continue
+        if row["type"] == "turn_context" and p.get("effort"):
+            effort[owner] = p["effort"]
+        elif kind == "configuration_update" and isinstance(p.get("reasoning"), dict):
+            effort[owner] = p["reasoning"].get("effort")
         elif row["type"] == "response_item":
             if kind in ("function_call", "custom_tool_call"):
                 record_tool(turn, p.get("name"))

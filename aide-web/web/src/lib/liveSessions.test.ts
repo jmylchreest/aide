@@ -89,3 +89,38 @@ it("orders requests and keeps missing costs distinct from zero", () => {
     { effort: "high", reasoning: 5, usage: [0, 20, 0, 0] },
   ]);
 });
+
+it("never presents a partial request subtotal as the cost of a turn", () => {
+  const good = entry("a", 100);
+  const missing = entry("b", 200);
+  missing.attrs.reported_output_tokens = "";
+  const other = entry("c", 300);
+  other.attrs.turn_id = "other";
+  for (const events of [
+    [good, missing],
+    [missing, good],
+  ]) {
+    const [session] = sessionsFromEvents([...events, other]);
+    const turn = session.turns.find((t) => t.key === "t")!;
+    expect(turn.incomplete).toBe(true);
+    expect(turn.cost).toBeUndefined();
+    expect(turn.requests?.[0].cost).toBe(0.0001);
+    expect(session.turns.find((t) => t.key === "other")?.cost).toBe(0.0003);
+  }
+});
+
+it("does not label incomplete local reports as matched", () => {
+  const [s] = sessionsFromEvents([entry("a", 10), entry("s", 10, true)]);
+  s.turns[0].incomplete = true;
+  expect(accounting(s).gap).toBeUndefined();
+});
+
+it("withholds totals for missing and conflicting request identities", () => {
+  const missing = entry("b", 100);
+  missing.attrs.usage_id = "";
+  for (const bad of [missing, entry("a", 20)]) {
+    const [s] = sessionsFromEvents([entry("a", 10), bad]);
+    expect(s.turns[0].incomplete).toBe(true);
+    expect(s.turns[0].cost).toBeUndefined();
+  }
+});
