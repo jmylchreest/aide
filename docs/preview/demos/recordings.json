@@ -154,7 +154,7 @@
     "key": "turns",
     "id": "demo-14",
     "title": "What did that turn cost?",
-    "note": "Follow a revenue bug through Codex and OpenCode. See what each request cost, how much input came from cache and where estimates begin.",
+    "note": "Trace a revenue bug in Codex and OpenCode. Compare cache reads, then see how OpenCode’s reported costs differ from tool estimates.",
     "total": 57.125,
     "chapters": [
       {
