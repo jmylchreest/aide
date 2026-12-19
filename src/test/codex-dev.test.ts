@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   existsSync,
+  lstatSync,
+  statSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -57,6 +59,71 @@ describe("Codex dev toggle", () => {
   });
 
   afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  it("keeps a newer release registration when reverting after the dev checkout was deleted", () => {
+    const releaseA = {
+      command: "bunx",
+      args: ["@jmylchreest/aide-plugin@0.2.2", "mcp"],
+    };
+    const releaseB = {
+      command: "bunx",
+      args: ["@jmylchreest/aide-plugin@0.2.3", "mcp"],
+    };
+    writeConfig({ mcp_servers: { aide: releaseA } });
+    switchCodexDev(paths, "dev");
+    const config = readConfig();
+    config.mcp_servers.aide = releaseB;
+    writeConfig(config);
+    rmSync(paths.repo, { recursive: true });
+    const replacement = join(root, "replacement");
+    mkdirSync(replacement);
+    switchCodexDev({ ...paths, repo: replacement }, "prod");
+    expect(readConfig().mcp_servers.aide).toEqual(releaseB);
+    expect(commands().some((command) => command.includes(paths.repo))).toBe(
+      false,
+    );
+  });
+
+  it("restores the original pin after a replacement takes over a deleted checkout", () => {
+    const original = {
+      command: "bunx",
+      args: ["@jmylchreest/aide-plugin@0.2.5", "mcp"],
+    };
+    writeConfig({ mcp_servers: { aide: original } });
+    switchCodexDev(paths, "dev");
+    rmSync(paths.repo, { recursive: true });
+    const next = { ...paths, repo: join(root, "new") };
+    mkdirSync(join(next.repo, "bin"), { recursive: true });
+    writeFileSync(join(next.repo, "bin", binary), "new");
+    expect(codexDevMode(next)).toBe("mixed");
+    switchCodexDev(next, "dev");
+    expect(codexDevMode(next)).toBe("dev");
+    switchCodexDev(next, "prod");
+    expect(readConfig().mcp_servers.aide).toEqual(original);
+    expect(commands()).toHaveLength(0);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "updates linked settings in place and preserves permissions",
+    () => {
+      const target = join(root, "private.toml");
+      writeFileSync(target, '[plugins."aide@aide"]\nenabled = true\n', {
+        mode: 0o600,
+      });
+      const link = join(paths.configDir, "config.toml");
+      symlinkSync(target, link);
+      switchCodexDev(paths, "dev");
+      const config = readConfig();
+      config.plugins["aide@aide"].enabled = false;
+      config.features.hooks = false;
+      writeConfig(config);
+      switchCodexDev(paths, "prod");
+      expect(lstatSync(link).isSymbolicLink()).toBe(true);
+      expect(statSync(target).mode & 0o777).toBe(0o600);
+      expect(readConfig().plugins["aide@aide"].enabled).toBe(false);
+      expect(readConfig().features.hooks).toBe(false);
+    },
+  );
 
   it("refreshes missing child and compaction hooks in an existing dev install", () => {
     writeConfig({ plugins: { "aide@aide": { enabled: true } } });
@@ -360,7 +427,11 @@ describe("Codex dev toggle", () => {
     writeConfig({ plugins: { "aide@aide": { enabled: true } } });
     switchCodexDev(paths, "dev");
     const config = readConfig();
-    // Snapshot migration finished, but the old whole-plugin disable is still on disk.
+    // The legacy snapshot predates field ownership, but already stores the MCP state.
+    const statePath = join(paths.configDir, "aide-dev-toggle", "state.json");
+    const state = JSON.parse(readFileSync(statePath, "utf8"));
+    delete state.version;
+    writeFileSync(statePath, JSON.stringify(state));
     config.plugins["aide@aide"].enabled = false;
     writeConfig(config);
     switchCodexDev(paths, "dev");
