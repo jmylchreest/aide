@@ -4,7 +4,7 @@
     "id": "demo-1",
     "title": "How much do you have to explain twice?",
     "note": "Start with an empty repo in Codex. When a teammate opens OpenCode, what will they already know?",
-    "total": 385.375,
+    "total": 411.333333,
     "chapters": [
       {
         "title": "What will AIDE remember?",
@@ -14,32 +14,32 @@
       {
         "title": "Will a fresh chat know why?",
         "slug": "design",
-        "start": 69.042
+        "start": 68.708
       },
       {
         "title": "Can we build it from those notes?",
         "slug": "build",
-        "start": 200.25
+        "start": 199.042
       },
       {
         "title": "What did we miss?",
         "slug": "review",
-        "start": 219.5
+        "start": 228.042
       },
       {
         "title": "Can a teammate run it?",
         "slug": "release",
-        "start": 272.542
+        "start": 308.083
       },
       {
         "title": "Did we get the failures we wanted?",
         "slug": "proof",
-        "start": 327.5
+        "start": 372.583
       },
       {
         "title": "Does OpenCode know why call eight fails?",
         "slug": "handoff",
-        "start": 342.083
+        "start": 386.833
       }
     ]
   },
@@ -47,8 +47,8 @@
     "key": "existing",
     "id": "demo-2",
     "title": "Why is my grammar download stuck?",
-    "note": "Follow a stalled grammar download in AIDE v0.2.5 and find a retry bug that affects another tool, too.",
-    "total": 212.125,
+    "note": "Trace a slow grammar download, propose a 100 ms first retry limit and check the change in a fresh chat.",
+    "total": 247.208333,
     "chapters": [
       {
         "title": "Where do I start?",
@@ -58,22 +58,22 @@
       {
         "title": "What happens when the server’s busy?",
         "slug": "trace",
-        "start": 44.458
+        "start": 52.833
       },
       {
         "title": "Can the first wait exceed 100 ms?",
         "slug": "reproduce",
-        "start": 101.125
+        "start": 103.833
       },
       {
         "title": "Will a fresh chat remember the plan?",
         "slug": "recall",
-        "start": 140.208
+        "start": 148.417
       },
       {
         "title": "Does the same test pass now?",
         "slug": "verify",
-        "start": 178.583
+        "start": 208.917
       }
     ]
   },
@@ -119,59 +119,34 @@
   {
     "key": "swarm",
     "id": "demo-4",
-    "title": "Two workers, one export",
-    "note": "Two agents build a CSV export in parallel. Follow their tasks, messages and tests as the branches come together.",
-    "total": 147.833333,
+    "title": "Two workers, one daily report",
+    "note": "Ask Codex to use AIDE Swarm. Follow two workers from separate worktrees to a tested daily sales report.",
+    "total": 87.167,
     "chapters": [
       {
-        "title": "Will two workers agree on a date?",
-        "slug": "will-two-workers-agree-on-a-date",
+        "title": "Can we trust today’s numbers?",
+        "slug": "can-we-trust-today-s-numbers",
         "start": 0.0
       },
       {
-        "title": "A worktree each",
-        "slug": "a-worktree-each",
-        "start": 22.833
+        "title": "Two workers, two worktrees",
+        "slug": "two-workers-two-worktrees",
+        "start": 23.167
       },
       {
-        "title": "Who owns each task?",
-        "slug": "who-owns-each-task",
-        "start": 35.208
+        "title": "Who’s ready first?",
+        "slug": "who-s-ready-first",
+        "start": 33.542
       },
       {
-        "title": "Start with failing tests",
-        "slug": "start-with-failing-tests",
-        "start": 47.875
+        "title": "What made it onto the branch?",
+        "slug": "what-made-it-onto-the-branch",
+        "start": 51.917
       },
       {
-        "title": "From timestamp to calendar day",
-        "slug": "from-timestamp-to-calendar-day",
-        "start": 58.25
-      },
-      {
-        "title": "Check each branch",
-        "slug": "check-each-branch",
-        "start": 74.625
-      },
-      {
-        "title": "Did the workers report back?",
-        "slug": "did-the-workers-report-back",
-        "start": 87.0
-      },
-      {
-        "title": "What changed?",
-        "slug": "what-changed",
-        "start": 103.375
-      },
-      {
-        "title": "Bring both branches together",
-        "slug": "bring-both-branches-together",
-        "start": 113.75
-      },
-      {
-        "title": "Which day gets the order?",
-        "slug": "which-day-gets-the-order",
-        "start": 128.125
+        "title": "The daily report",
+        "slug": "the-daily-report",
+        "start": 72.292
       }
     ]
   },
@@ -179,8 +154,8 @@
     "key": "recall",
     "id": "demo-5",
     "title": "What survives a fresh chat?",
-    "note": "The retry limit needs to apply from the very first attempt. Can a new chat pick up the decision?",
-    "total": 70.625,
+    "note": "Can a fresh chat pick up a proposed retry limit and turn a failing test green?",
+    "total": 75.75,
     "chapters": [
       {
         "title": "The first retry waits too long",
@@ -190,12 +165,12 @@
       {
         "title": "Starting a fresh chat",
         "slug": "starting-a-fresh-chat",
-        "start": 32.542
+        "start": 36.708
       },
       {
         "title": "The same test after the fix",
         "slug": "the-same-test-after-the-fix",
-        "start": 55.458
+        "start": 60.583
       }
     ]
   },
@@ -204,7 +179,7 @@
     "id": "demo-6",
     "title": "From Codex to OpenCode",
     "note": "A teammate checks out the service and asks why call eight keeps timing out.",
-    "total": 71.583333,
+    "total": 69.917,
     "chapters": [
       {
         "title": "When should we give up?",
@@ -214,7 +189,7 @@
       {
         "title": "A teammate clones the project",
         "slug": "a-teammate-clones-the-project",
-        "start": 44.458
+        "start": 44.125
       }
     ]
   },
@@ -222,8 +197,8 @@
     "key": "callers",
     "id": "demo-7",
     "title": "Who else uses this code?",
-    "note": "The grammar downloader and the updater share a client. Where else could a retry change matter?",
-    "total": 50.208333,
+    "note": "Trace the shared HTTP client before changing how long the grammar downloader waits.",
+    "total": 46.542,
     "chapters": [
       {
         "title": "Why does the download stall?",
@@ -242,7 +217,7 @@
     "id": "demo-8",
     "title": "How did it remember that?",
     "note": "Watch Kestrel turn up in a new chat when we ask about retries.",
-    "total": 43.792,
+    "total": 42.5,
     "chapters": [
       {
         "title": "A detail worth keeping",
@@ -252,7 +227,7 @@
       {
         "title": "A fresh chat",
         "slug": "a-fresh-chat",
-        "start": 21.292
+        "start": 20.958
       }
     ]
   },
@@ -290,7 +265,7 @@
     "id": "demo-10",
     "title": "Where do I start?",
     "note": "A first look around an unfamiliar project and the decisions that shaped it.",
-    "total": 51.5,
+    "total": 50.333333,
     "chapters": [
       {
         "title": "I’ve just joined the team",
@@ -308,8 +283,8 @@
     "key": "review",
     "id": "demo-11",
     "title": "Which findings matter?",
-    "note": "Codex checks the code against the project notes, fixes confirmed problems and reports what remains.",
-    "total": 58.625,
+    "note": "Watch Codex verify two findings, fix them and run the checks again.",
+    "total": 59.5,
     "chapters": [
       {
         "title": "A quick review",
@@ -319,7 +294,7 @@
       {
         "title": "What changed?",
         "slug": "what-changed",
-        "start": 35.833
+        "start": 35.5
       }
     ]
   },
@@ -328,7 +303,7 @@
     "id": "demo-12",
     "title": "Start with shared standards",
     "note": "Follow the Rust and GitHub Actions choices through to a review of the service.",
-    "total": 59.25,
+    "total": 58.875,
     "chapters": [
       {
         "title": "Use the team blueprints",
@@ -338,12 +313,12 @@
       {
         "title": "Choose a production target",
         "slug": "choose-a-production-target",
-        "start": 20.833
+        "start": 20.167
       },
       {
         "title": "What did the review find?",
         "slug": "what-did-the-review-find",
-        "start": 38.292
+        "start": 37.917
       }
     ]
   },
