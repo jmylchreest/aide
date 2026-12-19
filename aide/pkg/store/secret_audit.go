@@ -23,7 +23,7 @@ func (c *CombinedStore) AuditSecrets(ctx context.Context) (secrets.Report, error
 func (s *BoltStore) AuditSecrets(ctx context.Context) (secrets.Report, error) {
 	var report secrets.Report
 	err := s.db.View(func(tx *bolt.Tx) error {
-		for _, name := range [][]byte{BucketMemories, BucketDecisions} {
+		for _, name := range [][]byte{BucketMemories, BucketDecisions, BucketTombstones} {
 			b := tx.Bucket(name)
 			if b == nil {
 				continue
@@ -33,7 +33,10 @@ func (s *BoltStore) AuditSecrets(ctx context.Context) (secrets.Report, error) {
 					return err
 				}
 				var record any = &memory.Memory{}
-				if string(name) == string(BucketDecisions) {
+				switch string(name) {
+				case string(BucketTombstones):
+					record = &memory.Tombstone{}
+				case string(BucketDecisions):
 					record = &memory.Decision{}
 				}
 				if err := json.Unmarshal(v, record); err != nil {

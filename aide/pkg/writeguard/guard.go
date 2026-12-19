@@ -14,14 +14,17 @@ import (
 type Operation string
 
 const (
-	MemoryAdd      Operation = "memory_add"
-	MemoryUpdate   Operation = "memory_update"
-	DecisionSet    Operation = "decision_set"
-	Promote        Operation = "instinct_promote"
-	MemoryImport   Operation = "memory_import"
-	MemoryExport   Operation = "memory_export"
-	DecisionImport Operation = "decision_import"
-	DecisionExport Operation = "decision_export"
+	TombstoneAdd    Operation = "tombstone_add"
+	TombstoneImport Operation = "tombstone_import"
+	TombstoneExport Operation = "tombstone_export"
+	MemoryAdd       Operation = "memory_add"
+	MemoryUpdate    Operation = "memory_update"
+	DecisionSet     Operation = "decision_set"
+	Promote         Operation = "instinct_promote"
+	MemoryImport    Operation = "memory_import"
+	MemoryExport    Operation = "memory_export"
+	DecisionImport  Operation = "decision_import"
+	DecisionExport  Operation = "decision_export"
 )
 
 type Reason string
@@ -96,7 +99,7 @@ func emit(target any, op Operation, reason Reason, kind observe.Kind) {
 // Known validates both labels because clients can submit arbitrary observations.
 func Known(e *observe.Event) bool {
 	switch Operation(e.Name) {
-	case MemoryAdd, MemoryUpdate, DecisionSet, Promote, MemoryImport, MemoryExport, DecisionImport, DecisionExport:
+	case MemoryAdd, MemoryUpdate, DecisionSet, Promote, MemoryImport, MemoryExport, DecisionImport, DecisionExport, TombstoneAdd, TombstoneImport, TombstoneExport:
 	default:
 		return false
 	}

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jmylchreest/aide/aide/pkg/observe"
 
@@ -179,5 +180,88 @@ func TestRedactBeforePersistenceAndIndex(t *testing.T) {
 	report, err := s.AuditSecrets(t.Context())
 	if err != nil || report.Scanned != 2 || len(report.Issues) != 0 {
 		t.Fatal("sanitized records failed audit")
+	}
+}
+
+func TestSecretCopiesAndAmbiguousBoundaries(t *testing.T) {
+	db, err := NewCombinedStore(filepath.Join(t.TempDir(), "records.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const value = "ottercanary42"
+	const marker = "[REDACTED-SECRET]"
+	m := &memory.Memory{Content: "password=" + value + " (repeat " + value + ")", Category: memory.CategoryLearning}
+	if err := db.AddMemory(m); err != nil {
+		t.Fatal(err)
+	}
+	for _, unsafe := range []string{"DB_PASSWORD=blue,tail789", "DB_PASSWORD=blue;tail789", "Use --password=blue\\ tail789"} {
+		m.Content = unsafe
+		if err := db.UpdateMemory(m); err == nil {
+			t.Fatal("accepted ambiguous credential")
+		}
+	}
+	got, err := db.GetMemory(m.ID)
+	if err != nil || got.Content != "password="+marker+" (repeat "+marker+")" {
+		t.Fatal("unexpected stored memory")
+	}
+	for _, word := range []string{value, "tail789"} {
+		hits, err := db.SearchMemories(word, 10)
+		if err != nil || len(hits) > 0 {
+			t.Fatal("credential material indexed")
+		}
+	}
+	d := &memory.Decision{Topic: "example", Decision: "Use " + value, Rationale: "Also " + value, Details: "https://example.invalid/?token=" + value + "&mode=readonly"}
+	if err := db.SetDecision(d); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := db.GetDecision(d.Topic)
+	if err != nil || saved.Decision != "Use "+marker || saved.Rationale != "Also "+marker || saved.Details != "https://example.invalid/?token="+marker+"&mode=readonly" {
+		t.Fatal("unexpected stored decision")
+	}
+}
+
+func TestDeleteLegacySecretTopic(t *testing.T) {
+	db, err := NewBoltStore(filepath.Join(t.TempDir(), "records.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const topic = "password=ottercanary42"
+	if err := db.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket(BucketDecisions).Put([]byte(topic+":1"), []byte("{}"))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := db.DeleteDecision(topic); err != nil || n != 1 {
+		t.Fatal("failed local cleanup")
+	}
+	if all, err := db.ListTombstones(); err != nil || len(all) != 0 {
+		t.Fatal("copied unsafe topic into deletion marker")
+	}
+}
+
+func TestAuditLegacyTombstone(t *testing.T) {
+	db, err := NewBoltStore(filepath.Join(t.TempDir(), "records.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	marker := &memory.Tombstone{Kind: memory.TombstoneKindDecisionTopic, ID: "password=ottercanary42", DeletedAt: time.Now()}
+	if err := db.AddTombstone(marker); err == nil {
+		t.Error("accepted unsafe marker")
+	}
+	data, err := json.Marshal(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket(BucketTombstones).Put(tombstoneKey(marker.Kind, marker.ID), data)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	report, err := db.AuditSecrets(t.Context())
+	if err != nil || report.Scanned != 1 || len(report.Issues) != 1 || strings.Contains(fmt.Sprint(report), "ottercanary42") {
+		t.Fatal("unsafe or incomplete tombstone audit")
 	}
 }

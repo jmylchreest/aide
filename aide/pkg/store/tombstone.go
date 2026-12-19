@@ -2,10 +2,13 @@ package store
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"time"
 
 	"github.com/jmylchreest/aide/aide/pkg/memory"
+	"github.com/jmylchreest/aide/aide/pkg/secrets"
+	"github.com/jmylchreest/aide/aide/pkg/writeguard"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -19,12 +22,28 @@ func tombstoneKey(kind, id string) []byte {
 // kind/id pair. Callers that need newest-wins semantics must compare DeletedAt
 // before calling.
 func (s *BoltStore) AddTombstone(t *memory.Tombstone) error {
+	if err := writeguard.Check(s, writeguard.TombstoneAdd, t); err != nil {
+		return err
+	}
 	if t.DeletedAt.IsZero() {
 		t.DeletedAt = time.Now()
 	}
 	return s.db.Update(func(tx *bolt.Tx) error {
 		return putTombstone(tx, t)
 	})
+}
+
+// Allow local cleanup of legacy credentials without copying the unsafe
+// identifier into a shareable deletion marker. Scanner errors roll back.
+func putDeletionMarker(tx *bolt.Tx, t *memory.Tombstone) error {
+	if err := secrets.Check(t); err != nil {
+		var rejected *secrets.RejectionError
+		if errors.As(err, &rejected) {
+			return nil
+		}
+		return err
+	}
+	return putTombstone(tx, t)
 }
 
 // putTombstone writes a tombstone within an existing transaction so delete

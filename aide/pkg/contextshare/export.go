@@ -203,6 +203,10 @@ func collectLiveTombstones(tombs TombstoneAccess, root string, now time.Time, tt
 			return nil, time.Time{}, fmt.Errorf("failed to list tombstones: %w", err)
 		}
 		for _, t := range dbTombstones {
+			if err := writeguard.Check(tombs, writeguard.TombstoneExport, t); err != nil {
+				return nil, time.Time{}, err
+			}
+
 			if now.Sub(t.DeletedAt) > ttl {
 				if err := tombs.DeleteTombstone(t.Kind, t.ID); err != nil {
 					return nil, time.Time{}, fmt.Errorf("failed to GC tombstone %s: %w", t.ID, err)
@@ -230,9 +234,13 @@ func collectLiveTombstones(tombs TombstoneAccess, root string, now time.Time, tt
 		}
 		t, err := ParseTombstone(data)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "warning: skipping tombstone %s: %v\n", entry.Name(), err)
+			fmt.Fprintln(os.Stderr, "warning: skipping malformed tombstone")
 			continue
 		}
+		if err := writeguard.Check(tombs, writeguard.TombstoneExport, t); err != nil {
+			return nil, time.Time{}, err
+		}
+
 		if now.Sub(t.DeletedAt) > ttl {
 			// Past TTL: GC the tombstone file and the record it shadowed.
 			if err := os.Remove(path); err != nil {

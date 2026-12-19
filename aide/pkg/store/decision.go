@@ -202,7 +202,7 @@ func (s *BoltStore) DeleteDecision(topic string) (int, error) {
 		if count == 0 {
 			return nil
 		}
-		return putTombstone(tx, &memory.Tombstone{
+		return putDeletionMarker(tx, &memory.Tombstone{
 			ID:        topic,
 			Kind:      memory.TombstoneKindDecisionTopic,
 			DeletedAt: time.Now(),

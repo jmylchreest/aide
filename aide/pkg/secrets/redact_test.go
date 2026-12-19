@@ -9,6 +9,10 @@ func TestRedaction(t *testing.T) {
 	marker := RedactedSecret
 	token := "ghp_" + strings.Repeat("aB12cD", 6)
 	for _, tc := range []struct{ input, want string }{
+		{"password=blue-otter-42 (repeat blue-otter-42)", "password=" + marker + " (repeat " + marker + ")"},
+		{"Use https://example.invalid/?token=blue-otter-42&mode=readonly#help", "Use https://example.invalid/?token=" + marker + "&mode=readonly#help"},
+		{"https://example.invalid/?v=1&api_key=blue%20otter&token=other-987#help", "https://example.invalid/?v=1&api_key=" + marker + "&token=" + marker + "#help"},
+		{"password=\"a,b;c\"", "password=\"" + marker + "\""},
 		{"Deploy with " + token + " tomorrow", "Deploy with " + marker + " tomorrow"},
 		{"écran DB_PASSWORD=blue-otter-42", "écran DB_PASSWORD=" + marker},
 		{"password=\"blue otter 42\"", "password=\"" + marker + "\""},
@@ -51,9 +55,30 @@ func TestUnsafeRedactionLeavesOriginalIntact(t *testing.T) {
 	if changed, err := Sanitize(&record, &record.Content); changed || err == nil || record != before {
 		t.Fatal("partial edit escaped")
 	}
-	for _, s := range []string{"password=\"unterminated\nmore text", "-----BEGIN PRIVATE KEY-----\nremaining material", "ghp_" + strings.Repeat("aB12cD", 6)} {
+	for _, s := range []string{
+		"DB_PASSWORD=blue-otter-42,tail789",
+		"DB_PASSWORD=blue-otter-42;tail789",
+		"DB_PASSWORD=blue-otter-42#tail789",
+		"password=[REDACTED-SECRET],tail789",
+		"Use --password=blue\\ tail789",
+		"password=pa'ssW01",
+		"password=\"unterminated\nmore text",
+		"-----BEGIN PRIVATE KEY-----\nremaining material",
+		"ghp_" + strings.Repeat("aB12cD", 6),
+	} {
 		if changed, err := Sanitize(&s, &s); changed || err == nil {
 			t.Fatal("expected unsafe or empty redaction to fail")
 		}
+	}
+}
+
+func TestRepeatedSecretInMetadataRejectsWholeWrite(t *testing.T) {
+	r := struct {
+		Content string
+		Tags    []string
+	}{"password=blue-otter-42", []string{"blue-otter-42"}}
+	original := r.Content
+	if changed, err := Sanitize(&r, &r.Content); changed || err == nil || r.Content != original {
+		t.Fatal("unlabelled copy in immutable field survived")
 	}
 }

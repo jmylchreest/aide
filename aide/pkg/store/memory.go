@@ -84,7 +84,7 @@ func (s *BoltStore) DeleteMemory(id string) error {
 		if !existed {
 			return nil
 		}
-		return putTombstone(tx, &memory.Tombstone{
+		return putDeletionMarker(tx, &memory.Tombstone{
 			ID:        id,
 			Kind:      memory.TombstoneKindMemory,
 			DeletedAt: time.Now(),

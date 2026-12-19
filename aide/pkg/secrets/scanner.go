@@ -74,7 +74,10 @@ func safeMatches(raw []*titus.Match, data []byte) []Match {
 		}
 	}
 	for _, m := range raw {
-		if len(m.Groups) == 1 && (placeholder(string(m.Groups[0])) || strings.HasPrefix(m.RuleID, "aide.") && reference.Match(m.Groups[0])) {
+		// Only exempt a complete reference. An ambiguous suffix may still
+		// contain part of a credential.
+		start, end := credentialSpan(m, data)
+		if start >= 0 && len(m.Groups) == 1 && (placeholder(string(m.Groups[0])) || strings.HasPrefix(m.RuleID, "aide.") && reference.Match(m.Groups[0])) {
 			continue
 		}
 		p := m.Location.Source.Start
@@ -91,7 +94,7 @@ func safeMatches(raw []*titus.Match, data []byte) []Match {
 			hit.Validation = string(v.Status)
 			hit.Valid = v.Status == titus.StatusValid
 		}
-		hit.start, hit.end = credentialSpan(m, data)
+		hit.start, hit.end = start, end
 		hits = append(hits, hit)
 	}
 	return hits
@@ -103,6 +106,10 @@ func distinctMatches(hits []Match) []Match {
 	seen := map[[2]int]int{}
 	out := hits[:0]
 	for _, h := range hits {
+		if h.start < 0 {
+			out = append(out, h)
+			continue
+		}
 		key := [2]int{h.start, h.end}
 		if i, ok := seen[key]; ok {
 			if strings.HasPrefix(out[i].RuleID, "aide.") {

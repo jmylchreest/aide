@@ -16,6 +16,11 @@ func (e *RejectionError) Error() string {
 // Check scans exported text, including nested metadata, in one pass per record.
 // Scanning the original strings preserves quotes and multiline key boundaries.
 func Check(record any) error {
+	_, _, err := inspect(record)
+	return err
+}
+
+func inspect(record any) (string, []Match, error) {
 	var text strings.Builder
 	type span struct {
 		end   int
@@ -58,10 +63,10 @@ func Check(record any) error {
 	visit(reflect.ValueOf(record), "content")
 	hits, err := offline.scan([]byte(text.String()))
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 	if len(hits) == 0 {
-		return nil
+		return text.String(), nil, nil
 	}
 	field := "content"
 	for _, f := range fields {
@@ -70,5 +75,5 @@ func Check(record any) error {
 			break
 		}
 	}
-	return &RejectionError{field, hits[0].RuleID}
+	return text.String(), hits, &RejectionError{field, hits[0].RuleID}
 }

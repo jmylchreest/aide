@@ -49,6 +49,9 @@ func credentialSpan(m *titus.Match, data []byte) (int, int) {
 				return -1, -1
 			}
 			if i := bytes.LastIndex(span, v); i >= 0 {
+				if strings.HasPrefix(m.RuleID, "aide.") && i+len(v) == len(span) && ambiguousEnd(data, a, b) {
+					return -1, -1
+				}
 				return a + i, a + i + len(v)
 			}
 		}
@@ -56,24 +59,49 @@ func credentialSpan(m *titus.Match, data []byte) (int, int) {
 	return a, b
 }
 
-func redact(text string) (string, error) {
-	if text == "" {
-		return text, nil
+// A delimiter can be part of an unquoted password. Only treat & and #
+// as URL separators inside the query of the current URL.
+func ambiguousEnd(data []byte, a, b int) bool {
+	if data[b-1] == '\\' {
+		return true
 	}
-	hits, err := offline.scan([]byte(text))
-	if err != nil {
-		return "", err
+	if b == len(data) {
+		return false
+	}
+	switch data[b] {
+	case '&', '#':
+		prefix := data[bytes.LastIndexAny(data[:a], " \t\r\n\"'")+1 : a]
+		scheme, rest, ok := bytes.Cut(prefix, []byte("://"))
+		return !ok || len(scheme) == 0 || !bytes.ContainsRune(rest, '?') || bytes.ContainsRune(rest, '#')
+	case ',', ';', '\'', '"':
+		return b+1 < len(data) && !unicode.IsSpace(rune(data[b+1]))
+	}
+	return false
+}
+
+// Search all editable fields, including those that precede the labelled
+// credential. Merge overlapping occurrences before inserting placeholders.
+func redact(text string, values map[string]struct{}) string {
+	type interval struct{ start, end int }
+	var hits []interval
+	for v := range values {
+		for pos := 0; pos < len(text); {
+			i := strings.Index(text[pos:], v)
+			if i < 0 {
+				break
+			}
+			pos += i
+			hits = append(hits, interval{pos, pos + len(v)})
+			pos++
+		}
 	}
 	if len(hits) == 0 {
-		return text, nil
+		return text
 	}
 	sort.Slice(hits, func(i, j int) bool { return hits[i].start < hits[j].start })
 	var out strings.Builder
 	end := 0
 	for _, h := range hits {
-		if h.start < 0 || h.end > len(text) || h.end <= h.start || !utf8.ValidString(text[h.start:h.end]) {
-			return "", &RejectionError{"content", h.RuleID}
-		}
 		if h.start >= end {
 			out.WriteString(text[end:h.start])
 			out.WriteString(RedactedSecret)
@@ -81,17 +109,24 @@ func redact(text string) (string, error) {
 		end = max(end, h.end)
 	}
 	out.WriteString(text[end:])
-	return out.String(), nil
+	return out.String()
 }
 
 // Sanitize edits only explicitly supplied prose fields. Restore every field
 // on failure so an unsafe tag or a failed rescan cannot leave a partial edit.
 // The first field is the primary content and must remain meaningful.
 func Sanitize(record any, fields ...*string) (bool, error) {
-	err := Check(record)
+	text, hits, err := inspect(record)
 	var rejected *RejectionError
 	if !errors.As(err, &rejected) || len(fields) == 0 {
 		return false, err
+	}
+	values := make(map[string]struct{})
+	for _, h := range hits {
+		if h.start < 0 || h.end > len(text) || h.end <= h.start || !utf8.ValidString(text[h.start:h.end]) {
+			return false, err
+		}
+		values[text[h.start:h.end]] = struct{}{}
 	}
 	originals := make([]string, len(fields))
 	for i, f := range fields {
@@ -106,10 +141,7 @@ func Sanitize(record any, fields ...*string) (bool, error) {
 		}
 	}()
 	for i, f := range fields {
-		value, scanErr := redact(*f)
-		if scanErr != nil {
-			return false, scanErr
-		}
+		value := redact(*f, values)
 		if i == 0 && value != *f {
 			remaining := strings.ReplaceAll(strings.ReplaceAll(value, RedactedSecret, ""), "[REDACTED]", "")
 			if strings.IndexFunc(remaining, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) < 0 {
@@ -118,8 +150,15 @@ func Sanitize(record any, fields ...*string) (bool, error) {
 		}
 		*f = value
 	}
-	if err := Check(record); err != nil {
-		return false, err
+	remaining, _, scanErr := inspect(record)
+	if scanErr != nil {
+		return false, scanErr
+	}
+	// Structural fields cannot be rewritten, even for an unlabelled copy.
+	for v := range values {
+		if strings.Contains(remaining, v) {
+			return false, err
+		}
 	}
 	changed = true
 	return true, nil
