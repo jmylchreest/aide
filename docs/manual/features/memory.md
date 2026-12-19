@@ -19,6 +19,14 @@ Run `aide secrets audit` to check the current project and configured personal st
 
 Detection is heuristic. An unlabelled password may look like ordinary text. The audit does not cover separate copies in old exports, backups, search indexes or external includes.
 
+### Rejection counts
+
+Run `aide observe summary --kind=rejection --since=24h` to see project counts by reason and operation. Add `--json` for scripts. Use `aide observe list --kind=rejection --category=scan_timeout` to inspect recent timeouts.
+
+AIDE records one event for a final rejection. The categories are `secret_detected`, `scan_timeout`, `scan_failed` and `validation_failed` (decision structure or metadata). Counts follow observation retention. Scans that recover on retry and read-only audits do not count. Recording is best effort.
+
+Set `AIDE_DEBUG=1` or create `.aide/.debug` to log operation and reason in `.aide/_logs/debug.log`. Personal-store rejections stay out of project observations and use debug output on stderr with `AIDE_DEBUG=1`.
+
 ## Memory Categories
 
 Memories are organized by category:

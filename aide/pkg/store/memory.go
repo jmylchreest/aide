@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jmylchreest/aide/aide/pkg/secrets"
+	"github.com/jmylchreest/aide/aide/pkg/writeguard"
 
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 	"github.com/oklog/ulid/v2"
@@ -15,7 +15,7 @@ import (
 
 // AddMemory stores a new memory entry. If the memory has no ID, one is generated automatically.
 func (s *BoltStore) AddMemory(m *memory.Memory) error {
-	if err := secrets.Check(m); err != nil {
+	if err := writeguard.Check(s, writeguard.MemoryAdd, m); err != nil {
 		return err
 	}
 
@@ -54,7 +54,7 @@ func (s *BoltStore) GetMemory(id string) (*memory.Memory, error) {
 
 // UpdateMemory updates an existing memory entry (replaces content in place).
 func (s *BoltStore) UpdateMemory(m *memory.Memory) error {
-	if err := secrets.Check(m); err != nil {
+	if err := writeguard.Check(s, writeguard.MemoryUpdate, m); err != nil {
 		return err
 	}
 	return s.db.Update(func(tx *bolt.Tx) error {

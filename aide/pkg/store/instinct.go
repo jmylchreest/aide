@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jmylchreest/aide/aide/pkg/secrets"
+	"github.com/jmylchreest/aide/aide/pkg/writeguard"
 
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 
@@ -224,6 +225,7 @@ func (s *BoltStore) CleanupInstinctProposals(rejectedTTL time.Duration) (int, in
 // acceptance receipt together. A retry reads the original receipt.
 func (s *BoltStore) AcceptInstinctProposal(id, content string, manual []string) (*memory.Memory, error) {
 	var m memory.Memory
+	var scanErr error
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		proposals := tx.Bucket(BucketInstinctProposals)
 		memories := tx.Bucket(BucketMemories)
@@ -296,33 +298,37 @@ func (s *BoltStore) AcceptInstinctProposal(id, content string, manual []string) 
 				old.Tags = append(old.Tags, "superseded")
 			}
 			old.Tags = append(old.Tags, "superseded_by:"+m.ID)
-			if err := putPromotionRecord(memories, id, &old); err != nil {
+			if err := putPromotionMemory(memories, id, &old, &scanErr); err != nil {
 				return err
 			}
 		}
 		if len(ids) > 0 {
 			m.Tags = append(m.Tags, "supersedes:"+strings.Join(ids, ","))
 		}
-		if err := putPromotionRecord(memories, m.ID, &m); err != nil {
+		if err := putPromotionMemory(memories, m.ID, &m, &scanErr); err != nil {
 			return err
 		}
 		p.Status = instinct.StatusAccepted
 		p.AcceptedMemoryID = m.ID
 		return putPromotionRecord(proposals, id, &p)
 	})
+	writeguard.RecordScanError(s, writeguard.Promote, scanErr)
 	if err != nil {
 		return nil, err
 	}
 	return &m, nil
 }
 
-func putPromotionRecord(bucket *bolt.Bucket, id string, value any) error {
-	if m, ok := value.(*memory.Memory); ok {
-		if err := secrets.Check(m); err != nil {
-			return err
-		}
+// Return scan failures separately so we can count them after rollback.
+func putPromotionMemory(bucket *bolt.Bucket, id string, m *memory.Memory, scanErr *error) error {
+	if err := secrets.Check(m); err != nil {
+		*scanErr = err
+		return err
 	}
+	return putPromotionRecord(bucket, id, m)
+}
 
+func putPromotionRecord(bucket *bolt.Bucket, id string, value any) error {
 	data, err := json.Marshal(value)
 	if err != nil {
 		return err

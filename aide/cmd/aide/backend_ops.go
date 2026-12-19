@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jmylchreest/aide/aide/pkg/secrets"
+	"github.com/jmylchreest/aide/aide/pkg/writeguard"
 
 	"github.com/jmylchreest/aide/aide/pkg/grpcapi"
 	"github.com/jmylchreest/aide/aide/pkg/grpcapi/adapter"
@@ -457,7 +457,7 @@ func (b *Backend) SetDecision(topic, decision, rationale, details, decidedBy str
 		if precedence != nil {
 			req.Precedence = proto.Int32(int32(*precedence))
 		}
-		if err := secrets.Check(req); err != nil {
+		if err := writeguard.Check(b.store, writeguard.DecisionSet, req); err != nil {
 			return nil, err
 		}
 		resp, err := b.grpcClient.Decision.Set(ctx, req)

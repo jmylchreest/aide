@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jmylchreest/aide/aide/pkg/secrets"
+	"github.com/jmylchreest/aide/aide/pkg/writeguard"
 
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 
@@ -232,7 +232,7 @@ func protoToObserve(e *grpcapi.ObserveEvent) *observe.Event {
 func (a *InstinctAdapter) AcceptInstinctProposal(id, content string, supersedes []string) (*memory.Memory, error) {
 	ctx, cancel := a.rpcCtx()
 	defer cancel()
-	if err := secrets.Check(content); err != nil {
+	if err := writeguard.Check(NewStoreAdapter(a.client), writeguard.Promote, content); err != nil {
 		return nil, err
 	}
 	resp, err := a.client.Instinct.Accept(ctx, &grpcapi.InstinctAcceptRequest{Id: id, Content: content, Supersedes: supersedes})

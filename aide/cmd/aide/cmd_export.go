@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/jmylchreest/aide/aide/pkg/secrets"
+	"github.com/jmylchreest/aide/aide/pkg/writeguard"
 
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 )
@@ -40,7 +40,7 @@ func cmdExport(dbPath string, args []string) error {
 	}
 
 	for _, m := range memories {
-		if err := secrets.Check(m); err != nil {
+		if err := writeguard.Check(backend.Store(), writeguard.MemoryExport, m); err != nil {
 			return err
 		}
 	}

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jmylchreest/aide/aide/pkg/secrets"
+	"github.com/jmylchreest/aide/aide/pkg/writeguard"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -55,7 +55,7 @@ func (g *StoreAdapter) Close() error {
 
 func (g *StoreAdapter) AddMemory(m *memory.Memory) error {
 	// Older daemons may lack the persistence guard.
-	if err := secrets.Check(m); err != nil {
+	if err := writeguard.Check(g, writeguard.MemoryAdd, m); err != nil {
 		return err
 	}
 	ctx, cancel := g.rpcCtx()
@@ -337,7 +337,7 @@ func (g *StoreAdapter) CleanupStaleState(maxAge time.Duration) (int, error) {
 
 func (g *StoreAdapter) SetDecision(d *memory.Decision) error {
 	// Older daemons may lack the persistence guard.
-	if err := secrets.Check(d); err != nil {
+	if err := writeguard.Check(g, writeguard.DecisionSet, d); err != nil {
 		return err
 	}
 	ctx, cancel := g.rpcCtx()

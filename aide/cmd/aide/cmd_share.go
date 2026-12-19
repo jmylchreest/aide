@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jmylchreest/aide/aide/pkg/secrets"
+	"github.com/jmylchreest/aide/aide/pkg/writeguard"
 
 	"github.com/jmylchreest/aide/aide/pkg/config"
 	"github.com/jmylchreest/aide/aide/pkg/contextshare"
@@ -460,7 +460,7 @@ func shareExportDecisions(b *Backend, outputDir string) (int, error) {
 	expectedFiles := make(map[string]bool)
 	count := 0
 	for _, d := range latest {
-		if err := secrets.Check(d); err != nil {
+		if err := writeguard.Check(b.Store(), writeguard.DecisionExport, d); err != nil {
 			return 0, err
 		}
 		filename := sanitizeFilename(d.Topic) + ".md"
@@ -611,7 +611,7 @@ func shareExportMemories(b *Backend, outputDir string, includeAll bool) (int, er
 	// Group by category
 	categories := map[memory.Category][]*memory.Memory{}
 	for _, m := range shareable {
-		if err := secrets.Check(m); err != nil {
+		if err := writeguard.Check(b.Store(), writeguard.MemoryExport, m); err != nil {
 			return 0, err
 		}
 		categories[m.Category] = append(categories[m.Category], m)
@@ -921,7 +921,7 @@ func shareImportDecisions(b *Backend, inputDir string, dryRun bool) (imported, s
 			continue
 		}
 
-		if err := secrets.Check(d); err != nil {
+		if err := writeguard.Check(b.Store(), writeguard.DecisionImport, d); err != nil {
 			return imported, skipped, err
 		}
 		// Check if decision already exists with same content
@@ -1096,7 +1096,7 @@ func shareImportMemories(b *Backend, inputDir string, dryRun bool) (imported, sk
 		}
 
 		for _, m := range memories {
-			if err := secrets.Check(m); err != nil {
+			if err := writeguard.Check(b.Store(), writeguard.MemoryImport, m); err != nil {
 				return imported, skipped, err
 			}
 			// Existing memory with same ID: resolve via UpdatedAt (newer wins).

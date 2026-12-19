@@ -3,9 +3,12 @@ package store
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jmylchreest/aide/aide/pkg/observe"
 
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 	bolt "go.etcd.io/bbolt"
@@ -80,5 +83,52 @@ func TestSecretAuditHistory(t *testing.T) {
 	report, err := s.AuditSecrets(t.Context())
 	if err != nil || report.Scanned != 62 || len(report.Issues) != 2 || strings.Contains(fmt.Sprint(report), "otter") {
 		t.Fatalf("unexpected audit: %+v %v", report, err)
+	}
+}
+
+func TestRejectionsAreCountedAndLoggedWithoutInput(t *testing.T) {
+	t.Setenv("AIDE_DEBUG", "")
+	dir := filepath.Join(t.TempDir(), ".aide")
+	if err := os.MkdirAll(filepath.Join(dir, "memory"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewBoltStore(filepath.Join(dir, "memory", "memory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	bad := "password=" + "blue-otter-42"
+	if err := s.AddMemory(&memory.Memory{Content: bad}); err == nil {
+		t.Fatal("accepted unsafe memory")
+	}
+	logPath := filepath.Join(dir, "_logs", "debug.log")
+	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+		t.Fatal("debug logging enabled by default")
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".debug"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDecision(&memory.Decision{Topic: bad, Decision: "safe"}); err == nil {
+		t.Fatal("accepted unsafe topic")
+	}
+	if _, err := s.AuditSecrets(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	events, err := s.ListObserveEvents(ObserveFilter{Kind: observe.KindRejection})
+	if err != nil || len(events) != 2 {
+		t.Fatalf("expected two rejections: %d, %v", len(events), err)
+	}
+	for _, e := range events {
+		data, err := json.Marshal(e)
+		if err != nil || strings.Contains(string(data), "otter") || e.Category != "secret_detected" {
+			t.Fatal("invalid rejection event")
+		}
+	}
+	if err := s.AddObserveEvent(&observe.Event{Kind: observe.KindRejection, Name: bad, Category: "secret_detected"}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil || strings.Contains(string(data), "otter") || strings.Count(string(data), "\n") != 1 || !strings.Contains(string(data), "operation=decision_set reason=secret_detected") {
+		t.Fatal("missing or unsafe debug entry")
 	}
 }

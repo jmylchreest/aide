@@ -122,9 +122,10 @@ func loadRules() ([]*titus.Rule, error) {
 // use its local matcher directly, fail on warnings and discard any retry queue
 // and disabled rules before the next request.
 type guardScanner struct {
-	mu     sync.Mutex
-	engine matcher.Matcher
-	warned atomic.Bool
+	mu       sync.Mutex
+	engine   matcher.Matcher
+	warned   atomic.Bool
+	timedOut atomic.Bool
 }
 
 var offline guardScanner
@@ -134,11 +135,14 @@ func (g *guardScanner) scan(data []byte) ([]Match, error) {
 	defer g.mu.Unlock()
 	hits, err := g.attempt(data)
 	// Retry only an incomplete match pass, never a detection or a database write.
-	if errors.Is(err, errIncomplete) {
+	if errors.Is(err, errIncomplete) || errors.Is(err, ErrTimeout) {
 		return g.attempt(data)
 	}
 	return hits, err
 }
+
+// ErrTimeout distinguishes matcher timeouts from other incomplete scans.
+var ErrTimeout = errors.New("secret scan timed out")
 
 var errIncomplete = errors.New("secret scan incomplete after matcher warning")
 
@@ -149,7 +153,14 @@ func (g *guardScanner) attempt(data []byte) ([]Match, error) {
 			return nil, err
 		}
 		g.warned.Store(false)
-		g.engine, err = matcher.New(matcher.Config{Rules: rules, WarnFunc: func(string, ...any) { g.warned.Store(true) }})
+		g.timedOut.Store(false)
+		g.engine, err = matcher.New(matcher.Config{Rules: rules, WarnFunc: func(format string, _ ...any) {
+			// Titus reports timeout warnings through a static format string. Never retain arguments.
+			if strings.Contains(format, "timeout") {
+				g.timedOut.Store(true)
+			}
+			g.warned.Store(true)
+		}})
 		if err != nil {
 			return nil, errors.New("secret scanner unavailable")
 		}
@@ -163,6 +174,9 @@ func (g *guardScanner) attempt(data []byte) ([]Match, error) {
 		}
 		if hits := safeMatches(raw, data); len(hits) > 0 {
 			return hits, nil
+		}
+		if g.timedOut.Load() {
+			return nil, ErrTimeout
 		}
 		return nil, errIncomplete
 	}

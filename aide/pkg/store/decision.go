@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jmylchreest/aide/aide/pkg/secrets"
+	"github.com/jmylchreest/aide/aide/pkg/writeguard"
 
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 	bolt "go.etcd.io/bbolt"
@@ -16,14 +16,16 @@ import (
 // SetDecision stores a decision (append-only, allows multiple per topic).
 // Decisions are stored with composite key: topic:timestamp.
 func (s *BoltStore) SetDecision(d *memory.Decision) error {
-	if err := secrets.Check(d); err != nil {
+	if err := writeguard.Check(s, writeguard.DecisionSet, d); err != nil {
 		return err
 	}
 
 	if err := d.Validate(d.Topic); err != nil {
+		writeguard.Record(s, writeguard.DecisionSet, writeguard.Validation)
 		return err
 	}
 	if err := d.ValidateMetadata(); err != nil {
+		writeguard.Record(s, writeguard.DecisionSet, writeguard.Validation)
 		return err
 	}
 	return s.db.Update(func(tx *bolt.Tx) error {

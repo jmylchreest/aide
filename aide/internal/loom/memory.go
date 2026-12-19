@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/jmylchreest/aide/aide/pkg/secrets"
+	"github.com/jmylchreest/aide/aide/pkg/writeguard"
 
 	"github.com/jmylchreest/aide/aide/pkg/contextshare"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
@@ -50,7 +50,7 @@ func addMemory(home string, input *personalcontext.MemoryAddInput) (personalcont
 		ID: id.String(), Category: category, Content: input.Content,
 		Tags: input.Tags, CreatedAt: created, UpdatedAt: created,
 	}
-	if err := secrets.Check(m); err != nil {
+	if err := writeguard.Check(nil, writeguard.MemoryAdd, m); err != nil {
 		return result, err
 	}
 	data := contextshare.MarshalMemory(m)

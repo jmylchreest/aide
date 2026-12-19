@@ -44,7 +44,7 @@ record options:
                    line ({"kind","name","category","subtype","tokens",
                    "saved","file","session","error","attrs"}); other
                    flags are ignored
-  --kind=K         tool_call | span | hook | injection | session   (required)
+  --kind=K         tool_call | span | hook | injection | session | rejection   (required)
   --name=NAME      Event identifier (e.g., skill name, hook name)  (required)
   --category=C     consume / navigate / inject / coordinate / ...
   --subtype=S      Sub-class within category
@@ -56,7 +56,7 @@ record options:
   --attr=K=V       Repeatable extra metadata
 
 Options for list / summary:
-  --kind=K         Filter by kind: tool_call | span | hook | injection | session
+  --kind=K         Filter by kind: tool_call | span | hook | injection | session | rejection
   --name=N         Filter by event name (e.g. "code_outline", "AnalyzeDeadCode")
   --category=C     Filter by category (consume / navigate / search / modify / execute / network / coordinate / inject / analyzer / indexer)
   --session=ID     Filter by session ID
@@ -132,7 +132,12 @@ func cmdObserveList(dbPath string, args []string) error {
 }
 
 func cmdObserveSummary(dbPath string, args []string) error {
-	filter := store.ObserveFilter{Limit: 0}
+	filter := store.ObserveFilter{
+		Kind:      observe.Kind(parseFlag(args, "--kind=")),
+		Name:      parseFlag(args, "--name="),
+		Category:  parseFlag(args, "--category="),
+		SessionID: parseFlag(args, "--session="),
+	}
 	if v := parseFlag(args, "--since="); v != "" {
 		dur, err := parseDurationDays(v)
 		if err != nil {
@@ -165,10 +170,10 @@ func cmdObserveSummary(dbPath string, args []string) error {
 			b = &bucket{}
 			m[key] = b
 		}
-		b.count++
-		b.totalMs += e.DurationMs
-		b.tokens += e.Tokens
-		b.saved += e.TokensSaved
+		b.Count++
+		b.TotalMs += e.DurationMs
+		b.Tokens += e.Tokens
+		b.Saved += e.TokensSaved
 	}
 	for _, e := range events {
 		addTo(byKind, string(e.Kind), e)
@@ -201,19 +206,19 @@ func printBuckets(title string, m map[string]*bucket) {
 	fmt.Println(title + ":")
 	for k, b := range m {
 		extra := ""
-		if b.tokens > 0 || b.saved > 0 {
-			extra = fmt.Sprintf(" tokens=%d saved=%d", b.tokens, b.saved)
+		if b.Tokens > 0 || b.Saved > 0 {
+			extra = fmt.Sprintf(" tokens=%d saved=%d", b.Tokens, b.Saved)
 		}
-		fmt.Printf("  %-25s %5d  %6dms%s\n", k, b.count, b.totalMs, extra)
+		fmt.Printf("  %-25s %5d  %6dms%s\n", k, b.Count, b.TotalMs, extra)
 	}
 	fmt.Println()
 }
 
 type bucket struct {
-	count   int
-	totalMs int64
-	tokens  int
-	saved   int
+	Count   int   `json:"count"`
+	TotalMs int64 `json:"total_ms"`
+	Tokens  int   `json:"tokens"`
+	Saved   int   `json:"saved"`
 }
 
 // observeBatchLine is one JSON Lines record for `observe record --stdin`.

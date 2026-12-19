@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jmylchreest/aide/aide/pkg/secrets"
+	"github.com/jmylchreest/aide/aide/pkg/writeguard"
 
 	"github.com/jmylchreest/aide/aide/pkg/contextshare"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
@@ -69,10 +69,10 @@ func applyDecision(home string, input *personalcontext.ApplyInput) (personalcont
 	if len(data) > personalcontext.MaxDecisionMarkdown {
 		return result, errors.New("personal decision Markdown exceeds the size limit")
 	}
-	if err := secrets.Check(decision); err != nil {
+	if err := writeguard.Check(nil, writeguard.DecisionSet, decision); err != nil {
 		return result, err
 	}
-	if err := secrets.Check(string(data)); err != nil {
+	if err := writeguard.Check(nil, writeguard.DecisionSet, string(data)); err != nil {
 		return result, err
 	}
 	result.Topic = decision.Topic
