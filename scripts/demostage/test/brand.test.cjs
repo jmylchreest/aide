@@ -40,8 +40,8 @@ test("switching the Director examples to Gemma preserves checkpoint definitions"
     assert.equal(director.provider, "codex");
     assert.equal(director.model, "gpt-6-luna");
     const alt = source
-      .replace(/^  (provider|model): .*\n/gm, "")
-      .replace(/^  # (provider|model|endpoint): /gm, "  $1: ");
+      .replace(/^ {2}(provider|model): .*\n/gm, "")
+      .replace(/^ {2}# (provider|model|endpoint): /gm, "  $1: ");
     assert.deepEqual(parse(alt).director, {
       ...director,
       provider: "local",

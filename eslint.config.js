@@ -5,6 +5,31 @@ import tsparser from "@typescript-eslint/parser";
 export default [
   js.configs.recommended,
   {
+    files: ["scripts/{demostage,hello-aide}/**/*.cjs"],
+    languageOptions: {
+      // Node scripts also run callbacks inside Playwright pages.
+      globals: {
+        AbortController: "readonly",
+        AbortSignal: "readonly",
+        Buffer: "readonly",
+        DOMException: "readonly",
+        Response: "readonly",
+        URL: "readonly",
+        __dirname: "readonly",
+        clearTimeout: "readonly",
+        console: "readonly",
+        document: "readonly",
+        fetch: "readonly",
+        getComputedStyle: "readonly",
+        performance: "readonly",
+        process: "readonly",
+        setTimeout: "readonly",
+        structuredClone: "readonly",
+        window: "readonly",
+      },
+    },
+  },
+  {
     files: ["src/**/*.ts", "scripts/**/*.ts"],
     languageOptions: {
       parser: tsparser,
@@ -37,6 +62,6 @@ export default [
     },
   },
   {
-    ignores: ["dist/**", "node_modules/**", "*.js"],
+    ignores: ["scripts/{demostage,hello-aide}/renders/**", "dist/**", "node_modules/**", "*.js"],
   },
 ];
