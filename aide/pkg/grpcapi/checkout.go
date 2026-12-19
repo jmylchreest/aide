@@ -2,6 +2,7 @@ package grpcapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sync"
@@ -265,6 +266,41 @@ func (s *Server) closeCheckouts() {
 			}
 		}
 	}
+}
+
+// CheckSearchIndexes visits only stores the daemon already owns. Hold the
+// checkout read lock just as an RPC would, so pruning cannot close a store
+// during a repair. Never open an idle checkout for housekeeping.
+func (s *Server) CheckSearchIndexes(ctx context.Context) error {
+	m := s.checkouts
+	if m == nil {
+		return nil
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.closed {
+		return nil
+	}
+	var errs []error
+	if mem, ok := s.store.(interface{ CheckMemorySearch(context.Context) error }); ok {
+		if err := mem.CheckMemorySearch(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("memory: %w", err))
+		}
+	}
+	for id, owner := range m.owners {
+		srv := owner.server
+		for _, candidate := range []any{srv.GetCodeStore(), srv.GetFindingsStore(), srv.GetSurveyStore()} {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if checker, ok := candidate.(interface{ CheckSearchIndex() error }); ok {
+				if err := checker.CheckSearchIndex(); err != nil {
+					errs = append(errs, fmt.Errorf("checkout %s %T: %w", id, candidate, err))
+				}
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // PruneCheckoutCaches takes the manager's exclusive lock, waiting for all RPCs

@@ -80,6 +80,15 @@ The OpenCode adapter integrates through:
 On OpenCode 2.x, failed tool calls are recorded too, and autopilot keeps the
 same run going instead of re-prompting after the agent stops.
 
+## Local development
+
+Run `./aide-dev-toggle.sh dev` from the source checkout to use local builds
+across installed hosts. Keep `opencode.json.aide-dev.json` beside each affected
+config until you run `./aide-dev-toggle.sh prod`. It records the checkout and
+AIDE package pins so you can restore them even if the checkout disappears.
+Switching back preserves newer published pins and custom MCP commands.
+Restart OpenCode after switching.
+
 ## Debugging
 
 Set `AIDE_DEBUG=1` (or `touch .aide/.debug` in the project) and every OpenCode

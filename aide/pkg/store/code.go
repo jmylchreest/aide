@@ -65,7 +65,7 @@ type CodeStore struct {
 	searchDirty  bool
 	db           *bolt.DB
 	search       bleve.Index
-	dbPath       string
+	searchPath   string
 }
 
 // CodeSearchResult represents a symbol search match with score.
@@ -119,14 +119,13 @@ func NewCodeStore(dbPath, searchPath string) (*CodeStore, error) {
 	}
 
 	cs := &CodeStore{
-		db:     db,
-		search: index,
-		dbPath: dbPath,
+		db:         db,
+		search:     index,
+		searchPath: searchPath,
 	}
 
 	if err := cs.ensureCodeSearchMapping(searchPath); err != nil {
-		index.Close()
-		db.Close()
+		cs.Close()
 		return nil, fmt.Errorf("code search mapping check failed: %w", err)
 	}
 
@@ -217,7 +216,14 @@ func buildCodeIndexMapping() (mapping.IndexMapping, error) {
 	return indexMapping, nil
 }
 
-// ensureCodeSearchMapping checks if the code search index mapping has changed and rebuilds if needed.
+// CheckSearchIndex checks an already-open store without reparsing any source.
+// The writer lock keeps both counts stable and hides partial rebuilds.
+func (s *CodeStore) CheckSearchIndex() error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.ensureCodeSearchMapping(s.searchPath)
+}
+
 func (s *CodeStore) ensureCodeSearchMapping(searchPath string) error {
 	m, err := buildCodeIndexMapping()
 	if err != nil {
@@ -225,65 +231,73 @@ func (s *CodeStore) ensureCodeSearchMapping(searchPath string) error {
 	}
 	hash := MappingHash(m)
 
-	// Read stored hash from code meta bucket.
+	// Bleve can be recreated after loss or corruption while Bolt still
+	// reports a clean commit and a current mapping. Each symbol owns one
+	// document, so compare counts before trusting the derived index.
 	var stored string
 	var dirty bool
-	s.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket(BucketCodeMeta)
-		if b == nil {
+	var symbols int
+	if err := s.db.View(func(tx *bolt.Tx) error {
+		meta := tx.Bucket(BucketCodeMeta)
+		dirty = meta.Get([]byte("search_dirty")) != nil
+		stored = string(meta.Get([]byte("search_mapping_hash")))
+		symbols = tx.Bucket(BucketSymbols).Stats().KeyN
+		return nil
+	}); err != nil {
+		return err
+	}
+	if s.search != nil && hash == stored && !dirty && !s.searchDirty {
+		docs, err := s.search.DocCount()
+		if err != nil {
+			return fmt.Errorf("count code search documents: %w", err)
+		}
+		if docs == uint64(symbols) {
 			return nil
 		}
-		dirty = b.Get([]byte("search_dirty")) != nil
-		data := b.Get([]byte("search_mapping_hash"))
-		if data != nil {
-			stored = string(data)
-		}
-		return nil
-	})
-
-	if hash == stored && !dirty {
-		return nil
+		log.Printf("store: code index drift (%d symbols, %d documents)", symbols, docs)
 	}
-
 	if stored != "" {
-		log.Printf("store: code search mapping changed, rebuilding index")
+		log.Printf("store: rebuilding code search from Bolt")
 	}
-
-	// Close current index, remove, recreate.
-	s.search.Close()
-	os.RemoveAll(searchPath)
-
-	indexMapping, err := buildCodeIndexMapping()
+	// Do not serve a partial index if a batch fails. A later check can retry.
+	s.searchDirty = true
+	if s.search != nil {
+		if err := s.search.Close(); err != nil {
+			return err
+		}
+		s.search = nil
+	}
+	if err := os.RemoveAll(searchPath); err != nil {
+		return err
+	}
+	s.search, err = bleve.New(searchPath, m)
 	if err != nil {
 		return err
 	}
-	index, err := bleve.New(searchPath, indexMapping)
-	if err != nil {
-		return err
-	}
-	s.search = index
 
-	// Re-index all symbols from BBolt.
+	// Bound memory and avoid a disk commit for each individual symbol.
 	err = s.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket(BucketSymbols)
-		c := b.Cursor()
-		for k, v := c.First(); k != nil; k, v = c.Next() {
+		batch := s.search.NewBatch()
+		if err := tx.Bucket(BucketSymbols).ForEach(func(k, v []byte) error {
 			var sym code.Symbol
 			if err := json.Unmarshal(v, &sym); err != nil {
-				continue
+				return fmt.Errorf("decode symbol %q: %w", k, err)
 			}
-			doc := map[string]interface{}{
-				"name":      sym.Name,
-				"name_edge": sym.Name,
-				"signature": sym.Signature,
-				"doc":       sym.DocComment,
-				"kind":      sym.Kind,
-				"lang":      sym.Language,
-				"file":      sym.FilePath,
-			}
-			if err := s.search.Index(sym.ID, doc); err != nil {
+			if err := batch.Index(string(k), buildSymbolBleveDoc(&sym)); err != nil {
 				return err
 			}
+			if batch.Size() >= 512 {
+				if err := s.search.Batch(batch); err != nil {
+					return err
+				}
+				batch = s.search.NewBatch()
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		if batch.Size() > 0 {
+			return s.search.Batch(batch)
 		}
 		return nil
 	})
@@ -292,7 +306,7 @@ func (s *CodeStore) ensureCodeSearchMapping(searchPath string) error {
 	}
 
 	// Write new hash.
-	return s.db.Update(func(tx *bolt.Tx) error {
+	err = s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketCodeMeta)
 		if b == nil {
 			return fmt.Errorf("code meta bucket not found")
@@ -302,6 +316,10 @@ func (s *CodeStore) ensureCodeSearchMapping(searchPath string) error {
 		}
 		return b.Put([]byte("search_mapping_hash"), []byte(hash))
 	})
+	if err == nil {
+		s.searchDirty = false
+	}
+	return err
 }
 
 // Close closes the code store.
@@ -477,7 +495,7 @@ func (s *CodeStore) SearchSymbols(query string, opts code.SearchOptions) ([]*Cod
 		return nil, fmt.Errorf("code search index unavailable")
 	}
 	if s.searchDirty {
-		return nil, fmt.Errorf("code search update failed; restart the daemon to rebuild search")
+		return nil, fmt.Errorf("code search update failed; run aide code reconcile to rebuild search")
 	}
 	limit := opts.Limit
 	if limit <= 0 {
@@ -913,7 +931,7 @@ func (s *CodeStore) Clear() error {
 	// Recreate search index.
 	// If recreation fails, attempt to reopen the existing index to avoid
 	// leaving s.search in a closed/nil state that would panic on next use.
-	searchPath := strings.TrimSuffix(s.dbPath, "index.db") + "search.bleve"
+	searchPath := s.searchPath
 	if s.search != nil {
 		if err := s.search.Close(); err != nil {
 			return fmt.Errorf("failed to close search index: %w", err)

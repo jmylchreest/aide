@@ -52,7 +52,7 @@ func (s *CodeStore) IndexFiles(files []code.FileBatch) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if s.searchDirty {
-		return fmt.Errorf("code search update failed; restart the daemon to rebuild search")
+		return fmt.Errorf("code search update failed; run aide code reconcile to rebuild search")
 	}
 	var deleted []string
 	var symbols []*code.Symbol

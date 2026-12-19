@@ -12,8 +12,6 @@ triggers:
 
 # Autopilot Mode
 
-**Recommended model tier:** smart (opus) - this mode handles complex multi-step tasks
-
 Full autonomous execution mode. The agent keeps working until all tasks in the todo list are verified complete. No stopping early, no partial results.
 
 ## Activation

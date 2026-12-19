@@ -12,7 +12,7 @@
 # Dev mode:
 #   OpenCode:
 #     - Builds the Go binary to bin/aide with correct LDFLAGS
-#     - Points opencode.json plugin at src/opencode/index.ts
+#     - Loads local source on v1 and the copied plugin package on v2
 #     - Points opencode.json MCP at bin/aide-wrapper.ts
 #   Claude Code:
 #     - Builds the Go binary to bin/aide with correct LDFLAGS
@@ -20,7 +20,7 @@
 #     - Symlinks .aide/bin/aide to local build
 #   Codex:
 #     - Points MCP directly at bin/aide and hooks at src/cli/index.ts
-#     - Disables aide marketplace plugins and syncs local skills
+#     - Disables only the marketplace MCP server and leaves installed skills alone
 #     - Saves the original setup under each config directory
 #   Dashboard:
 #     - Selects bin/aide-web for aide dashboard (restart required)
@@ -47,10 +47,8 @@ REPO_ROOT="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT_PHYS="$(cd "$(dirname "$0")" && pwd -P)"
 
 # --- OpenCode config paths ---
-OC_GLOBAL_CONFIG="$HOME/.config/opencode/opencode.json"
+OC_GLOBAL_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json"
 OC_PROJECT_CONFIG="$REPO_ROOT/opencode.json"
-NPM_PACKAGE="@jmylchreest/aide-plugin"
-DEV_PLUGIN="$REPO_ROOT/src/opencode/index.ts"
 DEV_MCP_CMD="$REPO_ROOT/bin/aide-wrapper.ts"
 
 # --- Claude Code config paths ---
@@ -85,6 +83,9 @@ web_validate() {
     if [[ -f "$WEB_DEV_PATH" ]]; then
         local selected
         selected=$(cat "$WEB_DEV_PATH")
+        if [[ "$selected" == /*/bin/aide-web && ! -e "${selected%/bin/aide-web}" ]]; then
+            return 0
+        fi
         if [[ "$selected" != "$REPO_ROOT_PHYS/bin/aide-web" && "$selected" != "$REPO_ROOT/bin/aide-web" ]]; then
             err "Dashboard dev mode belongs to $selected; switch that checkout to prod first"
             return 1
@@ -107,19 +108,12 @@ web_patch() {
 # --------------------------------------------------------------------------
 # OpenCode: Detect current mode from a config file
 # --------------------------------------------------------------------------
+oc_run() {
+    bun "$REPO_ROOT/scripts/opencode-dev-toggle.ts" "$1" "$REPO_ROOT_PHYS" "${@:2}"
+}
+
 oc_detect_mode() {
-    local cfg="$1"
-    if [[ ! -f "$cfg" ]]; then
-        echo "unknown"
-        return
-    fi
-    if grep -q "src/opencode/index.ts" "$cfg" 2>/dev/null; then
-        echo "dev"
-    elif grep -q "$NPM_PACKAGE" "$cfg" 2>/dev/null; then
-        echo "prod"
-    else
-        echo "unknown"
-    fi
+    oc_run status "$1"
 }
 
 # --------------------------------------------------------------------------
@@ -232,100 +226,13 @@ build_binary() {
 
     # Switch hook resolution only after both builds succeed.
     mkdir -p "$REPO_ROOT/.aide/bin"
-    ln -sf "$REPO_ROOT/bin/aide" "$REPO_ROOT/.aide/bin/aide"
+    local cli="$REPO_ROOT/.aide/bin/aide"
+    if [[ -e "$cli" || -L "$cli" ]]; then
+        info "Preserving existing $cli"
+        return 0
+    fi
+    ln -s "$REPO_ROOT/bin/aide" "$cli"
     ok "Symlinked .aide/bin/aide -> bin/aide"
-}
-
-# --------------------------------------------------------------------------
-# OpenCode: Patch a config file between dev and prod
-# --------------------------------------------------------------------------
-oc_patch_config() {
-    local cfg="$1"
-    local target_mode="$2"
-    local label="$3"
-
-    if [[ ! -f "$cfg" ]]; then
-        warn "Config not found: $cfg — skipping"
-        return
-    fi
-
-    local current
-    current=$(oc_detect_mode "$cfg")
-
-    if [[ "$current" == "$target_mode" ]]; then
-        ok "$label already in ${BOLD}$target_mode${NC} mode"
-        return
-    fi
-
-    # Create backup
-    cp "$cfg" "${cfg}.bak"
-
-    if [[ "$target_mode" == "dev" ]]; then
-        python3 -c "
-import json
-
-cfg_path = '$cfg'
-dev_plugin = '$DEV_PLUGIN'
-dev_mcp = '$DEV_MCP_CMD'
-
-try:
-    with open(cfg_path, 'r') as f:
-        cfg = json.load(f)
-except json.JSONDecodeError as e:
-    import sys
-    print(f'error: {cfg_path} is not valid JSON (line {e.lineno} col {e.colno}): {e.msg}', file=sys.stderr)
-    sys.exit(1)
-
-# Plugin: replace any @jmylchreest/aide-plugin or old local path with new dev path
-if 'plugin' in cfg:
-    cfg['plugin'] = [
-        dev_plugin if ('aide-plugin' in p or 'src/opencode/index.ts' in p) else p
-        for p in cfg['plugin']
-    ]
-
-# MCP command: use local wrapper
-mcp_aide = cfg.get('mcp', {}).get('aide', {})
-if mcp_aide:
-    mcp_aide['command'] = ['bun', dev_mcp, 'mcp']
-
-with open(cfg_path, 'w') as f:
-    json.dump(cfg, f, indent=2)
-    f.write('\n')
-"
-        ok "$label -> ${BOLD}dev${NC} mode"
-    else
-        python3 -c "
-import json
-
-cfg_path = '$cfg'
-npm_pkg = '$NPM_PACKAGE'
-
-try:
-    with open(cfg_path, 'r') as f:
-        cfg = json.load(f)
-except json.JSONDecodeError as e:
-    import sys
-    print(f'error: {cfg_path} is not valid JSON (line {e.lineno} col {e.colno}): {e.msg}', file=sys.stderr)
-    sys.exit(1)
-
-# Plugin: replace any local path with npm package
-if 'plugin' in cfg:
-    cfg['plugin'] = [
-        npm_pkg if ('aide-plugin' in p or 'src/opencode/index.ts' in p) else p
-        for p in cfg['plugin']
-    ]
-
-# MCP command: use bunx
-mcp_aide = cfg.get('mcp', {}).get('aide', {})
-if mcp_aide:
-    mcp_aide['command'] = ['bunx', '-y', npm_pkg, 'mcp']
-
-with open(cfg_path, 'w') as f:
-    json.dump(cfg, f, indent=2)
-    f.write('\n')
-"
-        ok "$label -> ${BOLD}prod${NC} mode"
-    fi
 }
 
 # --------------------------------------------------------------------------
@@ -723,6 +630,7 @@ esac
 
 # Validate Codex config and snapshot ownership before changing other platforms.
 cx_run mode >/dev/null
+oc_run validate "$OC_GLOBAL_CONFIG" "$OC_PROJECT_CONFIG"
 web_validate
 
 echo ""
@@ -737,8 +645,14 @@ fi
 
 # --- OpenCode ---
 echo -e "${BOLD}OpenCode${NC}"
-oc_patch_config "$OC_GLOBAL_CONFIG"  "$TARGET" "Global config"
-oc_patch_config "$OC_PROJECT_CONFIG" "$TARGET" "Project config"
+if [[ "$TARGET" == "dev" ]]; then
+    # OpenCode v2 loads the built package directory. Legacy hosts read the source file.
+    (cd "$REPO_ROOT/packages/opencode-plugin" && bun run copy-src)
+    if [[ "$(opencode --version 2>/dev/null || true)" =~ ^v?2\. ]]; then
+        export AIDE_TOGGLE_V2=1
+    fi
+fi
+oc_run "$TARGET" "$OC_GLOBAL_CONFIG" "$OC_PROJECT_CONFIG"
 echo ""
 
 # --- Claude Code ---

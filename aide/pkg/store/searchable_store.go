@@ -171,6 +171,13 @@ func createBleveIndex(path string, buildMapping func() (mapping.IndexMapping, er
 
 var searchableIndexDirtyKey = []byte("search_rebuild_pending")
 
+// CheckSearchIndex verifies the derived documents while replacements are excluded.
+func (s *searchableStore[T]) CheckSearchIndex() error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.ensureSearchMapping(s.searchPath)
+}
+
 // ensureSearchMapping rebuilds from Bolt if the mapping changed or a replacement
 // could not finish updating Bleve. The caller owns the write lock after startup.
 func (s *searchableStore[T]) ensureSearchMapping(searchPath string) error {
@@ -181,12 +188,14 @@ func (s *searchableStore[T]) ensureSearchMapping(searchPath string) error {
 	hash := MappingHash(m)
 
 	var stored string
+	var records int
 	if err := s.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket(s.cfg.MetaBucketName)
 		if b == nil {
 			return nil
 		}
-		s.searchDirty = b.Get(searchableIndexDirtyKey) != nil
+		records = tx.Bucket(s.cfg.BucketName).Stats().KeyN
+		s.searchDirty = s.searchDirty || b.Get(searchableIndexDirtyKey) != nil
 		data := b.Get([]byte("search_mapping_hash"))
 		if data != nil {
 			stored = string(data)
@@ -196,9 +205,17 @@ func (s *searchableStore[T]) ensureSearchMapping(searchPath string) error {
 		return err
 	}
 
-	if hash == stored && !s.searchDirty {
-		return nil
+	if hash == stored && !s.searchDirty && s.idx != nil {
+		docs, err := s.idx.DocCount()
+		if err != nil {
+			return fmt.Errorf("count %s search documents: %w", s.cfg.StoreName, err)
+		}
+		if docs == uint64(records) {
+			return nil
+		}
+		log.Printf("store: %s index drift (%d records, %d documents)", s.cfg.StoreName, records, docs)
 	}
+	s.searchDirty = true
 
 	if stored != "" {
 		log.Printf("store: rebuilding %s search index from Bolt", s.cfg.StoreName)
@@ -329,6 +346,10 @@ func (s *searchableStore[T]) writeRow(tx *bolt.Tx, id, data []byte, item *T) err
 func (s *searchableStore[T]) Add(item *T) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	return s.addLocked(item)
+}
+
+func (s *searchableStore[T]) addLocked(item *T) error {
 	if s.idx == nil {
 		return s.errSearchIndexClosed()
 	}
@@ -369,27 +390,6 @@ func (s *searchableStore[T]) Get(id string) (*T, error) {
 		return nil, err
 	}
 	return &item, nil
-}
-
-// updateItem re-stores an entity and re-indexes it. Used for in-place mutations
-// (e.g. marking a finding as accepted) where the caller already has the modified entity.
-func (s *searchableStore[T]) updateItem(item *T) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if s.idx == nil {
-		return s.errSearchIndexClosed()
-	}
-	id := s.cfg.GetID(item)
-	data, err := json.Marshal(item)
-	if err != nil {
-		return fmt.Errorf("marshal %s: %w", s.cfg.StoreName, err)
-	}
-	if err := s.db.Update(func(tx *bolt.Tx) error {
-		return s.writeRow(tx, []byte(id), data, item)
-	}); err != nil {
-		return err
-	}
-	return s.idx.Index(id, s.cfg.ToSearchDoc(item))
 }
 
 // Delete removes an entity by ID from both BoltDB and the search index.

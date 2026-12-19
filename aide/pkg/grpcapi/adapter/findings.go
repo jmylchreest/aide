@@ -47,6 +47,7 @@ func (g *FindingsAdapter) AddFinding(f *findings.Finding) error {
 
 	if resp.Finding != nil {
 		f.ID = resp.Finding.Id
+		f.Accepted = resp.Finding.Accepted
 		f.CreatedAt = resp.Finding.CreatedAt.AsTime()
 	}
 	return nil
@@ -80,12 +81,13 @@ func (g *FindingsAdapter) SearchFindings(query string, opts findings.SearchOptio
 	defer cancel()
 
 	resp, err := g.client.Findings.Search(ctx, &grpcapi.FindingSearchRequest{
-		Query:    query,
-		Analyzer: opts.Analyzer,
-		Severity: opts.Severity,
-		FilePath: opts.FilePath,
-		Category: opts.Category,
-		Limit:    int32(opts.Limit),
+		Query:           query,
+		Analyzer:        opts.Analyzer,
+		Severity:        opts.Severity,
+		FilePath:        opts.FilePath,
+		Category:        opts.Category,
+		Limit:           int32(opts.Limit),
+		IncludeAccepted: opts.IncludeAccepted,
 	})
 	if err != nil {
 		return nil, err
@@ -106,11 +108,12 @@ func (g *FindingsAdapter) ListFindings(opts findings.SearchOptions) ([]*findings
 	defer cancel()
 
 	resp, err := g.client.Findings.List(ctx, &grpcapi.FindingListRequest{
-		Analyzer: opts.Analyzer,
-		Severity: opts.Severity,
-		FilePath: opts.FilePath,
-		Category: opts.Category,
-		Limit:    int32(opts.Limit),
+		Analyzer:        opts.Analyzer,
+		Severity:        opts.Severity,
+		FilePath:        opts.FilePath,
+		Category:        opts.Category,
+		Limit:           int32(opts.Limit),
+		IncludeAccepted: opts.IncludeAccepted,
 	})
 	if err != nil {
 		return nil, err
@@ -191,11 +194,11 @@ func (g *FindingsAdapter) AcceptFindingsByFilter(opts findings.SearchOptions) (i
 	return int(resp.Count), nil
 }
 
-func (g *FindingsAdapter) Stats(_ findings.SearchOptions) (*findings.Stats, error) {
+func (g *FindingsAdapter) Stats(opts findings.SearchOptions) (*findings.Stats, error) {
 	ctx, cancel := g.rpcCtx()
 	defer cancel()
 
-	resp, err := g.client.Findings.Stats(ctx, &grpcapi.FindingStatsRequest{})
+	resp, err := g.client.Findings.Stats(ctx, &grpcapi.FindingStatsRequest{IncludeAccepted: opts.IncludeAccepted})
 	if err != nil {
 		return nil, err
 	}

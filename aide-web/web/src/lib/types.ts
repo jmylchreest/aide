@@ -6,6 +6,11 @@ export interface InstanceInfo {
   slug: string;
   project_root: string;
   project_name: string;
+  checkout?: "worktree" | "submodule";
+  ref?: string;
+  owner_root?: string;
+  worktrees?: { slug: string; root: string; ref: string; indexed: boolean }[];
+  shared_index?: boolean;
   socket_path: string;
   status: InstanceStatus;
   version: string;
@@ -34,6 +39,20 @@ export interface MemoryItem {
 }
 
 export interface DecisionItem {
+  context?: {
+    applicability?: string | {
+      kind: "project" | "context";
+      any_of?: {
+        language?: string;
+        framework?: string;
+        tools?: string[];
+        component?: string;
+        concern?: string;
+        paths?: string[];
+      }[];
+    };
+    supersedes?: string[];
+  };
   topic: string;
   decision: string;
   rationale: string;
@@ -69,6 +88,8 @@ export interface StateItem {
 }
 
 export interface FindingItem {
+  evidence?: string;
+  decision?: string;
   id: string;
   analyzer: string;
   severity: string;

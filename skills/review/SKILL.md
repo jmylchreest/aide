@@ -14,8 +14,6 @@ triggers:
 
 # Code Review Mode
 
-**Recommended model tier:** smart (opus) - this skill requires complex reasoning
-
 Comprehensive code review covering quality, security, and maintainability.
 
 ## Review Checklist
@@ -161,6 +159,19 @@ decision, and nothing re-examines it otherwise.
 **Reporting.** A confirmed violation is 🔴 Critical regardless of how small the code change
 is, and must name the decision topic. If the code looks right and the decision looks wrong
 or stale, say that instead of forcing a violation — recommend `/decide` on that topic.
+
+### Recording review findings
+
+When tracking review results, check existing findings for the affected file with
+`include_accepted=true`. Use `findings_report` for each new, confirmed issue with
+a file, line, title, severity and concise evidence. Supply the decision topic
+when applicable. Keep credentials, speculative concerns and duplicate scanner
+results out of the store. Respect read-only requests. If the tool is unavailable,
+report the issue in the review and make clear that it was not saved.
+
+After verifying a fix, use `findings_resolve` with the specific review ID.
+A clean scan alone cannot establish that a review issue was fixed. Acceptance
+acknowledges a risk and requires the user's agreement.
 
 ## MCP Tools
 

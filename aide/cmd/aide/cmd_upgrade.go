@@ -73,9 +73,18 @@ func cmdUpgrade(args []string) error {
 	currentVersion := version.Short()
 	fmt.Printf("Current version: %s\n", currentVersion)
 
+	// Resolve the target before downloading. --force only bypasses version comparison.
+	self, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("get executable path: %w", err)
+	}
+	execPath, installErr := standaloneUpgradePath(self, version.IsSnapshot())
+	if !checkOnly && installErr != nil {
+		return installErr
+	}
+
 	// Get release info
 	var release *GitHubRelease
-	var err error
 
 	if targetVersion != "" {
 		// Specific version requested
@@ -111,7 +120,11 @@ func cmdUpgrade(args []string) error {
 
 	if checkOnly {
 		fmt.Printf("\nUpdate available: %s -> %s\n", currentVersion, latestVersion)
-		fmt.Println("Run 'aide upgrade' to install the update.")
+		if installErr != nil {
+			fmt.Println(installErr)
+		} else {
+			fmt.Println("Run 'aide upgrade' to install the update.")
+		}
 		return nil
 	}
 
@@ -145,16 +158,6 @@ func cmdUpgrade(args []string) error {
 	}
 	fmt.Println("Checksum verified.")
 
-	// Get current executable path
-	execPath, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("failed to get executable path: %w", err)
-	}
-	execPath, err = filepath.EvalSymlinks(execPath)
-	if err != nil {
-		return fmt.Errorf("failed to resolve executable path: %w", err)
-	}
-
 	// Stage on the destination filesystem, then publish the complete executable.
 	// Existing processes retain their loaded image; future launches see the new one.
 	fmt.Printf("Installing to %s...\n", execPath)
@@ -172,6 +175,22 @@ func cmdUpgrade(args []string) error {
 	fmt.Printf("\nSuccessfully installed %s!\n", latestVersion)
 	fmt.Println("Running MCP sessions still use their loaded version. Restart all aide MCP sessions for the project to upgrade its shared primary.")
 	return nil
+}
+
+func standaloneUpgradePath(self string, snapshot bool) (string, error) {
+	if snapshot {
+		return "", fmt.Errorf("development builds cannot self-upgrade. Rebuild the checkout or run the standalone release")
+	}
+	target, err := filepath.EvalSymlinks(self)
+	if err != nil {
+		return "", fmt.Errorf("resolve executable path: %w", err)
+	}
+	for _, part := range strings.Split(filepath.ToSlash(target), "/") {
+		if strings.EqualFold(part, "node_modules") {
+			return "", fmt.Errorf("package-managed builds cannot self-upgrade. Update the AIDE package through the host installer")
+		}
+	}
+	return target, nil
 }
 
 // installUpgradeBinary never exposes a missing or partially copied executable.
@@ -395,8 +414,8 @@ Options:
   --check            Check for updates without installing
   --force            Force download even if already up to date
 
-Installs this executable only. Running MCP sessions and plugin packages are
-not replaced; restart every aide MCP session in the project after upgrading.
+Only standalone releases can self-upgrade. Development and npm builds support
+--check. Restart every aide MCP session in the project after upgrading.
 
 Examples:
   aide upgrade                  # Upgrade to latest

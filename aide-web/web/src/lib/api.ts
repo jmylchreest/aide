@@ -148,10 +148,10 @@ export const api = {
   acceptFindings: (project: string, ids: string[]) =>
     post(`${BASE}/instances/${encodeURIComponent(project)}/findings/accept`, { ids }),
 
-  listFindings: (project: string, analyzer?: string, severity?: string) =>
+  listFindings: (project: string, analyzer?: string, severity?: string, includeAccepted = false) =>
     get<{ findings: FindingItem[] }>(
       `${BASE}/instances/${encodeURIComponent(project)}/findings`,
-      { ...(analyzer && { analyzer }), ...(severity && { severity }) }
+      { ...(analyzer && { analyzer }), ...(severity && { severity }), ...(includeAccepted && { include_accepted: "true" }) }
     ).then((r) => r.findings ?? []),
 
   codeTopReferences: (project: string, limit = 10, kind = "function") =>
@@ -171,17 +171,32 @@ export const api = {
         (r: { symbols: CodeSymbolHit[] }) => r.symbols ?? []
       ),
 
-  surveyGraph: (project: string, symbol: string, direction = "both", maxDepth = 1, maxNodes = 80) =>
+  surveyGraph: (
+    project: string,
+    symbol: string,
+    direction = "both",
+    maxDepth = 1,
+    maxNodes = 80,
+    origin?: { file: string; line: number },
+  ) =>
     get<SurveyCallGraph>(
       `${BASE}/instances/${encodeURIComponent(project)}/survey/graph`,
-      { symbol, direction, max_depth: String(maxDepth), max_nodes: String(maxNodes) }
+      {
+        symbol,
+        direction,
+        max_depth: String(maxDepth),
+        max_nodes: String(maxNodes),
+        ...(origin && { file: origin.file, line: String(origin.line) }),
+      },
     ),
 
-  listSurvey: (project: string, analyzer?: string, kind?: string, limit = 500) =>
-    get<{ entries: SurveyItem[] }>(
+  refreshSurvey: (project: string) =>
+    postJson<{ ref: string }>(`${BASE}/instances/${encodeURIComponent(project)}/survey/refresh`),
+  listSurvey: (project: string, analyzer?: string, kind?: string, limit = 5000) =>
+    get<{ entries: SurveyItem[]; head: string }>(
       `${BASE}/instances/${encodeURIComponent(project)}/survey`,
       { limit: String(limit), ...(analyzer && { analyzer }), ...(kind && { kind }) }
-    ).then((r) => r.entries ?? []),
+    ).then((r) => ({ head: r.head, entries: r.entries ?? [] })),
 
   getTokenStats: (project: string, session?: string, since?: string, until?: string) =>
     get<TokenStats>(
@@ -298,6 +313,11 @@ export const api = {
   runCodeIndex: (project: string) =>
     postJson<{ files_indexed: number; symbols_indexed: number; files_skipped: number }>(
       `${BASE}/instances/${encodeURIComponent(project)}/code/index`
+    ),
+
+  swarmIntegration: (project: string, session: string) =>
+    get<import("./swarm").Integration>(
+      `${BASE}/instances/${encodeURIComponent(project)}/swarm/integration`, { session },
     ),
 
   listSwarmAgents: (project: string, parentSession?: string, includeStale = false) =>

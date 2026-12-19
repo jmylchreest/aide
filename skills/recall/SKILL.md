@@ -8,13 +8,13 @@ triggers:
   - do you remember
   - did we decide
   - recall
+  - have I mentioned
+  - how do I like
   - from memory
   - previously
 ---
 
 # Recall
-
-**Recommended model tier:** balanced (sonnet) - this skill performs straightforward operations
 
 Search stored memories and decisions to answer questions about past learnings, architectural choices, patterns, and project context.
 
@@ -37,10 +37,11 @@ Search stored memories and decisions to answer questions about past learnings, a
 
 ## Personal preferences
 
-For questions about the user's durable preferences, use `aide decision --layer=personal get TOPIC --format=json` or `aide decision --layer=personal list --format=json`. Inspect `store_id` and `tags` to identify where the preference lives and where it applies. Add `--project=NAME` to list decisions explicitly tagged for that project. For the decisions that apply in the current checkout, use `aide decision get TOPIC` to see the effective view.
+For “How do I like my reviews?”, look for descriptive preferences in personal memories and standing instructions in personal decisions. If both exist, distinguish what the user likes from what they asked the agent to do. An empty decision list cannot rule out a saved preference.
 
+For a standing instruction, use `aide decision --layer=personal get TOPIC --format=json` or `aide decision --layer=personal list --format=json`. Inspect `store_id` and `tags` to identify where the instruction lives and where it applies. Add `--project=NAME` to list decisions explicitly tagged for that project. For the decisions that apply in the current checkout, use `aide decision get TOPIC` to see the effective view.
 
-For a user-specific fact or observation, use `aide memory --layer=personal list --format=json`. Add `--personal-store=ID` to inspect a named store or `--project=NAME` to find explicitly project-tagged memories.
+For a user-specific fact, preference or observation, use `aide memory --layer=personal list --format=json`. Add `--personal-store=ID` to inspect a named store or `--project=NAME` to find explicitly project-tagged memories.
 
 ## Workflow
 
@@ -94,4 +95,4 @@ If no results found:
 - This skill is READ-ONLY - searches but doesn't modify
 - Decisions are structured (topic → decision + rationale)
 - Memories are freeform learnings, gotchas, patterns
-- Always prefer the most recent when there are conflicts
+- Respect applicable decisions. A more recent observation can explain why a rule needs revisiting without superseding it.

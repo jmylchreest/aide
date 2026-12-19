@@ -219,7 +219,7 @@ type Tombstone struct {
 
 // State represents session/agent state (mode, model, etc.)
 type State struct {
-	Key       string    `json:"key"`             // Unique key (e.g., "mode", "modelTier", "agent:abc:mode")
+	Key       string    `json:"key"`             // Unique key (e.g., "mode", "activeSkill", "agent:abc:mode")
 	Value     string    `json:"value"`           // State value
 	Agent     string    `json:"agent,omitempty"` // Agent ID if agent-specific
 	UpdatedAt time.Time `json:"updatedAt"`

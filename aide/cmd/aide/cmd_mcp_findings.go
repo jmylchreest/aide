@@ -16,7 +16,7 @@ import (
 type FindingsSearchInput struct {
 	CheckoutInput
 	Query           string `json:"query" jsonschema:"Search query for finding titles and details. Supports Bleve query syntax."`
-	Analyzer        string `json:"analyzer,omitempty" jsonschema:"Filter by analyzer: complexity, coupling, secrets, clones, security, deadcode, todos"`
+	Analyzer        string `json:"analyzer,omitempty" jsonschema:"Filter by analyzer: complexity, coupling, secrets, clones, security, deadcode, todos, review"`
 	Severity        string `json:"severity,omitempty" jsonschema:"Filter by severity: critical, warning, info"`
 	FilePath        string `json:"file,omitempty" jsonschema:"Filter by file path pattern (substring match)"`
 	Category        string `json:"category,omitempty" jsonschema:"Filter by category"`
@@ -26,7 +26,7 @@ type FindingsSearchInput struct {
 
 type FindingsListInput struct {
 	CheckoutInput
-	Analyzer        string `json:"analyzer,omitempty" jsonschema:"Filter by analyzer: complexity, coupling, secrets, clones, security, deadcode, todos"`
+	Analyzer        string `json:"analyzer,omitempty" jsonschema:"Filter by analyzer: complexity, coupling, secrets, clones, security, deadcode, todos, review"`
 	Severity        string `json:"severity,omitempty" jsonschema:"Filter by severity: critical, warning, info"`
 	FilePath        string `json:"file,omitempty" jsonschema:"Filter by file path pattern (substring match)"`
 	Category        string `json:"category,omitempty" jsonschema:"Filter by category"`
@@ -43,7 +43,7 @@ type FindingsAcceptInput struct {
 	CheckoutInput
 	IDs      []string `json:"ids,omitempty" jsonschema:"List of finding IDs to accept"`
 	All      bool     `json:"all,omitempty" jsonschema:"Accept all findings (optionally filtered by analyzer, severity, file, category)"`
-	Analyzer string   `json:"analyzer,omitempty" jsonschema:"Filter by analyzer: complexity, coupling, secrets, clones, security, deadcode, todos"`
+	Analyzer string   `json:"analyzer,omitempty" jsonschema:"Filter by analyzer: complexity, coupling, secrets, clones, security, deadcode, todos, review"`
 	Severity string   `json:"severity,omitempty" jsonschema:"Filter by severity: critical, warning, info"`
 	FilePath string   `json:"file,omitempty" jsonschema:"Filter by file path pattern (substring match)"`
 	Category string   `json:"category,omitempty" jsonschema:"Filter by category"`
@@ -55,10 +55,18 @@ type FindingsAcceptInput struct {
 
 func (s *MCPServer) registerFindingsTools() {
 	mcpLog.Printf("findings tools: registered")
+	addCheckoutTool(s, &mcp.Tool{
+		Name:        "findings_report",
+		Description: "Record one evidence-backed review issue at a file and line. Include a relevant decision topic when known. Do not duplicate scanner results or record speculation. Review findings survive scans.",
+	}, s.handleFindingsReport)
+	addCheckoutTool(s, &mcp.Tool{
+		Name:        "findings_resolve",
+		Description: "Remove one review finding by ID only after verifying the fix. Does not accept risk or suppress future reports. Scanner findings require a rescan.",
+	}, s.handleFindingsResolve)
 
 	addCheckoutTool(s, &mcp.Tool{
 		Name: "findings_search",
-		Description: `Search static analysis findings by keyword using full-text search.
+		Description: `Search static analysis and review findings by keyword using full-text search.
 
 Searches finding titles and details — use when you need to find findings
 about a specific function, pattern, or issue type by name.
@@ -68,16 +76,16 @@ about a specific function, pattern, or issue type by name.
 - "complexity" → finds high-complexity functions
 - "clone" → finds duplicated code regions
 
-Filter by analyzer (complexity, coupling, secrets, clones, security, deadcode, todos),
+Filter by analyzer (complexity, coupling, secrets, clones, security, deadcode, todos, review),
 severity (critical, warning, info), file path, or category.
 
 **Tip:** Use findings_list instead when browsing by category without a specific keyword.
-Findings are populated by the file watcher or by running 'aide findings run'.`,
+Use findings_report to record review evidence alongside scanner results.`,
 	}, s.handleFindingsSearch)
 
 	addCheckoutTool(s, &mcp.Tool{
 		Name: "findings_list",
-		Description: `List static analysis findings with optional filters.
+		Description: `List static analysis and review findings with optional filters.
 
 Returns findings filtered by analyzer, severity, file path, or category.
 Does not require a search query — use this to browse or get all findings for a file.
@@ -88,7 +96,7 @@ Does not require a search query — use this to browse or get all findings for a
 - "Any secrets in the codebase?" → filter by analyzer=secrets
 - "What's duplicated?" → filter by analyzer=clones
 
-**Analyzers:** complexity, coupling, secrets, clones, security, deadcode, todos
+**Analyzers:** complexity, coupling, secrets, clones, security, deadcode, todos, review
 **Severities:** critical (act now), warning (should fix), info (consider)`,
 	}, s.handleFindingsList)
 
@@ -298,9 +306,19 @@ func (s *MCPServer) handleFindingsAccept(ctx context.Context, req *mcp.CallToolR
 
 func formatFindingLine(f *findings.Finding) string {
 	severity := strings.ToUpper(f.Severity)
+	if f.Accepted {
+		severity += " accepted"
+	}
 	loc := f.FilePath
 	if f.Line > 0 {
 		loc = fmt.Sprintf("%s:%d", f.FilePath, f.Line)
+	}
+	if f.Analyzer == findings.AnalyzerReview {
+		topic := ""
+		if t := f.Metadata["decision"]; t != "" {
+			topic = ", decision " + t
+		}
+		return fmt.Sprintf("[%s] %s - %s (review via %s%s, ID %s)\n  %s\n", severity, loc, f.Title, f.Category, topic, f.ID, f.Detail)
 	}
 	return fmt.Sprintf("[%s] %s - %s (%s)\n", severity, loc, f.Title, f.Analyzer)
 }

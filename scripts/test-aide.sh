@@ -7,7 +7,7 @@
 #   AIDE_DEBUG=1 ./scripts/test-aide.sh # With timing output
 #
 # Tests:
-#   keyword  - Keyword detection (autopilot, swarm, model overrides)
+#   keyword  - Keyword detection (autopilot, swarm)
 #   memory   - aide storage/retrieval
 #   swarm    - Swarm mode activation and worktree creation
 #   hud      - Statusbar/HUD updates
@@ -107,8 +107,7 @@ setup() {
   "version": "0.1.0",
   "debug": false,
   "skills": { "autoDiscover": true, "cacheSeconds": 60 },
-  "modes": { "autopilot": { "enabled": true }, "swarm": { "enabled": true, "maxAgents": 5 } },
-  "models": { "fast": "haiku", "balanced": "sonnet", "smart": "opus" }
+  "modes": { "autopilot": { "enabled": true }, "swarm": { "enabled": true, "maxAgents": 5 } }
 }
 EOF
 
@@ -127,7 +126,6 @@ EOF
   "startedAt": "$(date -Iseconds)",
   "cwd": "$TEST_DIR",
   "activeMode": null,
-  "modelTier": "balanced",
   "agentCount": 0,
   "taskCount": 0,
   "toolCalls": 0
@@ -193,18 +191,6 @@ test_keyword_detection() {
         fail "swarm keyword not detected"
     fi
     rm -f "$TEST_DIR/.aide/state/swarm-state.json"
-
-    # Test model override
-    timer_start "keyword-model"
-    echo '{"event":"UserPromptSubmit","sessionId":"test","cwd":"'"$TEST_DIR"'","prompt":"model:opus help me with this complex task"}' | node "$hook" 2>/dev/null
-    timer_end "keyword-model"
-
-    local model_tier=$(grep -o '"modelTier"[[:space:]]*:[[:space:]]*"[^"]*"' "$TEST_DIR/.aide/state/session.json" | cut -d'"' -f4)
-    if [[ "$model_tier" == "smart" ]]; then
-        pass "model:opus override detected (mapped to smart)"
-    else
-        fail "model override not detected" "Expected smart, got: $model_tier"
-    fi
 
     # Test stop keyword clears mode
     timer_start "keyword-stop"
@@ -385,7 +371,6 @@ test_hud_updates() {
   "startedAt": "$(date -Iseconds)",
   "cwd": "$TEST_DIR",
   "activeMode": null,
-  "modelTier": "balanced",
   "agentCount": 0,
   "taskCount": 0,
   "toolCalls": 0

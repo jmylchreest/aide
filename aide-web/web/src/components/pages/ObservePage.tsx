@@ -1,3 +1,5 @@
+import { useSearchParams } from "react-router-dom";
+import { Inspector } from "../shared/Inspector";
 import { useState, useMemo } from "react";
 import { useParams } from "react-router-dom";
 import { FilterBar } from "../shared/FilterBar";
@@ -5,7 +7,7 @@ import { LiveTailButton } from "../shared/LiveTailButton";
 import { SessionFilterInput } from "../shared/SessionFilterInput";
 import { useObserveEvents } from "@/hooks/useObserveEvents";
 import { formatTimestamp } from "@/lib/format";
-import { ChevronRight, ChevronDown } from "lucide-react";
+
 import { PathLabel } from "../shared/PathLabel";
 import { ModelUsageEventGroup } from "../shared/ModelUsageEventGroup";
 import { groupObserveEvents } from "@/lib/observe-groups";
@@ -48,9 +50,11 @@ export function ObservePage({ fixedKind, title }: ObservePageProps = {}) {
 
   const [kindFilter, setKindFilter] = useState(fixedKind ?? "");
   const [categoryFilter, setCategoryFilter] = useState("");
-  const [sessionFilter, setSessionFilter] = useState("");
+  const [params] = useSearchParams();
+  const [sessionFilter, setSessionFilter] = useState(
+    params.get("session") ?? "",
+  );
   const [textQuery, setTextQuery] = useState("");
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const {
     events: combined,
@@ -61,7 +65,11 @@ export function ObservePage({ fixedKind, title }: ObservePageProps = {}) {
     setLiveTail,
   } = useObserveEvents({
     project,
-    filters: { kind: kindFilter, category: categoryFilter, session: sessionFilter },
+    filters: {
+      kind: kindFilter,
+      category: categoryFilter,
+      session: sessionFilter,
+    },
     maxEvents: 1000,
   });
 
@@ -75,7 +83,11 @@ export function ObservePage({ fixedKind, title }: ObservePageProps = {}) {
         e.session_id,
         e.subtype,
         e.error,
-        e.attrs ? Object.entries(e.attrs).map(([k, v]) => `${k}=${v}`).join(" ") : "",
+        e.attrs
+          ? Object.entries(e.attrs)
+              .map(([k, v]) => `${k}=${v}`)
+              .join(" ")
+          : "",
       ]
         .filter(Boolean)
         .join(" ")
@@ -111,10 +123,9 @@ export function ObservePage({ fixedKind, title }: ObservePageProps = {}) {
       <h2 className="text-base font-semibold pb-1.5 border-b border-aide-border mb-3 flex items-center justify-between">
         <span>{title ?? "Observe"}</span>
         <span className="text-[0.65rem] font-normal text-aide-text-dim">
-          {filtered.length} loaded events · {rows.length} {rows.length === 1 ? "row" : "rows"}
-          {liveTail && (
-            <span className="ml-2">· stream: {streamStatus}</span>
-          )}
+          {filtered.length} loaded events · {rows.length}{" "}
+          {rows.length === 1 ? "row" : "rows"}
+          {liveTail && <span className="ml-2">· stream: {streamStatus}</span>}
         </span>
       </h2>
 
@@ -125,7 +136,10 @@ export function ObservePage({ fixedKind, title }: ObservePageProps = {}) {
         dropdowns={dropdowns}
         right={
           <>
-            <SessionFilterInput value={sessionFilter} onChange={setSessionFilter} />
+            <SessionFilterInput
+              value={sessionFilter}
+              onChange={setSessionFilter}
+            />
             <LiveTailButton
               active={liveTail}
               onToggle={() => setLiveTail((v) => !v)}
@@ -139,83 +153,55 @@ export function ObservePage({ fixedKind, title }: ObservePageProps = {}) {
       {error && <p className="text-aide-red text-sm">{error}</p>}
 
       {!loading && filtered.length > 0 && (
-        <div className="border border-aide-border rounded overflow-hidden">
-          {rows.map((row) => {
-            if (row.type === "usage") return <ModelUsageEventGroup key={row.id} row={row} />;
+        <Inspector
+          name="Events"
+          items={rows}
+          id={(row) => row.id}
+          label={(row) => {
             const ev = row.events[0];
-            const isOpen = !!expanded[ev.id];
-            const kindClass = KIND_COLOURS[ev.kind] ?? "bg-aide-surface text-aide-text-muted";
-            // Hoisted so the click/key handlers below close over a narrowed string
-            // rather than the optional property, which TS cannot narrow inside callbacks.
-            const sessionId = ev.session_id;
             return (
-              <div key={ev.id} className="border-b border-aide-border last:border-b-0">
-                <button
-                  type="button"
-                  onClick={() => setExpanded((m) => ({ ...m, [ev.id]: !m[ev.id] }))}
-                  className="w-full flex flex-wrap lg:flex-nowrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5 hover:bg-aide-accent/5 text-left"
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                  {isOpen ? (
-                    <ChevronDown className="w-3 h-3 text-aide-text-dim shrink-0" />
-                  ) : (
-                    <ChevronRight className="w-3 h-3 text-aide-text-dim shrink-0" />
-                  )}
-                  <span className="text-[0.6rem] text-aide-text-dim tabular-nums whitespace-nowrap shrink-0">
-                    {formatTimestamp(ev.timestamp)}
-                  </span>
-                  <span className={`text-[0.6rem] rounded px-1.5 py-0.5 shrink-0 ${kindClass}`}>
-                    {ev.kind}
-                  </span>
-                  {ev.category && (
-                    <span className="text-[0.6rem] text-aide-text-dim min-w-0 truncate" title={`${ev.category}${ev.subtype ? `/${ev.subtype}` : ""}`}>
-                      {ev.category}
-                      {ev.subtype ? `/${ev.subtype}` : ""}
-                    </span>
-                  )}
-                  {sessionId && (
-                    <span
-                      role="button"
-                      tabIndex={0}
-                      className="text-[0.6rem] text-aide-text-dim font-mono shrink-0 hover:text-aide-accent hover:underline cursor-pointer"
-                      title={`Filter to session ${sessionId} — click to apply`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSessionFilter(sessionId);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setSessionFilter(sessionId);
-                        }
-                      }}
-                    >
-                      {sessionId.slice(0, 8)}
-                    </span>
-                  )}
-                  </span>
-                  <span className="flex flex-wrap sm:flex-nowrap min-w-0 flex-1 basis-full lg:basis-0 items-center gap-x-3 gap-y-1 pl-5 lg:pl-0">
-                  <span title={ev.name} className={`text-xs text-aide-text font-mono truncate min-w-0 ${ev.file_path ? "basis-full sm:basis-auto sm:flex-[0_1_auto] sm:max-w-[50%]" : "flex-1"}`}>
-                    {ev.name || <em className="text-aide-text-dim">(unnamed)</em>}
-                  </span>
-                  {ev.file_path && <PathLabel path={ev.file_path} displayPath={ev.display_path} className="flex-1 text-[0.65rem] text-aide-text-dim" />}
-                  {ev.tokens ? (
-                    <span className="text-[0.6rem] text-aide-text-dim tabular-nums shrink-0">
-                      {ev.tokens}t
-                    </span>
-                  ) : null}
-                  </span>
-                </button>
-                {isOpen && (
-                  <pre className="bg-aide-surface text-[0.65rem] text-aide-text-muted p-3 overflow-x-auto border-t border-aide-border">
-                    {JSON.stringify(ev, null, 2)}
-                  </pre>
-                )}
-              </div>
+              <>
+                <span className="block truncate">
+                  {ev.name || ev.kind}{" "}
+                  {row.type === "usage" && " × " + row.events.length}
+                </span>
+                <small>
+                  <span className={KIND_COLOURS[ev.kind]}>{ev.kind}</span>{" "}
+                  {formatTimestamp(ev.timestamp)}{" "}
+                  {ev.tokens ? ev.tokens + "t" : ""}
+                </small>
+              </>
             );
-          })}
-        </div>
+          }}
+          detail={(row) => {
+            if (row.type === "usage")
+              return <ModelUsageEventGroup key={row.id} row={row} />;
+            const ev = row.events[0],
+              session = ev.session_id;
+            return (
+              <>
+                <h3>{ev.name || ev.kind}</h3>
+                {session && (
+                  <button
+                    className="text-aide-accent"
+                    onClick={() => setSessionFilter(session)}
+                  >
+                    Filter session · {session.slice(0, 8)}
+                  </button>
+                )}
+                {ev.file_path && (
+                  <PathLabel
+                    path={ev.file_path}
+                    displayPath={ev.display_path}
+                  />
+                )}
+                <pre className="bg-aide-surface text-xs text-aide-text-muted p-3 whitespace-pre-wrap">
+                  {JSON.stringify(ev, null, 2)}
+                </pre>
+              </>
+            );
+          }}
+        />
       )}
 
       {!loading && filtered.length === 0 && (

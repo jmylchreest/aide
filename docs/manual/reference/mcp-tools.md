@@ -68,7 +68,7 @@ Returns all versions of a decision in chronological order. Useful for understand
 
 ### state_get
 
-Retrieves a state value. Common keys: `mode`, `modelTier`, `activeSkill`.
+Retrieves a state value. Common keys: `mode`, `activeSkill`.
 
 **Parameters:** `key` (string), `agent_id` (optional)
 
@@ -198,11 +198,25 @@ Measured-text MCP results also carry an `aide/work` metadata receipt (version, o
 | `findings_search` | Full-text search across findings |
 | `findings_list`   | List findings by filter          |
 | `findings_stats`  | Codebase health overview         |
+| `findings_report` | Record an evidence-backed review issue |
+| `findings_resolve` | Remove a verified fixed review by ID |
 | `findings_accept` | Accept (dismiss) findings        |
+
+### findings_report
+
+Provide `file`, `line` (1-based), `title` and `evidence`. Optional fields are
+`decision` (topic), `severity` (info, warning or critical, default warning)
+and `checkout_root`. The tool returns the review ID. Filter by `analyzer="review"`
+to see these reports alongside the code under review.
+
+### findings_resolve
+
+Provide `id` and optionally `checkout_root`. This removes one review after
+verification. Scanner results are updated by rerunning their analyser.
 
 ### findings_search
 
-Full-text search across static analysis findings.
+Full-text search across review and static analysis findings.
 
 **Parameters:** `query` (string), `limit` (optional)
 
@@ -210,7 +224,7 @@ Full-text search across static analysis findings.
 
 List findings filtered by analyser, severity, file, or category.
 
-**Parameters:** `analyser` (optional), `severity` (optional), `file` (optional), `category` (optional), `include_accepted` (optional boolean)
+**Parameters:** `analyzer` (optional), `severity` (optional), `file` (optional), `category` (optional), `include_accepted` (optional boolean)
 
 ### findings_stats
 
@@ -222,7 +236,7 @@ Returns a codebase health overview with counts by analyser and severity.
 
 Accepts (dismisses) findings so they're hidden from future output. Can accept by ID or by filter.
 
-**Parameters:** `ids` (optional array), `analyser` (optional), `severity` (optional), `file` (optional), `all` (optional boolean)
+**Parameters:** `ids` (optional array), `analyzer` (optional), `severity` (optional), `file` (optional), `all` (optional boolean)
 
 ## Task Tools
 

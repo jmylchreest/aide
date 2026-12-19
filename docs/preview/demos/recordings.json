@@ -1,0 +1,354 @@
+[
+  {
+    "key": "new",
+    "id": "demo-1",
+    "title": "How much do you have to explain twice?",
+    "note": "Start with an empty repo in Codex. When a teammate opens OpenCode, what will they already know?",
+    "total": 411.333333,
+    "chapters": [
+      {
+        "title": "What will AIDE remember?",
+        "slug": "start",
+        "start": 0.0
+      },
+      {
+        "title": "Will a fresh chat know why?",
+        "slug": "design",
+        "start": 68.708
+      },
+      {
+        "title": "Can we build it from those notes?",
+        "slug": "build",
+        "start": 199.042
+      },
+      {
+        "title": "What did we miss?",
+        "slug": "review",
+        "start": 228.042
+      },
+      {
+        "title": "Can a teammate run it?",
+        "slug": "release",
+        "start": 308.083
+      },
+      {
+        "title": "Did we get the failures we wanted?",
+        "slug": "proof",
+        "start": 372.583
+      },
+      {
+        "title": "Does OpenCode know why call eight fails?",
+        "slug": "handoff",
+        "start": 386.833
+      }
+    ]
+  },
+  {
+    "key": "existing",
+    "id": "demo-2",
+    "title": "Why is my grammar download stuck?",
+    "note": "Trace a slow grammar download, propose a 100 ms first retry limit and check the change in a fresh chat.",
+    "total": 247.208333,
+    "chapters": [
+      {
+        "title": "Where do I start?",
+        "slug": "survey",
+        "start": 0.0
+      },
+      {
+        "title": "What happens when the server’s busy?",
+        "slug": "trace",
+        "start": 52.833
+      },
+      {
+        "title": "Can the first wait exceed 100 ms?",
+        "slug": "reproduce",
+        "start": 103.833
+      },
+      {
+        "title": "Will a fresh chat remember the plan?",
+        "slug": "recall",
+        "start": 148.417
+      },
+      {
+        "title": "Does the same test pass now?",
+        "slug": "verify",
+        "start": 208.917
+      }
+    ]
+  },
+  {
+    "key": "loom",
+    "id": "demo-3",
+    "title": "The missing order",
+    "note": "Two reviewers share the UTC rule. Only one prefers a checklist. Can they find the order that crossed midnight?",
+    "total": 196.083333,
+    "chapters": [
+      {
+        "title": "One order is missing",
+        "slug": "one-order-is-missing",
+        "start": 0.0
+      },
+      {
+        "title": "A quick word about reviews",
+        "slug": "a-quick-word-about-reviews",
+        "start": 29.042
+      },
+      {
+        "title": "Maya asks for a review",
+        "slug": "maya-asks-for-a-review",
+        "start": 52.917
+      },
+      {
+        "title": "Sam reviews the same code",
+        "slug": "sam-reviews-the-same-code",
+        "start": 101.333
+      },
+      {
+        "title": "Which month gets the order?",
+        "slug": "which-month-gets-the-order",
+        "start": 148.958
+      },
+      {
+        "title": "Run both exports again",
+        "slug": "run-both-exports-again",
+        "start": 176.417
+      }
+    ]
+  },
+  {
+    "key": "swarm",
+    "id": "demo-4",
+    "title": "Two workers, one daily report",
+    "note": "Ask Codex to use AIDE Swarm. Follow both workers in one session and check their commits and test results on the feature branch.",
+    "total": 105.042,
+    "chapters": [
+      {
+        "title": "Can we trust today’s numbers?",
+        "slug": "can-we-trust-today-s-numbers",
+        "start": 0.0
+      },
+      {
+        "title": "Two workers, two worktrees",
+        "slug": "two-workers-two-worktrees",
+        "start": 27.542
+      },
+      {
+        "title": "Who’s ready first?",
+        "slug": "who-s-ready-first",
+        "start": 39.917
+      },
+      {
+        "title": "What made it onto the branch?",
+        "slug": "what-made-it-onto-the-branch",
+        "start": 60.292
+      },
+      {
+        "title": "The daily report",
+        "slug": "the-daily-report",
+        "start": 89.667
+      }
+    ]
+  },
+  {
+    "key": "recall",
+    "id": "demo-5",
+    "title": "What survives a fresh chat?",
+    "note": "Can a fresh chat pick up a proposed retry limit and turn a failing test green?",
+    "total": 75.75,
+    "chapters": [
+      {
+        "title": "The first retry waits too long",
+        "slug": "the-first-retry-waits-too-long",
+        "start": 0.0
+      },
+      {
+        "title": "Starting a fresh chat",
+        "slug": "starting-a-fresh-chat",
+        "start": 36.708
+      },
+      {
+        "title": "The same test after the fix",
+        "slug": "the-same-test-after-the-fix",
+        "start": 60.583
+      }
+    ]
+  },
+  {
+    "key": "handoff",
+    "id": "demo-6",
+    "title": "From Codex to OpenCode",
+    "note": "A teammate checks out the service and asks why call eight keeps timing out.",
+    "total": 69.917,
+    "chapters": [
+      {
+        "title": "When should we give up?",
+        "slug": "when-should-we-give-up",
+        "start": 0.0
+      },
+      {
+        "title": "A teammate clones the project",
+        "slug": "a-teammate-clones-the-project",
+        "start": 44.125
+      }
+    ]
+  },
+  {
+    "key": "callers",
+    "id": "demo-7",
+    "title": "Who else uses this code?",
+    "note": "Trace the shared HTTP client before changing how long the grammar downloader waits.",
+    "total": 46.542,
+    "chapters": [
+      {
+        "title": "Why does the download stall?",
+        "slug": "why-does-the-download-stall",
+        "start": 0.0
+      },
+      {
+        "title": "Who else uses that code?",
+        "slug": "who-else-uses-that-code",
+        "start": 25.333
+      }
+    ]
+  },
+  {
+    "key": "memory",
+    "id": "demo-8",
+    "title": "How did it remember that?",
+    "note": "Watch Kestrel turn up in a new chat when we ask about retries.",
+    "total": 42.5,
+    "chapters": [
+      {
+        "title": "A detail worth keeping",
+        "slug": "a-detail-worth-keeping",
+        "start": 0.0
+      },
+      {
+        "title": "A fresh chat",
+        "slug": "a-fresh-chat",
+        "start": 20.958
+      }
+    ]
+  },
+  {
+    "key": "notes",
+    "id": "demo-9",
+    "title": "Whose notes are these?",
+    "note": "Two people work on the same project. Where does a personal preference belong?",
+    "total": 134.0,
+    "chapters": [
+      {
+        "title": "Can Codex remember how I like reviews?",
+        "slug": "can-codex-remember-how-i-like-reviews",
+        "start": 0.0
+      },
+      {
+        "title": "Does it work in a new chat?",
+        "slug": "does-it-work-in-a-new-chat",
+        "start": 39.375
+      },
+      {
+        "title": "Sam asks the same question",
+        "slug": "sam-asks-the-same-question",
+        "start": 81.208
+      },
+      {
+        "title": "You can use the CLI too",
+        "slug": "you-can-use-the-cli-too",
+        "start": 119.708
+      }
+    ]
+  },
+  {
+    "key": "project",
+    "id": "demo-10",
+    "title": "Where do I start?",
+    "note": "A first look around an unfamiliar project and the decisions that shaped it.",
+    "total": 50.333333,
+    "chapters": [
+      {
+        "title": "I’ve just joined the team",
+        "slug": "i-ve-just-joined-the-team",
+        "start": 0.0
+      },
+      {
+        "title": "What have we agreed?",
+        "slug": "what-have-we-agreed",
+        "start": 29.792
+      }
+    ]
+  },
+  {
+    "key": "review",
+    "id": "demo-11",
+    "title": "Which findings matter?",
+    "note": "Watch Codex verify two findings, fix them and run the checks again.",
+    "total": 59.5,
+    "chapters": [
+      {
+        "title": "A quick review",
+        "slug": "a-quick-review",
+        "start": 0.0
+      },
+      {
+        "title": "What changed?",
+        "slug": "what-changed",
+        "start": 35.5
+      }
+    ]
+  },
+  {
+    "key": "standards",
+    "id": "demo-12",
+    "title": "Start with shared standards",
+    "note": "Follow the Rust and GitHub Actions choices through to a review of the service.",
+    "total": 58.875,
+    "chapters": [
+      {
+        "title": "Use the team blueprints",
+        "slug": "use-the-team-blueprints",
+        "start": 0.0
+      },
+      {
+        "title": "Choose a production target",
+        "slug": "choose-a-production-target",
+        "start": 20.167
+      },
+      {
+        "title": "What did the review find?",
+        "slug": "what-did-the-review-find",
+        "start": 37.917
+      }
+    ]
+  },
+  {
+    "key": "doctor",
+    "id": "demo-13",
+    "title": "Can this checkout find AIDE?",
+    "note": "A development build of AIDE checks the project link. This check came after v0.2.5.",
+    "total": 47.75,
+    "chapters": [
+      {
+        "title": "A fresh checkout",
+        "slug": "a-fresh-checkout",
+        "start": 0.0
+      },
+      {
+        "title": "What’s missing?",
+        "slug": "what-s-missing",
+        "start": 8.917
+      },
+      {
+        "title": "Repair the link",
+        "slug": "repair-the-link",
+        "start": 20.417
+      },
+      {
+        "title": "Did that work?",
+        "slug": "did-that-work",
+        "start": 37.5
+      }
+    ]
+  }
+]

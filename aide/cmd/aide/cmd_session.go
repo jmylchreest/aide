@@ -180,7 +180,6 @@ Examples:
 var sessionStateKeys = []string{
 	"mode",
 	"startedAt",
-	"modelTier",
 	"agentCount",
 	"toolCalls",
 	"lastToolUse",

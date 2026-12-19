@@ -15,7 +15,11 @@ export function ProjectRootProvider({
     () => (project ? api.listInstances() : Promise.resolve([])),
     [project],
   );
-  const exact = instances?.find((instance) => instance.slug === project);
+  const exact = instances?.find(
+    (instance) =>
+      instance.slug === project ||
+      instance.worktrees?.some((w) => w.slug === project),
+  );
   const matches =
     instances?.filter((instance) => instance.project_name === project) ?? [];
   const connected = matches.filter(
@@ -29,7 +33,12 @@ export function ProjectRootProvider({
         ? connected[0]
         : undefined);
   return (
-    <ProjectRootContext.Provider value={instance?.project_root}>
+    <ProjectRootContext.Provider
+      value={
+        instance?.worktrees?.find((w) => w.slug === project)?.root ??
+        instance?.project_root
+      }
+    >
       {children}
     </ProjectRootContext.Provider>
   );

@@ -1,6 +1,9 @@
 package store
 
 import (
+	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -11,6 +14,7 @@ import (
 	"github.com/blevesearch/bleve/v2/analysis/tokenizer/unicode"
 	"github.com/blevesearch/bleve/v2/mapping"
 	"github.com/blevesearch/bleve/v2/search/query"
+	"github.com/jmylchreest/aide/aide/pkg/aideignore"
 	"github.com/jmylchreest/aide/aide/pkg/checkout"
 	"github.com/jmylchreest/aide/aide/pkg/findings"
 )
@@ -152,7 +156,32 @@ func (s *FindingsStoreImpl) AddFinding(f *findings.Finding) error {
 	if err := s.applyDispositions([]*findings.Finding{f}); err != nil {
 		return err
 	}
-	return s.Add(f)
+	if f.Analyzer != findings.AnalyzerReview {
+		return s.Add(f)
+	}
+	// A tool retry must preserve the original ID, timestamp and acceptance.
+	// Serialize the lookup with the write, including concurrent daemon clients.
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	matches, err := s.list(func(old *findings.Finding) bool {
+		return old.Analyzer == f.Analyzer &&
+			old.Category == f.Category &&
+			old.FilePath == f.FilePath &&
+			old.Line == f.Line &&
+			old.EndLine == f.EndLine &&
+			old.Title == f.Title &&
+			old.Severity == f.Severity &&
+			old.Detail == f.Detail &&
+			maps.Equal(old.Metadata, f.Metadata)
+	}, 1, 1)
+	if err != nil {
+		return err
+	}
+	if len(matches) > 0 {
+		*f = *matches[0]
+		return nil
+	}
+	return s.addLocked(f)
 }
 
 // AddFindings persists a batch with the same disposition and ID handling as AddFinding.
@@ -237,6 +266,9 @@ func (s *FindingsStoreImpl) ClearAnalyzer(analyzer string) (int, error) {
 
 // AcceptFindings marks findings with the given IDs as accepted.
 func (s *FindingsStoreImpl) AcceptFindings(ids []string) (int, error) {
+	// Serialize the read and write so acceptance cannot resurrect a resolved review.
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	accepted := 0
 	for _, id := range ids {
 		f, err := s.Get(id)
@@ -252,7 +284,7 @@ func (s *FindingsStoreImpl) AcceptFindings(ids []string) (int, error) {
 			}
 		}
 		f.Accepted = true
-		if err := s.updateItem(f); err != nil {
+		if err := s.addLocked(f); err != nil {
 			return accepted, err
 		}
 		accepted++
@@ -325,4 +357,52 @@ func (s *FindingsStoreImpl) ReplaceFindingsForAnalyzerAndFile(analyzer, filePath
 // Clear removes all findings.
 func (s *FindingsStoreImpl) Clear() error {
 	return s.searchableStore.Clear()
+}
+
+// PruneObsolete drops generated results missed by incremental analysis when
+// paths disappear or become ignored. Keep user acceptances and project rows.
+func (s *FindingsStoreImpl) PruneObsolete(root string) (int, error) {
+	if _, err := os.Stat(root); err != nil {
+		return 0, err
+	}
+	ignore, err := aideignore.New(root)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := s.ListFindings(findings.SearchOptions{Limit: -1})
+	if err != nil {
+		return 0, err
+	}
+	// Resolve paths outside the write lock, then prune only the rows inspected.
+	obsolete := make(map[string]string)
+	seen := make(map[string]bool)
+	for _, f := range rows {
+		p := f.FilePath
+		// Reviews require explicit resolution even if a file moves or becomes ignored.
+		if f.Analyzer == findings.AnalyzerReview || p == "" || p == "<project>" {
+			continue
+		}
+		if _, ok := seen[p]; !ok {
+			abs, rel, err := checkout.SourcePath(root, p)
+			if err != nil {
+				continue
+			}
+			_, statErr := os.Stat(abs)
+			drop := os.IsNotExist(statErr) || ignore.ShouldIgnoreFile(rel)
+			for dir := filepath.Dir(rel); !drop && dir != "."; dir = filepath.Dir(dir) {
+				drop = ignore.ShouldIgnoreDir(dir)
+			}
+			seen[p] = drop
+		}
+		if seen[p] {
+			obsolete[f.ID] = p
+		}
+	}
+	if len(obsolete) == 0 {
+		return 0, nil
+	}
+	return s.replaceCount(func(f *findings.Finding) bool {
+		path, ok := obsolete[f.ID]
+		return ok && !f.Accepted && f.FilePath == path
+	}, nil)
 }

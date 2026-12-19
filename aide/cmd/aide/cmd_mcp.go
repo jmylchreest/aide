@@ -53,6 +53,7 @@ type mcpBackend struct {
 // MCPServer wraps the aide store for MCP tool access.
 type MCPServer struct {
 	surveyCancel      context.CancelFunc
+	surveyWorker      *surveyRefresh
 	background        sync.WaitGroup
 	backgroundStopped bool
 	checkoutRoot      string
@@ -195,6 +196,8 @@ var mcpToolTaxonomy = map[string]struct {
 	"findings_search":  {"knowledge", "findings_search"},
 	"findings_list":    {"knowledge", "findings_list"},
 	"findings_stats":   {"knowledge", "findings_stats"},
+	"findings_report":  {"knowledge", "findings_report"},
+	"findings_resolve": {"knowledge", "findings_resolve"},
 	"findings_accept":  {"knowledge", "findings_accept"},
 	"survey_search":    {"knowledge", "survey_search"},
 	"survey_list":      {"knowledge", "survey_list"},
@@ -486,21 +489,26 @@ func (s *MCPServer) startCodeReconciler(dbPath string) {
 				res.Checked, res.Removed, res.Refreshed, res.Errors)
 		}
 
-		// Analyse what reconcile indexed, or the index heals but findings don't.
-		if len(res.Touched) == 0 {
-			return
-		}
-		runner := s.awaitFindingsRunner()
-		if runner == nil {
-			return
-		}
-		files := make(map[string]fsnotify.Op, len(res.Touched))
-		for _, p := range res.Touched {
-			files[p] = fsnotify.Write
-		}
-		mcpLog.Printf("startup reconcile: analysing %d reconciled file(s)", len(files))
-		runner.OnChanges(files)
+		s.analyseReconciled(res.Touched)
 	})
+}
+
+// A warm checkout may reuse code from another worktree, but findings are
+// checkout-local. Route primary and linked changes through the same runner.
+func (s *MCPServer) analyseReconciled(touched []string) {
+	if len(touched) == 0 {
+		return
+	}
+	runner := s.awaitFindingsRunner()
+	if runner == nil {
+		return
+	}
+	files := make(map[string]fsnotify.Op, len(touched))
+	for _, p := range touched {
+		files[p] = fsnotify.Write
+	}
+	mcpLog.Printf("startup reconcile: analysing %d reconciled file(s)", len(files))
+	runner.OnChanges(files)
 }
 
 // awaitFindingsRunner waits for startCodeWatcher to construct the findings
@@ -565,7 +573,7 @@ func (s *MCPServer) startCodeWatcher(dbPath string, cfg *mcpConfig) {
 		codeHandler := &codeIndexHandler{indexer: indexer}
 
 		// Build handler list — always include code indexer, add findings runner if store is available
-		handlers := []watcher.FileChangeHandler{codeHandler}
+		handlers := []watcher.FileChangeHandler{codeHandler, watcher.FileChangeHandlerFunc(s.noteSurveyChanges)}
 
 		// One matcher for the whole pipeline: the watcher decides what to
 		// watch with it, the analysers filter with it.
@@ -1017,27 +1025,7 @@ func (s *MCPServer) becomePrimary(dbPath string, cfg *mcpConfig) (func(), error)
 	s.codeStoreReady.Store(cs != nil)
 	close(backendReady)
 	if err = grpcServer.EnableCheckouts(s.sourceRoot(), func(scoped *grpcapi.Server, c checkout.Info) (func(), error) {
-		child := newMCPServer(&mcpBackend{store: st, codeStore: scoped.GetCodeStore(), findingsStore: scoped.GetFindingsStore(), surveyStore: scoped.GetSurveyStore()})
-		child.dbPath = dbPath
-		child.checkoutRoot = c.Root
-		child.grammarLoader = newGrammarLoader(dbPath, mcpLog)
-		child.grpcServer.Store(scoped)
-		child.codeStoreReady.Store(true)
-		if cfg.codeStoreEnabled && (isVCSRoot(c.Root) || config.Get().IndexNonVCS) {
-			indexer := NewIndexerFromStore(scoped.GetCodeStore(), child.grammarLoader, c.Root)
-			indexer.seed = scoped.SeedSource()
-			scoped.SetCodeReconciler(indexer.reconcileRPC)
-			if res, err := indexer.Reconcile(); err != nil || res.Errors > 0 {
-				indexer.Close()
-				return nil, fmt.Errorf("initial checkout reconciliation failed (%d files): %v", res.Errors, err)
-			}
-			child.startSurveyRefresh()
-		}
-		childCfg := *cfg
-		childCfg.codeStoreLazy = false
-		childCfg.codeWatchPath = ""
-		child.startCodeWatcher(dbPath, &childCfg)
-		return child.stopCodeWatcher, nil
+		return startLinkedCheckout(scoped, c, st, dbPath, cfg)
 	}); err != nil {
 		return nil, err
 	}
@@ -1053,6 +1041,9 @@ func (s *MCPServer) becomePrimary(dbPath string, cfg *mcpConfig) (func(), error)
 			case <-cleanupCtx.Done():
 				return
 			case now := <-ticker.C:
+				if err := grpcServer.CheckSearchIndexes(cleanupCtx); err != nil && cleanupCtx.Err() == nil {
+					mcpLog.Printf("search index housekeeping: %v", err)
+				}
 				if _, err := grpcServer.PruneCheckoutCaches(now); err != nil {
 					mcpLog.Printf("checkout cleanup: %v", err)
 				}
@@ -1305,6 +1296,8 @@ func mcpToolList() []*grpcapi.StatusMCPTool {
 		{Name: "findings_search", Category: "findings"},
 		{Name: "findings_list", Category: "findings"},
 		{Name: "findings_stats", Category: "findings"},
+		{Name: "findings_report", Category: "findings"},
+		{Name: "findings_resolve", Category: "findings"},
 		{Name: "findings_accept", Category: "findings"},
 		{Name: "survey_search", Category: "survey"},
 		{Name: "survey_list", Category: "survey"},
@@ -1343,4 +1336,36 @@ Environment Variables:
 The MCP server communicates over stdio using JSON-RPC protocol.
 It is typically started by Claude Code via the plugin configuration.
 `)
+}
+
+// startLinkedCheckout attaches checkout-local analysis to the primary's
+// shared memory store. Reconcile before serving the first analysis request.
+func startLinkedCheckout(scoped *grpcapi.Server, c checkout.Info, st store.Store, dbPath string, cfg *mcpConfig) (func(), error) {
+	child := newMCPServer(&mcpBackend{store: st, codeStore: scoped.GetCodeStore(), findingsStore: scoped.GetFindingsStore(), surveyStore: scoped.GetSurveyStore()})
+	child.dbPath = dbPath
+	child.checkoutRoot = c.Root
+	child.grammarLoader = newGrammarLoader(dbPath, mcpLog)
+	child.grpcServer.Store(scoped)
+	child.codeStoreReady.Store(true)
+	var touched []string
+	if cfg.codeStoreEnabled && (isVCSRoot(c.Root) || config.Get().IndexNonVCS) {
+		indexer := NewIndexerFromStore(scoped.GetCodeStore(), child.grammarLoader, c.Root)
+		indexer.seed = scoped.SeedSource()
+		scoped.SetCodeReconciler(indexer.reconcileRPC)
+		res, err := indexer.Reconcile()
+		if err != nil || res.Errors > 0 {
+			indexer.Close()
+			return nil, fmt.Errorf("initial checkout reconciliation failed (%d files): %v", res.Errors, err)
+		}
+		touched = res.Touched
+		child.startSurveyRefresh()
+	}
+	childCfg := *cfg
+	childCfg.codeStoreLazy = false
+	childCfg.codeWatchPath = ""
+	child.startCodeWatcher(dbPath, &childCfg)
+	if childCfg.codeWatch && len(touched) > 0 {
+		child.startBackground(func() { child.analyseReconciled(touched) })
+	}
+	return child.stopCodeWatcher, nil
 }

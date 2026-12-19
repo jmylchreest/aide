@@ -17,6 +17,7 @@ export interface ObserveFilters {
 export interface UseObserveEventsOptions {
   project: string | undefined;
   filters: ObserveFilters;
+  follow?: boolean;
   /** Max events held in the merged list and live buffer (newest-first). Defaults to 1000. */
   maxEvents?: number;
   /** Initial page size pulled via the unary List endpoint. Defaults to 200. */
@@ -42,6 +43,7 @@ export function useObserveEvents({
   filters,
   maxEvents = 1000,
   initialLimit = 200,
+  follow,
 }: UseObserveEventsOptions): UseObserveEventsResult {
   const { kind, name, category, session } = filters;
 
@@ -92,7 +94,8 @@ export function useObserveEvents({
   const error = initial?.key === queryKey ? initial.error : null;
 
   const [liveEvents, setLiveEvents] = useState<ObserveEventItem[]>([]);
-  const [liveTail, setLiveTail] = useState(false);
+  const [localTail, setLiveTail] = useState(false);
+  const liveTail = follow ?? localTail;
 
   // Drop live buffer on filter change — otherwise stale rows leak through.
   const lastFiltersRef = useRef("");

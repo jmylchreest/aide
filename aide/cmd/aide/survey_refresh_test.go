@@ -414,3 +414,43 @@ func TestSurveyFullRunOverlapsFileRefresh(t *testing.T) {
 		t.Fatalf("freshness: %v", lines)
 	}
 }
+
+func TestSurveyMaintenanceYieldsAndCoalesces(t *testing.T) {
+	root := t.TempDir()
+	ss, err := store.NewSurveyStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	cs, err := store.NewCodeStore(filepath.Join(root, "code.db"), filepath.Join(root, "code.bleve"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	now := time.Now()
+	m := &surveyMaintenance{store: ss}
+	q := surveyRefresh{root: root, code: cs, entries: ss, maintenance: m, lastEdit: now}
+	ctx := context.Background()
+	q.maintain(ctx, now)
+	if len(m.completed) != 0 {
+		t.Fatal("ran during edit")
+	}
+	q.maintain(ctx, now.Add(10*time.Second))
+	if len(m.completed) != 1 || m.completed[survey.AnalyzerTopology].IsZero() {
+		t.Fatal(m.completed)
+	}
+	q.maintain(ctx, now.Add(20*time.Second))
+	if len(m.completed) != 2 {
+		t.Fatal(m.completed)
+	}
+	q.lastEdit = now.Add(23 * time.Second)
+	q.lastStructure = q.lastEdit
+	q.maintain(ctx, now.Add(30*time.Second))
+	if m.completed[survey.AnalyzerModules] != now.Add(20*time.Second) {
+		t.Fatal("ignored cooldown")
+	}
+	q.maintain(ctx, now.Add(2*time.Minute))
+	if m.completed[survey.AnalyzerTopology] != now.Add(2*time.Minute) {
+		t.Fatal("missed changes")
+	}
+}

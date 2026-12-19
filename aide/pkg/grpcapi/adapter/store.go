@@ -489,8 +489,9 @@ func (g *StoreAdapter) CreateTask(t *memory.Task) error {
 	ctx, cancel := g.rpcCtx()
 	defer cancel()
 	resp, err := g.client.Task.Create(ctx, &grpcapi.TaskCreateRequest{
-		Title:       t.Title,
-		Description: t.Description,
+		Title:           t.Title,
+		Description:     t.Description,
+		ParentSessionId: t.ParentSessionID,
 	})
 	if err != nil {
 		return err

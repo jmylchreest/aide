@@ -20,6 +20,8 @@ does not replace the others automatically.
   another assistant does not update OpenCode's configuration.
 - **Standalone executable:** `aide upgrade` updates only the executable you ran.
   It does not update plugin files, npm dependencies, or existing processes.
+  Development builds and binaries under `node_modules` support `aide upgrade
+  --check` only. Rebuild the checkout or update the package through its installer.
 
 `@latest` refers to npm's distribution tag, not the newest GitHub tag. An
 unversioned package name can also resolve a local installation or cached package.

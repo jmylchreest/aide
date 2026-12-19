@@ -175,6 +175,10 @@ export function codexUsageEvent(
     row.timestamp,
   );
   const attrs = result.attrs!;
+  if (id(payload.model)) attrs.model = payload.model;
+  if (id(payload.turn_id)) attrs.turn_id = payload.turn_id;
+  const thread = object(payload.thread_token_usage);
+  if (count(thread?.total_tokens)) attrs.session_total_tokens = String(thread.total_tokens);
   for (const key of [
     "input_tokens",
     "output_tokens",

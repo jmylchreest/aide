@@ -1,3 +1,4 @@
+import { Inspector } from "../shared/Inspector";
 import { useState, useMemo } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { api } from "@/lib/api";
@@ -21,24 +22,36 @@ type SortMode = "newest" | "alpha";
 
 // Official categories — matches aide/pkg/memory/types.go constants
 const CATEGORIES = [
-  { value: "learning", label: "Learning", desc: "Technical discoveries and lessons learned" },
+  {
+    value: "learning",
+    label: "Learning",
+    desc: "Technical discoveries and lessons learned",
+  },
   { value: "decision", label: "Decision", desc: "Choices made with rationale" },
   { value: "issue", label: "Issue", desc: "Known problems and workarounds" },
   { value: "blocker", label: "Blocker", desc: "Things that stopped progress" },
-  { value: "abandoned", label: "Abandoned", desc: "Failed/rejected approaches" },
-  { value: "discovery", label: "Discovery", desc: "Shared findings across agents" },
+  {
+    value: "abandoned",
+    label: "Abandoned",
+    desc: "Failed/rejected approaches",
+  },
+  {
+    value: "discovery",
+    label: "Discovery",
+    desc: "Shared findings across agents",
+  },
 ] as const;
 
-const FILTER_OPTIONS = CATEGORIES.map((c) => ({ value: c.value, label: c.label }));
+const FILTER_OPTIONS = CATEGORIES.map((c) => ({
+  value: c.value,
+  label: c.label,
+}));
 
 // Tags automatically added to user-created memories
 const AUTO_TAGS = ["source:user", "verified:true"];
 
 // Well-known tags users can pick from
-const TAG_SUGGESTIONS = [
-  "scope:global",
-  "scope:project",
-];
+const TAG_SUGGESTIONS = ["scope:global", "scope:project"];
 
 // ULID: 26 uppercase alphanumeric characters
 const ULID_RE = /^[0-9A-Z]{26}$/;
@@ -66,12 +79,17 @@ export function MemoriesPage() {
   const isIdQuery = ULID_RE.test(query.toUpperCase());
 
   // Fetch by ID when the query is a ULID (deep link from search), otherwise list all
-  const { data: memories, loading, error, refresh } = useApi(
+  const {
+    data: memories,
+    loading,
+    error,
+    refresh,
+  } = useApi(
     () =>
       isIdQuery
         ? api.getMemory(project!, query).then((m) => (m ? [m] : []))
         : api.listMemories(project!, categoryFilter || undefined),
-    [project, categoryFilter, isIdQuery ? query : ""]
+    [project, categoryFilter, isIdQuery ? query : ""],
   );
 
   const lowerQuery = query.toLowerCase();
@@ -83,7 +101,7 @@ export function MemoriesPage() {
         !query ||
         m.content.toLowerCase().includes(lowerQuery) ||
         m.category.toLowerCase().includes(lowerQuery) ||
-        m.tags?.some((t) => t.toLowerCase().includes(lowerQuery))
+        m.tags?.some((t) => t.toLowerCase().includes(lowerQuery)),
     );
     const sorted = [...matched];
     if (sortMode === "newest") {
@@ -211,11 +229,21 @@ export function MemoriesPage() {
         right={
           <div className="flex items-center gap-1.5">
             <button
-              onClick={() => setSortMode(sortMode === "newest" ? "alpha" : "newest")}
+              onClick={() =>
+                setSortMode(sortMode === "newest" ? "alpha" : "newest")
+              }
               className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-aide-text-muted border border-aide-border rounded-sm hover:bg-aide-surface transition-colors shrink-0"
-              title={sortMode === "newest" ? "Sort: newest first" : "Sort: alphabetical"}
+              title={
+                sortMode === "newest"
+                  ? "Sort: newest first"
+                  : "Sort: alphabetical"
+              }
             >
-              {sortMode === "newest" ? <Clock className="w-3.5 h-3.5" /> : <ArrowDownAZ className="w-3.5 h-3.5" />}
+              {sortMode === "newest" ? (
+                <Clock className="w-3.5 h-3.5" />
+              ) : (
+                <ArrowDownAZ className="w-3.5 h-3.5" />
+              )}
               {sortMode === "newest" ? "Newest" : "A\u2013Z"}
             </button>
             <button
@@ -235,9 +263,24 @@ export function MemoriesPage() {
       {error && <p className="text-aide-red text-sm">{error}</p>}
 
       {filtered && filtered.length > 0 ? (
-        <div className="flex flex-col gap-2">
-          {filtered.map((m) => (
+        <Inspector
+          name="Memories"
+          items={filtered}
+          id={(m) => String(m.id)}
+          label={(m) => (
+            <>
+              <span className="line-clamp-2">{m.content}</span>
+              <span className="flex flex-wrap gap-1 mt-1">
+                <Badge label={m.category} />
+                {m.tags?.slice(0, 2).map((tag) => (
+                  <Tag key={tag} label={tag} />
+                ))}
+              </span>
+            </>
+          )}
+          detail={(m) => (
             <ExpandableCard
+              defaultExpanded
               key={m.id}
               header={
                 <>
@@ -252,7 +295,11 @@ export function MemoriesPage() {
                       copy({
                         type: "memory",
                         sourceInstance: project!,
-                        data: { category: m.category, content: m.content, tags: m.tags },
+                        data: {
+                          category: m.category,
+                          content: m.content,
+                          tags: m.tags,
+                        },
                         label: m.content.split("\n")[0].slice(0, 60),
                       });
                     }}
@@ -305,8 +352,8 @@ export function MemoriesPage() {
             >
               {m.content}
             </ExpandableCard>
-          ))}
-        </div>
+          )}
+        />
       ) : (
         !loading && (
           <div className="text-center py-12 text-aide-text-dim">

@@ -34,6 +34,7 @@ const (
 	AnalyzerSecurity   = "security"
 	AnalyzerDeadCode   = "deadcode"
 	AnalyzerTodos      = "todos"
+	AnalyzerReview     = "review" // Explicit evidence, never run by the scanner.
 )
 
 // Finding represents a single static analysis finding.

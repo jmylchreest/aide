@@ -33,7 +33,7 @@ export function useWatchSwarmTasks({
   // Reset the accumulator when filters change — otherwise stale rows from
   // the previous filter linger. Same pattern as useObserveEvents.
   const lastFilterRef = useRef("");
-  const filterKey = `${parentSession ?? ""}|${status ?? ""}`;
+  const filterKey = `${project ?? ""}|${parentSession ?? ""}|${status ?? ""}`;
   if (lastFilterRef.current !== filterKey) {
     lastFilterRef.current = filterKey;
     if (tasks.size > 0) setTasks(new Map());
@@ -98,7 +98,7 @@ export function useWatchSwarmMessages({
 }: WatchMessagesOptions): WatchMessagesResult {
   const [messages, setMessages] = useState<SwarmMessageUpdate[]>([]);
   const lastFilterRef = useRef("");
-  const filterKey = `${parentSession ?? ""}|${agent ?? ""}|${priority ?? ""}`;
+  const filterKey = `${project ?? ""}|${parentSession ?? ""}|${agent ?? ""}|${priority ?? ""}`;
   if (lastFilterRef.current !== filterKey) {
     lastFilterRef.current = filterKey;
     if (messages.length > 0) setMessages([]);
@@ -153,7 +153,7 @@ export function useWatchSwarmState({
 }: WatchStateOptions): WatchStateResult {
   const [byKey, setByKey] = useState<Map<string, SwarmStateUpdate>>(new Map());
   const lastFilterRef = useRef("");
-  const filterKey = `${agent ?? ""}|${keyPrefix ?? ""}`;
+  const filterKey = `${project ?? ""}|${agent ?? ""}|${keyPrefix ?? ""}`;
   if (lastFilterRef.current !== filterKey) {
     lastFilterRef.current = filterKey;
     if (byKey.size > 0) setByKey(new Map());

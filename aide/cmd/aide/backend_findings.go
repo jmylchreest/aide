@@ -124,12 +124,13 @@ func (b *Backend) SearchFindings(query string, opts findings.SearchOptions) ([]*
 
 	if b.useGRPC {
 		resp, err := b.grpcClient.Findings.Search(ctx, &grpcapi.FindingSearchRequest{
-			Query:    query,
-			Analyzer: opts.Analyzer,
-			Severity: opts.Severity,
-			FilePath: opts.FilePath,
-			Category: opts.Category,
-			Limit:    int32(opts.Limit),
+			Query:           query,
+			Analyzer:        opts.Analyzer,
+			Severity:        opts.Severity,
+			FilePath:        opts.FilePath,
+			Category:        opts.Category,
+			Limit:           int32(opts.Limit),
+			IncludeAccepted: opts.IncludeAccepted,
 		})
 		if err != nil {
 			return nil, err
@@ -157,11 +158,12 @@ func (b *Backend) ListFindings(opts findings.SearchOptions) ([]*findings.Finding
 
 	if b.useGRPC {
 		resp, err := b.grpcClient.Findings.List(ctx, &grpcapi.FindingListRequest{
-			Analyzer: opts.Analyzer,
-			Severity: opts.Severity,
-			FilePath: opts.FilePath,
-			Category: opts.Category,
-			Limit:    int32(opts.Limit),
+			Analyzer:        opts.Analyzer,
+			Severity:        opts.Severity,
+			FilePath:        opts.FilePath,
+			Category:        opts.Category,
+			Limit:           int32(opts.Limit),
+			IncludeAccepted: opts.IncludeAccepted,
 		})
 		if err != nil {
 			return nil, err
@@ -186,7 +188,7 @@ func (b *Backend) GetFindingsStats(opts findings.SearchOptions) (*findings.Stats
 	ctx := context.Background()
 
 	if b.useGRPC {
-		resp, err := b.grpcClient.Findings.Stats(ctx, &grpcapi.FindingStatsRequest{})
+		resp, err := b.grpcClient.Findings.Stats(ctx, &grpcapi.FindingStatsRequest{IncludeAccepted: opts.IncludeAccepted})
 		if err != nil {
 			return nil, err
 		}

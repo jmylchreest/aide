@@ -769,8 +769,12 @@ func (b *Backend) ListTasksFiltered(status, parentSessionID string) ([]*memory.T
 	if err != nil {
 		return nil, err
 	}
+	return tasksForParent(tasks, parentSessionID), nil
+}
+
+func tasksForParent(tasks []*memory.Task, parentSessionID string) []*memory.Task {
 	if parentSessionID == "" {
-		return tasks, nil
+		return tasks
 	}
 	filtered := tasks[:0]
 	for _, t := range tasks {
@@ -778,7 +782,7 @@ func (b *Backend) ListTasksFiltered(status, parentSessionID string) ([]*memory.T
 			filtered = append(filtered, t)
 		}
 	}
-	return filtered, nil
+	return filtered
 }
 
 func (b *Backend) ListTasks(status string) ([]*memory.Task, error) {

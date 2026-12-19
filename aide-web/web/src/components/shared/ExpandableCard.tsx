@@ -20,7 +20,7 @@ export function Badge({ label, variant = "accent" }: BadgeProps) {
   return (
     <span
       className={cn(
-        "text-[0.65rem] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded shrink-0",
+        "record-tag",
         badgeVariants[variant] ?? badgeVariants.accent
       )}
     >
@@ -31,7 +31,7 @@ export function Badge({ label, variant = "accent" }: BadgeProps) {
 
 export function Tag({ label }: { label: string }) {
   return (
-    <span className="text-[0.65rem] text-aide-text-dim bg-white/5 border border-white/10 px-1.5 py-0.5 rounded">
+    <span className="record-tag text-aide-text-muted bg-white/5">
       {label}
     </span>
   );
@@ -63,9 +63,9 @@ export function ExpandableCard({
   useEffect(() => {
     const el = contentRef.current;
     if (el) {
-      setOverflows(el.scrollHeight > COLLAPSED_HEIGHT);
+      setOverflows(!defaultExpanded && el.scrollHeight > COLLAPSED_HEIGHT);
     }
-  }, [children]);
+  }, [children,defaultExpanded]);
 
   return (
     <div

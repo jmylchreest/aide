@@ -28,7 +28,7 @@ export function FilterBar({
   right,
 }: FilterBarProps) {
   return (
-    <div className="flex flex-wrap items-center gap-2 mb-3">
+    <div className="filter-bar mb-3">
       <div className="relative min-w-0 flex-1 basis-full sm:basis-48">
         <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-aide-text-dim pointer-events-none" />
         <input

@@ -17,8 +17,9 @@ import (
 // ============================================================================
 
 type TaskCreateInput struct {
-	Title       string `json:"title" jsonschema:"Short title for the task (required)"`
-	Description string `json:"description,omitempty" jsonschema:"Detailed description of what the task involves"`
+	ParentSessionID string `json:"parent_session_id,omitempty" jsonschema:"Full orchestrator session ID shared by every task in this swarm. Omit for standalone project tasks."`
+	Title           string `json:"title" jsonschema:"Short title for the task (required)"`
+	Description     string `json:"description,omitempty" jsonschema:"Detailed description of what the task involves"`
 }
 
 type TaskGetInput struct {
@@ -26,7 +27,8 @@ type TaskGetInput struct {
 }
 
 type TaskListInput struct {
-	Status string `json:"status,omitempty" jsonschema:"Filter by status: pending, claimed, done, blocked. Omit for all tasks."`
+	ParentSessionID string `json:"parent_session_id,omitempty" jsonschema:"Limit results to this orchestrator session. Omit for all project tasks."`
+	Status          string `json:"status,omitempty" jsonschema:"Filter by status: pending, claimed, done, blocked. Omit for all tasks."`
 }
 
 type TaskClaimInput struct {
@@ -53,7 +55,7 @@ func (s *MCPServer) registerTaskTools() {
 		Description: `Create a new swarm task.
 
 Tasks are units of work that can be claimed by agents in swarm mode.
-New tasks start with status "pending".
+New tasks start with status "pending". For swarm work pass the orchestrator’s full session ID as parent_session_id.
 
 Returns the created task with its generated ID.`,
 	}, s.handleTaskCreate)
@@ -114,9 +116,10 @@ func (s *MCPServer) handleTaskCreate(_ context.Context, _ *mcp.CallToolRequest, 
 	}
 
 	task := &memory.Task{
-		Title:       input.Title,
-		Description: input.Description,
-		Status:      memory.TaskStatusPending,
+		ParentSessionID: strings.TrimSpace(input.ParentSessionID),
+		Title:           input.Title,
+		Description:     input.Description,
+		Status:          memory.TaskStatusPending,
 	}
 
 	if err := s.store().CreateTask(task); err != nil {
@@ -157,6 +160,7 @@ func (s *MCPServer) handleTaskList(_ context.Context, _ *mcp.CallToolRequest, in
 		return errorResult(fmt.Sprintf("list tasks failed: %v", err)), nil, nil
 	}
 
+	tasks = tasksForParent(tasks, strings.TrimSpace(input.ParentSessionID))
 	mcpLog.Printf("  found: %d tasks", len(tasks))
 
 	if len(tasks) == 0 {

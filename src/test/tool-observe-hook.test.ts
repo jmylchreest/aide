@@ -46,6 +46,7 @@ describe("tool observe hook adapter", () => {
           session_id: "s",
           agent_id: "a",
           tool_use_id: "call",
+          turn_id: "turn-1",
           tool_name: "mcp__aide__code_search",
           tool_response: response,
         }),
@@ -60,6 +61,7 @@ describe("tool observe hook adapter", () => {
           sessionId: "s",
           actorId: "a",
           invocationId: "call",
+          turnId: "turn-1",
           toolResponse: response,
         }),
       );

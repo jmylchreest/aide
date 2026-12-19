@@ -10,10 +10,17 @@
     Math.floor(Math.round(t) / 60) +
     ":" +
     String(Math.round(t) % 60).padStart(2, "0");
-  const intros = [
-    "Start with an empty repository, build a Rust service in Codex and hand it over to a teammate using OpenCode.",
-    "Join the AIDE project, trace a slow download and fix a retry bug across two Codex sessions.",
-  ];
+
+  for (const film of window.recordings.slice(tabs.length)) {
+    const a = document.createElement("a");
+    a.href = "#" + film.key;
+    a.innerHTML = "<strong></strong><time></time><span></span>";
+    a.querySelector("strong").textContent = film.title;
+    a.querySelector("time").textContent = time(film.total);
+    a.querySelector("span").textContent = film.note;
+    $(".clips").append(a);
+    tabs.push(a);
+  }
   let current,
     active = -1,
     chapterButtons = [],
@@ -49,7 +56,10 @@
   }
   function select() {
     const [key, slug] = location.hash.slice(1).split("/");
-    const idx = key === "existing" ? 1 : 0;
+    const idx = Math.max(
+      0,
+      window.recordings.findIndex((f) => f.key === key),
+    );
     const show = window.recordings[idx];
     if (current !== show) {
       current = show;
@@ -57,6 +67,7 @@
       seek = 0;
       video.pause();
       video.controls = false;
+      video.setAttribute("aria-label", show.title);
       video.poster = base + show.id + ".webp";
       video.removeAttribute("src");
       $("track").src = base + show.id + ".vtt";
@@ -67,12 +78,9 @@
       tabs.forEach((tab, i) =>
         tab.setAttribute("aria-current", i === idx ? "page" : "false"),
       );
-      $(".walk-intro").textContent = intros[idx];
+      $(".walk-intro").textContent = show.note;
       $(".walk-index span").textContent = time(show.total);
-      $(".walk-meta span").textContent =
-        "AIDE v" +
-        show.version +
-        "  ·  Live terminal and browser capture  ·  Isolated environment";
+      $(".walk-meta span").textContent = show.title;
       list.replaceChildren();
       chapterButtons = show.chapters.map(({ title, slug, start }, i) => {
         const item = document.createElement("li"),
@@ -104,6 +112,7 @@
       event.preventDefault();
       if (tab.getAttribute("aria-current") !== "page") {
         history.pushState(null, "", tab.hash);
+        if (tab.closest(".clips")) root.scrollIntoView();
         select();
       }
       start();
@@ -116,8 +125,12 @@
     event.preventDefault();
     const link = event.currentTarget;
     history.replaceState(null, "", link.hash);
+    if (!navigator.clipboard) {
+      link.textContent = "Link in address bar";
+      return;
+    }
     navigator.clipboard
-      ?.writeText(link.href)
+      .writeText(link.href)
       .then(() => {
         link.textContent = "Link copied";
         setTimeout(() => {

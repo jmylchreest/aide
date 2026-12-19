@@ -560,6 +560,13 @@ func (idx *Indexer) reconcile(ctx context.Context) (res ReconcileResult, err err
 		}
 	}()
 
+	// Unchanged files will be skipped by the source scan even if their search
+	// documents disappeared. Repair the search layer before incremental writes.
+	if checker, ok := idx.store.(interface{ CheckSearchIndex() error }); ok {
+		if err := checker.CheckSearchIndex(); err != nil {
+			return res, fmt.Errorf("check code search: %w", err)
+		}
+	}
 	ignore, err := aideignore.New(idx.rootDir)
 	if err != nil {
 		return res, fmt.Errorf("load ignore rules before orphan sweep: %w", err)

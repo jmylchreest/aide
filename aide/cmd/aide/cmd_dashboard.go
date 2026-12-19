@@ -203,6 +203,13 @@ func readDashboardDevPath(pointer string) (string, error) {
 		return "", fmt.Errorf("invalid dashboard dev path in %s; re-run aide-dev-toggle.sh dev or prod", pointer)
 	}
 	info, err := os.Stat(path)
+	// A deleted checkout cannot supply the build. A live checkout missing its
+	// binary still needs a rebuild, so do not silently run a different version.
+	if errors.Is(err, os.ErrNotExist) && filepath.Base(filepath.Dir(path)) == "bin" && (filepath.Base(path) == "aide-web" || filepath.Base(path) == "aide-web.exe") {
+		if _, rootErr := os.Stat(filepath.Dir(filepath.Dir(path))); errors.Is(rootErr, os.ErrNotExist) {
+			return "", nil
+		}
+	}
 	if err != nil || info.IsDir() {
 		return "", fmt.Errorf("dashboard dev build missing at %s; re-run aide-dev-toggle.sh dev or prod", path)
 	}

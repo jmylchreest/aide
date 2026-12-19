@@ -1,0 +1,138 @@
+.symbol-flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.4fr);
+  align-items: center;
+  margin: 44px 0;
+  font-size: 13px;
+}
+.symbol-branches {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) 20%;
+  --edge: #7cdcc4;
+  color: var(--edge);
+}
+.symbol-branches.outgoing {
+  grid-template-columns: 20% minmax(0, 1fr);
+  --edge: #c6abf2;
+}
+.outgoing .symbol-edges {
+  grid-area: 1 / 1;
+}
+.outgoing .symbol-nodes {
+  grid-area: 1 / 2;
+}
+.symbol-nodes {
+  position: relative;
+  min-width: 0;
+}
+.symbol-caption,
+.symbol-pages {
+  position: absolute;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  line-height: 1.1;
+}
+.symbol-caption {
+  bottom: calc(100% + 6px);
+  font-size: 12px;
+}
+.symbol-pages {
+  top: calc(100% + 4px);
+}
+.symbol-pages button {
+  padding: 4px;
+  border-radius: 5px;
+  background: #201c19;
+}
+.symbol-pages button:disabled {
+  opacity: 0.3;
+}
+.symbol-edges {
+  width: 100%;
+  fill: currentColor;
+  pointer-events: none;
+}
+.symbol-edges path {
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.4;
+  opacity: 0.55;
+}
+.symbol-edges .tracing {
+  opacity: 1;
+  stroke-width: 2.25;
+}
+.symbol-node {
+  display: flex;
+  align-items: center;
+}
+.symbol-nodes :is(b, small, span) {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.symbol-nodes small {
+  color: #cbbbad;
+  font-size: 11px;
+}
+.symbol-node :is(button, span),
+.symbol-root {
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #201c19;
+  line-height: 15px;
+  color: #fff4de;
+}
+.symbol-root {
+  background: #403128;
+  color: #ffad7a;
+  text-align: center;
+  font-weight: 600;
+  padding: 10px 4px;
+  overflow-wrap: anywhere;
+}
+.symbol-branches button:is(:hover, :focus-visible) {
+  color: var(--edge);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .symbol-edges path {
+    animation: draw-edge 0.55s ease-out;
+    stroke-dasharray: 320;
+  }
+  .symbol-edges path.tracing {
+    stroke-dasharray: 5 4;
+    animation: trace-edge 0.75s linear 2;
+  }
+  @keyframes draw-edge {
+    from {
+      stroke-dashoffset: 320;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+  @keyframes trace-edge {
+    to {
+      stroke-dashoffset: -36;
+    }
+  }
+}
+@media (max-width: 600px) {
+  .symbol-flow {
+    font-size: 11px;
+  }
+  .symbol-caption {
+    font-size: 11px;
+  }
+  .symbol-nodes small {
+    font-size: 10px;
+  }
+}

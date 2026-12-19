@@ -16,6 +16,8 @@ type FindingItem struct {
 	FilePath string `json:"file_path"`
 	Line     int    `json:"line"`
 	Title    string `json:"title"`
+	Evidence string `json:"evidence,omitempty"`
+	Decision string `json:"decision,omitempty"`
 	Accepted bool   `json:"accepted"`
 }
 
@@ -28,24 +30,27 @@ type ListFindingsOutput struct {
 
 // APIListFindings returns findings for an instance as JSON.
 func (h *Handler) APIListFindings(ctx context.Context, input *struct {
-	Project  string `path:"project"`
-	Analyzer string `query:"analyzer"`
-	Severity string `query:"severity"`
-	Limit    int    `query:"limit" minimum:"1" maximum:"500" default:"100"`
+	Project         string `path:"project"`
+	IncludeAccepted bool   `query:"include_accepted"`
+	Analyzer        string `query:"analyzer"`
+	Severity        string `query:"severity"`
+	Limit           int    `query:"limit" minimum:"1" maximum:"500" default:"100"`
 }) (*ListFindingsOutput, error) {
-	inst := h.findInstance(input.Project)
-	if inst == nil {
-		return nil, huma.Error404NotFound("instance not found")
+	inst, release, scopeErr := h.analysisInstance(input.Project)
+	if scopeErr != nil {
+		return nil, scopeErr
 	}
+	defer release()
 	fs := inst.FindingsStore()
 	if fs == nil {
 		return nil, huma.Error503ServiceUnavailable("instance not connected")
 	}
 
 	findingsList, err := fs.ListFindings(findings.SearchOptions{
-		Analyzer: input.Analyzer,
-		Severity: input.Severity,
-		Limit:    input.Limit,
+		IncludeAccepted: input.IncludeAccepted,
+		Analyzer:        input.Analyzer,
+		Severity:        input.Severity,
+		Limit:           input.Limit,
 	})
 	if err != nil {
 		return nil, err
@@ -53,7 +58,7 @@ func (h *Handler) APIListFindings(ctx context.Context, input *struct {
 
 	out := &ListFindingsOutput{}
 	for _, f := range findingsList {
-		out.Body.Findings = append(out.Body.Findings, FindingItem{
+		item := FindingItem{
 			ID:       f.ID,
 			Analyzer: f.Analyzer,
 			Severity: f.Severity,
@@ -62,7 +67,12 @@ func (h *Handler) APIListFindings(ctx context.Context, input *struct {
 			Line:     f.Line,
 			Title:    f.Title,
 			Accepted: f.Accepted,
-		})
+		}
+		if f.Analyzer == findings.AnalyzerReview {
+			item.Evidence = f.Detail
+			item.Decision = f.Metadata["decision"]
+		}
+		out.Body.Findings = append(out.Body.Findings, item)
 	}
 	return out, nil
 }
@@ -74,10 +84,11 @@ func (h *Handler) APIAcceptFindings(ctx context.Context, input *struct {
 		IDs []string `json:"ids" required:"true"`
 	}
 }) (*struct{}, error) {
-	inst := h.findInstance(input.Project)
-	if inst == nil {
-		return nil, huma.Error404NotFound("instance not found")
+	inst, release, scopeErr := h.analysisInstance(input.Project)
+	if scopeErr != nil {
+		return nil, scopeErr
 	}
+	defer release()
 	fs := inst.FindingsStore()
 	if fs == nil {
 		return nil, huma.Error503ServiceUnavailable("instance not connected")

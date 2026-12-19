@@ -30,14 +30,16 @@ type refreshEntryStore interface {
 // One worker per checkout. Indexing only enqueues a path; the worker reads
 // the latest committed index rows after yielding to foreground work.
 type surveyRefresh struct {
-	root     string
-	code     store.CodeIndexStore
-	entries  refreshEntryStore
-	mu       sync.Mutex
-	lastEdit time.Time
-	pending  map[string]bool
-	paths    []string
-	wake     chan struct{}
+	root          string
+	code          store.CodeIndexStore
+	entries       refreshEntryStore
+	mu            sync.Mutex
+	lastEdit      time.Time
+	lastStructure time.Time
+	pending       map[string]bool
+	paths         []string
+	wake          chan struct{}
+	maintenance   *surveyMaintenance
 }
 
 func (s *MCPServer) startSurveyRefresh() {
@@ -48,7 +50,8 @@ func (s *MCPServer) startSurveyRefresh() {
 	}
 	q := &surveyRefresh{
 		root: s.sourceRoot(), code: cs, entries: entries,
-		pending: make(map[string]bool), wake: make(chan struct{}, 1),
+		maintenance: &surveyMaintenance{store: entries, findings: s.findingsStore()},
+		pending:     make(map[string]bool), wake: make(chan struct{}, 1),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.unifiedWatcherMu.Lock()
@@ -58,6 +61,7 @@ func (s *MCPServer) startSurveyRefresh() {
 		return
 	}
 	s.surveyCancel = cancel
+	s.surveyWorker = q
 	s.background.Add(1)
 	s.unifiedWatcherMu.Unlock()
 	go func() {
@@ -69,6 +73,9 @@ func (s *MCPServer) startSurveyRefresh() {
 }
 
 func (q *surveyRefresh) enqueue(path string) {
+	q.mu.Lock()
+	q.lastEdit = time.Now()
+	q.mu.Unlock()
 	if path == "" {
 		q.add("", true)
 		return
@@ -143,11 +150,16 @@ func (q *surveyRefresh) inventory(ctx context.Context) error {
 
 func (q *surveyRefresh) run(ctx context.Context) {
 	q.add("", false)
+	tick := time.NewTicker(10 * time.Second)
+	defer tick.Stop()
 	backoff := surveyQuietPeriod
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case now := <-tick.C:
+			q.maintain(ctx, now)
+			continue
 		case <-q.wake:
 		}
 		for {

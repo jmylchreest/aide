@@ -1,3 +1,4 @@
+import { stageDemos } from "./preview/demos/stage";
 import { execFileSync } from "node:child_process";
 import {
   cpSync,
@@ -70,6 +71,7 @@ function stage(file: string, target: string) {
 }
 const prismFiles = [
   "prism.js",
+  "wordmark.js",
   "prism.css",
   "aide-dots.json",
   ...(preview ? ["marks.js", "marks.css"] : []),
@@ -80,7 +82,8 @@ function stageThemes() {
       cwd: source,
       onlyFiles: true,
     }))
-      stage(source + "/" + file, destination + "/" + file);
+      if (!/^demo-\d+\.(webp|mp4|vtt)$/.test(file))
+        stage(source + "/" + file, destination + "/" + file);
   }
   stage(font, destination + "/AIDEDotsSquare-Regular.woff2");
   stage(
@@ -97,6 +100,7 @@ function stageThemes() {
     stage("../contrib/fonts/" + file, destination + "/" + file);
 }
 stageThemes();
+const demoAssets = await stageDemos(destination);
 site.theme = theme;
 site.documentation.versions = editions;
 writeFileSync(root + "/colophon.yaml", Bun.YAML.stringify(config, null, 2));
@@ -382,7 +386,7 @@ if (!preview) {
       throw Error("Preview asset in published output: " + file);
 }
 for (const file of ["demos/index.html", "recordings.js", "demos.js", "demos.css",
-  ...["demo-1", "demo-2"].flatMap(id => ["mp4", "webp", "vtt"].map(ext => id + "." + ext)),
+  ...demoAssets,
 ]) {
   if (!existsSync(output + "/" + file)) throw Error("Missing demo asset " + file);
 }
