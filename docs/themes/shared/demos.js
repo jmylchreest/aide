@@ -80,10 +80,7 @@
       );
       $(".walk-intro").textContent = show.note;
       $(".walk-index span").textContent = time(show.total);
-      $(".walk-meta span").textContent =
-        show.key === "swarm"
-          ? "Swarm · Replay of two concurrent Codex sessions"
-          : show.title;
+      $(".walk-meta span").textContent = show.title;
       list.replaceChildren();
       chapterButtons = show.chapters.map(({ title, slug, start }, i) => {
         const item = document.createElement("li"),
