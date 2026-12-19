@@ -60,6 +60,28 @@ describe("Codex dev toggle", () => {
 
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+  it("keeps deletions in user-owned MCP fields when restoring production", () => {
+    const original = {
+      command: "aide-plugin",
+      args: ["mcp"],
+      env: { AIDE_PLUGIN_ROOT: "/release", REMOVE: "old" },
+      startup_timeout_sec: 30,
+    };
+    writeConfig({ mcp_servers: { aide: original } });
+    switchCodexDev(paths, "dev");
+    const config = readConfig();
+    delete config.mcp_servers.aide.env.REMOVE;
+    delete config.mcp_servers.aide.startup_timeout_sec;
+    config.mcp_servers.aide.env.NEW = "keep";
+    writeConfig(config);
+    switchCodexDev(paths, "prod");
+    expect(readConfig().mcp_servers.aide).toEqual({
+      command: original.command,
+      args: original.args,
+      env: { AIDE_PLUGIN_ROOT: "/release", NEW: "keep" },
+    });
+  });
+
   it("keeps a newer release registration when reverting after the dev checkout was deleted", () => {
     const releaseA = {
       command: "bunx",
@@ -595,7 +617,11 @@ describe("Codex dev toggle", () => {
           aide: {
             command: "bun",
             args: [join(paths.repo, "bin", "aide-wrapper.ts"), "mcp"],
-            env: { AIDE_PLUGIN_ROOT: paths.repo, CUSTOM: "keep" },
+            env: {
+              AIDE_PLUGIN_ROOT: paths.repo,
+              CLAUDE_PLUGIN_ROOT: paths.repo,
+              CUSTOM: "keep",
+            },
           },
         },
       });

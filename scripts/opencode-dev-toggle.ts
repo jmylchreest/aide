@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { pluginSpec, readConfig } from "../src/cli/config.js";
 import { sameLocalFile, writeSetting } from "../src/cli/dev-settings.js";
@@ -37,7 +37,7 @@ export function openCodeToggle(
   )
     throw new Error("Invalid AIDE development snapshot: " + file);
   const owner = saved.repo;
-  if (existsSync(owner) && !sameLocalFile(owner, repo))
+  if (statSync(owner, { throwIfNoEntry: false }) && !sameLocalFile(owner, repo))
     throw new Error("OpenCode dev mode belongs to " + owner);
   const config = readConfig(path);
   const source = (root: string) => join(root, "src", "opencode", "index.ts");

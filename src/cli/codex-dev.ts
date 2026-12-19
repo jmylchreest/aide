@@ -389,17 +389,29 @@ export function switchCodexDev(
   config.mcp_servers ??= {};
   const currentMcp = config.mcp_servers.aide;
   if (currentMcp && isLocalMcp(currentMcp, ownerPaths)) {
-    const { env, enabled, ...other } = currentMcp;
-    delete other.command;
-    delete other.args;
-    const userEnv = { ...env };
-    if (sameLocalFile(userEnv.AIDE_PLUGIN_ROOT, ownerPaths.repo))
-      delete userEnv.AIDE_PLUGIN_ROOT;
-    const { env: savedEnv, ...saved } = state.mcp ?? {};
-    const restored = { ...saved, ...other };
-    if (enabled === false && state.mcp) restored.enabled = false;
-    const restoredEnv = { ...savedEnv, ...userEnv };
-    if (Object.keys(restoredEnv).length) restored.env = restoredEnv;
+    // Only restore fields the toggle replaced. Merging the whole snapshot
+    // would bring back settings and environment variables the user removed.
+    const restored = { ...currentMcp };
+    const saved = state.mcp ?? {};
+    for (const key of ["command", "args", "url", "enabled"]) {
+      if (key === "enabled" && currentMcp.enabled !== true) continue;
+      if (saved[key] === undefined) delete restored[key];
+      else restored[key] = saved[key];
+    }
+    const env = { ...currentMcp.env };
+    if (sameLocalFile(env.AIDE_PLUGIN_ROOT, ownerPaths.repo)) {
+      if (saved.env?.AIDE_PLUGIN_ROOT === undefined)
+        delete env.AIDE_PLUGIN_ROOT;
+      else env.AIDE_PLUGIN_ROOT = saved.env.AIDE_PLUGIN_ROOT;
+    }
+    // Pre-toggle installs could also point Claude's root at the checkout.
+    if (
+      saved.env?.CLAUDE_PLUGIN_ROOT === undefined &&
+      sameLocalFile(env.CLAUDE_PLUGIN_ROOT, ownerPaths.repo)
+    )
+      delete env.CLAUDE_PLUGIN_ROOT;
+    if (Object.keys(env).length) restored.env = env;
+    else delete restored.env;
     if (state.mcp) config.mcp_servers.aide = restored;
     else delete config.mcp_servers.aide;
   }
