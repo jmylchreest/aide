@@ -18,12 +18,28 @@ function install(home, profile, version) {
     profile === join(home, ".codex") &&
       !fs.existsSync(join(profile, "hooks.json")),
   );
-  execFileSync(
-    "bunx",
-    ["-y", plugin(version), "install", "--platform", "codex"],
-    { env, cwd: home, timeout: 90000, stdio: "pipe" },
-  );
+  const source = process.env.AIDE_SOURCE;
   const path = join(profile, "hooks.json");
+  let prefix = "bunx -y @jmylchreest/aide-plugin hook";
+  if (source) {
+    assert(
+      /^\/[A-Za-z0-9_./-]+$/.test(source),
+      "Expected an absolute source path without shell metacharacters",
+    );
+    prefix = "bun " + join(source, "src", "cli", "index.ts") + " hook";
+    const { generateHooksJson } = require(
+      join(source, "dist/cli/codex-config.js"),
+    );
+    fs.cpSync(join(source, "skills"), join(profile, "skills"), {
+      recursive: true,
+    });
+    fs.writeFileSync(path, JSON.stringify(generateHooksJson(prefix)));
+  } else
+    execFileSync(
+      "bunx",
+      ["-y", plugin(version), "install", "--platform", "codex"],
+      { env, cwd: home, timeout: 90000, stdio: "pipe" },
+    );
   const manifest = JSON.parse(fs.readFileSync(path));
   const allowed = new Set(
     "session-start usage-catchup subagent-tracker pre-compact post-compact skill-injector tool-tracker write-guard pre-tool-enforcer context-guard search-enrichment tool-observe hud-updater comment-checker context-pruning persistence session-summary agent-cleanup session-end".split(
@@ -37,7 +53,7 @@ function install(home, profile, version) {
       assert(
         allowed.has(name) &&
           hook.type === "command" &&
-          hook.command === "bunx -y @jmylchreest/aide-plugin hook " + name,
+          hook.command === prefix + " " + name,
         "Unexpected AIDE hook",
       );
       hook.command = "bunx -y " + plugin(version) + " hook " + name;

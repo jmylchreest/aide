@@ -96,39 +96,26 @@ module.exports = async function film(
         .getByText("v" + version, { exact: true })
         .first()
         .waitFor({ timeout: 5000 });
-      if (filter)
+      await page.locator("h2").first().waitFor({ timeout: 12000 });
+      await page
+        .getByText("Loading...", { exact: true })
+        .first()
+        .waitFor({ state: "hidden" });
+      if (filter) {
         await page
-          .getByPlaceholder(/^Filter/)
+          .getByPlaceholder(/^(Filter|Search topics)/)
           .first()
           .fill(filter, { timeout: 5000 });
-      await page
-        .getByText(filter || repoName, { exact: false })
-        .first()
-        .waitFor({ timeout: 5000 });
-      await page.waitForTimeout(450);
-      if (
-        !(await page.locator("body").innerText()).includes(filter || repoName)
-      )
-        throw Error(
-          "Unexpected dashboard page: " +
-            (await page.locator("body").innerText()).slice(0, 500),
-        );
-      if (repoName === "aide" && route.endsWith("/code")) {
-        const search = page.getByPlaceholder(/^Filter symbols/);
-        if (await search.count()) {
-          await search.fill("retry.go");
-          await page.waitForTimeout(300);
-          if (
-            !(
-              await page
-                .locator("tbody")
-                .innerText()
-                .catch(() => "")
-            ).includes("retry.go")
-          )
-            await search.fill("");
-        }
+        await page
+          .getByText(filter, { exact: false })
+          .filter({ visible: true })
+          .first()
+          .waitFor({ timeout: 6000 });
       }
+      await page.waitForTimeout(650);
+      const body = await page.locator("body").innerText();
+      if (/failed to (load|fetch)|instance not found/i.test(body))
+        throw Error("Dashboard unavailable");
       if (
         shots &&
         !recording &&

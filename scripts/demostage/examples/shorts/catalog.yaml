@@ -7,10 +7,10 @@ recall:
         - view: go-tests
           title: Can the first wait exceed 100 ms?
         - view: decisions
-          startsWith: We’ve decided the limit applies from the first
+          startsWith: We’ve decided to cap just the first
       evidence:
         goal: The named test fails on the first retry.
-        rightIncludes: "FAIL: TestClient_FirstRetryRespectsMaxDelay"
+        rightIncludes: "FAIL: TestFirstRetryBudget"
     - title: Starting a fresh chat
       select:
         - view: injections
@@ -23,7 +23,7 @@ recall:
           title: Does the same test pass now?
       evidence:
         goal: The named test passes after the fix.
-        rightIncludes: "PASS: TestClient_FirstRetryRespectsMaxDelay"
+        rightIncludes: "PASS: TestFirstRetryBudget"
 handoff:
   source: live-new
   name: From Codex to OpenCode
@@ -40,7 +40,6 @@ handoff:
       select:
         - view: guest
         - view: guest-injections
-          takeaway: Let’s see what the project notes say.
       evidence:
         goal: The guest terminal shows a successful git clone of hello-aide.
       turns:
@@ -60,7 +59,7 @@ callers:
     - title: Who else uses that code?
       select:
         - view: code
-          startsWith: It seems worse when the server’s busy. Where do
+          startsWith: Who else relies on that retry code
       evidence:
         goal: The answer identifies another user of the shared retry code.
 memory:
@@ -114,7 +113,7 @@ review:
     - title: What changed?
       select:
         - view: findings
-          startsWith: Can you fix any real issues? Try a bad login
+          startsWith: Can we fix what’s real and test
       evidence:
         goal: The follow-up confirms changes and gives the scan result.
 standards:
@@ -139,3 +138,28 @@ standards:
           startsWith: Could you give this a quick code review?
       evidence:
         goal: A concrete issue emerges in the code review. Quote part of the finding.
+
+explore:
+  source: live-explore
+  name: Where do I start?
+  chapters:
+    - title: I’ve just joined the project
+      select:
+        - view: survey
+          startsWith: Can you help me get familiar
+    - title: Do we support Windows?
+      select:
+        - view: decisions
+          startsWith: Anything the team’s agreed
+retry:
+  source: live-explore
+  name: Who else uses this code?
+  chapters:
+    - title: Why does the download stall?
+      select:
+        - view: code
+          startsWith: I’ve got a problem with a grammar download
+    - title: Who else uses this code?
+      select:
+        - view: code
+          startsWith: It seems worse when the server’s busy

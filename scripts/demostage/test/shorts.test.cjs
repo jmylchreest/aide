@@ -11,6 +11,14 @@ for (const [key, clip] of Object.entries(catalog)) {
     const plan = scenario(clip);
     assert.equal(plan.capture.command, undefined);
     assert.deepEqual(plan.director.checkpoints, {});
+    if (!plan.slides) {
+      assert.ok(
+        plan.scenes.every(
+          (s) => s.layout.flat().length === 1 && !s.recap && !s.aside,
+        ),
+      );
+      return;
+    }
     assert.deepEqual(
       plan.slides.intro.components[1].items.map((item) => item.evidence),
       clip.chapters.map((c) => c.evidence),

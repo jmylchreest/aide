@@ -62,7 +62,7 @@ capture:
   labels:
     default: { left: Codex CLI / aide }
     go-tests: { right: Go tests / pkg/httputil }
-    busy: { right: v0.2.5 / local server test }
+    busy: { right: AIDE / local server test }
     survey: { right: aide-web / survey }
     decisions: { right: aide-web / decisions }
     injections: { right: aide-web / injections }
@@ -77,7 +77,7 @@ slides:
         text: Why is my grammar download stuck?
         size: 52
       - type: text
-        text: I’m new to AIDE. Let’s trace a slow download in v0.2.5, then see if a fresh chat can pick up the fix.
+        text: I’m new to AIDE. Let’s trace a slow download on main, then see if a fresh chat can pick up the fix.
         size: 36
   investigation:
     components:
@@ -94,17 +94,17 @@ slides:
               goal: Describe the retry delay mechanism used on busy servers. Exclude the custom 100 ms regression test.
               anchor: backoff
           - question: What if we set a 100 ms cap in a test?
-            answer: The first wait can exceed it. The downloader normally uses a higher limit.
+            answer: The default first wait can reach 500 ms. We want to try 100 ms.
             after: 03-reproduce
             evidence:
-              goal: "The named regression test fails because the initial delay exceeds the configured limit. Explain the relation without quoting a measured time."
-              rightIncludes: "FAIL: TestClient_FirstRetryRespectsMaxDelay"
+              goal: "The named regression test fails because the initial delay exceeds the proposed budget. Explain the relation without quoting a measured time."
+              rightIncludes: "FAIL: TestFirstRetryBudget"
           - question: What does the fix change?
-            answer: The cap applies from the first retry. Jitter and the retry count stay the same.
+            answer: Only the first retry gets a tighter cap. Later waits and jitter stay the same.
             after: 05-verify
             evidence:
               goal: "The regression test passes. In one short sentence explain when the cap now applies."
-              rightIncludes: "PASS: TestClient_FirstRetryRespectsMaxDelay"
+              rightIncludes: "PASS: TestFirstRetryBudget"
 scenes:
   - title: Where do I start?
     chapter: 01-survey

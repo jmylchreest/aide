@@ -125,13 +125,15 @@ function parse(yaml) {
       if (
         !scene.chapter ||
         !plan.capture ||
-        tracks.length !== 2 ||
-        ids.length !== 2 ||
+        tracks.length !== ids.length ||
+        ![1, 2].includes(ids.length) ||
         scene.steps.length
       )
         throw Error(
-          "A captured chapter needs exactly two track panes and no manual steps",
+          "A captured chapter needs one or two track panes and no manual steps",
         );
+      if (ids.length === 1 && (scene.aside || scene.recap))
+        throw Error("Side panels need a second track");
       if (scene.aside && !Object.hasOwn(plan.slides || {}, scene.aside))
         throw Error("Unknown aside slide");
     }

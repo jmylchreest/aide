@@ -106,7 +106,7 @@ Run `npm run create-demo-2` from this directory, then [watch the second walkthro
 
 Use the same terminal, browser and Codex setup as Demo 1 with Go 1.27.5 or newer. This scenario needs neither Rust nor an OpenRouter key.
 
-Choose the source in [demos/existing-project/config.json](demos/existing-project/config.json). The default tag and commit pin the pre-fix version of AIDE so the retry bug is reproducible. To follow the local main branch, keep `repository`, set `ref` to `main` and remove `commit`. You can also set `ref` to a local release tag such as `v0.2.5` or a full 40-character commit ID. The optional `commit` field checks that the chosen ref resolves to the expected commit.
+Choose the source in [demos/existing-project/config.json](demos/existing-project/config.json). The recorded commit already respects configured limits. We propose a shorter default for the first wait and test it in the clone. To follow the local main branch, keep `repository`, set `ref` to `main` and remove `commit`. You can also set `ref` to a local release tag such as `v0.2.5` or a full 40-character commit ID. The optional `commit` field checks that the chosen ref resolves to the expected commit.
 
 The recorder reads local Git history without fetching from GitHub or changing your checkout. It records the resolved revision in `instance.json` and checks for the bug before the first prompt. A revision that already contains the fix stops the scenario. The running AIDE tools still use the latest stable release unless you set `AIDE_RELEASE`.
 
@@ -172,3 +172,14 @@ node opencode.cjs
 The check makes a small paid OpenRouter request using GLM 5.3 Flash and verifies two AIDE tool calls and both timings. The second command opens an interactive session. Try asking “Why does the eighth call time out? What did we agree should happen next?”
 
 Each run builds a disposable Git repository from the finished Rust fixture, the two blueprints and the nine decisions from the scripted rehearsal. The launcher exports decisions, clones into a separate home and lets the OpenCode plugin initialise the AIDE session. It checks every shared topic and the nine project answers. OpenCode uses a standalone server with only the AIDE decision lookup and list tools allowed through MCP. The launcher removes the temporary homes and downloaded release on exit. Your regular OpenCode profile stays untouched.
+## Recording the daily report
+
+The December edition used AIDE commit `01ff506`. For source builds set `AIDE_SOURCE` to the absolute path of that trusted, built checkout and `AIDE_RELEASE` to its bin folder (including version). The hooks use the checkout's generated Codex config and skills, and OpenCode loads its local plugin. Without AIDE_SOURCE, standard recordings use the published plugin.
+
+Run `node scripts/hello-aide/swarm-capture.cjs` from the demo branch with CHROME and an existing private OUT directory. This runs the real Codex CLI using your login, two workers and the AIDE Swarm skill. It consumes model usage. The temporary profile approves selected local AIDE tools and uses workspace-write with network access. It never answers shell approval prompts. Stop capture by creating a file named `stop` in the printed temporary home. Inspect the trace for incomplete work and remove that home once you have checked the bundle.
+
+The recorder observes the work. It does not assign tasks, create worker branches, publish integration state or merge changes. Inspect the session and project views separately. A task without parent_session can appear only in the project view. Confirm both worker tips are ancestors of the target. For orders.csv expect four accepted orders, two rejects, GBP 100 and EUR 45 net.
+
+The reviewed edit uses `scripts/demostage/examples/daily-report.yaml` and `daily-edit.cjs`. Frame numbers, crops and captions are specific to that take. For a new run, inspect trace.jsonl, capture Git and test output in proof.png, check the Integration screenshot and change the selections before rendering. The reviewed edition used a wider screenshot of the session for the integration crop. Keep raw material private.
+
+To package this edition run `python3 scripts/hello-aide/edition.py REVIEW PREVIOUS OUTPUT DOCS` with the approved MP4/VTT pairs, extracted prior release, output folder and site docs directory respectively. This updates the manifest and prints the archive digest. Review the captions and chapter names for any changed take before release.

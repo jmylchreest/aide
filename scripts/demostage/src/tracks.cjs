@@ -42,14 +42,20 @@ async function playChapter(ctx) {
     const prompt = reading ? frames[reading.submitted - 1] : null;
     const latest = {
       left: frames.at(-1).left,
-      right: frames.findLast((f) => f.right)?.right ?? state.image,
+      right: right
+        ? (frames.findLast((f) => f.right)?.right ?? state.image)
+        : undefined,
     };
     const previous = { left: prompt?.left ?? state.left, right: state.image };
     const words =
       typeof pacing.output === "object"
         ? visibleWords(previous, latest, recognize)
         : undefined;
-    const timed = pacedFrames(shot, pacing, words);
+    const timed = pacedFrames(
+      shot,
+      right || !pacing ? pacing : { ...pacing, revealDelay: 0 },
+      words,
+    );
     timings.push({
       turn: index + 1,
       view: shot.view,
@@ -61,8 +67,8 @@ async function playChapter(ctx) {
     });
     state.left = latest.left;
     for (const frame of timed) {
-      const changed = frame.right && state.view !== shot.view;
-      if (frame.right) {
+      const changed = right && frame.right && state.view !== shot.view;
+      if (right && frame.right) {
         state.image = frame.right;
         state.label = names.right;
         state.view = shot.view;
@@ -71,12 +77,12 @@ async function playChapter(ctx) {
       if (dirty || changed) {
         await screen.describe(shot.takeaway, {
           [left]: names.left,
-          [right]: secondary ? null : state.label,
+          ...(right ? { [right]: secondary ? null : state.label } : {}),
         });
         dirty = false;
       }
       const images = { ["pane-" + left]: take.image(frame.left) };
-      if (first || frame.right)
+      if (right && (first || frame.right))
         images["pane-" + right] = secondary || take.image(state.image);
       target += Math.max(1, frame.seconds * fps);
       const ticks = Math.max(1, Math.round(target) - held);

@@ -205,9 +205,11 @@ function configure(home, aide) {
   const config = {
     model,
     plugin: [
-      require("./hooks.cjs").plugin(
-        fs.readFileSync(join(aide, "..", "version"), "utf8").trim(),
-      ),
+      process.env.AIDE_SOURCE
+        ? join(process.env.AIDE_SOURCE, "packages", "opencode-plugin")
+        : require("./hooks.cjs").plugin(
+            fs.readFileSync(join(aide, "..", "version"), "utf8").trim(),
+          ),
     ],
     small_model: model,
     enabled_providers: ["openrouter"],

@@ -1,0 +1,63 @@
+version: 1
+branding: aide
+name: Two workers, one daily report
+output:
+  width: 1920
+  height: 1080
+  fps: 24
+theme:
+  background: "#1e1c1b"
+  surface: "#322e2a"
+  mono: Red Hat Mono
+capture:
+  name: daily-report
+  labels:
+    default:
+      left: Codex CLI   /   orders
+    pair:
+      left: Codex CLI   /   orders
+      right: AIDE Web   /   Swarm
+    web:
+      left: AIDE Web   /   Worker lanes
+    integration:
+      left: AIDE Web   /   Integration
+    proof:
+      left: Git   /   feature/daily-report
+panes:
+  cli: track
+  dashboard: track
+scenes:
+  - title: Can we trust today’s numbers?
+    chapter: 01-flow
+    layout:
+      - - cli
+    transition: fade
+    steps: []
+  - title: Two workers, two worktrees
+    chapter: 02-flow
+    layout:
+      - - cli
+        - dashboard
+    transition: fade
+    steps: []
+    columns:
+      - 2
+      - 1
+  - title: Who’s ready first?
+    chapter: 03-flow
+    layout:
+      - - dashboard
+    transition: fade
+    steps: []
+  - title: What made it onto the branch?
+    chapter: 04-flow
+    layout:
+      - - dashboard
+    transition: fade
+    steps: []
+  - title: The daily report
+    chapter: 05-flow
+    layout:
+      - - cli
+    transition: fade
+    steps: []

@@ -4,7 +4,6 @@ const fs = require("node:fs");
 const { join } = require("node:path");
 const pkg = "aide/pkg/httputil";
 // Overlay the same independent test on both revisions, outside the working tree.
-// A one-nanosecond ceiling makes the original bug observable without a slow sleep.
 function check(home, env, original) {
   const cwd = join(home, "aide", pkg);
   const probe = join(home, "ceiling_test.go");
@@ -15,10 +14,10 @@ function check(home, env, original) {
       "package httputil",
       'import ("testing"; "time")',
       "func TestDemoDelayBound(t *testing.T) {",
-      " c := NewClient(WithBaseDelay(time.Second), WithMaxDelay(time.Nanosecond))",
-      " for i := 0; i < 16; i++ {",
-      '  if d := c.backoff(1); d < 0 || d > time.Nanosecond { t.Fatalf("first retry exceeded limit: %v", d) }',
-      " }",
+      " c := NewClient()",
+      '  if d := c.backoffLimit(1); d != 100*time.Millisecond { t.Fatalf("first retry exceeded limit: %v", d) }',
+      '  if d := c.backoffLimit(2); d != time.Second { t.Fatalf("second retry changed: %v", d) }',
+      '  if d := NewClient(WithMaxDelay(time.Millisecond)).backoffLimit(1); d > time.Millisecond { t.Fatal("smaller configured limit ignored") }',
       "}",
     ].join("\n"),
   );

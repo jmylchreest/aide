@@ -11,14 +11,15 @@ function scenario({ source, name, chapters }) {
   const { branding, theme, pacing, output, capture, panes, director } = load(
     join(__dirname, "..", source + ".yaml"),
   );
+  const single = Object.keys(panes).length === 1;
   const scenes = chapters.map(({ title, turns }, i) => ({
     title,
     chapter: String(i + 1).padStart(2, "0") + "-clip",
-    layout: [["developer", "screen"]],
+    layout: single ? [Object.keys(panes)] : [["developer", "screen"]],
     steps: [],
-    ...(i ? { transition: "fade" } : { aside: "intro" }),
+    ...(i ? { transition: "fade" } : single ? {} : { aside: "intro" }),
     turns,
-    recap: { slide: "intro", seconds: 2.4 },
+    recap: single ? undefined : { slide: "intro", seconds: 2.4 },
   }));
   const items = chapters.map(({ title, evidence }, i) => ({
     text: title,
@@ -40,14 +41,16 @@ function scenario({ source, name, chapters }) {
       panes,
       director,
       scenes,
-      slides: {
-        intro: {
-          components: [
-            { type: "title", text: name, size: 48 },
-            { type: "checklist", size: 32, items },
-          ],
-        },
-      },
+      slides: single
+        ? undefined
+        : {
+            intro: {
+              components: [
+                { type: "title", text: name, size: 48 },
+                { type: "checklist", size: 32, items },
+              ],
+            },
+          },
     }),
   );
 }

@@ -13,6 +13,8 @@ module.exports = async function display(
   profile,
   workspace,
 ) {
+  const wide = env.AIDE_WIDE_TERMINAL === "1";
+  const width = wide ? 1870 : 926;
   const displayEnv = {
     HOME: home,
     ...(env.GOPROXY
@@ -49,7 +51,7 @@ module.exports = async function display(
       "-s",
       workspace
         ? "-screen 0 1920x1080x24 -nolisten tcp"
-        : "-screen 0 926x914x24 -nolisten tcp",
+        : "-screen 0 " + width + "x914x24 -nolisten tcp",
       "bash",
       "-c",
       'echo "$DISPLAY"; echo "$XAUTHORITY"; exec kitty --config NONE --listen-on "$KITTY_LISTEN_ON" "$@"',
@@ -58,12 +60,12 @@ module.exports = async function display(
         "linux_display_server=x11",
         "allow_remote_control=socket-only",
         "remember_window_size=no",
-        "initial_window_width=926",
+        "initial_window_width=" + width,
         "initial_window_height=914",
         "background=#1e1c1b",
         "foreground=#fcf4e5",
         "cursor=#ff9058",
-        "font_size=13",
+        "font_size=" + (wide ? 17 : 13),
         "font_family=Red Hat Mono",
         "window_padding_width=7",
       ].flatMap((v) => ["-o", v]),

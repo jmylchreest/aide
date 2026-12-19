@@ -22,9 +22,12 @@ const { values: flags } = require("node:util").parseArgs({
     capture: { type: "string" },
     codex: { type: "boolean" },
     existing: { type: "boolean" },
+    explore: { type: "boolean" },
     "hooks-only": { type: "boolean" },
   },
 });
+if (flags.explore && (!flags.existing || !flags.capture))
+  throw Error("--explore requires an existing project capture");
 const live = flags.codex;
 const proof = flags["hooks-only"];
 if (((proof || flags.existing) && !live) || (proof && flags.existing))
@@ -158,6 +161,7 @@ async function run() {
   let source;
   if (existing) {
     Object.assign(env, { GOPROXY: "off", GOTOOLCHAIN: "local" });
+    if (flags.explore) env.AIDE_WIDE_TERMINAL = "1";
     source = existing.prepare(home, env);
     console.log("Demo 2 source", source.ref, source.revision);
   } else if (live && !proof) {
@@ -210,7 +214,9 @@ async function run() {
     ),
   );
   const chapters = existing
-    ? existing.chapters
+    ? flags.explore
+      ? existing.chapters.slice(0, 2)
+      : existing.chapters
     : proof
       ? [
           ["01-codex", "See what reaches Codex"],
@@ -328,6 +334,7 @@ async function run() {
   }
   if (existing) {
     await existing.record({
+      explore: flags.explore,
       source,
       home,
       env,

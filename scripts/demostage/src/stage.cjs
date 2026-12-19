@@ -71,6 +71,8 @@ module.exports = async function stage(
             );
             const image = document.createElement("img");
             image.id = "pane-" + name;
+            if (spec === "track" && (scene.columns || row.length === 1))
+              image.style.objectFit = "contain";
             pane.append(label, image);
             group.append(pane);
           }

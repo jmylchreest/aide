@@ -68,7 +68,7 @@ async function tests(ctx, before) {
     "",
     "",
     before
-      ? "The first wait can exceed the limit we set in the test."
+      ? "The current first wait can exceed our proposed 100 ms budget."
       : "The new test passes along with the rest.",
     "",
     { shots, revealAt: -1 },
@@ -124,13 +124,17 @@ async function record(ctx) {
   }
   finish();
 
+  if (ctx.explore) {
+    assert(unchanged(), "Exploration changed the source");
+    return;
+  }
   console.log("Original tests:", go().trim());
 
   assert(unchanged(), "Source changed before reproduction");
   await ask(
     "code",
-    "What if we cap the wait at 100 ms in the shared client? Can you write a failing test for the first retry? Leave the fix for later.",
-    "The downloader uses the defaults. We’re testing a tighter limit in the shared client.",
+    "Can we try a faster first retry? I’d like a failing test called TestFirstRetryBudget for a 100 ms ceiling on the default client’s first wait. Check the bound directly. Leave the implementation alone for now.",
+    "We’re trying a shorter first wait without changing the later ones.",
   );
   assert(unchanged(), "Reproduction changed the implementation");
   await tests(ctx, true);
@@ -138,7 +142,7 @@ async function record(ctx) {
 
   await ask(
     "decisions",
-    "We’ve decided the limit applies from the first retry. Let’s keep the jitter and retry count as they are.",
+    "We’ve decided to cap just the first retry. Cap it at 100 ms in the shared client, respecting smaller limits. Keep later waits, jitter and the retry count unchanged. No edits yet.",
     "We want a shorter wait without changing how often we retry.",
   );
   if (!(await saved(initial)))
@@ -172,14 +176,14 @@ async function record(ctx) {
   await ask(
     "code",
     unchanged()
-      ? "Let’s fix it and run the package tests."
+      ? "Let’s implement that first retry cap and run the package tests."
       : "Does the fix match what we agreed? Can you run the package tests too?",
     "Will the first wait stay under the limit?",
   );
   if (!verified()) {
     await ask(
       "code",
-      "It still fails here. What if the limit’s shorter than the starting delay? Can you try that and rerun the tests?",
+      "Please double-check the first wait with a smaller configured max and make sure the second wait is unchanged. Can you rerun the tests?",
       "Even the first retry has to respect the limit.",
     );
     assert(verified(), "Retry ceiling check failed");
