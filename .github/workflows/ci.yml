@@ -38,6 +38,11 @@ jobs:
       - name: Run tests
         run: bunx vitest run --reporter=verbose --exclude='tests/memory-capture.test.ts'
 
+      - name: Test recording tools with Node
+        run: |
+          (cd scripts/demostage && bun install --frozen-lockfile && npm test)
+          (cd scripts/hello-aide && bun install && npm test)
+
       - name: Lint
         run: bun run lint
 
