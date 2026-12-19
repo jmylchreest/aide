@@ -6,9 +6,9 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  writeFileSync,
 } from "fs";
-import { isAbsolute, join } from "path";
+import { isAbsolute, join, resolve } from "path";
+import { sameLocalFile, writeSetting } from "./dev-settings.js";
 import * as TOML from "smol-toml";
 import { generateHooksJson, isAideHookCommand } from "./codex-config.js";
 
@@ -20,6 +20,7 @@ export interface CodexDevPaths {
   skillsDir: string;
 }
 interface Snapshot {
+  version?: number;
   repo: string;
   mcp?: Table;
   plugins: Record<string, { enabled?: boolean; mcp?: { enabled?: boolean } }>;
@@ -38,17 +39,6 @@ function quoteArgument(value: string): string {
   return process.platform === "win32"
     ? `"${value.replace(/"/g, '\\"')}"`
     : `'${value.replace(/'/g, "'\\''")}'`;
-}
-
-/** Compare explicit configured files; never infer a root or resolve on PATH. */
-function sameLocalFile(candidate: unknown, expected: string): boolean {
-  if (typeof candidate !== "string" || !isAbsolute(candidate)) return false;
-  if (candidate === expected) return true;
-  try {
-    return realpathSync(candidate) === realpathSync(expected);
-  } catch {
-    return false;
-  }
 }
 
 function isLocalHook(command: string, paths: CodexDevPaths): boolean {
@@ -120,6 +110,26 @@ function mergeHooks(current: Hooks, aide: Hooks): Hooks {
   return result;
 }
 
+function publishedHooks(
+  current: Hooks,
+  saved: Hooks,
+  paths: CodexDevPaths,
+): Hooks {
+  const published = selectHooks(current, true);
+  for (const [event, matchers] of Object.entries(published.hooks)) {
+    published.hooks[event] = matchers
+      .map((matcher) => ({
+        ...matcher,
+        hooks: matcher.hooks.filter(
+          (hook) => !isLocalHook(hook.command, paths),
+        ),
+      }))
+      .filter((matcher) => matcher.hooks.length > 0);
+    if (!published.hooks[event].length) delete published.hooks[event];
+  }
+  return { hooks: { ...saved.hooks, ...published.hooks } };
+}
+
 function pluginEntries(config: Table): [string, Table][] {
   return Object.entries(config.plugins ?? {}).filter(([key]) =>
     key.startsWith("aide@"),
@@ -132,7 +142,18 @@ function snapshotPath(paths: CodexDevPaths): string {
 
 function readSnapshot(paths: CodexDevPaths): Snapshot | null {
   const state = readJson<Snapshot | null>(snapshotPath(paths), null);
-  if (state && realpathSync(state.repo) !== realpathSync(paths.repo)) {
+  if (!state) return null;
+  if (!isAbsolute(state.repo))
+    throw new Error("Invalid Codex dev snapshot path");
+  // Only a missing owner releases this configuration. Surface permission and I/O failures.
+  let owner: string;
+  try {
+    owner = realpathSync(state.repo);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return state;
+    throw error;
+  }
+  if (owner !== realpathSync(paths.repo)) {
     throw new Error(
       `Codex dev mode belongs to ${state.repo}; run its prod toggle first`,
     );
@@ -161,7 +182,8 @@ export function codexAideHookRegistrations(paths: CodexDevPaths): string[] {
 export function codexDevMode(
   paths: CodexDevPaths,
 ): "dev" | "prod" | "mixed" | "not-installed" {
-  readSnapshot(paths);
+  const state = readSnapshot(paths);
+  if (state && !existsSync(state.repo)) return "mixed";
   const config = readConfig(paths);
   const hooks = readJson<Hooks>(join(paths.configDir, "hooks.json"), {
     hooks: {},
@@ -215,7 +237,7 @@ function restoreLegacySkills(paths: CodexDevPaths, state: Snapshot): void {
   }
   const manifestPath = join(paths.skillsDir, MANIFEST);
   if (state.manifest === undefined) rmSync(manifestPath, { force: true });
-  else writeFileSync(manifestPath, state.manifest);
+  else writeSetting(manifestPath, state.manifest);
   state.skills = [];
   state.devSkills = [];
   delete state.manifest;
@@ -243,6 +265,7 @@ export function switchCodexDev(
   }).skills;
   validateSkillNames(owned);
 
+  const ownerPaths = { ...paths, repo: resolve(state?.repo ?? paths.repo) };
   if (mode === "dev" && !existsSync(join(paths.repo, "bin", BINARY))) {
     throw new Error(`Build bin/${BINARY} before enabling Codex dev mode`);
   }
@@ -277,7 +300,8 @@ export function switchCodexDev(
       delete prodMcp.env.CLAUDE_PLUGIN_ROOT;
     }
     state = {
-      repo: realpathSync(paths.repo),
+      version: 2,
+      repo: resolve(paths.repo),
       mcp: prodMcp,
       plugins: Object.fromEntries(
         pluginEntries(config).map(([key, value]) => [
@@ -294,12 +318,20 @@ export function switchCodexDev(
       devSkills: [],
     };
     mkdirSync(backupDir, { recursive: true, mode: 0o700 });
-    writeFileSync(snapshotPath(paths), JSON.stringify(state, null, 2) + "\n", {
-      mode: 0o600,
-    });
+    writeSetting(snapshotPath(paths), JSON.stringify(state, null, 2) + "\n");
   }
+  if (mode === "dev" && state.repo !== paths.repo && !existsSync(state.repo)) {
+    state.repo = resolve(paths.repo);
+  }
+  const legacyPluginOverride =
+    !state.version || state.skills.length > 0 || state.devSkills.length > 0;
   restoreLegacySkills(paths, state);
+  state.version = 2;
   if (mode === "dev") {
+    const currentMcp = config.mcp_servers?.aide;
+    if (currentMcp && !isLocalMcp(currentMcp, ownerPaths))
+      state.mcp = currentMcp;
+    state.hooks = publishedHooks(hooks, state.hooks, ownerPaths);
     for (const [key, plugin] of pluginEntries(config)) {
       if (!(key in state.plugins))
         state.plugins[key] = {
@@ -307,13 +339,12 @@ export function switchCodexDev(
           mcp: { enabled: plugin.mcp_servers?.aide?.enabled },
         };
       const saved = state.plugins[key];
-      if (!saved.mcp) {
-        saved.mcp = { enabled: plugin.mcp_servers?.aide?.enabled };
+      saved.mcp ??= { enabled: plugin.mcp_servers?.aide?.enabled };
+      // Legacy state may have been saved before its whole-plugin override was migrated.
+      if (legacyPluginOverride && plugin.enabled === false) {
+        if (saved.enabled === undefined) delete plugin.enabled;
+        else plugin.enabled = saved.enabled;
       }
-      // Old toggles disabled the entire plugin. Reapply the saved setting on
-      // every run so migration also recovers if interrupted after saving state.
-      if (saved.enabled === undefined) delete plugin.enabled;
-      else plugin.enabled = saved.enabled;
       plugin.mcp_servers ??= {};
       plugin.mcp_servers.aide ??= {};
       plugin.mcp_servers.aide.enabled = false;
@@ -330,13 +361,13 @@ export function switchCodexDev(
     delete config.mcp_servers.aide.url;
     config.features ??= {};
     config.features.hooks = true;
-    writeFileSync(snapshotPath(paths), JSON.stringify(state, null, 2) + "\n");
-    writeFileSync(
+    writeSetting(snapshotPath(paths), JSON.stringify(state, null, 2) + "\n");
+    writeSetting(
       join(paths.configDir, "config.toml"),
       TOML.stringify(config) + "\n",
     );
     const prefix = `bun ${quoteArgument(join(paths.repo, "src", "cli", "index.ts"))} hook`;
-    writeFileSync(
+    writeSetting(
       hooksPath,
       JSON.stringify(
         mergeHooks(
@@ -356,15 +387,44 @@ export function switchCodexDev(
   validateSkillNames(state.skills);
   validateSkillNames(state.devSkills);
   config.mcp_servers ??= {};
-  if (state.mcp) config.mcp_servers.aide = state.mcp;
-  else delete config.mcp_servers.aide;
+  const currentMcp = config.mcp_servers.aide;
+  if (currentMcp && isLocalMcp(currentMcp, ownerPaths)) {
+    // Only restore fields the toggle replaced. Merging the whole snapshot
+    // would bring back settings and environment variables the user removed.
+    const restored = { ...currentMcp };
+    const saved = state.mcp ?? {};
+    for (const key of ["command", "args", "url", "enabled"]) {
+      if (key === "enabled" && currentMcp.enabled !== true) continue;
+      if (saved[key] === undefined) delete restored[key];
+      else restored[key] = saved[key];
+    }
+    const env = { ...currentMcp.env };
+    if (sameLocalFile(env.AIDE_PLUGIN_ROOT, ownerPaths.repo)) {
+      if (saved.env?.AIDE_PLUGIN_ROOT === undefined)
+        delete env.AIDE_PLUGIN_ROOT;
+      else env.AIDE_PLUGIN_ROOT = saved.env.AIDE_PLUGIN_ROOT;
+    }
+    // Pre-toggle installs could also point Claude's root at the checkout.
+    if (
+      saved.env?.CLAUDE_PLUGIN_ROOT === undefined &&
+      sameLocalFile(env.CLAUDE_PLUGIN_ROOT, ownerPaths.repo)
+    )
+      delete env.CLAUDE_PLUGIN_ROOT;
+    if (Object.keys(env).length) restored.env = env;
+    else delete restored.env;
+    if (state.mcp) config.mcp_servers.aide = restored;
+    else delete config.mcp_servers.aide;
+  }
   if (Object.keys(config.mcp_servers).length === 0) delete config.mcp_servers;
   for (const [key, saved] of Object.entries(state.plugins)) {
     const plugin = config.plugins?.[key];
     if (!plugin) continue;
-    if (saved.enabled === undefined) delete plugin.enabled;
-    else plugin.enabled = saved.enabled;
+    if (legacyPluginOverride && plugin.enabled === false) {
+      if (saved.enabled === undefined) delete plugin.enabled;
+      else plugin.enabled = saved.enabled;
+    }
     if (saved.mcp && plugin.mcp_servers?.aide) {
+      if (plugin.mcp_servers.aide.enabled !== false) continue;
       if (saved.mcp.enabled === undefined)
         delete plugin.mcp_servers.aide.enabled;
       else plugin.mcp_servers.aide.enabled = saved.mcp.enabled;
@@ -375,16 +435,22 @@ export function switchCodexDev(
     }
   }
   config.features ??= {};
-  if (state.hooksFeature === undefined) delete config.features.hooks;
-  else config.features.hooks = state.hooksFeature;
+  if (config.features.hooks === true) {
+    if (state.hooksFeature === undefined) delete config.features.hooks;
+    else config.features.hooks = state.hooksFeature;
+  }
   if (Object.keys(config.features).length === 0) delete config.features;
-  writeFileSync(
+  writeSetting(
     join(paths.configDir, "config.toml"),
     TOML.stringify(config) + "\n",
   );
-  writeFileSync(
+  writeSetting(
     hooksPath,
-    JSON.stringify(mergeHooks(hooks, state.hooks), null, 2) + "\n",
+    JSON.stringify(
+      mergeHooks(hooks, publishedHooks(hooks, state.hooks, ownerPaths)),
+      null,
+      2,
+    ) + "\n",
   );
   rmSync(backupDir, { recursive: true });
   return "prod mode (saved setup restored)";

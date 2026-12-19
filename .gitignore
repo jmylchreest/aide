@@ -47,6 +47,7 @@ package-lock.json
 
 # Dev toggle state (aide-dev-toggle.sh)
 .claude-prod-path
+opencode.json.aide-dev.json
 *.bak
 
 # Codex CLI local config

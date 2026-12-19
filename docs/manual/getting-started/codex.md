@@ -97,6 +97,12 @@ directory, skipping installations without aide. Restoration data lives in
 back to prod. Restart Codex after switching. Any existing aide daemon must also
 exit before a new session can start it with the selected build.
 
+If you deleted the development checkout, run `./aide-dev-toggle.sh prod`
+from a fresh checkout to restore your saved settings, or run it with `dev`
+to use the new checkout. If the original checkout still exists, switch to
+production there first. The toggle leaves an independently installed
+`.aide/bin/aide` in place.
+
 The same toggle also selects the dashboard build. Dev mode builds aide-web's
 frontend and Go server, then records the local binary in
 `~/.aide/dashboard-dev.path`. `aide dashboard` uses that selection; prod removes
