@@ -1,6 +1,6 @@
 # MCP Tools
 
-AIDE exposes 34 MCP tools organized into 10 groups. All tools are prefixed `aide__` when accessed by the AI (e.g., `aide__memory_search`).
+AIDE exposes tools for project knowledge, analysis and coordination. The tables use the names returned by MCP. Your assistant may add a server prefix to names such as `memory_search`. Use `tools/list` to check what your running server offers.
 
 ## Memory Tools
 

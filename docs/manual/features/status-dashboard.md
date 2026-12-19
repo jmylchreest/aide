@@ -59,9 +59,24 @@ Run `aide dashboard` from your project directory. AIDE downloads the dashboard i
 
 Choose a project and open **Status** to check its daemon and code index. Use **Decisions** to review project rules and **Findings** to inspect analysis results. See the [dashboard commands](../reference/cli.md#dashboard) for startup and upgrade options.
 
+### Choose a checkout
+
+Open **Projects** and look for the worktree under its repository. Check the branch and path when two rows have the same project name. Open the checkout you want, then use **Symbols**, **Findings** or **Survey**. The symbol graph shows callers and callees. A shared daemon can serve several checkouts, each with its own analysis results.
+
+If a worktree is missing, use **Show unindexed worktrees**. A checkout needs its own index before you can compare results. Background housekeeping repairs stale search entries and schedules low-priority survey refreshes. Different branches and edits can still produce different counts.
+
+### Follow a turn
+
+1. Open **Activity → Sessions** and choose a session. The bar separates cache reads, uncached input, cache writes and output.
+2. Use the activity chart, search or the turn number to find a request. The notebook shows 24 entries per page. Pause live updates to load older events.
+3. Select a turn to inspect model requests. One user message can produce several requests. Each row shows the model’s usage and any reported price. The reasoning count and the effort setting describe different things.
+4. Check **Tools and injections** for linked activity. If the host omitted a turn ID, switch to recent session events. A nearby timestamp alone cannot identify the originating turn.
+
+For prompts, responses and tool arguments, see [local session reports](../reference/model-usage.md#local-session-reports). [Watch a revenue investigation in Codex and OpenCode](https://jmylchreest.github.io/aide/demos/#turns).
+
 ### Token evidence
 
-Open **Telemetry → Tokens** for a project. Session and date filters apply to the report.
+Open **Activity → Accounting** for a project. Session and date filters apply to the report.
 
 **Overview** shows aide's contribution alongside recorded model usage:
 

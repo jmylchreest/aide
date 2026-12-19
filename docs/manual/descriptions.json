@@ -18,7 +18,7 @@
   "features/memory-scoring": "See how AIDE scores saved memories and chooses what to include when a session has limited room for context.",
   "features/scoring-and-ranking": "Compare how AIDE ranks memories, resolves competing decisions and orders text search results.",
   "features/static-analysis": "Run AIDE’s built-in code checks and review findings about complexity, coupling, duplicated code and potential security problems.",
-  "features/status-dashboard": "Use aide status to inspect project state and get machine-readable output for scripts and diagnostics.",
+  "features/status-dashboard": "Inspect worktrees, session turns, tool activity and token usage in the dashboard, or use aide status for diagnostics.",
   "features/statusline": "Set up the AIDE status line to see session information in your terminal while your coding agent works.",
   "features/survey": "Survey a repository with AIDE to find modules, entry points and frequently changed files before planning a change.",
   "modes": "Compare AIDE workflows and choose how your agent should handle a task, from a single change to coordinated work across agents.",
