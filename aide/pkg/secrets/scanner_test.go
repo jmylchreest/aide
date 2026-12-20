@@ -172,3 +172,26 @@ func TestCommandSpecificUserOptions(t *testing.T) {
 		t.Fatalf("unexpected command findings: %v, %v", hits, err)
 	}
 }
+
+func TestCurlSourceLocations(t *testing.T) {
+	s, err := New(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const source = `header
+docker exec toolbox curl "--user" admin:blue-otter-42
+curl https://example.invalid # curl -U proxy:blue-otter-42
+"curl" "--proxy-user=admin:blue-otter-42"
+`
+	data := []byte(source)
+	hits, err := s.Scan(t.Context(), data)
+	if err != nil || len(hits) != 3 || string(data) != source {
+		t.Fatalf("expected three read-only findings, got %d, %v", len(hits), err)
+	}
+	for i, h := range hits {
+		if h.Line != i+2 || h.start < 0 || source[h.start:h.end] != "blue-otter-42" || h.Column != h.start-strings.LastIndexByte(source[:h.start], '\n') {
+			t.Errorf("wrong position at %d:%d", h.Line, h.Column)
+		}
+	}
+}

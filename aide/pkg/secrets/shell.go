@@ -11,8 +11,8 @@ import (
 
 // Only the command name is used for discovery. Never use an argument
 // regex to decide whether a complete shell command deserves parsing.
-var curlCommand = regexp.MustCompile(`(?i)\bcurl(?:\.exe)?[ \t]`)
-var possibleUserOption = regexp.MustCompile(`(?:--user\b|-[a-zA-Z0-9]*u)`)
+var curlCommand = regexp.MustCompile(`(?i)\bcurl(?:\.exe)?(?::[\w.-]+)?['"]?(?:[ \t]|\\\r?\n)`)
+var possibleUserOption = regexp.MustCompile(`(?:--(?:proxy-)?user\b|-[a-zA-Z0-9]*[uU])`)
 
 func curlMatches(data []byte) []Match {
 	var hits []Match
@@ -27,17 +27,14 @@ func curlMatches(data []byte) []Match {
 		end := commandEnd(data, candidate)
 		// A Markdown code span is an independent command inside prose.
 		if inlineCode(data[start:candidate]) {
-			start = candidate
+			start += bytes.LastIndexByte(data[start:candidate], '`') + 1
 			if i := bytes.IndexByte(data[start:end], '`'); i >= 0 {
 				end = start + i
 			}
-		} else if bytes.Contains(data[start:candidate], []byte("#")) {
-			// Shell comments often contain example commands. Parsing from
-			// the comment marker would discard them before the AST walk.
-			start = candidate
 		}
+		column := start - bytes.LastIndexByte(data[:start], '\n')
 		cmd := data[start:end]
-		file, err := syntax.NewParser().Parse(bytes.NewReader(cmd), "")
+		file, err := syntax.NewParser(syntax.KeepComments(true)).Parse(bytes.NewReader(cmd), "")
 		if err != nil {
 			// Parser diagnostics can contain user input. Emit only a safe finding.
 			if possibleUserOption.Match(cmd) {
@@ -45,37 +42,124 @@ func curlMatches(data []byte) []Match {
 			}
 		} else {
 			syntax.Walk(file, func(node syntax.Node) bool {
-				call, ok := node.(*syntax.CallExpr)
-				if ok {
-					hits = append(hits, curlOptions(cmd, curlArguments(call.Args), start, line)...)
+				switch n := node.(type) {
+				case *syntax.CallExpr:
+					found := curlOptions(cmd, curlArguments(n.Args), start, line)
+					for i := range found {
+						if found[i].Line == line {
+							found[i].Column += column - 1
+						}
+					}
+					hits = append(hits, found...)
+				case *syntax.Comment:
+					// Resume discovery inside the comment. An example here is
+					// independent of the command that preceded the hash.
+					pos := start + int(n.Hash.Offset()) + 1
+					for pos < end && (data[pos] == '#' || data[pos] == ' ' || data[pos] == '\t') {
+						pos++
+					}
+					if pos < end {
+						end = pos
+					}
 				}
 				return true
 			})
 		}
-		offset = start + len(cmd)
-		line += bytes.Count(cmd, []byte("\n"))
+		offset = end
+		line += bytes.Count(data[start:end], []byte("\n"))
 	}
 	return hits
 }
 
-// Interpret options only in their own call. An argument such as a
-// container name must not turn a Docker or Git invocation into curl.
-func curlArguments(words []*syntax.Word) []*syntax.Word {
-	// A fragment may start with prose or a wrapper such as sudo -u root.
-	// An earlier option on a different executable makes curl an argument,
-	// as in docker run --name curl --user 1000:1000.
-	wrapper := false
+// Read only the literal prefix. Expansions may follow an attached option
+// but must never be evaluated to identify an executable or option.
+// Mark the first expansion so an attached value cannot be mistaken
+// for a bare flag that consumes the next option.
+func literalPrefix(w *syntax.Word) string {
+	var b strings.Builder
+	for _, part := range w.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			b.WriteString(p.Value)
+		case *syntax.SglQuoted:
+			if p.Dollar {
+				return b.String() + "\x00"
+			}
+			b.WriteString(p.Value)
+		case *syntax.DblQuoted:
+			if p.Dollar {
+				return b.String() + "\x00"
+			}
+			for _, inner := range p.Parts {
+				lit, ok := inner.(*syntax.Lit)
+				if !ok {
+					return b.String() + "\x00"
+				}
+				b.WriteString(lit.Value)
+			}
+		default:
+			return b.String() + "\x00"
+		}
+	}
+	return b.String()
+}
+
+// Keep wrapper arguments out of curl's option scope. In particular,
+// neither a container named curl nor --name curl selects an executable.
+func containerCommand(words []*syntax.Word) []*syntax.Word {
 	for i, w := range words {
-		token := w.Lit()
+		mode := literalPrefix(w)
+		if mode != "run" && mode != "exec" {
+			continue
+		}
+		for i++; i < len(words); i++ {
+			arg := literalPrefix(words[i])
+			if arg == "--" {
+				return words[i+1:]
+			}
+			if strings.HasPrefix(arg, "-") {
+				switch arg {
+				case "--name", "-u", "--user", "-e", "--env", "-w", "--workdir", "--network", "-v", "--volume", "--entrypoint", "-p", "--publish", "--platform", "-c", "--container":
+					i++
+				}
+				continue
+			}
+			if mode == "run" && isCurlImage(arg) {
+				return words[i:]
+			}
+			if i+1 < len(words) && literalPrefix(words[i+1]) == "--" {
+				return words[i+2:]
+			}
+			return words[i+1:]
+		}
+		break
+	}
+	return nil
+}
+
+func isCurlImage(arg string) bool {
+	image, _, _ := strings.Cut(path.Base(arg), ":")
+	return image == "curl" && strings.Contains(arg, "/")
+}
+
+func curlArguments(words []*syntax.Word) []*syntax.Word {
+	wrapper := false
+	for len(words) > 0 {
+		token := literalPrefix(words[0])
+		words = words[1:]
 		switch strings.ToLower(path.Base(token)) {
 		case "curl", "curl.exe":
-			return words[i+1:]
+			return words
 		case "command", "sudo", "env", "exec":
 			wrapper = true
-		case "docker", "podman", "git":
-			if i == 0 || wrapper {
-				return nil
+		case "docker", "podman", "kubectl":
+			words = containerCommand(words)
+			if len(words) > 0 && isCurlImage(literalPrefix(words[0])) {
+				return words[1:]
 			}
+			wrapper = false
+		case "git":
+			return nil
 		}
 		if strings.HasPrefix(token, "-") && !wrapper && token != "-" {
 			return nil
@@ -105,26 +189,69 @@ func curlHit(start, end, line, column int) Match {
 	return Match{RuleID: "aide.generic.userpass", RuleName: "Curl user and password", Line: line, Column: column, start: start, end: end, capture: interval{start, end}}
 }
 
-// A short option taking a value ends its cluster. For example, -su
-// takes a user while -duser:group supplies a request body.
+var curlCredentials = [...]struct {
+	short byte
+	long  string
+}{
+	{'u', "--user"},
+	{'U', "--proxy-user"},
+}
+
 func userOptionSize(arg string) int {
-	switch {
-	case arg == "--user":
-		return len(arg)
-	case strings.HasPrefix(arg, "--user="):
-		return len("--user=")
-	case !strings.HasPrefix(arg, "-") || strings.HasPrefix(arg, "--"):
+	if strings.HasPrefix(arg, "--") {
+		name, _, attached := strings.Cut(arg, "=")
+		for _, opt := range curlCredentials {
+			if name == opt.long {
+				if attached {
+					return len(name) + 1
+				}
+				return len(name)
+			}
+		}
+		return 0
+	}
+	if !strings.HasPrefix(arg, "-") {
 		return 0
 	}
 	for i := 1; i < len(arg); i++ {
-		switch arg[i] {
-		case 'u':
-			return i + 1
-		case 'A', 'b', 'c', 'C', 'd', 'D', 'e', 'E', 'F', 'H', 'K', 'm', 'o', 'P', 'Q', 'r', 't', 'T', 'U', 'w', 'x', 'X', 'y', 'Y', 'z':
+		for _, opt := range curlCredentials {
+			if arg[i] == opt.short {
+				return i + 1
+			}
+		}
+		// A short option taking a value ends its cluster. For example,
+		// -su takes a user while -duser:group supplies a request body.
+		if strings.IndexByte("AbcCdDeEFHKmoPQrtTwxXyYz", arg[i]) >= 0 {
 			return 0
 		}
 	}
 	return 0
+}
+
+// Map a literal option back to its source bytes. A quote enclosing the
+// entire option and value belongs to the credential parser. A quote
+// enclosing only the option belongs to the prefix.
+func attachedValue(word *syntax.Word, raw []byte, prefix string) int {
+	if bytes.HasPrefix(raw, []byte(prefix)) {
+		return len(prefix)
+	}
+	if len(word.Parts) == 1 {
+		// The password parser checks the entire quoted word.
+		return 0
+	}
+	// Only skip complete literal parts or an exact unquoted prefix.
+	for _, p := range word.Parts {
+		offset := int(p.Pos().Offset() - word.Pos().Offset())
+		if bytes.HasPrefix(raw[offset:], []byte(prefix)) {
+			return offset + len(prefix)
+		}
+		value := literalPrefix(&syntax.Word{Parts: []syntax.WordPart{p}})
+		if value == "" || !strings.HasPrefix(prefix, value) {
+			return -1
+		}
+		prefix = prefix[len(value):]
+	}
+	return -1
 }
 
 func curlOptions(cmd []byte, args []*syntax.Word, base, line int) []Match {
@@ -132,7 +259,7 @@ func curlOptions(cmd []byte, args []*syntax.Word, base, line int) []Match {
 	for i := 0; i < len(args); i++ {
 		word := args[i]
 		start, end := int(word.Pos().Offset()), int(word.End().Offset())
-		token := string(cmd[start:end])
+		token := literalPrefix(word)
 		if token == "--" {
 			break
 		}
@@ -140,8 +267,7 @@ func curlOptions(cmd []byte, args []*syntax.Word, base, line int) []Match {
 		if n == 0 {
 			continue
 		}
-		start += n
-		if start == end {
+		if n == len(token) && !strings.HasSuffix(token, "=") {
 			if i+1 == len(args) {
 				hits = append(hits, curlHit(-1, -1, line+int(word.Pos().Line())-1, 1))
 				break
@@ -149,6 +275,13 @@ func curlOptions(cmd []byte, args []*syntax.Word, base, line int) []Match {
 			i++
 			word = args[i]
 			start, end = int(word.Pos().Offset()), int(word.End().Offset())
+		} else {
+			shift := attachedValue(word, cmd[start:end], token[:n])
+			if shift < 0 {
+				hits = append(hits, curlHit(-1, -1, line+int(word.Pos().Line())-1, 1))
+				continue
+			}
+			start += shift
 		}
 		arg := cmd[start:end]
 		if !bytes.ContainsRune(arg, ':') {
@@ -161,7 +294,7 @@ func curlOptions(cmd []byte, args []*syntax.Word, base, line int) []Match {
 			continue
 		}
 		if !safeReference(arg[lo:hi]) {
-			hits = append(hits, curlHit(base+start+lo, base+start+hi, row, int(word.Pos().Col())+lo))
+			hits = append(hits, curlHit(base+start+lo, base+start+hi, row, int(word.Pos().Col())+start-int(word.Pos().Offset())+lo))
 		}
 	}
 	return hits
