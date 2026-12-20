@@ -91,7 +91,7 @@ func contextualSpan(data []byte, a, b, start, end int) (int, int) {
 	}
 	v := data[start:end]
 	// Newlines, YAML tags and block indicators can put the actual value outside the match.
-	if v[0] == '\r' || v[0] == '\n' || yamlBlock.Match(v) || (v[0] == '!' && bytes.HasSuffix(bytes.TrimSpace(data[a:start]), []byte(":"))) {
+	if v[0] == '\r' || v[0] == '\n' || yamlBlock.Match(v) || ambiguousScalar(data, a, start, end) {
 		return -1, -1
 	}
 	if len(v) == 1 && (v[0] == '&' || v[0] == '#') {
@@ -108,6 +108,34 @@ func contextualSpan(data []byte, a, b, start, end int) (int, int) {
 		end--
 	}
 	return start, end
+}
+
+// A plain YAML scalar may include spaces or continue on a more indented
+// line. Reject it if the first token cannot account for the whole value.
+func ambiguousScalar(data []byte, key, start, end int) bool {
+	if !bytes.HasSuffix(bytes.TrimSpace(data[key:start]), []byte(":")) {
+		return false
+	}
+	if data[start] == '!' {
+		return true
+	}
+	tail, rest, _ := bytes.Cut(data[end:], []byte("\n"))
+	tail = bytes.TrimSpace(tail)
+	if len(tail) > 0 {
+		return tail[0] != '#'
+	}
+	line := data[bytes.LastIndexByte(data[:key], '\n')+1 : key]
+	indent := len(line) - len(bytes.TrimLeft(line, " \t"))
+	for len(rest) > 0 {
+		next, after, _ := bytes.Cut(rest, []byte("\n"))
+		rest = after
+		if len(bytes.TrimSpace(next)) == 0 {
+			continue
+		}
+		content := bytes.TrimLeft(next, " \t")
+		return len(next)-len(content) > indent && content[0] != '#'
+	}
+	return false
 }
 
 func inURLQuery(before []byte) bool {
@@ -134,13 +162,20 @@ func ambiguousEnd(data []byte, a, b int) bool {
 	return false
 }
 
-// Exact values must be removed everywhere. A punctuation-stripped
-// alternative is only evidence of a copy when it stands on its own.
-type credentialValues map[string]bool
+type interval struct{ start, end int }
+type credentialValues map[string]struct{}
 
-func (values credentialValues) add(value string, exact bool) {
-	if value != "" {
-		values[value] = exact || values[value]
+// Apply the same copy policy to both encoded and decoded spellings.
+// Always preserve the full detected span for masking.
+func (values credentialValues) add(value string, trim bool) {
+	if value == "" {
+		return
+	}
+	values[value] = struct{}{}
+	if trim {
+		if bare := strings.TrimRight(value, ".!?)]}`"); bare != "" {
+			values[bare] = struct{}{}
+		}
 	}
 }
 
@@ -154,18 +189,17 @@ func collectValues(text string, hits []Match) (credentialValues, bool) {
 		if !utf8.ValidString(v) {
 			return nil, false
 		}
-		values.add(v, true)
+
 		quoted := h.start > 0 && (text[h.start-1] == '"' || text[h.start-1] == '\'')
-		if strings.HasPrefix(h.RuleID, "aide.generic.") && !quoted {
-			values.add(strings.TrimRight(v, ".!?)]}`"), false)
-		}
+		trim := strings.HasPrefix(h.RuleID, "aide.generic.") && !quoted
+		values.add(v, trim)
 		// Keep both spellings. Other fields can contain the decoded password
 		// even when the only labelled copy was escaped in JSON or a URL.
 		decoded, err := decodedCredential(text, h)
 		if err != nil || !utf8.ValidString(decoded) || (decoded != "" && strings.TrimSpace(decoded) == "") {
 			return nil, false
 		}
-		values.add(decoded, true)
+		values.add(decoded, trim)
 	}
 	return values, true
 }
@@ -193,16 +227,13 @@ func wordRune(r rune) bool {
 }
 
 // Use the same boundary policy for editable text and the metadata rescan.
-func nextCopy(text, value string, pos int, exact bool) int {
+func nextCopy(text, value string, pos int) int {
 	for pos < len(text) {
 		i := strings.Index(text[pos:], value)
 		if i < 0 {
 			return -1
 		}
 		pos += i
-		if exact {
-			return pos
-		}
 		before, _ := utf8.DecodeLastRuneInString(text[:pos])
 		after, _ := utf8.DecodeRuneInString(text[pos+len(value):])
 		if !wordRune(before) && !wordRune(after) {
@@ -213,13 +244,30 @@ func nextCopy(text, value string, pos int, exact bool) int {
 	return -1
 }
 
-// Search all editable fields, including those that precede the labelled
-// credential. Merge overlapping occurrences before inserting placeholders.
-func redact(text string, values credentialValues) string {
-	type interval struct{ start, end int }
-	var hits []interval
-	for v, exact := range values {
-		for pos := nextCopy(text, v, 0, exact); pos >= 0; pos = nextCopy(text, v, pos+1, exact) {
+// Map each detection to exactly one editable field. A credential in
+// metadata or spanning multiple fields cannot be masked safely.
+func detectedSpans(fields []*string, offsets map[*string]int, hits []Match) (map[*string][]interval, bool) {
+	spans := make(map[*string][]interval)
+	for _, h := range hits {
+		var owner *string
+		for _, f := range fields {
+			if base, ok := offsets[f]; ok && h.start >= base && h.end <= base+len(*f) {
+				owner = f
+				spans[f] = append(spans[f], interval{h.start - base, h.end - base})
+				break
+			}
+		}
+		if owner == nil {
+			return nil, false
+		}
+	}
+	return spans, true
+}
+
+// Direct detections always win. Only additional copies need word boundaries.
+func redact(text string, hits []interval, values credentialValues) string {
+	for v := range values {
+		for pos := nextCopy(text, v, 0); pos >= 0; pos = nextCopy(text, v, pos+1) {
 			hits = append(hits, interval{pos, pos + len(v)})
 		}
 	}
@@ -244,12 +292,17 @@ func redact(text string, values credentialValues) string {
 // on failure so an unsafe tag or a failed rescan cannot leave a partial edit.
 // The first field is the primary content and must remain meaningful.
 func Sanitize(record any, fields ...*string) (bool, error) {
-	text, hits, err := inspect(record)
+	offsets := make(map[*string]int)
+	text, hits, err := inspect(record, offsets)
 	var rejected *RejectionError
 	if !errors.As(err, &rejected) || len(fields) == 0 {
 		return false, err
 	}
 	values, ok := collectValues(text, hits)
+	if !ok {
+		return false, err
+	}
+	spans, ok := detectedSpans(fields, offsets, hits)
 	if !ok {
 		return false, err
 	}
@@ -266,7 +319,7 @@ func Sanitize(record any, fields ...*string) (bool, error) {
 		}
 	}()
 	for i, f := range fields {
-		value := redact(*f, values)
+		value := redact(*f, spans[f], values)
 		if i == 0 && value != *f {
 			remaining := strings.ReplaceAll(strings.ReplaceAll(value, RedactedSecret, ""), "[REDACTED]", "")
 			if strings.IndexFunc(remaining, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) < 0 {
@@ -275,13 +328,13 @@ func Sanitize(record any, fields ...*string) (bool, error) {
 		}
 		*f = value
 	}
-	remaining, _, scanErr := inspect(record)
+	remaining, _, scanErr := inspect(record, nil)
 	if scanErr != nil {
 		return false, scanErr
 	}
 	// Structural fields cannot be rewritten, even for an unlabelled copy.
-	for v, exact := range values {
-		if nextCopy(remaining, v, 0, exact) >= 0 {
+	for v := range values {
+		if nextCopy(remaining, v, 0) >= 0 {
 			return false, err
 		}
 	}

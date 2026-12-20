@@ -120,6 +120,7 @@ func TestRepeatedSecretInMetadataRejectsWholeWrite(t *testing.T) {
 func TestCredentialVariantsInMetadata(t *testing.T) {
 	for _, tc := range []struct{ content, tag string }{
 		{"password=red!", "red"},
+		{"https://example.invalid/?token=blue%2Dotter%2D42.", "blue-otter-42"},
 		{"https://example.invalid/?token=blue%20otter", "blue otter"},
 		{`{"password":"blue\u002dotter"}`, "blue-otter"},
 	} {
@@ -128,5 +129,22 @@ func TestCredentialVariantsInMetadata(t *testing.T) {
 		if changed, err := Sanitize(&r, &r.Content); changed || err == nil || r != before {
 			t.Fatal("expected atomic rejection for metadata copy")
 		}
+	}
+}
+
+func TestDirectSpanDoesNotNeedWordBoundaries(t *testing.T) {
+	// Only the first embedded occurrence was reported by the detector.
+	const text = "xredy red redirection xredy"
+	got := redact(text, []interval{{1, 4}}, credentialValues{"red": {}})
+	if got != "x"+RedactedSecret+"y "+RedactedSecret+" redirection xredy" {
+		t.Fatalf("unexpected span mask %q", got)
+	}
+}
+
+func TestCrossFieldDetectionRejectsWrite(t *testing.T) {
+	r := struct{ Content, Details string }{"key: -----BEGIN PRIVATE KEY-----", "material\n-----END PRIVATE KEY-----"}
+	before := r
+	if changed, err := Sanitize(&r, &r.Content, &r.Details); changed || err == nil || r != before {
+		t.Fatal("split key was not rejected atomically")
 	}
 }

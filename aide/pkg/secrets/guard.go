@@ -16,11 +16,11 @@ func (e *RejectionError) Error() string {
 // Check scans exported text, including nested metadata, in one pass per record.
 // Scanning the original strings preserves quotes and multiline key boundaries.
 func Check(record any) error {
-	_, _, err := inspect(record)
+	_, _, err := inspect(record, nil)
 	return err
 }
 
-func inspect(record any) (string, []Match, error) {
+func inspect(record any, offsets map[*string]int) (string, []Match, error) {
 	var text strings.Builder
 	type span struct {
 		end   int
@@ -53,6 +53,13 @@ func inspect(record any) (string, []Match, error) {
 		case reflect.String:
 			if v.Len() == 0 {
 				return
+			}
+			// Keep byte offsets for editable fields so redaction can apply the
+			// actual scanner spans without searching for the field text.
+			if offsets != nil && v.CanAddr() {
+				if ptr, ok := v.Addr().Interface().(*string); ok {
+					offsets[ptr] = text.Len()
+				}
 			}
 			text.WriteString(v.String())
 			text.WriteByte('\n')

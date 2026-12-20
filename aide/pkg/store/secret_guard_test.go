@@ -284,6 +284,15 @@ func TestStoredCredentialCorpus(t *testing.T) {
 	// An empty expectation means the boundaries are ambiguous. Verify the
 	// original content is unchanged and no record was added.
 	for _, tc := range []struct{ name, input, want string }{
+		{"yaml spaces", "password: blue otter 42", ""},
+		{"yaml continuation", "password: blue-otter-42\n  second-half-987", ""},
+		{"yaml blank continuation", "  password: blue-otter-42\r\n\r\n    second-half-987", ""},
+		{"yaml quoted", "password: \"blue otter 42\"", "password: \"" + mask + "\""},
+		{"yaml sibling", "  password: blue-otter-42\n  mode: readonly", "  password: " + mask + "\n  mode: readonly"},
+		{"yaml comment", "password: blue-otter-42 # rotated", "password: " + mask + " # rotated"},
+		{"exact", "Use password=red with redirection and credentials. Repeat red.", "Use password=" + mask + " with redirection and credentials. Repeat " + mask + "."},
+		{"quoted short", "Use password=\"red\" for redirection and credentials", "Use password=\"" + mask + "\" for redirection and credentials"},
+		{"decoded short", "https://example.invalid/?token=%72ed with redirection and credentials. Repeat red.", "https://example.invalid/?token=" + mask + " with redirection and credentials. Repeat " + mask + "."},
 		{"yaml plain", "password:\n  blue-otter-42", ""},
 		{"yaml tagged", "password: !!str >-\n  blue-otter-42", ""},
 		{"yaml custom tag", "password: !private |\n  blue-otter-42", ""},
@@ -315,6 +324,8 @@ func TestStoredCredentialCorpus(t *testing.T) {
 		})
 	}
 	for _, tc := range []struct{ name, details, plain, want string }{
+		{"encoded punctuation", "Use https://example.invalid/?token=blue%2Dotter%2D42.", "blue-otter-42", "Use https://example.invalid/?token=" + mask},
+		{"encoded closing", "Use https://example.invalid/?token=blue%2Dotter%2D42%29.", "blue-otter-42", "Use https://example.invalid/?token=" + mask},
 		{"uri", "postgres://me:blue%2Dotter%2D42@example.invalid/db", "blue-otter-42", "postgres://me:" + mask + "@example.invalid/db"},
 		{"json", `{"password":"blue\u002dotter\u002d42"}`, "blue-otter-42", `{"password":"` + mask + `"}`},
 		{"escaped", `password="blue\"otter42"`, `blue"otter42`, `password="` + mask + `"`},
