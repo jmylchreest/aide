@@ -44,7 +44,6 @@ func credentialSpan(m *titus.Match, data, secret []byte) (int, int) {
 // An empty scalar has no credential capture. Never fall back to masking
 // its key or the closing brace of an object.
 var emptyAssignment = regexp.MustCompile(`^[^:=]+(?:[:=][ \t]*(?:""|'')|":[ \t]*null[}\]]*)$`)
-var quotedAuth = regexp.MustCompile(`(?i)authorization["']?[ \t]*[:=][ \t]*["']`)
 
 func maskSpan(m *titus.Match, data, secret []byte) (int, int) {
 	a, b := int(m.Location.Offset.Start), int(m.Location.Offset.End)
@@ -53,6 +52,8 @@ func maskSpan(m *titus.Match, data, secret []byte) (int, int) {
 	}
 	span := data[a:b]
 	switch m.RuleID {
+	case "aide.generic.auth_block":
+		return -1, -1
 	case "aide.generic.privatekey":
 		// Never mask a PEM header alone and leave the key material behind.
 		loc := privateBlock.FindSubmatchIndex(data[a:])
@@ -72,8 +73,7 @@ func maskSpan(m *titus.Match, data, secret []byte) (int, int) {
 		if m.RuleID == "aide.generic.assignment" && emptyAssignment.Match(span) {
 			return a, a
 		}
-		if (m.RuleID == "aide.generic.auth" || m.RuleID == "aide.generic.basic") && quotedAuth.Match(span) && span[len(span)-1] != '"' && span[len(span)-1] != '\'' {
-			// A partial token inside a quoted header could leave a suffix behind.
+		if (m.RuleID == "aide.generic.auth" || m.RuleID == "aide.generic.basic") && !completeHeaderValue(span) {
 			return -1, -1
 		}
 		if len(secret) > 0 {
@@ -91,6 +91,20 @@ func maskSpan(m *titus.Match, data, secret []byte) (int, int) {
 		}
 	}
 	return a, b
+}
+
+// An opening quote on a header value must close in the match.
+// A partial token could otherwise leave a suffix behind.
+func completeHeaderValue(span []byte) bool {
+	i := bytes.IndexAny(span, ":=")
+	if i < 0 {
+		return true
+	}
+	value := bytes.TrimSpace(span[i+1:])
+	if len(value) == 0 || (value[0] != '"' && value[0] != '\'') {
+		return true
+	}
+	return len(value) > 1 && value[len(value)-1] == value[0]
 }
 
 var yamlBlock = regexp.MustCompile(`^[|>][+-]?[1-9]?[+-]?$`)

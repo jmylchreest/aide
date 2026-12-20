@@ -17,7 +17,7 @@ import (
 func TestCredentialMatrix(t *testing.T) {
 	const password = "blue-otter-42"
 	const basic = "YWRtaW46Ymx1ZS1vdHRlci00Mg=="
-	lines := make([]string, 0, 78)
+	lines := make([]string, 0, 82)
 	for _, key := range []string{"accessToken", "refreshToken", "idToken", "IDToken", "OAuthToken", "dbPassword", "access_token", "refresh-token", "apiKey", "clientSecret"} {
 		for _, form := range []string{`{"%s":"%s"}`, "%s: %s", "%s=%s"} {
 			lines = append(lines, fmt.Sprintf(form, key, password))
@@ -28,7 +28,7 @@ func TestCredentialMatrix(t *testing.T) {
 		if scheme == "Basic" {
 			value = basic
 		}
-		for _, form := range []string{`{"Authorization":"%s %s"}`, `'authorization': '%s %s'`, `Authorization: %s %s`, `Authorization = "%s %s"`} {
+		for _, form := range []string{`{"Authorization":"%s %s"}`, `'authorization': '%s %s'`, `Authorization: %s %s`, `Authorization = "%s %s"`, `{"Authorization": "  %s %s"}`} {
 			lines = append(lines, fmt.Sprintf(form, scheme, value))
 		}
 	}
