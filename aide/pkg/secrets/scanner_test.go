@@ -132,10 +132,29 @@ func TestUserPasswordFinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	for _, arg := range []string{"admin:blue-otter-42", `"admin:blue-otter-42 tail789"`} {
-		hits, err := s.Scan(t.Context(), []byte("header\ncurl -u "+arg+" https://example.invalid"))
+	for _, arg := range []string{"-u admin:blue-otter-42", `-u "admin:blue-otter-42 tail789"`, "-uadmin:blue-otter-42", "--user :blue-otter-42", `-u admin:"blue-otter-42"`} {
+		hits, err := s.Scan(t.Context(), []byte("header\ncurl "+arg+" https://example.invalid"))
 		if err != nil || len(hits) == 0 || hits[0].Line != 2 {
 			t.Fatalf("missing source finding: %v", err)
+		}
+	}
+}
+
+func TestAuthorizationAndReferenceFindings(t *testing.T) {
+	s, err := New(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const source = "Use password: $DB_PASSWORD for testing\nUse `password: [REDACTED-SECRET]` for testing\nAuthorization: Basic YWRtaW46Ymx1ZS1vdHRlci00Mg==\n"
+	data := []byte(source)
+	hits, err := s.Scan(t.Context(), data)
+	if err != nil || len(hits) == 0 || string(data) != source {
+		t.Fatalf("unexpected scan: %v", err)
+	}
+	for _, h := range hits {
+		if h.Line != 3 {
+			t.Fatalf("false positive on line %d", h.Line)
 		}
 	}
 }

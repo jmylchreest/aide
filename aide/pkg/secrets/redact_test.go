@@ -1,6 +1,7 @@
 package secrets
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 )
@@ -58,6 +59,10 @@ func TestIncompleteCredentials(t *testing.T) {
 		"Use --password 'blue-otter'\"tail789\"",
 		"password=\"[REDACTED-SECRET]\"tail789",
 		"password=&tail789",
+		"password: $DB_PASSWORD\n  tail789",
+		"Authorization: Basic invalid!",
+		"password: $DB_PASSWORD,tail789",
+		"password: [REDACTED-SECRET]tail789\\ more",
 		"password=\"\"tail789",
 		"password=\"blue-otter-42\",tail789",
 		"DB_PASSWORD=\"blue-otter-42\",\"tail789\"",
@@ -120,6 +125,7 @@ func TestRepeatedSecretInMetadataRejectsWholeWrite(t *testing.T) {
 func TestCredentialVariantsInMetadata(t *testing.T) {
 	for _, tc := range []struct{ content, tag string }{
 		{"password=red!", "red"},
+		{"Authorization: Basic YWRtaW46Ymx1ZS1vdHRlci00Mg==", "blue-otter-42"},
 		{"https://example.invalid/?token=blue%2Dotter%2D42.", "blue-otter-42"},
 		{"https://example.invalid/?token=blue%20otter", "blue otter"},
 		{`{"password":"blue\u002dotter"}`, "blue-otter"},
@@ -163,5 +169,19 @@ func TestCredentialArgumentInMetadata(t *testing.T) {
 	before := r
 	if changed, err := Sanitize(&r, &r.Content); err == nil || changed || r != before {
 		t.Fatal("credential copy in metadata escaped")
+	}
+}
+
+func TestBasicPasswordCopies(t *testing.T) {
+	const password = "blue:otter-42"
+	header := base64.StdEncoding.EncodeToString([]byte("name:" + password))
+	for _, tc := range []struct{ scheme, want string }{
+		{"Basic", RedactedSecret}, {"Bearer", password},
+	} {
+		text := "Authorization: " + tc.scheme + " " + header + " repeat " + password
+		changed, err := Sanitize(&text, &text)
+		if err != nil || !changed || text != "Authorization: "+tc.scheme+" "+RedactedSecret+" repeat "+tc.want {
+			t.Errorf("unexpected %s redaction: %v", tc.scheme, err)
+		}
 	}
 }

@@ -67,6 +67,10 @@ var custom embed.FS
 
 var reference = regexp.MustCompile(`(?i)^(?:\$[a-z_][a-z0-9_]*|\$\{[a-z_][a-z0-9_]*\}|process\.env\.[a-z_][a-z0-9_]*|<[^>]+>|\[redacted\]|\*+|(?:op|vault|secret)://.+)$`)
 
+func safeReference(value []byte) bool {
+	return placeholder(string(value)) || reference.Match(value)
+}
+
 func (s *Scanner) Scan(ctx context.Context, data []byte) ([]Match, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -106,8 +110,11 @@ func safeMatches(raw []*titus.Match, data []byte, groups map[string]string) []Ma
 		if start >= 0 && start == end {
 			continue // Empty query parameter.
 		}
-		if start >= 0 && (placeholder(string(data[capture.start:capture.end])) || strings.HasPrefix(m.RuleID, "aide.") && reference.Match(data[capture.start:capture.end])) {
-			continue
+		if start >= 0 {
+			v := data[capture.start:capture.end]
+			if placeholder(string(v)) || (strings.HasPrefix(m.RuleID, "aide.") || m.RuleID == "kingfisher.curl.1") && reference.Match(v) {
+				continue
+			}
 		}
 		p := m.Location.Source.Start
 		if p.Line == 0 {

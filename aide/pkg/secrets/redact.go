@@ -2,6 +2,7 @@ package secrets
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -48,7 +49,7 @@ func maskSpan(m *titus.Match, data, secret []byte) (int, int) {
 	span := data[a:b]
 	switch m.RuleID {
 	case "kingfisher.curl.1", "aide.generic.userpass":
-		return userPasswordSpan(data, a, b, m.NamedGroups["username"], secret)
+		return userPasswordSpan(data, a, b)
 	case "aide.generic.privatekey":
 		// Never mask a PEM header alone and leave the key material behind.
 		loc := privateBlock.FindSubmatchIndex(data[a:])
@@ -60,7 +61,7 @@ func maskSpan(m *titus.Match, data, secret []byte) (int, int) {
 		if loc := uriPassword.FindSubmatchIndex(span); loc != nil {
 			return a + loc[2], a + loc[3]
 		}
-	case "aide.generic.assignment", "aide.generic.prose", "aide.generic.flag", "aide.generic.auth",
+	case "aide.generic.assignment", "aide.generic.prose", "aide.generic.flag", "aide.generic.auth", "aide.generic.basic",
 		"np.generic.5", "np.generic.6", "np.generic.11", "np.generic.12", "np.http.1", "np.http.2":
 		if strings.HasPrefix(m.RuleID, "aide.") && (span[len(span)-1] == '"' || span[len(span)-1] == '\'') && !quotedBoundary(span, data[b:]) {
 			return -1, -1
@@ -80,41 +81,6 @@ func maskSpan(m *titus.Match, data, secret []byte) (int, int) {
 		}
 	}
 	return a, b
-}
-
-// A shell argument can extend beyond a rule's regex match. Require the
-// entire user:password pair and matching quotes before narrowing the mask.
-func userPasswordSpan(data []byte, a, b int, user, password []byte) (int, int) {
-	if len(bytes.TrimSpace(password)) == 0 || len(user) == 0 || bytes.ContainsRune(password, '\\') {
-		return -1, -1
-	}
-	if b < len(data) && !unicode.IsSpace(rune(data[b])) {
-		if data[b] != '`' || !inlineCode(data[:a]) {
-			return -1, -1
-		}
-	}
-	end := b
-	var quote byte
-	if q := data[b-1]; q == '"' || q == '\'' {
-		quote = q
-		end--
-	}
-	start := end - len(password)
-	userStart := start - 1 - len(user)
-	if userStart <= a || data[start-1] != ':' {
-		return -1, -1
-	}
-	if !bytes.Equal(data[userStart:start-1], user) || !bytes.Equal(data[start:end], password) {
-		return -1, -1
-	}
-	var opening byte
-	if q := data[userStart-1]; q == '"' || q == '\'' {
-		opening = q
-	}
-	if opening != quote {
-		return -1, -1
-	}
-	return start, end
 }
 
 var yamlBlock = regexp.MustCompile(`^[|>][+-]?[1-9]?[+-]?$`)
@@ -178,7 +144,13 @@ func ambiguousScalar(data []byte, key, start, end int) bool {
 	tail, rest, _ := bytes.Cut(data[end:], []byte("\n"))
 	tail = bytes.TrimSpace(tail)
 	if len(tail) > 0 {
-		return tail[0] != '#'
+		// A reference in a sentence is complete at whitespace. Preserve
+		// continuation checks below for genuinely indented YAML values.
+		token := data[start:end]
+		if token[len(token)-1] == '`' && inlineCode(data[:key]) {
+			token = token[:len(token)-1]
+		}
+		return tail[0] != '#' && !safeReference(token)
 	}
 	line := data[bytes.LastIndexByte(data[:key], '\n')+1 : key]
 	indent := len(line) - len(bytes.TrimLeft(line, " \t"))
@@ -262,6 +234,8 @@ func (values credentialValues) collect(text string, hits []Match) bool {
 func decodedCredential(text string, h Match) (string, error) {
 	v := text[h.capture.start:h.capture.end]
 	switch h.RuleID {
+	case "aide.generic.basic":
+		return basicPassword(v)
 	case "aide.generic.uri", "kingfisher.uri.1", "np.postgres.1":
 		return url.PathUnescape(v)
 	case "aide.generic.assignment", "aide.generic.flag", "aide.generic.prose":
@@ -275,6 +249,21 @@ func decodedCredential(text string, h Match) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+// Basic encodes user:password. Only the first colon separates the user,
+// and a bearer token must never be interpreted as Basic credentials.
+func basicPassword(value string) (string, error) {
+	enc := base64.StdEncoding
+	if !strings.HasSuffix(value, "=") {
+		enc = base64.RawStdEncoding
+	}
+	raw, err := enc.Strict().DecodeString(value)
+	_, password, ok := bytes.Cut(raw, []byte(":"))
+	if err != nil || !ok {
+		return "", errors.New("invalid Basic credentials")
+	}
+	return string(password), nil
 }
 
 func wordRune(r rune) bool {
