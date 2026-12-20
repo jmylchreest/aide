@@ -273,3 +273,24 @@ func TestSecretFindingKeepsSourceAndOmitsCredential(t *testing.T) {
 		t.Fatal("analyser rewrote file")
 	}
 }
+
+func TestMultilineCredentialsRemainSourceFindings(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "settings.yaml")
+	const source = "password:\n  ottercanary42\napi_key: !!str >-\n  ottercanary42\n"
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	findings, _, err := AnalyzeSecrets(SecretsConfig{Paths: []string{root}, SkipValidation: true})
+	if err != nil || len(findings) != 2 {
+		t.Fatalf("wanted two multiline findings, got %d, err %v", len(findings), err)
+	}
+	result, err := json.Marshal(findings)
+	if err != nil || strings.Contains(string(result), "ottercanary42") {
+		t.Fatal("credential in findings")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != source {
+		t.Fatal("analyser rewrote file")
+	}
+}

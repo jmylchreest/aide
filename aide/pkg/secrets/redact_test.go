@@ -116,3 +116,17 @@ func TestRepeatedSecretInMetadataRejectsWholeWrite(t *testing.T) {
 		t.Fatal("unlabelled copy in immutable field survived")
 	}
 }
+
+func TestCredentialVariantsInMetadata(t *testing.T) {
+	for _, tc := range []struct{ content, tag string }{
+		{"password=red!", "red"},
+		{"https://example.invalid/?token=blue%20otter", "blue otter"},
+		{`{"password":"blue\u002dotter"}`, "blue-otter"},
+	} {
+		r := struct{ Content, Tag string }{tc.content, tc.tag}
+		before := r
+		if changed, err := Sanitize(&r, &r.Content); changed || err == nil || r != before {
+			t.Fatal("expected atomic rejection for metadata copy")
+		}
+	}
+}

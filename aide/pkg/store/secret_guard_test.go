@@ -273,3 +273,62 @@ func TestAuditLegacyTombstone(t *testing.T) {
 		t.Fatal("unsafe or incomplete tombstone audit")
 	}
 }
+
+func TestStoredCredentialCorpus(t *testing.T) {
+	db, err := NewCombinedStore(filepath.Join(t.TempDir(), "records.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const mask = "[REDACTED-SECRET]"
+	// An empty expectation means the boundaries are ambiguous. Verify the
+	// original content is unchanged and no record was added.
+	for _, tc := range []struct{ name, input, want string }{
+		{"yaml plain", "password:\n  blue-otter-42", ""},
+		{"yaml tagged", "password: !!str >-\n  blue-otter-42", ""},
+		{"yaml custom tag", "password: !private |\n  blue-otter-42", ""},
+		{"yaml CRLF", "DB_PASSWORD:\r\n  blue-otter-42", ""},
+		{"json newline", "{\"password\":\n \"blue-otter-42\"}", ""},
+		{"invalid escape", `password="blue\u00xzotter"`, ""},
+		{"invalid query", "https://example.invalid/?token=blue%XXotter", ""},
+		{"only spaces", "https://example.invalid/?token=%20 repeat", ""},
+		{"shell joined", "--password 'blue'\"otter42\"", ""},
+		{"shell quoted", "--password 'blue otter' repeat blue otter", "--password '" + mask + "' repeat " + mask},
+		{"markdown", "Use `password=blue-otter-42` repeat blue-otter-42", "Use `password=" + mask + "` repeat " + mask},
+		{"query", "https://example.invalid/?token=blue+otter&mode=readonly repeat blue otter", "https://example.invalid/?token=" + mask + "&mode=readonly repeat " + mask},
+		{"inferred", "Use password=red! with redirection and credentials. Repeat red.", "Use password=" + mask + " with redirection and credentials. Repeat " + mask + "."},
+		{"unicode", "password=red! éred red界 _red red2 red", "password=" + mask + " éred red界 _red red2 " + mask},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &memory.Memory{ID: tc.name, Content: tc.input, Category: memory.CategoryLearning}
+			err := db.AddMemory(m)
+			saved, getErr := db.GetMemory(m.ID)
+			if tc.want == "" {
+				if err == nil || m.Content != tc.input || getErr != ErrNotFound {
+					t.Fatalf("expected unchanged rejection, add=%v get=%v", err, getErr)
+				}
+				return
+			}
+			if err != nil || getErr != nil || saved.Content != tc.want {
+				t.Fatalf("unexpected persisted text, add=%v get=%v", err, getErr)
+			}
+		})
+	}
+	for _, tc := range []struct{ name, details, plain, want string }{
+		{"uri", "postgres://me:blue%2Dotter%2D42@example.invalid/db", "blue-otter-42", "postgres://me:" + mask + "@example.invalid/db"},
+		{"json", `{"password":"blue\u002dotter\u002d42"}`, "blue-otter-42", `{"password":"` + mask + `"}`},
+		{"escaped", `password="blue\"otter42"`, `blue"otter42`, `password="` + mask + `"`},
+		{"query", "https://example.invalid/?token=blue%20otter&mode=readonly", "blue otter", "https://example.invalid/?token=" + mask + "&mode=readonly"},
+	} {
+		t.Run("decision "+tc.name, func(t *testing.T) {
+			d := &memory.Decision{Topic: tc.name, Decision: "Use " + tc.plain, Details: tc.details}
+			if err := db.SetDecision(d); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := db.GetDecision(d.Topic)
+			if err != nil || saved.Decision != "Use "+mask || saved.Details != tc.want {
+				t.Fatal("unexpected stored decision")
+			}
+		})
+	}
+}

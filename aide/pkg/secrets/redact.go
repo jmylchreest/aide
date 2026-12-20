@@ -2,7 +2,9 @@ package secrets
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -88,8 +90,8 @@ func contextualSpan(data []byte, a, b, start, end int) (int, int) {
 		return start, end
 	}
 	v := data[start:end]
-	// A YAML block indicator describes the value on subsequent lines.
-	if yamlBlock.Match(v) {
+	// Newlines, YAML tags and block indicators can put the actual value outside the match.
+	if v[0] == '\r' || v[0] == '\n' || yamlBlock.Match(v) || (v[0] == '!' && bytes.HasSuffix(bytes.TrimSpace(data[a:start]), []byte(":"))) {
 		return -1, -1
 	}
 	if len(v) == 1 && (v[0] == '&' || v[0] == '#') {
@@ -132,20 +134,93 @@ func ambiguousEnd(data []byte, a, b int) bool {
 	return false
 }
 
+// Exact values must be removed everywhere. A punctuation-stripped
+// alternative is only evidence of a copy when it stands on its own.
+type credentialValues map[string]bool
+
+func (values credentialValues) add(value string, exact bool) {
+	if value != "" {
+		values[value] = exact || values[value]
+	}
+}
+
+func collectValues(text string, hits []Match) (credentialValues, bool) {
+	values := make(credentialValues)
+	for _, h := range hits {
+		if h.start < 0 || h.end > len(text) || h.end <= h.start {
+			return nil, false
+		}
+		v := text[h.start:h.end]
+		if !utf8.ValidString(v) {
+			return nil, false
+		}
+		values.add(v, true)
+		quoted := h.start > 0 && (text[h.start-1] == '"' || text[h.start-1] == '\'')
+		if strings.HasPrefix(h.RuleID, "aide.generic.") && !quoted {
+			values.add(strings.TrimRight(v, ".!?)]}`"), false)
+		}
+		// Keep both spellings. Other fields can contain the decoded password
+		// even when the only labelled copy was escaped in JSON or a URL.
+		decoded, err := decodedCredential(text, h)
+		if err != nil || !utf8.ValidString(decoded) || (decoded != "" && strings.TrimSpace(decoded) == "") {
+			return nil, false
+		}
+		values.add(decoded, true)
+	}
+	return values, true
+}
+
+func decodedCredential(text string, h Match) (string, error) {
+	v := text[h.start:h.end]
+	switch h.RuleID {
+	case "aide.generic.uri", "kingfisher.uri.1", "np.postgres.1":
+		return url.PathUnescape(v)
+	case "aide.generic.assignment", "aide.generic.flag", "aide.generic.prose":
+		if h.start > 0 && text[h.start-1] == '"' && h.end < len(text) && text[h.end] == '"' && strings.Contains(v, "\\") {
+			var plain string
+			err := json.Unmarshal([]byte(text[h.start-1:h.end+1]), &plain)
+			return plain, err
+		}
+		if strings.ContainsAny(v, "%+") && inURLQuery([]byte(text[:h.start])) {
+			return url.QueryUnescape(v)
+		}
+	}
+	return "", nil
+}
+
+func wordRune(r rune) bool {
+	return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r)
+}
+
+// Use the same boundary policy for editable text and the metadata rescan.
+func nextCopy(text, value string, pos int, exact bool) int {
+	for pos < len(text) {
+		i := strings.Index(text[pos:], value)
+		if i < 0 {
+			return -1
+		}
+		pos += i
+		if exact {
+			return pos
+		}
+		before, _ := utf8.DecodeLastRuneInString(text[:pos])
+		after, _ := utf8.DecodeRuneInString(text[pos+len(value):])
+		if !wordRune(before) && !wordRune(after) {
+			return pos
+		}
+		pos++
+	}
+	return -1
+}
+
 // Search all editable fields, including those that precede the labelled
 // credential. Merge overlapping occurrences before inserting placeholders.
-func redact(text string, values map[string]struct{}) string {
+func redact(text string, values credentialValues) string {
 	type interval struct{ start, end int }
 	var hits []interval
-	for v := range values {
-		for pos := 0; pos < len(text); {
-			i := strings.Index(text[pos:], v)
-			if i < 0 {
-				break
-			}
-			pos += i
+	for v, exact := range values {
+		for pos := nextCopy(text, v, 0, exact); pos >= 0; pos = nextCopy(text, v, pos+1, exact) {
 			hits = append(hits, interval{pos, pos + len(v)})
-			pos++
 		}
 	}
 	if len(hits) == 0 {
@@ -174,20 +249,9 @@ func Sanitize(record any, fields ...*string) (bool, error) {
 	if !errors.As(err, &rejected) || len(fields) == 0 {
 		return false, err
 	}
-	values := make(map[string]struct{})
-	for _, h := range hits {
-		if h.start < 0 || h.end > len(text) || h.end <= h.start || !utf8.ValidString(text[h.start:h.end]) {
-			return false, err
-		}
-		value := text[h.start:h.end]
-		values[value] = struct{}{}
-		// Keep masking the full match, including punctuation that may belong
-		// to a password. Also cover bare copies in prose and metadata.
-		if strings.HasPrefix(h.RuleID, "aide.generic.") && h.start > 0 && text[h.start-1] != '"' && text[h.start-1] != '\'' {
-			if bare := strings.TrimRight(value, ".!?)]}`"); bare != "" {
-				values[bare] = struct{}{}
-			}
-		}
+	values, ok := collectValues(text, hits)
+	if !ok {
+		return false, err
 	}
 	originals := make([]string, len(fields))
 	for i, f := range fields {
@@ -216,8 +280,8 @@ func Sanitize(record any, fields ...*string) (bool, error) {
 		return false, scanErr
 	}
 	// Structural fields cannot be rewritten, even for an unlabelled copy.
-	for v := range values {
-		if strings.Contains(remaining, v) {
+	for v, exact := range values {
+		if nextCopy(remaining, v, 0, exact) >= 0 {
 			return false, err
 		}
 	}
