@@ -158,3 +158,17 @@ func TestAuthorizationAndReferenceFindings(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandSpecificUserOptions(t *testing.T) {
+	s, err := New(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const source = "git push -u git@example.invalid:team/repo.git main\ndocker run --user 1000:1000 app\ncurl -su user:blue-otter-42\ncurl -u \\\n  user:blue-otter-42\n"
+	data := []byte(source)
+	hits, err := s.Scan(t.Context(), data)
+	if err != nil || len(hits) != 2 || hits[0].Line != 3 || hits[1].Line != 5 || string(data) != source {
+		t.Fatalf("unexpected command findings: %v, %v", hits, err)
+	}
+}

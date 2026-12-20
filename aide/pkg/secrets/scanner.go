@@ -7,6 +7,7 @@ import (
 	"embed"
 	"errors"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -48,7 +49,7 @@ func New(validate bool) (*Scanner, error) {
 	if err != nil {
 		return nil, err
 	}
-	// WithRules replaces the complete set, so always retain provider rules.
+	// WithRules replaces the complete set. Include the provider rules loaded above.
 	options := []titus.Option{titus.WithRules(rules)}
 	if validate {
 		options = append(options, titus.WithValidation())
@@ -59,8 +60,10 @@ func New(validate bool) (*Scanner, error) {
 	}
 	return &Scanner{engine: s, groups: secretGroups(rules)}, nil
 }
-func (s *Scanner) Close() error   { return s.engine.Close() }
-func (s *Scanner) RuleCount() int { return s.engine.RuleCount() }
+func (s *Scanner) Close() error { return s.engine.Close() }
+
+// RuleCount includes the command parser, which runs outside Titus.
+func (s *Scanner) RuleCount() int { return s.engine.RuleCount() + 1 }
 
 //go:embed rules/*.yml
 var custom embed.FS
@@ -83,7 +86,7 @@ func (s *Scanner) Scan(ctx context.Context, data []byte) ([]Match, error) {
 }
 
 func safeMatches(raw []*titus.Match, data []byte, groups map[string]string) []Match {
-	var hits []Match
+	hits := curlMatches(data)
 
 	// The portable Titus matcher supplies byte offsets without source positions.
 	var newlines []int
@@ -112,7 +115,7 @@ func safeMatches(raw []*titus.Match, data []byte, groups map[string]string) []Ma
 		}
 		if start >= 0 {
 			v := data[capture.start:capture.end]
-			if placeholder(string(v)) || (strings.HasPrefix(m.RuleID, "aide.") || m.RuleID == "kingfisher.curl.1") && reference.Match(v) {
+			if placeholder(string(v)) || strings.HasPrefix(m.RuleID, "aide.") && reference.Match(v) {
 				continue
 			}
 		}
@@ -168,6 +171,9 @@ func loadRules() ([]*titus.Rule, error) {
 	if err != nil || len(extra) == 0 {
 		return nil, errors.New("cannot load AIDE secret rules")
 	}
+	// The built-in curl user regex can span unrelated commands and skip
+	// quoted or continued arguments. Both scan paths use curlMatches instead.
+	builtins = slices.DeleteFunc(builtins, func(r *titus.Rule) bool { return r.ID == "kingfisher.curl.1" })
 	return append(builtins, extra...), nil
 }
 

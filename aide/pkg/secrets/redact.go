@@ -48,8 +48,6 @@ func maskSpan(m *titus.Match, data, secret []byte) (int, int) {
 	}
 	span := data[a:b]
 	switch m.RuleID {
-	case "kingfisher.curl.1", "aide.generic.userpass":
-		return userPasswordSpan(data, a, b)
 	case "aide.generic.privatekey":
 		// Never mask a PEM header alone and leave the key material behind.
 		loc := privateBlock.FindSubmatchIndex(data[a:])
