@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmylchreest/aide/aide/pkg/writeguard"
+
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 	bolt "go.etcd.io/bbolt"
 )
@@ -14,10 +16,16 @@ import (
 // SetDecision stores a decision (append-only, allows multiple per topic).
 // Decisions are stored with composite key: topic:timestamp.
 func (s *BoltStore) SetDecision(d *memory.Decision) error {
+	if err := writeguard.Prepare(s, writeguard.DecisionSet, d, &d.Decision, &d.Rationale, &d.Details); err != nil {
+		return err
+	}
+
 	if err := d.Validate(d.Topic); err != nil {
+		writeguard.Record(s, writeguard.DecisionSet, writeguard.Validation)
 		return err
 	}
 	if err := d.ValidateMetadata(); err != nil {
+		writeguard.Record(s, writeguard.DecisionSet, writeguard.Validation)
 		return err
 	}
 	return s.db.Update(func(tx *bolt.Tx) error {
@@ -194,7 +202,7 @@ func (s *BoltStore) DeleteDecision(topic string) (int, error) {
 		if count == 0 {
 			return nil
 		}
-		return putTombstone(tx, &memory.Tombstone{
+		return putDeletionMarker(tx, &memory.Tombstone{
 			ID:        topic,
 			Kind:      memory.TombstoneKindDecisionTopic,
 			DeletedAt: time.Now(),

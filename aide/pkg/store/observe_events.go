@@ -178,6 +178,9 @@ func (s *BoltStore) AddObserveEvents(events []*observe.Event) ([]bool, error) {
 	}
 	for i, e := range events {
 		*e = copies[i]
+		if changed[i] && (e.Kind == observe.KindRejection || e.Kind == observe.KindRedaction) {
+			s.debugGuardEvent(e)
+		}
 	}
 	return changed, nil
 }

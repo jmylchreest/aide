@@ -19,20 +19,24 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	MemoryService_Add_FullMethodName     = "/aidememory.MemoryService/Add"
-	MemoryService_Get_FullMethodName     = "/aidememory.MemoryService/Get"
-	MemoryService_Search_FullMethodName  = "/aidememory.MemoryService/Search"
-	MemoryService_List_FullMethodName    = "/aidememory.MemoryService/List"
-	MemoryService_Delete_FullMethodName  = "/aidememory.MemoryService/Delete"
-	MemoryService_Clear_FullMethodName   = "/aidememory.MemoryService/Clear"
-	MemoryService_Reindex_FullMethodName = "/aidememory.MemoryService/Reindex"
-	MemoryService_Touch_FullMethodName   = "/aidememory.MemoryService/Touch"
+	MemoryService_Update_FullMethodName       = "/aidememory.MemoryService/Update"
+	MemoryService_AuditSecrets_FullMethodName = "/aidememory.MemoryService/AuditSecrets"
+	MemoryService_Add_FullMethodName          = "/aidememory.MemoryService/Add"
+	MemoryService_Get_FullMethodName          = "/aidememory.MemoryService/Get"
+	MemoryService_Search_FullMethodName       = "/aidememory.MemoryService/Search"
+	MemoryService_List_FullMethodName         = "/aidememory.MemoryService/List"
+	MemoryService_Delete_FullMethodName       = "/aidememory.MemoryService/Delete"
+	MemoryService_Clear_FullMethodName        = "/aidememory.MemoryService/Clear"
+	MemoryService_Reindex_FullMethodName      = "/aidememory.MemoryService/Reindex"
+	MemoryService_Touch_FullMethodName        = "/aidememory.MemoryService/Touch"
 )
 
 // MemoryServiceClient is the client API for MemoryService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type MemoryServiceClient interface {
+	Update(ctx context.Context, in *MemoryAddRequest, opts ...grpc.CallOption) (*MemoryAddResponse, error)
+	AuditSecrets(ctx context.Context, in *AuditSecretsRequest, opts ...grpc.CallOption) (*AuditSecretsResponse, error)
 	Add(ctx context.Context, in *MemoryAddRequest, opts ...grpc.CallOption) (*MemoryAddResponse, error)
 	Get(ctx context.Context, in *MemoryGetRequest, opts ...grpc.CallOption) (*MemoryGetResponse, error)
 	Search(ctx context.Context, in *MemorySearchRequest, opts ...grpc.CallOption) (*MemorySearchResponse, error)
@@ -49,6 +53,26 @@ type memoryServiceClient struct {
 
 func NewMemoryServiceClient(cc grpc.ClientConnInterface) MemoryServiceClient {
 	return &memoryServiceClient{cc}
+}
+
+func (c *memoryServiceClient) Update(ctx context.Context, in *MemoryAddRequest, opts ...grpc.CallOption) (*MemoryAddResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MemoryAddResponse)
+	err := c.cc.Invoke(ctx, MemoryService_Update_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *memoryServiceClient) AuditSecrets(ctx context.Context, in *AuditSecretsRequest, opts ...grpc.CallOption) (*AuditSecretsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AuditSecretsResponse)
+	err := c.cc.Invoke(ctx, MemoryService_AuditSecrets_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *memoryServiceClient) Add(ctx context.Context, in *MemoryAddRequest, opts ...grpc.CallOption) (*MemoryAddResponse, error) {
@@ -135,6 +159,8 @@ func (c *memoryServiceClient) Touch(ctx context.Context, in *MemoryTouchRequest,
 // All implementations must embed UnimplementedMemoryServiceServer
 // for forward compatibility.
 type MemoryServiceServer interface {
+	Update(context.Context, *MemoryAddRequest) (*MemoryAddResponse, error)
+	AuditSecrets(context.Context, *AuditSecretsRequest) (*AuditSecretsResponse, error)
 	Add(context.Context, *MemoryAddRequest) (*MemoryAddResponse, error)
 	Get(context.Context, *MemoryGetRequest) (*MemoryGetResponse, error)
 	Search(context.Context, *MemorySearchRequest) (*MemorySearchResponse, error)
@@ -153,6 +179,12 @@ type MemoryServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedMemoryServiceServer struct{}
 
+func (UnimplementedMemoryServiceServer) Update(context.Context, *MemoryAddRequest) (*MemoryAddResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Update not implemented")
+}
+func (UnimplementedMemoryServiceServer) AuditSecrets(context.Context, *AuditSecretsRequest) (*AuditSecretsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AuditSecrets not implemented")
+}
 func (UnimplementedMemoryServiceServer) Add(context.Context, *MemoryAddRequest) (*MemoryAddResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Add not implemented")
 }
@@ -196,6 +228,42 @@ func RegisterMemoryServiceServer(s grpc.ServiceRegistrar, srv MemoryServiceServe
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&MemoryService_ServiceDesc, srv)
+}
+
+func _MemoryService_Update_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MemoryAddRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MemoryServiceServer).Update(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MemoryService_Update_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MemoryServiceServer).Update(ctx, req.(*MemoryAddRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MemoryService_AuditSecrets_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AuditSecretsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MemoryServiceServer).AuditSecrets(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MemoryService_AuditSecrets_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MemoryServiceServer).AuditSecrets(ctx, req.(*AuditSecretsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _MemoryService_Add_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -349,6 +417,14 @@ var MemoryService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "aidememory.MemoryService",
 	HandlerType: (*MemoryServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "Update",
+			Handler:    _MemoryService_Update_Handler,
+		},
+		{
+			MethodName: "AuditSecrets",
+			Handler:    _MemoryService_AuditSecrets_Handler,
+		},
 		{
 			MethodName: "Add",
 			Handler:    _MemoryService_Add_Handler,

@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jmylchreest/aide/aide/pkg/observe"
+
 	"github.com/jmylchreest/aide/aide/pkg/instinct"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 )
@@ -23,10 +25,14 @@ func TestPromotionRetryAndDraft(t *testing.T) {
 	if err := st.AddMemory(old); err != nil {
 		t.Fatal(err)
 	}
-	for _, text := range []string{"", "  ", p.ProposedInstinct.Content} {
+	for _, text := range []string{"", "  ", p.ProposedInstinct.Content, "-----BEGIN PRIVATE KEY-----"} {
 		if _, err := st.AcceptInstinctProposal(p.ID, text, nil); err == nil {
 			t.Fatalf("accepted draft %q", text)
 		}
+	}
+	events, err := st.ListObserveEvents(ObserveFilter{Kind: observe.KindRejection})
+	if err != nil || len(events) != 1 || events[0].Category != "secret_detected" || events[0].Name != "instinct_promote" {
+		t.Fatal("lost promotion rejection on rollback")
 	}
 	var wg sync.WaitGroup
 	ids := make(chan string, 8)

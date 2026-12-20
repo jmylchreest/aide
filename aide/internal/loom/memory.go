@@ -8,6 +8,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/jmylchreest/aide/aide/pkg/writeguard"
+
 	"github.com/jmylchreest/aide/aide/pkg/contextshare"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 	"github.com/jmylchreest/aide/aide/pkg/personalcontext"
@@ -47,6 +49,9 @@ func addMemory(home string, input *personalcontext.MemoryAddInput) (personalcont
 	m := &memory.Memory{
 		ID: id.String(), Category: category, Content: input.Content,
 		Tags: input.Tags, CreatedAt: created, UpdatedAt: created,
+	}
+	if err := writeguard.Prepare(nil, writeguard.MemoryAdd, m, &m.Content); err != nil {
+		return result, err
 	}
 	data := contextshare.MarshalMemory(m)
 	if len(data) > personalcontext.MaxDecisionMarkdown {

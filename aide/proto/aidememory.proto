@@ -11,6 +11,8 @@ import "google/protobuf/timestamp.proto";
 // =============================================================================
 
 service MemoryService {
+  rpc Update(MemoryAddRequest) returns (MemoryAddResponse);
+  rpc AuditSecrets(AuditSecretsRequest) returns (AuditSecretsResponse);
   rpc Add(MemoryAddRequest) returns (MemoryAddResponse);
   rpc Get(MemoryGetRequest) returns (MemoryGetResponse);
   rpc Search(MemorySearchRequest) returns (MemorySearchResponse);
@@ -1544,4 +1546,11 @@ message CodeReconcileResponse {
   int64 removed = 2;
   int64 refreshed = 3;
   int64 errors = 4;
+}
+
+// Scan on the store owner so secret text never crosses the audit RPC.
+message AuditSecretsRequest {}
+message AuditSecretsResponse {
+  uint64 scanned = 1;
+  repeated string issues = 2;
 }

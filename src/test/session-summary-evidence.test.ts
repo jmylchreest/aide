@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { buildSessionSummary } from "../core/session-summary-logic.js";
 import {
+  buildPartialContent,
   buildSummaryFromPartials,
   isSignificantToolUse,
 } from "../core/partial-memory.js";
@@ -59,8 +60,16 @@ it("reports only confirmed writes from the supplied session transcript", () => {
     };
     expect(transcript("alice", true)).toContain("alice.ts");
     const other = transcript("bob", false);
-    expect(other).toContain("Investigate");
-    expect(other).not.toMatch(/Files Modified|alice.ts|bob.ts|pending.ts/);
+    expect(other ?? "").not.toMatch(
+      /Investigate|Files Modified|alice.ts|bob.ts|pending.ts/,
+    );
+    expect(
+      buildPartialContent({
+        toolName: "Bash",
+        sessionId: "test",
+        command: "deploy --password canary",
+      }),
+    ).not.toContain("canary");
     expect(buildSummaryFromPartials([])).toBeNull();
     expect(
       isSignificantToolUse({

@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jmylchreest/aide/aide/pkg/writeguard"
+
 	"github.com/jmylchreest/aide/aide/pkg/contextshare"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 	"github.com/jmylchreest/aide/aide/pkg/personalcontext"
@@ -59,6 +61,9 @@ func applyDecision(home string, input *personalcontext.ApplyInput) (personalcont
 				decision.CreatedAt = current.CreatedAt.Add(time.Nanosecond)
 			}
 		}
+		if err := writeguard.Prepare(nil, writeguard.DecisionSet, decision, &decision.Decision, &decision.Rationale, &decision.Details); err != nil {
+			return result, err
+		}
 		data = contextshare.MarshalDecision(decision)
 	}
 	if !time.Unix(0, decision.CreatedAt.UnixNano()).Equal(decision.CreatedAt) {
@@ -66,6 +71,12 @@ func applyDecision(home string, input *personalcontext.ApplyInput) (personalcont
 	}
 	if len(data) > personalcontext.MaxDecisionMarkdown {
 		return result, errors.New("personal decision Markdown exceeds the size limit")
+	}
+	if err := writeguard.Check(nil, writeguard.DecisionSet, decision); err != nil {
+		return result, err
+	}
+	if err := writeguard.Check(nil, writeguard.DecisionSet, string(data)); err != nil {
+		return result, err
 	}
 	result.Topic = decision.Topic
 	result.Status, err = publishStoreMarkdown(personal, contextshare.DecisionPath(".", decision), data)

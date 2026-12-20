@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmylchreest/aide/aide/pkg/writeguard"
+
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 	"github.com/oklog/ulid/v2"
 	bolt "go.etcd.io/bbolt"
@@ -13,6 +15,10 @@ import (
 
 // AddMemory stores a new memory entry. If the memory has no ID, one is generated automatically.
 func (s *BoltStore) AddMemory(m *memory.Memory) error {
+	if err := writeguard.Prepare(s, writeguard.MemoryAdd, m, &m.Content); err != nil {
+		return err
+	}
+
 	if m.ID == "" {
 		m.ID = ulid.Make().String()
 	}
@@ -48,6 +54,9 @@ func (s *BoltStore) GetMemory(id string) (*memory.Memory, error) {
 
 // UpdateMemory updates an existing memory entry (replaces content in place).
 func (s *BoltStore) UpdateMemory(m *memory.Memory) error {
+	if err := writeguard.Prepare(s, writeguard.MemoryUpdate, m, &m.Content); err != nil {
+		return err
+	}
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketMemories)
 		// Verify it exists first.
@@ -75,7 +84,7 @@ func (s *BoltStore) DeleteMemory(id string) error {
 		if !existed {
 			return nil
 		}
-		return putTombstone(tx, &memory.Tombstone{
+		return putDeletionMarker(tx, &memory.Tombstone{
 			ID:        id,
 			Kind:      memory.TombstoneKindMemory,
 			DeletedAt: time.Now(),

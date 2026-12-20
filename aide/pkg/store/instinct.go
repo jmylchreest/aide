@@ -7,6 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmylchreest/aide/aide/pkg/secrets"
+	"github.com/jmylchreest/aide/aide/pkg/writeguard"
+
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 
 	"github.com/jmylchreest/aide/aide/pkg/instinct"
@@ -222,6 +225,8 @@ func (s *BoltStore) CleanupInstinctProposals(rejectedTTL time.Duration) (int, in
 // acceptance receipt together. A retry reads the original receipt.
 func (s *BoltStore) AcceptInstinctProposal(id, content string, manual []string) (*memory.Memory, error) {
 	var m memory.Memory
+	var scanErr error
+	var redacted bool
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		proposals := tx.Bucket(BucketInstinctProposals)
 		memories := tx.Bucket(BucketMemories)
@@ -294,24 +299,39 @@ func (s *BoltStore) AcceptInstinctProposal(id, content string, manual []string) 
 				old.Tags = append(old.Tags, "superseded")
 			}
 			old.Tags = append(old.Tags, "superseded_by:"+m.ID)
-			if err := putPromotionRecord(memories, id, &old); err != nil {
+			if err := putPromotionMemory(memories, id, &old, &scanErr, &redacted); err != nil {
 				return err
 			}
 		}
 		if len(ids) > 0 {
 			m.Tags = append(m.Tags, "supersedes:"+strings.Join(ids, ","))
 		}
-		if err := putPromotionRecord(memories, m.ID, &m); err != nil {
+		if err := putPromotionMemory(memories, m.ID, &m, &scanErr, &redacted); err != nil {
 			return err
 		}
 		p.Status = instinct.StatusAccepted
 		p.AcceptedMemoryID = m.ID
 		return putPromotionRecord(proposals, id, &p)
 	})
+	writeguard.RecordScanError(s, writeguard.Promote, scanErr)
 	if err != nil {
 		return nil, err
 	}
+	if redacted {
+		writeguard.Redacted(s, writeguard.Promote)
+	}
 	return &m, nil
+}
+
+// Return scan failures separately so we can count them after rollback.
+func putPromotionMemory(bucket *bolt.Bucket, id string, m *memory.Memory, scanErr *error, redacted *bool) error {
+	changed, err := secrets.Sanitize(m, &m.Content)
+	*redacted = *redacted || changed
+	if err != nil {
+		*scanErr = err
+		return err
+	}
+	return putPromotionRecord(bucket, id, m)
 }
 
 func putPromotionRecord(bucket *bolt.Bucket, id string, value any) error {

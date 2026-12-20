@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jmylchreest/aide/aide/pkg/writeguard"
+
 	"github.com/jmylchreest/aide/aide/pkg/grpcapi"
 	"github.com/jmylchreest/aide/aide/pkg/grpcapi/adapter"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
@@ -16,21 +18,6 @@ import (
 // =============================================================================
 
 func (b *Backend) AddMemory(content, category string, tags []string) (*memory.Memory, error) {
-	ctx, cancel := b.rpcCtx()
-	defer cancel()
-
-	if b.useGRPC {
-		resp, err := b.grpcClient.Memory.Add(ctx, &grpcapi.MemoryAddRequest{
-			Content:  content,
-			Category: category,
-			Tags:     tags,
-		})
-		if err != nil {
-			return nil, err
-		}
-		return adapter.ProtoToMemory(resp.Memory), nil
-	}
-
 	mem := &memory.Memory{
 		Content:  content,
 		Category: memory.Category(category),
@@ -198,23 +185,6 @@ func (b *Backend) UpdateMemoryTags(id string, addTags, removeTags []string) (*me
 	}
 	m.Tags = newTags
 	m.UpdatedAt = time.Now()
-
-	// Update via appropriate backend
-	if b.useGRPC {
-		// gRPC has no native update — delete and re-add (preserves content/category)
-		if _, err := b.grpcClient.Memory.Delete(ctx, &grpcapi.MemoryDeleteRequest{Id: m.ID}); err != nil {
-			return nil, fmt.Errorf("failed to delete old memory for tag update: %w", err)
-		}
-		resp, err := b.grpcClient.Memory.Add(ctx, &grpcapi.MemoryAddRequest{
-			Content:  m.Content,
-			Category: string(m.Category),
-			Tags:     m.Tags,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("failed to re-add memory with updated tags: %w", err)
-		}
-		return adapter.ProtoToMemory(resp.Memory), nil
-	}
 
 	if err := b.store.UpdateMemory(m); err != nil {
 		return nil, err
@@ -486,6 +456,9 @@ func (b *Backend) SetDecision(topic, decision, rationale, details, decidedBy str
 		}
 		if precedence != nil {
 			req.Precedence = proto.Int32(int32(*precedence))
+		}
+		if err := writeguard.Prepare(b.store, writeguard.DecisionSet, req, &req.Decision, &req.Rationale, &req.Details); err != nil {
+			return nil, err
 		}
 		resp, err := b.grpcClient.Decision.Set(ctx, req)
 		if err != nil {

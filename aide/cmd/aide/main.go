@@ -117,6 +117,13 @@ func main() {
 	// Use legacy store.db if it exists, otherwise use the new memory.db name.
 	dbPath := computeDBPath(projectRoot)
 
+	// Audits must not create a store or refresh the project binary link.
+	if cmd == "secrets" {
+		if err := cmdSecrets(dbPath, args); err != nil {
+			fatal("%v", err)
+		}
+		return
+	}
 	// Ensure memory directory exists.
 	memoryDir := filepath.Dir(dbPath)
 	if err := os.MkdirAll(memoryDir, 0o700); err != nil {
@@ -259,6 +266,7 @@ Global flags:
 Commands:
   anchor     Show resolved project root, provenance, and anchor chain (read-only; --json)
   session    Session lifecycle (init - single-call startup; end - teardown + metrics)
+  secrets    Audit stored memories and decisions (secrets audit)
   memory     Manage memories (add, delete, search, select, list, export, clear)
   code       Index and search code symbols (index, search, symbols, clear)
   findings   Query and manage static analysis findings (search, list, stats, clear)

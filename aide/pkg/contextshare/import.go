@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmylchreest/aide/aide/pkg/writeguard"
+
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 )
 
@@ -155,15 +157,29 @@ func checkStaleGuard(root string, now, lastImport time.Time, ttl time.Duration, 
 	return nil
 }
 
+// Check the entire batch before applying any incoming deletions.
+func readTombstones(root string, tombs TombstoneAccess) ([]*memory.Tombstone, error) {
+	records, err := readRecordDir[memory.Tombstone](root, tombstonesDir, ParseTombstone)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, t := range records {
+		if err := writeguard.Check(tombs, writeguard.TombstoneImport, t); err != nil {
+			return nil, err
+		}
+	}
+	return records, nil
+}
+
 // importTombstones applies incoming tombstones: delete the matching local
 // record when it predates the deletion, and record the tombstone locally so
 // it propagates onward. Tombstones past the TTL are ignored, not errors.
 func importTombstones(tgt Target, tombs TombstoneAccess, root string, now time.Time, ttl time.Duration, dryRun bool, stats *ImportStats) error {
-	records, err := readRecordDir[memory.Tombstone](root, tombstonesDir, ParseTombstone)
+	records, err := readTombstones(root, tombs)
 	if err != nil {
 		return err
 	}
-
 	for _, t := range records {
 		if now.Sub(t.DeletedAt) > ttl {
 			stats.TombstonesIgnored++
@@ -274,6 +290,9 @@ func importDecisions(tgt Target, tombs TombstoneAccess, root string, now time.Ti
 				stats.DecisionsSkipped++
 				continue
 			}
+			if err := writeguard.Check(tgt, writeguard.DecisionImport, d); err != nil {
+				return err
+			}
 			blocked, err := blockedByLocalTombstone(tombs, memory.TombstoneKindDecisionTopic, d.Topic, d.CreatedAt, now, ttl)
 			if err != nil {
 				return err
@@ -317,6 +336,9 @@ func importMemories(tgt Target, tombs TombstoneAccess, root string, now time.Tim
 		if !filter.Match(MemoryTokens(m)) {
 			stats.MemoriesSkipped++
 			continue
+		}
+		if err := writeguard.Check(tgt, writeguard.MemoryImport, m); err != nil {
+			return err
 		}
 		blocked, err := blockedByLocalTombstone(tombs, memory.TombstoneKindMemory, m.ID, recordTimeMemory(m), now, ttl)
 		if err != nil {
@@ -418,6 +440,10 @@ func readRecordDir[T any](root, dir string, parse func([]byte) (*T, error)) ([]*
 		}
 		rec, err := parse(data)
 		if err != nil {
+			if dir == tombstonesDir {
+				fmt.Fprintln(os.Stderr, "warning: skipping malformed tombstone")
+				continue
+			}
 			fmt.Fprintf(os.Stderr, "warning: skipping %s: %v\n", entry.Name(), err)
 			continue
 		}

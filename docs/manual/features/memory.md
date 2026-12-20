@@ -11,6 +11,32 @@ You: what testing framework should I use?
 AI: Based on your preferences, you prefer vitest for testing.
 ```
 
+## Keeping credentials out of stored context
+
+AIDE scans new and edited memories and decisions locally. It replaces detected credentials and standalone copies in memory content, decision text, rationale and details with `[REDACTED-SECRET]` and scans the whole record again before saving. This also covers session capture, promoted memories and personal stores. Use a reference such as `$DB_PASSWORD` where possible.
+
+AIDE scans fields independently so formatting in one field cannot change how it interprets another. It uses the credential capture from Titus to find copies across fields, even when the detector matches a larger expression. It looks for standalone copies of the original and decoded forms, including URL-encoded and JSON-escaped credentials and the password in an HTTP Basic header. It also checks for copies without trailing punctuation. This preserves unrelated words that contain a short password.
+
+AIDE recognises credential names at word boundaries, including camel case (`accessToken`), underscores (`access_token`) and hyphens (`access-token`). It checks Basic, Bearer, Token and API key credentials in Authorization headers and quoted configuration fields. If masking would break a valid JSON object or array, AIDE rejects the write.
+
+AIDE checks literal curl examples in prose, shell commands and comments without executing them. It recognises user and proxy credentials (`-u`, `--user`, `-U` and `--proxy-user`), including quoted options, combined short flags and line continuations. It also checks common Docker and Podman run and exec commands, explicit curl entrypoints, the curlimages/curl image and `kubectl exec` commands with a `--` separator. Git upstream options and container user IDs have separate meanings. Detection cannot cover every wrapper, alias, dynamically constructed command or string passed to another shell. Use references instead of pasting credentials.
+
+AIDE rejects ambiguous credentials (including multiline assignments, unquoted YAML values with spaces or continuation lines, YAML tags and block values, and incomplete or joined shell arguments), unsafe metadata, incomplete private keys, records whose primary text would be empty after masking, and any record that fails the second scan. A matcher warning without a detection triggers one retry with a fresh matcher. Shared imports and exports reject flagged records to preserve their exact contents. The secrets analyser reports findings without changing source files. Session capture omits raw shell commands, task descriptions and verbatim user messages.
+
+Run `aide secrets audit` to check the current project and configured personal stores. The audit reads forgotten memories and historical decision revisions, and checks deletion markers. Deleting a legacy record with a detected credential in its identifier removes it locally without sharing a deletion marker. It reports the record kind, a short SHA-256 digest of the database key or personal file path, the field and the first matching rule. It exits with a nonzero status if it finds a match or cannot finish. It leaves stored records unchanged. Restart older daemons after upgrading to enable audits and in-place edits.
+
+Detection is heuristic. An unlabelled password may look like ordinary text. The audit does not cover separate copies in old exports, backups, search indexes or external includes.
+
+### Redaction and rejection counts
+
+Run `aide observe summary --kind=redaction --since=24h` to count project records sanitised before writing. This measures redactions, including those before a subsequent storage failure. It counts a record once even when multiple values change.
+
+Run `aide observe summary --kind=rejection --since=24h` to see project counts by reason and operation. Add `--json` for scripts. Use `aide observe list --kind=rejection --category=scan_timeout` to inspect recent timeouts.
+
+AIDE records one event for a final rejection. The categories are `secret_detected`, `scan_timeout`, `scan_failed` and `validation_failed` (decision structure or metadata). Counts follow observation retention. Scans that recover on retry and read-only audits do not count. Recording is best effort.
+
+Set `AIDE_DEBUG=1` or create `.aide/.debug` to log operation and reason in `.aide/_logs/debug.log`. Personal-store rejections stay out of project observations and use debug output on stderr with `AIDE_DEBUG=1`.
+
 ## Memory Categories
 
 Memories are organized by category:

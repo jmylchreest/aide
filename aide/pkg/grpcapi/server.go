@@ -378,7 +378,34 @@ func (s *healthServiceImpl) Check(ctx context.Context, req *HealthCheckRequest) 
 
 type memoryServiceImpl struct {
 	UnimplementedMemoryServiceServer
-	store store.MemoryStore
+	store store.Store
+}
+
+func (s *memoryServiceImpl) AuditSecrets(ctx context.Context, _ *AuditSecretsRequest) (*AuditSecretsResponse, error) {
+	a, ok := s.store.(store.SecretAuditor)
+	if !ok {
+		return nil, fmt.Errorf("store does not support secret audits")
+	}
+	report, err := a.AuditSecrets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &AuditSecretsResponse{Scanned: report.Scanned, Issues: report.Issues}, nil
+}
+
+func (s *memoryServiceImpl) Update(ctx context.Context, req *MemoryAddRequest) (*MemoryAddResponse, error) {
+	m, err := s.store.GetMemory(req.Id)
+	if err != nil {
+		return nil, err
+	}
+	m.Content, m.Category, m.Tags = req.Content, memory.Category(req.Category), req.Tags
+	if req.UpdatedAt != nil {
+		m.UpdatedAt = req.UpdatedAt.AsTime()
+	}
+	if err := s.store.UpdateMemory(m); err != nil {
+		return nil, err
+	}
+	return &MemoryAddResponse{Memory: memoryToProto(m)}, nil
 }
 
 func (s *memoryServiceImpl) Add(ctx context.Context, req *MemoryAddRequest) (*MemoryAddResponse, error) {

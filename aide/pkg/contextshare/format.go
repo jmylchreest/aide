@@ -588,7 +588,7 @@ func ParseTombstone(data []byte) (*memory.Tombstone, error) {
 		return nil, errors.New("missing id in frontmatter")
 	}
 	if t.Kind != memory.TombstoneKindMemory && t.Kind != memory.TombstoneKindDecisionTopic {
-		return nil, fmt.Errorf("unknown tombstone kind %q", t.Kind)
+		return nil, fmt.Errorf("unknown tombstone kind")
 	}
 	if t.DeletedAt.IsZero() {
 		return nil, errors.New("missing deleted_at in frontmatter")

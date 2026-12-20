@@ -83,17 +83,11 @@ export function buildPartialContent(info: ToolCompletionInfo): string {
     case "Edit":
     case "MultiEdit":
       return info.filePath ? `Edited file: ${info.filePath}` : "Edited a file";
-    case "Bash": {
-      const cmd =
-        info.command && info.command.length > 100
-          ? info.command.slice(0, 97) + "..."
-          : info.command;
-      return `Ran command: ${cmd}`;
-    }
+    case "Bash":
+      // Shell arguments and task descriptions can contain pasted credentials.
+      return "Ran command: [arguments omitted]";
     case "Task":
-      return info.description
-        ? `Completed task: ${info.description}`
-        : "Completed a subtask";
+      return "Completed a subtask";
     default:
       return `Used tool: ${info.toolName}`;
   }
@@ -147,10 +141,10 @@ export function storePartialMemory(
       { cwd, stdio: "pipe", timeout: hookCommandTimeout(3000) },
     );
 
-    debug(SOURCE, `Stored partial: ${content} [${tags.join(", ")}]`);
+    debug(SOURCE, "Stored partial");
     return true;
-  } catch (err) {
-    debug(SOURCE, `Failed to store partial (non-fatal): ${err}`);
+  } catch {
+    debug(SOURCE, "Failed to store partial (non-fatal)");
     return false;
   }
 }

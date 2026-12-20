@@ -17,6 +17,8 @@ const (
 	KindHook      Kind = "hook"
 	KindInjection Kind = "injection"
 	KindSession   Kind = "session"
+	KindRejection Kind = "rejection"
+	KindRedaction Kind = "redaction"
 )
 
 type Event struct {
