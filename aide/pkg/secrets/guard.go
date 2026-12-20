@@ -3,7 +3,6 @@ package secrets
 import (
 	"fmt"
 	"reflect"
-	"strings"
 )
 
 // RejectionError deliberately contains only static names, never text supplied by the caller.
@@ -13,21 +12,23 @@ func (e *RejectionError) Error() string {
 	return fmt.Sprintf("possible secret in %s (%s), replace the value with a secret reference", e.Field, e.Rule)
 }
 
-// Check scans exported text, including nested metadata, in one pass per record.
-// Scanning the original strings preserves quotes and multiline key boundaries.
+// Each field is its own document. Never let quotes, YAML indentation or
+// command arguments in one field determine the boundaries in another.
+type recordField struct {
+	name string
+	text string
+	ptr  *string
+	hits []Match
+}
+
+// Check inspects all exported strings, including nested metadata.
 func Check(record any) error {
-	_, _, err := inspect(record, nil)
+	_, err := inspect(record)
 	return err
 }
 
-func inspect(record any, offsets map[*string]int) (string, []Match, error) {
-	var text strings.Builder
-	type span struct {
-		end   int
-		field string
-	}
-	var fields []span
-	line := 0
+func inspect(record any) ([]recordField, error) {
+	var fields []recordField
 	var visit func(reflect.Value, string)
 	visit = func(v reflect.Value, field string) {
 		switch v.Kind() { //nolint:exhaustive // Only strings and containers can hold credential text.
@@ -54,33 +55,25 @@ func inspect(record any, offsets map[*string]int) (string, []Match, error) {
 			if v.Len() == 0 {
 				return
 			}
-			// Keep byte offsets for editable fields so redaction can apply the
-			// actual scanner spans without searching for the field text.
-			if offsets != nil && v.CanAddr() {
-				if ptr, ok := v.Addr().Interface().(*string); ok {
-					offsets[ptr] = text.Len()
-				}
+			f := recordField{name: field, text: v.String()}
+			if v.CanAddr() {
+				f.ptr, _ = v.Addr().Interface().(*string)
 			}
-			text.WriteString(v.String())
-			text.WriteByte('\n')
-			line += 1 + strings.Count(v.String(), "\n")
-			fields = append(fields, span{line, field})
+			fields = append(fields, f)
 		}
 	}
 	visit(reflect.ValueOf(record), "content")
-	hits, err := offline.scan([]byte(text.String()))
-	if err != nil {
-		return "", nil, err
-	}
-	if len(hits) == 0 {
-		return text.String(), nil, nil
-	}
-	field := "content"
-	for _, f := range fields {
-		if f.end >= hits[0].Line {
-			field = f.field
-			break
+	var rejection error
+	for i := range fields {
+		f := &fields[i]
+		hits, err := offline.scan([]byte(f.text))
+		if err != nil {
+			return nil, err
+		}
+		f.hits = hits
+		if len(hits) > 0 && rejection == nil {
+			rejection = &RejectionError{f.name, hits[0].RuleID}
 		}
 	}
-	return text.String(), hits, &RejectionError{field, hits[0].RuleID}
+	return fields, rejection
 }

@@ -24,13 +24,31 @@ var privateBlock = regexp.MustCompile(`(?s)^-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE K
 // Titus offsets cover the full match. Only narrow them for rules whose
 // capture layout is known. Provider-specific tokens otherwise lose the whole
 // match so no part of an unfamiliar credential survives.
-func credentialSpan(m *titus.Match, data []byte) (int, int) {
+func credentialSpan(m *titus.Match, data, secret []byte) (int, int) {
+	start, end := maskSpan(m, data, secret)
+	if start < 0 || end <= start {
+		return start, end
+	}
+	// The detector can begin anywhere in an inline code span. Preserve a
+	// paired closing delimiter even when it follows an option or a key prefix.
+	if data[end-1] == '`' && inlineCode(data[:start]) {
+		end--
+		if end == start {
+			return -1, -1
+		}
+	}
+	return start, end
+}
+
+func maskSpan(m *titus.Match, data, secret []byte) (int, int) {
 	a, b := int(m.Location.Offset.Start), int(m.Location.Offset.End)
 	if a < 0 || b <= a || b > len(data) {
 		return -1, -1
 	}
 	span := data[a:b]
 	switch m.RuleID {
+	case "kingfisher.curl.1", "aide.generic.userpass":
+		return userPasswordSpan(data, a, b, m.NamedGroups["username"], secret)
 	case "aide.generic.privatekey":
 		// Never mask a PEM header alone and leave the key material behind.
 		loc := privateBlock.FindSubmatchIndex(data[a:])
@@ -47,8 +65,8 @@ func credentialSpan(m *titus.Match, data []byte) (int, int) {
 		if strings.HasPrefix(m.RuleID, "aide.") && (span[len(span)-1] == '"' || span[len(span)-1] == '\'') && !quotedBoundary(span, data[b:]) {
 			return -1, -1
 		}
-		if len(m.Groups) == 1 && len(m.Groups[0]) > 0 {
-			v := m.Groups[0]
+		if len(secret) > 0 {
+			v := secret
 			// An unmatched opening quote can hide a multiline value.
 			if (m.RuleID == "aide.generic.assignment" || m.RuleID == "aide.generic.flag") && (v[0] == '"' || v[0] == '\'') && bytes.HasSuffix(span, v) {
 				return -1, -1
@@ -62,6 +80,41 @@ func credentialSpan(m *titus.Match, data []byte) (int, int) {
 		}
 	}
 	return a, b
+}
+
+// A shell argument can extend beyond a rule's regex match. Require the
+// entire user:password pair and matching quotes before narrowing the mask.
+func userPasswordSpan(data []byte, a, b int, user, password []byte) (int, int) {
+	if len(bytes.TrimSpace(password)) == 0 || len(user) == 0 || bytes.ContainsRune(password, '\\') {
+		return -1, -1
+	}
+	if b < len(data) && !unicode.IsSpace(rune(data[b])) {
+		if data[b] != '`' || !inlineCode(data[:a]) {
+			return -1, -1
+		}
+	}
+	end := b
+	var quote byte
+	if q := data[b-1]; q == '"' || q == '\'' {
+		quote = q
+		end--
+	}
+	start := end - len(password)
+	userStart := start - 1 - len(user)
+	if userStart <= a || data[start-1] != ':' {
+		return -1, -1
+	}
+	if !bytes.Equal(data[userStart:start-1], user) || !bytes.Equal(data[start:end], password) {
+		return -1, -1
+	}
+	var opening byte
+	if q := data[userStart-1]; q == '"' || q == '\'' {
+		opening = q
+	}
+	if opening != quote {
+		return -1, -1
+	}
+	return start, end
 }
 
 var yamlBlock = regexp.MustCompile(`^[|>][+-]?[1-9]?[+-]?$`)
@@ -103,11 +156,14 @@ func contextualSpan(data []byte, a, b, start, end int) (int, int) {
 	if ambiguousEnd(data, a, b) {
 		return -1, -1
 	}
-	// Keep paired Markdown delimiters out of the credential and its copies.
-	if a > 0 && data[a-1] == '`' && len(v) > 1 && v[len(v)-1] == '`' {
-		end--
-	}
 	return start, end
+}
+
+// A rule may start in the middle of DB_PASSWORD or --password.
+// Pair the closing delimiter with the opener on the same line.
+func inlineCode(prefix []byte) bool {
+	line := prefix[bytes.LastIndexByte(prefix, '\n')+1:]
+	return bytes.Count(line, []byte("`"))%2 == 1
 }
 
 // A plain YAML scalar may include spaces or continue on a more indented
@@ -179,43 +235,42 @@ func (values credentialValues) add(value string, trim bool) {
 	}
 }
 
-func collectValues(text string, hits []Match) (credentialValues, bool) {
-	values := make(credentialValues)
+func (values credentialValues) collect(text string, hits []Match) bool {
 	for _, h := range hits {
 		if h.start < 0 || h.end > len(text) || h.end <= h.start {
-			return nil, false
+			return false
 		}
-		v := text[h.start:h.end]
-		if !utf8.ValidString(v) {
-			return nil, false
+		v := text[h.capture.start:h.capture.end]
+		if !utf8.ValidString(text[h.start:h.end]) || !utf8.ValidString(v) {
+			return false
 		}
 
-		quoted := h.start > 0 && (text[h.start-1] == '"' || text[h.start-1] == '\'')
+		quoted := h.capture.start > 0 && (text[h.capture.start-1] == '"' || text[h.capture.start-1] == '\'')
 		trim := strings.HasPrefix(h.RuleID, "aide.generic.") && !quoted
 		values.add(v, trim)
 		// Keep both spellings. Other fields can contain the decoded password
 		// even when the only labelled copy was escaped in JSON or a URL.
 		decoded, err := decodedCredential(text, h)
 		if err != nil || !utf8.ValidString(decoded) || (decoded != "" && strings.TrimSpace(decoded) == "") {
-			return nil, false
+			return false
 		}
 		values.add(decoded, trim)
 	}
-	return values, true
+	return true
 }
 
 func decodedCredential(text string, h Match) (string, error) {
-	v := text[h.start:h.end]
+	v := text[h.capture.start:h.capture.end]
 	switch h.RuleID {
 	case "aide.generic.uri", "kingfisher.uri.1", "np.postgres.1":
 		return url.PathUnescape(v)
 	case "aide.generic.assignment", "aide.generic.flag", "aide.generic.prose":
-		if h.start > 0 && text[h.start-1] == '"' && h.end < len(text) && text[h.end] == '"' && strings.Contains(v, "\\") {
+		if h.capture.start > 0 && text[h.capture.start-1] == '"' && h.capture.end < len(text) && text[h.capture.end] == '"' && strings.Contains(v, "\\") {
 			var plain string
-			err := json.Unmarshal([]byte(text[h.start-1:h.end+1]), &plain)
+			err := json.Unmarshal([]byte(text[h.capture.start-1:h.capture.end+1]), &plain)
 			return plain, err
 		}
-		if strings.ContainsAny(v, "%+") && inURLQuery([]byte(text[:h.start])) {
+		if strings.ContainsAny(v, "%+") && inURLQuery([]byte(text[:h.capture.start])) {
 			return url.QueryUnescape(v)
 		}
 	}
@@ -244,26 +299,6 @@ func nextCopy(text, value string, pos int) int {
 	return -1
 }
 
-// Map each detection to exactly one editable field. A credential in
-// metadata or spanning multiple fields cannot be masked safely.
-func detectedSpans(fields []*string, offsets map[*string]int, hits []Match) (map[*string][]interval, bool) {
-	spans := make(map[*string][]interval)
-	for _, h := range hits {
-		var owner *string
-		for _, f := range fields {
-			if base, ok := offsets[f]; ok && h.start >= base && h.end <= base+len(*f) {
-				owner = f
-				spans[f] = append(spans[f], interval{h.start - base, h.end - base})
-				break
-			}
-		}
-		if owner == nil {
-			return nil, false
-		}
-	}
-	return spans, true
-}
-
 // Direct detections always win. Only additional copies need word boundaries.
 func redact(text string, hits []interval, values credentialValues) string {
 	for v := range values {
@@ -288,56 +323,61 @@ func redact(text string, hits []interval, values credentialValues) string {
 	return out.String()
 }
 
-// Sanitize edits only explicitly supplied prose fields. Restore every field
-// on failure so an unsafe tag or a failed rescan cannot leave a partial edit.
-// The first field is the primary content and must remain meaningful.
+// Sanitize masks detections in their source fields and standalone copies
+// across the record. Stage edits until all fields pass validation.
 func Sanitize(record any, fields ...*string) (bool, error) {
-	offsets := make(map[*string]int)
-	text, hits, err := inspect(record, offsets)
-	var rejected *RejectionError
-	if !errors.As(err, &rejected) || len(fields) == 0 {
+	docs, err := inspect(record)
+	var rejection *RejectionError
+	if !errors.As(err, &rejection) || len(fields) == 0 {
 		return false, err
 	}
-	values, ok := collectValues(text, hits)
-	if !ok {
-		return false, err
+	values := make(credentialValues)
+	edits := make(map[*string]string, len(fields))
+	for _, f := range fields {
+		edits[f] = *f
 	}
-	spans, ok := detectedSpans(fields, offsets, hits)
-	if !ok {
-		return false, err
-	}
-	originals := make([]string, len(fields))
-	for i, f := range fields {
-		originals[i] = *f
-	}
-	changed := false
-	defer func() {
-		if !changed {
-			for i, f := range fields {
-				*f = originals[i]
-			}
+	for _, doc := range docs {
+		if len(doc.hits) == 0 {
+			continue
 		}
-	}()
-	for i, f := range fields {
-		value := redact(*f, spans[f], values)
-		if i == 0 && value != *f {
-			remaining := strings.ReplaceAll(strings.ReplaceAll(value, RedactedSecret, ""), "[REDACTED]", "")
-			if strings.IndexFunc(remaining, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) < 0 {
-				return false, err
-			}
-		}
-		*f = value
-	}
-	remaining, _, scanErr := inspect(record, nil)
-	if scanErr != nil {
-		return false, scanErr
-	}
-	// Structural fields cannot be rewritten, even for an unlabelled copy.
-	for v := range values {
-		if nextCopy(remaining, v, 0) >= 0 {
+		if _, ok := edits[doc.ptr]; !ok || !values.collect(doc.text, doc.hits) {
 			return false, err
 		}
 	}
-	changed = true
+	for _, doc := range docs {
+		text := doc.text
+		if _, ok := edits[doc.ptr]; ok {
+			spans := make([]interval, 0, len(doc.hits))
+			for _, h := range doc.hits {
+				spans = append(spans, interval{h.start, h.end})
+			}
+			text = redact(text, spans, values)
+			if doc.ptr == fields[0] && text != doc.text {
+				remaining := strings.ReplaceAll(strings.ReplaceAll(text, RedactedSecret, ""), "[REDACTED]", "")
+				if strings.IndexFunc(remaining, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) < 0 {
+					return false, err
+				}
+			}
+			edits[doc.ptr] = text
+		}
+		// The detector cannot recognise a standalone copy in immutable metadata.
+		for v := range values {
+			if nextCopy(text, v, 0) >= 0 {
+				return false, err
+			}
+		}
+		if text != doc.text {
+			hits, scanErr := offline.scan([]byte(text))
+			if scanErr != nil {
+				return false, scanErr
+			}
+			if len(hits) > 0 {
+				return false, &RejectionError{doc.name, hits[0].RuleID}
+			}
+		}
+	}
+	for f, text := range edits {
+		*f = text
+	}
 	return true, nil
 }

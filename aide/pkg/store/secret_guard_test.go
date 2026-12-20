@@ -301,6 +301,17 @@ func TestStoredCredentialCorpus(t *testing.T) {
 		{"invalid escape", `password="blue\u00xzotter"`, ""},
 		{"invalid query", "https://example.invalid/?token=blue%XXotter", ""},
 		{"only spaces", "https://example.invalid/?token=%20 repeat", ""},
+		{"curl quoted space", `curl -u "admin:blue-otter-42 tail789" https://example.invalid`, ""},
+		{"curl single quotes", `curl --user 'admin:blue-otter-42 tail789' https://example.invalid`, ""},
+		{"curl escaped space", `curl -u admin:blue-otter-42\ tail789 https://example.invalid`, ""},
+		{"curl leading space", `curl -u "admin: tail789" https://example.invalid`, ""},
+		{"curl equals", `curl --user=admin:blue-otter-42 https://example.invalid`, "curl --user=admin:" + mask + " https://example.invalid"},
+		{"curl short prefix", `curl -u "admin:ab tail789" https://example.invalid`, ""},
+		{"curl joined", `curl -u "admin:blue-otter-42"tail789 https://example.invalid`, ""},
+		{"curl repeated", "curl -u admin:blue-otter-42 https://example.invalid repeat blue-otter-42", "curl -u admin:" + mask + " https://example.invalid repeat " + mask},
+		{"markdown curl", "Use `curl -u admin:blue-otter-42` now", "Use `curl -u admin:" + mask + "` now"},
+		{"markdown env", "Use `DB_PASSWORD=blue-otter-42` in tests", "Use `DB_PASSWORD=" + mask + "` in tests"},
+		{"markdown flag", "Use `--password=blue-otter-42` in tests", "Use `--password=" + mask + "` in tests"},
 		{"shell joined", "--password 'blue'\"otter42\"", ""},
 		{"shell quoted", "--password 'blue otter' repeat blue otter", "--password '" + mask + "' repeat " + mask},
 		{"markdown", "Use `password=blue-otter-42` repeat blue-otter-42", "Use `password=" + mask + "` repeat " + mask},
@@ -324,6 +335,7 @@ func TestStoredCredentialCorpus(t *testing.T) {
 		})
 	}
 	for _, tc := range []struct{ name, details, plain, want string }{
+		{"curl", `curl --user "admin:blue-otter-42" https://example.invalid`, "blue-otter-42", `curl --user "admin:` + mask + `" https://example.invalid`},
 		{"encoded punctuation", "Use https://example.invalid/?token=blue%2Dotter%2D42.", "blue-otter-42", "Use https://example.invalid/?token=" + mask},
 		{"encoded closing", "Use https://example.invalid/?token=blue%2Dotter%2D42%29.", "blue-otter-42", "Use https://example.invalid/?token=" + mask},
 		{"uri", "postgres://me:blue%2Dotter%2D42@example.invalid/db", "blue-otter-42", "postgres://me:" + mask + "@example.invalid/db"},

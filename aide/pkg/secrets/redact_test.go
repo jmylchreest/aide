@@ -148,3 +148,20 @@ func TestCrossFieldDetectionRejectsWrite(t *testing.T) {
 		t.Fatal("split key was not rejected atomically")
 	}
 }
+
+func TestIndependentFieldContext(t *testing.T) {
+	for _, details := range []string{"  safe text", "\n    indented text", "  repeat blue-otter-42"} {
+		r := struct{ Decision, Details string }{"password: blue-otter-42", details}
+		if changed, err := Sanitize(&r, &r.Decision, &r.Details); err != nil || !changed || r.Decision != "password: "+RedactedSecret || r.Details != strings.ReplaceAll(details, "blue-otter-42", RedactedSecret) {
+			t.Errorf("unexpected cross-field context: %v", err)
+		}
+	}
+}
+
+func TestCredentialArgumentInMetadata(t *testing.T) {
+	r := struct{ Content, Tag string }{"curl -u admin:blue-otter-42 https://example.invalid", "blue-otter-42"}
+	before := r
+	if changed, err := Sanitize(&r, &r.Content); err == nil || changed || r != before {
+		t.Fatal("credential copy in metadata escaped")
+	}
+}

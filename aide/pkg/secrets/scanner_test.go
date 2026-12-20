@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/praetorian-inc/titus"
 )
 
 func TestGuard(t *testing.T) {
@@ -106,5 +108,34 @@ func TestIncompleteScanDiscardsMatcher(t *testing.T) {
 	g.warned.Store(true)
 	if hits, err := g.scan([]byte("password=" + "blue-otter-42")); !errors.Is(err, errIncomplete) || len(hits) == 0 || g.engine != nil {
 		t.Fatal("detection should fail closed without retry")
+	}
+}
+
+func TestDeclaredSecretIsSeparateFromProviderMask(t *testing.T) {
+	const source = "account=alice key=blue-otter-42"
+	rule := &titus.Rule{ID: "test.provider", SecretGroup: "key"}
+	raw := &titus.Match{RuleID: rule.ID, NamedGroups: map[string][]byte{"account": []byte("alice"), "key": []byte("blue-otter-42")}}
+	raw.Location.Offset.End = int64(len(source))
+	hits := safeMatches([]*titus.Match{raw}, []byte(source), secretGroups([]*titus.Rule{rule}))
+	if len(hits) != 1 || hits[0].start != 0 || hits[0].end != len(source) {
+		t.Fatal("unexpected provider mask")
+	}
+	values := make(credentialValues)
+	if !values.collect(source, hits) || redact("alice uses blue-otter-42", nil, values) != "alice uses "+RedactedSecret {
+		t.Fatal("failed to select the declared credential")
+	}
+}
+
+func TestUserPasswordFinding(t *testing.T) {
+	s, err := New(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, arg := range []string{"admin:blue-otter-42", `"admin:blue-otter-42 tail789"`} {
+		hits, err := s.Scan(t.Context(), []byte("header\ncurl -u "+arg+" https://example.invalid"))
+		if err != nil || len(hits) == 0 || hits[0].Line != 2 {
+			t.Fatalf("missing source finding: %v", err)
+		}
 	}
 }

@@ -2,6 +2,7 @@
 package secrets
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"errors"
@@ -17,13 +18,29 @@ import (
 )
 
 type Match struct {
+	// Byte ranges only. The mask can cover a complete provider match,
+	// while capture identifies the credential to find in other fields.
+	capture                      interval
 	start, end                   int
 	RuleID, RuleName, Validation string
 	Line, Column                 int
 	Valid                        bool
 }
 
-type Scanner struct{ engine *titus.Scanner }
+type Scanner struct {
+	engine *titus.Scanner
+	groups map[string]string
+}
+
+func secretGroups(rules []*titus.Rule) map[string]string {
+	groups := make(map[string]string)
+	for _, r := range rules {
+		if r.SecretGroup != "" {
+			groups[r.ID] = r.SecretGroup
+		}
+	}
+	return groups
+}
 
 // New creates a scanner for findings. Only explicit file scans may enable validation.
 func New(validate bool) (*Scanner, error) {
@@ -40,7 +57,7 @@ func New(validate bool) (*Scanner, error) {
 	if err != nil {
 		return nil, errors.New("secret scanner unavailable")
 	}
-	return &Scanner{engine: s}, nil
+	return &Scanner{engine: s, groups: secretGroups(rules)}, nil
 }
 func (s *Scanner) Close() error   { return s.engine.Close() }
 func (s *Scanner) RuleCount() int { return s.engine.RuleCount() }
@@ -58,10 +75,10 @@ func (s *Scanner) Scan(ctx context.Context, data []byte) ([]Match, error) {
 	if err != nil {
 		return nil, errors.New("secret scan failed")
 	}
-	return distinctMatches(safeMatches(raw, data)), ctx.Err()
+	return distinctMatches(safeMatches(raw, data, s.groups)), ctx.Err()
 }
 
-func safeMatches(raw []*titus.Match, data []byte) []Match {
+func safeMatches(raw []*titus.Match, data []byte, groups map[string]string) []Match {
 	var hits []Match
 
 	// The portable Titus matcher supplies byte offsets without source positions.
@@ -76,11 +93,20 @@ func safeMatches(raw []*titus.Match, data []byte) []Match {
 	for _, m := range raw {
 		// Only exempt a complete reference. An ambiguous suffix may still
 		// contain part of a credential.
-		start, end := credentialSpan(m, data)
+		secret := matcher.SecretCapture(m, groups[m.RuleID])
+		start, end := credentialSpan(m, data, secret)
+		capture := interval{start, end}
+		// For an unfamiliar layout mask the whole match, but use the rule's
+		// secret capture for repeated values. Never retain the bytes in Match.
+		if start >= 0 && end > start && len(secret) > 0 && m.RuleID != "aide.generic.privatekey" {
+			if at := bytes.LastIndex(data[start:end], secret); at >= 0 {
+				capture = interval{start + at, start + at + len(secret)}
+			}
+		}
 		if start >= 0 && start == end {
 			continue // Empty query parameter.
 		}
-		if start >= 0 && len(m.Groups) == 1 && (placeholder(string(data[start:end])) || strings.HasPrefix(m.RuleID, "aide.") && reference.Match(data[start:end])) {
+		if start >= 0 && (placeholder(string(data[capture.start:capture.end])) || strings.HasPrefix(m.RuleID, "aide.") && reference.Match(data[capture.start:capture.end])) {
 			continue
 		}
 		p := m.Location.Source.Start
@@ -97,7 +123,7 @@ func safeMatches(raw []*titus.Match, data []byte) []Match {
 			hit.Validation = string(v.Status)
 			hit.Valid = v.Status == titus.StatusValid
 		}
-		hit.start, hit.end = start, end
+		hit.start, hit.end, hit.capture = start, end, capture
 		hits = append(hits, hit)
 	}
 	return hits
@@ -142,6 +168,7 @@ func loadRules() ([]*titus.Rule, error) {
 // use its local matcher directly, fail on warnings and discard any retry queue
 // and disabled rules before the next request.
 type guardScanner struct {
+	groups   map[string]string
 	mu       sync.Mutex
 	engine   matcher.Matcher
 	warned   atomic.Bool
@@ -172,6 +199,7 @@ func (g *guardScanner) attempt(data []byte) ([]Match, error) {
 		if err != nil {
 			return nil, err
 		}
+		g.groups = secretGroups(rules)
 		g.warned.Store(false)
 		g.timedOut.Store(false)
 		g.engine, err = matcher.New(matcher.Config{Rules: rules, WarnFunc: func(format string, _ ...any) {
@@ -192,7 +220,7 @@ func (g *guardScanner) attempt(data []byte) ([]Match, error) {
 		if err != nil {
 			return nil, errors.New("secret scan failed")
 		}
-		if hits := safeMatches(raw, data); len(hits) > 0 {
+		if hits := safeMatches(raw, data, g.groups); len(hits) > 0 {
 			return hits, errIncomplete
 		}
 		if g.timedOut.Load() {
@@ -200,5 +228,5 @@ func (g *guardScanner) attempt(data []byte) ([]Match, error) {
 		}
 		return nil, errIncomplete
 	}
-	return safeMatches(raw, data), nil
+	return safeMatches(raw, data, g.groups), nil
 }
