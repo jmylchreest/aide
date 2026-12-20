@@ -104,37 +104,84 @@ func literalPrefix(w *syntax.Word) string {
 	return b.String()
 }
 
-// Keep wrapper arguments out of curl's option scope. In particular,
-// neither a container named curl nor --name curl selects an executable.
-func containerCommand(words []*syntax.Word) []*syntax.Word {
+// kubectl allows flags on either side of the pod name. Only the
+// command after the separator belongs to the container.
+func kubectlCommand(words []*syntax.Word) []*syntax.Word {
+	exec := false
 	for i, w := range words {
-		mode := literalPrefix(w)
-		if mode != "run" && mode != "exec" {
-			continue
-		}
-		for i++; i < len(words); i++ {
-			arg := literalPrefix(words[i])
-			if arg == "--" {
+		switch literalPrefix(w) {
+		case "exec":
+			exec = true
+		case "--":
+			if exec {
 				return words[i+1:]
 			}
-			if strings.HasPrefix(arg, "-") {
-				switch arg {
-				case "--name", "-u", "--user", "-e", "--env", "-w", "--workdir", "--network", "-v", "--volume", "--entrypoint", "-p", "--publish", "--platform", "-c", "--container":
-					i++
-				}
-				continue
-			}
-			if mode == "run" && isCurlImage(arg) {
-				return words[i:]
-			}
-			if i+1 < len(words) && literalPrefix(words[i+1]) == "--" {
-				return words[i+2:]
-			}
-			return words[i+1:]
+			return nil
 		}
-		break
 	}
 	return nil
+}
+
+// Docker and Podman run options end at the image. An explicit entrypoint
+// replaces the image command, while exec always names a container first.
+func containerCommand(words []*syntax.Word) ([]*syntax.Word, bool) {
+	var mode string
+	for len(words) > 0 {
+		mode = literalPrefix(words[0])
+		words = words[1:]
+		if mode == "exec" || mode == "run" {
+			break
+		}
+	}
+	entrypoint := ""
+	for len(words) > 0 {
+		arg := literalPrefix(words[0])
+		if !strings.HasPrefix(arg, "-") {
+			break
+		}
+		words = words[1:]
+		if arg == "--" {
+			break
+		}
+		flag, value, attached := strings.Cut(arg, "=")
+		switch flag {
+		case "--name", "-u", "--user", "-e", "--env", "--env-file", "-w", "--workdir",
+			"--network", "--net", "-v", "--volume", "--mount", "--entrypoint", "-p", "--publish",
+			"--platform", "--pull", "--hostname", "-h", "--label", "-l", "--add-host", "--dns",
+			"--cap-add", "--cap-drop", "--security-opt", "--device", "--userns", "--group-add",
+			"--memory", "-m", "--cpus", "--cpu-shares", "-c":
+			if !attached {
+				if len(words) == 0 {
+					return nil, false
+				}
+				value = literalPrefix(words[0])
+				words = words[1:]
+			}
+			if flag == "--entrypoint" {
+				entrypoint = value
+			}
+		}
+	}
+	if len(words) == 0 {
+		return nil, false
+	}
+	image := literalPrefix(words[0])
+	args := words[1:]
+	if mode == "exec" {
+		return args, false
+	}
+	if entrypoint != "" {
+		return args, isCurl(entrypoint)
+	}
+	return args, isCurlImage(image)
+}
+
+func isCurl(token string) bool {
+	switch strings.ToLower(path.Base(token)) {
+	case "curl", "curl.exe":
+		return true
+	}
+	return false
 }
 
 func isCurlImage(arg string) bool {
@@ -147,15 +194,20 @@ func curlArguments(words []*syntax.Word) []*syntax.Word {
 	for len(words) > 0 {
 		token := literalPrefix(words[0])
 		words = words[1:]
-		switch strings.ToLower(path.Base(token)) {
-		case "curl", "curl.exe":
+		if isCurl(token) {
 			return words
+		}
+		switch strings.ToLower(path.Base(token)) {
 		case "command", "sudo", "env", "exec":
 			wrapper = true
-		case "docker", "podman", "kubectl":
-			words = containerCommand(words)
-			if len(words) > 0 && isCurlImage(literalPrefix(words[0])) {
-				return words[1:]
+		case "kubectl":
+			words = kubectlCommand(words)
+			wrapper = false
+		case "docker", "podman":
+			var curl bool
+			words, curl = containerCommand(words)
+			if curl {
+				return words
 			}
 			wrapper = false
 		case "git":

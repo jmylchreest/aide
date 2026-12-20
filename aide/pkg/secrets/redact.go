@@ -41,6 +41,11 @@ func credentialSpan(m *titus.Match, data, secret []byte) (int, int) {
 	return start, end
 }
 
+// An empty scalar has no credential capture. Never fall back to masking
+// its key or the closing brace of an object.
+var emptyAssignment = regexp.MustCompile(`^[^:=]+(?:[:=][ \t]*(?:""|'')|":[ \t]*null[}\]]*)$`)
+var quotedAuth = regexp.MustCompile(`(?i)authorization["']?[ \t]*[:=][ \t]*["']`)
+
 func maskSpan(m *titus.Match, data, secret []byte) (int, int) {
 	a, b := int(m.Location.Offset.Start), int(m.Location.Offset.End)
 	if a < 0 || b <= a || b > len(data) {
@@ -60,8 +65,15 @@ func maskSpan(m *titus.Match, data, secret []byte) (int, int) {
 			return a + loc[2], a + loc[3]
 		}
 	case "aide.generic.assignment", "aide.generic.prose", "aide.generic.flag", "aide.generic.auth", "aide.generic.basic",
-		"np.generic.5", "np.generic.6", "np.generic.11", "np.generic.12", "np.http.1", "np.http.2":
+		"np.generic.5", "np.generic.6", "np.generic.11", "np.generic.12", "np.generic.17", "np.http.1", "np.http.2":
 		if strings.HasPrefix(m.RuleID, "aide.") && (span[len(span)-1] == '"' || span[len(span)-1] == '\'') && !quotedBoundary(span, data[b:]) {
+			return -1, -1
+		}
+		if m.RuleID == "aide.generic.assignment" && emptyAssignment.Match(span) {
+			return a, a
+		}
+		if (m.RuleID == "aide.generic.auth" || m.RuleID == "aide.generic.basic") && quotedAuth.Match(span) && span[len(span)-1] != '"' && span[len(span)-1] != '\'' {
+			// A partial token inside a quoted header could leave a suffix behind.
 			return -1, -1
 		}
 		if len(secret) > 0 {
@@ -339,6 +351,14 @@ func Sanitize(record any, fields ...*string) (bool, error) {
 				spans = append(spans, interval{h.start, h.end})
 			}
 			text = redact(text, spans, values)
+			// Replacing a non-string JSON value with a bare marker corrupts
+			// the document. Reject any edit that breaks a valid object or array.
+			if text != doc.text {
+				original := strings.TrimSpace(doc.text)
+				if (strings.HasPrefix(original, "{") || strings.HasPrefix(original, "[")) && json.Valid([]byte(original)) && !json.Valid([]byte(text)) {
+					return false, err
+				}
+			}
 			if doc.ptr == fields[0] && text != doc.text {
 				remaining := strings.ReplaceAll(strings.ReplaceAll(text, RedactedSecret, ""), "[REDACTED]", "")
 				if strings.IndexFunc(remaining, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) < 0 {

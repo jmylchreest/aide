@@ -29,8 +29,10 @@ type Match struct {
 }
 
 type Scanner struct {
-	engine *titus.Scanner
-	groups map[string]string
+	engine     *titus.Scanner
+	local      matcher.Matcher
+	localCount int
+	groups     map[string]string
 }
 
 func secretGroups(rules []*titus.Rule) map[string]string {
@@ -45,7 +47,7 @@ func secretGroups(rules []*titus.Rule) map[string]string {
 
 // New creates a scanner for findings. Only explicit file scans may enable validation.
 func New(validate bool) (*Scanner, error) {
-	rules, err := loadRules()
+	rules, localRules, err := loadRules()
 	if err != nil {
 		return nil, err
 	}
@@ -58,12 +60,17 @@ func New(validate bool) (*Scanner, error) {
 	if err != nil {
 		return nil, errors.New("secret scanner unavailable")
 	}
-	return &Scanner{engine: s, groups: secretGroups(rules)}, nil
+	local, err := newLocalMatcher(localRules, nil)
+	if err != nil {
+		_ = s.Close()
+		return nil, errors.New("local credential matcher unavailable")
+	}
+	return &Scanner{engine: s, local: local, localCount: len(localRules), groups: secretGroups(append(rules, localRules...))}, nil
 }
-func (s *Scanner) Close() error { return s.engine.Close() }
+func (s *Scanner) Close() error { return errors.Join(s.engine.Close(), s.local.Close()) }
 
 // RuleCount includes the command parser, which runs outside Titus.
-func (s *Scanner) RuleCount() int { return s.engine.RuleCount() + 1 }
+func (s *Scanner) RuleCount() int { return s.engine.RuleCount() + s.localCount + 1 }
 
 //go:embed rules/*.yml
 var custom embed.FS
@@ -81,6 +88,10 @@ func (s *Scanner) Scan(ctx context.Context, data []byte) ([]Match, error) {
 	raw, err := s.engine.ScanBytesWithContext(ctx, data)
 	if err != nil {
 		return nil, errors.New("secret scan failed")
+	}
+	raw, err = withLocalMatches(s.local, raw, data)
+	if err != nil {
+		return nil, errors.New("local credential scan failed")
 	}
 	return distinctMatches(safeMatches(raw, data, s.groups)), ctx.Err()
 }
@@ -162,19 +173,27 @@ func distinctMatches(hits []Match) []Match {
 	return out
 }
 
-func loadRules() ([]*titus.Rule, error) {
+// Titus normally picks one winner per shared value across a blob.
+// Context rules need every occurrence, even when a provider rule finds
+// the same bytes elsewhere. Only deduplicate by location for display.
+func withLocalMatches(local matcher.Matcher, raw []*titus.Match, data []byte) ([]*titus.Match, error) {
+	extra, err := local.Match(data)
+	return append(raw, extra...), err
+}
+
+func loadRules() ([]*titus.Rule, []*titus.Rule, error) {
 	builtins, err := titus.LoadBuiltinRules()
 	if err != nil {
-		return nil, errors.New("cannot load built-in secret rules")
+		return nil, nil, errors.New("cannot load built-in secret rules")
 	}
 	extra, err := rule.NewLoaderWithFS(custom).LoadBuiltinRules()
 	if err != nil || len(extra) == 0 {
-		return nil, errors.New("cannot load AIDE secret rules")
+		return nil, nil, errors.New("cannot load AIDE secret rules")
 	}
 	// The built-in curl user regex can span unrelated commands and skip
 	// quoted or continued arguments. Both scan paths use curlMatches instead.
 	builtins = slices.DeleteFunc(builtins, func(r *titus.Rule) bool { return r.ID == "kingfisher.curl.1" })
-	return append(builtins, extra...), nil
+	return builtins, extra, nil
 }
 
 // The high-level Titus scanner silently skips timed-out rules. For persistence
@@ -184,6 +203,7 @@ type guardScanner struct {
 	groups   map[string]string
 	mu       sync.Mutex
 	engine   matcher.Matcher
+	local    matcher.Matcher
 	warned   atomic.Bool
 	timedOut atomic.Bool
 }
@@ -208,27 +228,40 @@ var errIncomplete = errors.New("secret scan incomplete after matcher warning")
 
 func (g *guardScanner) attempt(data []byte) ([]Match, error) {
 	if g.engine == nil {
-		rules, err := loadRules()
+		rules, localRules, err := loadRules()
 		if err != nil {
 			return nil, err
 		}
-		g.groups = secretGroups(rules)
+		g.groups = secretGroups(append(rules, localRules...))
 		g.warned.Store(false)
 		g.timedOut.Store(false)
-		g.engine, err = matcher.New(matcher.Config{Rules: rules, WarnFunc: func(format string, _ ...any) {
+		warn := func(format string, _ ...any) {
 			// Titus reports timeout warnings through a static format string. Never retain arguments.
 			if strings.Contains(format, "timeout") {
 				g.timedOut.Store(true)
 			}
 			g.warned.Store(true)
-		}})
+		}
+		g.engine, err = matcher.New(matcher.Config{Rules: rules, WarnFunc: warn})
+		if err == nil {
+			g.local, err = newLocalMatcher(localRules, warn)
+			if err != nil {
+				_ = g.engine.Close()
+				g.engine = nil
+			}
+		}
 		if err != nil {
 			return nil, errors.New("secret scanner unavailable")
 		}
 	}
 	raw, err := g.engine.Match(data)
+	if err == nil {
+		raw, err = withLocalMatches(g.local, raw, data)
+	}
 	if err != nil || g.warned.Load() {
 		_ = g.engine.Close()
+		_ = g.local.Close()
+		g.local = nil
 		g.engine = nil
 		if err != nil {
 			return nil, errors.New("secret scan failed")
