@@ -15,7 +15,7 @@ vi.mock("../core/session-init.js", async (original) => {
     loadConfig: () => ({}),
     cleanupStaleStateFiles: vi.fn(),
     resetHudState: vi.fn(),
-    runSessionInit: vi.fn(() => ({})),
+    runSessionInit: vi.fn(() => ({ static: { decisions: [], project: [], global: [] }, dynamic: { sessions: [] } })),
     readSessionContext: vi.fn(actual.readSessionContext),
     initializeSession: (sessionId: string) => ({ sessionId, cwd: "/tmp", startedAt: "t" }),
     buildWelcomeContext: () => "<aide-welcome>WELCOME</aide-welcome>",
@@ -103,7 +103,7 @@ interface Driver {
 
 interface V2Driver extends Driver {
   dispose(): Promise<void>;
-  writeResult(sessionId: string): Promise<string>;
+  writeResult(sessionId: string, status?: "failed" | "empty"): Promise<string>;
   writeCall(sessionId: string, path: string, content?: string): Promise<void>;
   commandPrompt(): Parameters<V2Context["session"]["prompt"]>[0] | undefined;
   errorWrite(sessionId: string): Promise<void> | void;
@@ -276,10 +276,14 @@ async function v2Driver(location?: V2Context["location"]): Promise<V2Driver> {
   const contextFx = fx("v2", "hook_session.context.json");
   return {
     dispose,
-    async writeResult(sid) {
-      const result = { content: [{ type: "text", text: "ok" }] };
+    async writeResult(sid, status) {
+      if (status === "failed") {
+        await call("tool.execute.after", { sessionID: sid, id: "write", tool: "write", input: {}, status: "error", error: new Error("failed") });
+        return "";
+      }
+      const result = { content: status === "empty" ? [] : [{ type: "text", text: "ok" }] };
       await call("tool.execute.after", { sessionID: sid, id: "write", tool: "write", input: {}, status: "completed", result });
-      return result.content[0].text;
+      return result.content[0]?.text ?? "";
     },
     async writeCall(sid, path, content) {
       await call("tool.execute.before", { sessionID: sid, id: "write", tool: "write", input: { path, content } });
@@ -383,6 +387,27 @@ describe.each([
   it("matches skills from the user prompt and injects them", async () => {
     expect(await d.start("ses_a", "please do magic")).toContain("<skills>SKILLBODY</skills>");
     expect((await d.system("ses_a")).join("")).not.toContain("SKILLBODY");
+  });
+
+  it("restores live context after compaction and never promotes it to system", async () => {
+    const snapshot = {
+      static: { decisions: ["rule"], overridingDecisions: ["priority"], project: ["project note"], global: ["preference"] },
+      dynamic: { sessions: [] },
+    };
+    const submit = async (id: string) => {
+      vi.mocked(readSessionContext).mockReturnValueOnce(snapshot);
+      return d.start(id, "hello");
+    };
+    const initial = await submit("ses_a");
+    expect(initial).toContain("Overriding decision: priority");
+    expect(initial).toContain("Global preference: preference");
+    expect(await submit("ses_a")).not.toContain("project note");
+    expect(await submit("ses_b")).toContain("project note");
+    const prefix = await d.system("ses_a");
+    expect(prefix.join("")).not.toContain("project note");
+    await d.compaction("ses_a");
+    expect(await submit("ses_a")).toContain("project note");
+    expect(await d.system("ses_a")).toEqual(prefix);
   });
 
   it("adds aide context to compaction", async () => {
@@ -504,6 +529,36 @@ describe("OpenCode v2 specifics", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(checkPersistence).mockReturnValue(null);
+  });
+
+  it.each(["failed", "empty"] as const)("preserves dependency advice after a %s write result", async status => {
+    const directory = mkdtempSync(join(tmpdir(), "aide-advisory-retry-"));
+    mkdirSync(join(directory, ".git"));
+    const driver = await v2Driver({ directory });
+    try {
+      const write = async () => {
+        vi.mocked(listMemoriesJson).mockReturnValueOnce([{
+          id: "1", category: "abandoned", content: "Use the native API.",
+          tags: ["project:test", "package:npm:old"],
+        }]);
+        await driver.writeCall("ses_retry", "package.json", '{"dependencies":{"old":"1"}}');
+      };
+      vi.mocked(incrementState).mockReturnValueOnce(1);
+      await write();
+      await driver.writeResult("ses_retry", status);
+      expect(incrementState).not.toHaveBeenCalled();
+      if (status === "failed") {
+        await write();
+        expect(await driver.writeResult("ses_retry")).toContain("Use the native API.");
+      } else {
+        expect(await driver.start("ses_retry", "continue")).toContain("Use the native API.");
+      }
+      expect(incrementState).toHaveBeenCalledOnce();
+      expect(await driver.start("ses_retry", "continue")).not.toContain("Use the native API.");
+    } finally {
+      await driver.dispose();
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("injects an abandoned-dependency advisory for a V2 manifest write", async () => {

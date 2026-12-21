@@ -56,14 +56,13 @@ export function v1Hooks(engine: AideEngine): Hooks {
       if (!last) return;
       const texts = parts.filter(p => p.type === "text" && !p.synthetic && !p.ignored);
       const command = texts.some(p => p.text?.startsWith("<aide-instructions>"));
-      const addition = await engine.userPrompt(sessionID, texts.map(p => p.text).join("\n"), message.id, command);
-      if (addition) {
+      await engine.userPrompt(sessionID, texts.map(p => p.text).join("\n"), message.id, command, addition => {
         // Store a distinct synthetic part after the original parts. Preserve file mention offsets.
         parts.push({
           type: "text", id: last.id + "_aide", sessionID,
           messageID: message.id, synthetic: true, text: addition,
         });
-      }
+      });
     },
     "chat.params": async ({ sessionID, agent }) => {
       if (agent) engine.sessionAgent(sessionID, agent);

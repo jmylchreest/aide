@@ -1,5 +1,5 @@
-vi.mock("../core/dependency-advisory.js", () => ({ dependencyAdvisory: vi.fn() }));
-import { dependencyAdvisory } from "../core/dependency-advisory.js";
+vi.mock("../core/dependency-advisory.js", () => ({ prepareDependencyAdvisory: vi.fn() }));
+import { prepareDependencyAdvisory } from "../core/dependency-advisory.js";
 vi.mock("../lib/background-observability.js", () => ({ enqueueObservation: vi.fn(() => true) }));
 import { enqueueObservation } from "../lib/background-observability.js";
 import { describe, expect, it, vi } from "vitest";
@@ -11,7 +11,7 @@ vi.mock("../core/session-init.js", async (original) => ({
   loadConfig: () => ({}),
   cleanupStaleStateFiles: vi.fn(),
   resetHudState: vi.fn(),
-  runSessionInit: () => ({}),
+  runSessionInit: () => ({ static: { decisions: [], project: [], global: [] }, dynamic: { sessions: [] } }),
   initializeSession: () => ({ sessionId: "s", cwd: "/tmp" }),
   buildWelcomeContext: () => "<context>Résumé 🦊</context>",
   getProjectName: () => "test",
@@ -124,7 +124,7 @@ describe("OpenCode prepared context observations", () => {
 
 it("delivers a pending dependency advisory once to the originating OpenCode session", async () => {
   const hooks=await createHooks("/tmp","/tmp",{} as OpenCodeClient);
-  vi.mocked(dependencyAdvisory).mockReturnValueOnce("Recorded dependency alternative");
+  vi.mocked(prepareDependencyAdvisory).mockReturnValueOnce(() => "Recorded dependency alternative");
   await hooks["tool.execute.before"]!({tool:"apply_patch",sessionID:"first",callID:"call"},{args:{patchText:"fixture"}});
   for (const [sessionID, callID, expected] of [
     ["second", "call", false], ["first", "other", false], ["first", "call", true], ["first", "call", false],
@@ -133,4 +133,20 @@ it("delivers a pending dependency advisory once to the originating OpenCode sess
     await hooks["tool.execute.after"]!({ sessionID, tool: "apply_patch", callID }, output);
     expect(output.output.includes("Recorded dependency alternative")).toBe(expected);
   }
+});
+
+it("falls back to the next prompt when V1 omits the after hook", async () => {
+  const hooks = await createHooks("/tmp", "/tmp", {} as OpenCodeClient);
+  const claim = vi.fn(() => "Remember the alternative");
+  vi.mocked(prepareDependencyAdvisory).mockReturnValueOnce(claim);
+  await hooks["tool.execute.before"]!(
+    { tool: "write", sessionID: "s", callID: "lost" }, { args: {} },
+  );
+  expect(claim).not.toHaveBeenCalled();
+  for (const [sessionID, id, expected] of [["other", "1", false], ["s", "2", true], ["s", "3", false]] as const) {
+    const parts = [{ type: "text", id, text: "continue" }];
+    await hooks["chat.message"]!({ sessionID }, { message: { id }, parts });
+    expect(parts.some(p => p.text.includes("Remember the alternative"))).toBe(expected);
+  }
+  expect(claim).toHaveBeenCalledOnce();
 });

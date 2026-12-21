@@ -79,11 +79,11 @@ case "$1 $2" in
     ;;
 esac
 `, { mode: 0o755 });
-    const context = (hash: string, content?: string) => {
+    const context = (hash: string, content?: string, memory = "OLD_MEMORY") => {
       writeFileSync(config, JSON.stringify({
         loom_context_hash: hash,
         global_memories: [],
-        project_memories: [],
+        project_memories: [{ id: "m1", content: memory }],
         decisions: [],
         recent_sessions: [],
         personal_context: content ? [{ kind: "guidance", source_id: "test", content }] : [],
@@ -108,19 +108,33 @@ esac
       return parts.slice(1).map(p => p.text).join("");
     }
     const prefix = await prompt();
-    expect(prefix).toContain("Initial Loom guidance");
-    writeFileSync(config, JSON.stringify({ not_modified: true }));
-    expect(await submit("one")).toBe("");
-    context("changed", "New Loom guidance");
-    expect(await submit("two")).toContain("New Loom guidance");
+    expect(prefix).not.toContain("Initial Loom guidance");
+    expect(prefix).not.toContain("OLD_MEMORY");
+    const initial = await submit("one");
+    expect(initial).toContain("Initial Loom guidance");
+    expect(initial).toContain("OLD_MEMORY");
+    const id = initial.match(/Set (\[[a-f0-9]+\]) ## Guidance/)?.[1];
+    expect(id).toBeDefined();
+    context("initial", "Initial Loom guidance", "NEW_MEMORY");
+    const memoryOnly = await submit("two");
+    expect(memoryOnly).toContain("NEW_MEMORY");
+    expect(memoryOnly).not.toContain("Initial Loom guidance");
+    writeFileSync(config, "invalid response");
+    expect(await submit("failed")).toBe("");
+    context("changed", "New Loom guidance", "NEW_MEMORY");
+    const updated = await submit("three");
+    expect(updated).toContain("Set " + id);
+    expect(updated).toContain("New Loom guidance");
+    expect(updated).not.toContain("NEW_MEMORY");
     expect(await prompt()).toBe(prefix);
-    context("removed");
-    expect(await submit("three")).toContain("(none)");
+    context("removed", undefined, "NEW_MEMORY");
+    expect(await submit("four")).toContain("Remove " + id);
+    expect(await submit("five")).toBe("");
     expect(await prompt()).toBe(prefix);
     const requests = readFileSync(join(projectDir, "context-requests.log"), "utf8").trim().split("\n");
     expect(requests.filter((request) => request.startsWith("session init"))).toHaveLength(1);
-    expect(requests.filter((request) => request.startsWith("session context"))).toHaveLength(3);
-    expect(requests.at(-1)).toContain("--if-loom-unchanged=changed");
+    expect(requests.filter((request) => request.startsWith("session context"))).toHaveLength(6);
+    expect(requests.join(" ")).not.toContain("--if-loom-unchanged");
   });
 
   it("config handler registers commands with template that avoids native skill tool", async () => {

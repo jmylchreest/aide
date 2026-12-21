@@ -71,8 +71,8 @@ bunx @jmylchreest/aide-plugin@latest uninstall && bunx @jmylchreest/aide-plugin@
 
 OpenCode sends the existing conversation with each model request. AIDE keeps its system instructions stable between compactions so a prefix cache can reuse earlier work.
 
-- **System prompt** with a snapshot of startup memories and decisions
-- **Prompt hooks** for matched skills and updated guidance. V1 adds a synthetic text part. V2 appends instructions to the submitted text, so they can appear in the saved prompt.
+- **System prompt** with stable startup instructions, recent session history and the code map
+- **Prompt hooks** for matched skills, decisions, memories and guidance. The first prompt carries the current records. Later prompts carry only changes and removals. V1 adds a synthetic text part. V2 appends instructions to the submitted text, so they can appear in the saved prompt.
 - **Slash commands** for skill activation (`/aide:memorise`, `/aide:recall`, etc.)
 - **Tool hooks** for tool tracking, retrieval hints and output pruning
 - **Session-based tracking** for observational agent lifecycle

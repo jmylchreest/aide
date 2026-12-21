@@ -216,13 +216,14 @@ export function addedDependencies(
   return added;
 }
 
-export function dependencyAdvisory(
+/** Inspect before a write, but claim each package only when a delivery channel is available. */
+export function prepareDependencyAdvisory(
   tool: string,
   input: unknown,
   cwd: string,
   session: string,
   binary: string | null,
-): string | undefined {
+): (() => string | undefined) | undefined {
   if (!binary || !session) return;
   const added = addedDependencies(tool, input, cwd);
   if (!added.size) return;
@@ -233,7 +234,7 @@ export function dependencyAdvisory(
     tags: "project:" + project,
     limit: -1,
   });
-  const notes: string[] = [];
+  const candidates: { key: string; text: string }[] = [];
   // Memory IDs sort chronologically. Prefer the most recent matching record.
   for (const record of records.reverse()) {
     const tags = record.tags ?? [];
@@ -249,18 +250,20 @@ export function dependencyAdvisory(
       const key = createHash("sha256")
         .update(JSON.stringify([project, name]))
         .digest("hex");
-      // Session teardown clears these counters. Atomic increments also cover concurrent hooks.
-      if (
-        incrementState(binary, cwd, "dependency-advisory-" + key, session) !== 1
-      )
-        continue;
-      notes.push(
-        "Previously abandoned dependency (" +
-          name +
-          "). Project memory: " +
-          record.content,
-      );
+      candidates.push({
+        key: "dependency-advisory-" + key,
+        text: "Previously abandoned dependency (" + name + "). Project memory: " + record.content,
+      });
     }
   }
-  return notes.length ? notes.join("\n") : undefined;
+  if (!candidates.length) return;
+  return () => candidates
+    .filter(({ key }) => incrementState(binary, cwd, key, session) === 1)
+    .map(({ text }) => text)
+    .join("\n") || undefined;
+}
+
+// Command hooks already have an immediate PreToolUse delivery channel.
+export function dependencyAdvisory(...args: Parameters<typeof prepareDependencyAdvisory>) {
+  return prepareDependencyAdvisory(...args)?.();
 }

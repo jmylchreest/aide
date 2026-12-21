@@ -72,9 +72,15 @@ def main(opencode, aide):
             call("POST", route + "/prompt", {"text": "Hello from the first session."})
             call("POST", wait_route)
 
+            def set_rule(value):
+                subprocess.run([aide, "decision", "set", "probe-rule", value,
+                                "--rationale=exercise context refresh"], check=True)
+
+            set_rule("PROBE-INITIAL-RULE")
             other = call("POST", "/api/session", {"title": "Other Aide probe session"})["data"]["id"]
             call("POST", f"/api/session/{other}/prompt", {"text": "Please debug this failing build."})
             call("POST", f"/api/experimental/session/{other}/wait")
+            set_rule("PROBE-UPDATED-RULE")
             follow_up = "PROBE-FOLLOW-UP continue"
             call("POST", f"/api/session/{other}/prompt", {"text": follow_up})
             call("POST", f"/api/experimental/session/{other}/wait")
@@ -99,6 +105,11 @@ def main(opencode, aide):
             assert any(repeat in str(m) and "earlier AIDE skill instructions" in str(m)
                        for m in matched), "repeated skill did not reuse prior instructions"
             system = [m for m in matched[0] if m["role"] == "system"]
+            assert "PROBE-INITIAL-RULE" not in str(system), "live decision leaked into system"
+            assert "PROBE-INITIAL-RULE" in str(matched[0]), "initial decision missing"
+            follow_up_messages = [m for m in matched[-1] if follow_up in str(m.get("content"))]
+            assert "PROBE-UPDATED-RULE" in str(follow_up_messages), "changed decision missing"
+            assert "PROBE-INITIAL-RULE" not in str(follow_up_messages), "stale decision repeated"
             for messages in matched:
                 assert [m for m in messages if m["role"] == "system"] == system, "system prefix changed"
                 assert sum(str(m.get("content")).count("<aide-skills>")
