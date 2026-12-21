@@ -91,19 +91,95 @@ read-only from here; use `decision adopt` to copy one into this store.
 
 ```bash
 aide task create "Implement user model" --description="Create User struct"
-aide task claim <id> --agent=executor-1
-aide task complete <id> --result="Done"
+# Set id to the task ID printed by create.
+token=$(aide task claim "$id" --agent=executor-1 --token-only) || exit 1
+AIDE_CLAIM_TOKEN="$token" aide task complete "$id" --result="Done"
+unset token
 aide task list --status=pending
-aide task delete <id>
+aide task delete "$id"
 ```
 
 | Command         | Description                           |
 | --------------- | ------------------------------------- |
 | `task create`   | Create a new task (starts as pending) |
+| `task release`  | Bind a pending task to a verified checkout |
 | `task claim`    | Atomically claim a task for an agent  |
 | `task complete` | Mark a task as done with a result     |
 | `task list`     | List tasks, optionally by status      |
 | `task delete`   | Delete a task                         |
+
+### Completion and retries
+
+Every successful claim returns a private, single-use token. Keep it with
+the claiming worker, separate from messages, task evidence and shared logs.
+Use `--token-only` to capture it in a script. Supply `AIDE_CLAIM_TOKEN`
+for the completion command or pass `--claim-token=TOKEN`. A task ID or an
+agent name alone cannot complete a claim. Pending standalone tasks still
+support direct completion. Claim each swarm task first.
+
+A repeated completion returns an error, including a retry with the same
+result. After a timeout, read the task with `aide task list --json` and
+compare the saved result. The first completion time and result are final.
+
+Finish in-flight claims before upgrading the daemon and workers together.
+Board reads omit the token. If a worker loses it or a claim predates
+tokens, stop the worker, reconcile its effects with the coordinator and
+create a replacement task for any remaining work.
+
+### Verified dependent tasks
+
+Use a shared parent session for the board and task. Upgrade the daemon and
+all publishers together. A board opts in with its first pending attempt.
+Ordinary tasks remain independently claimable until a successful release.
+Queue the dependent with its worker only after release succeeds.
+
+1. Read `swarm:integration:SESSION`. Pick a unique attempt ID. Use session
+   and attempt IDs without colons. Capture the full commit of the local
+   target branch before testing.
+2. Write `pending` with the current attempt as `previous`. Omit `previous`
+   for the first attempt. AIDE checks the predecessor, retires the old
+   check and records the attempt in one transaction. A new batch can
+   supply an updated `workers` array at this point.
+3. Run the full gate on the captured revision. Publish one terminal status
+   with the same attempt, target and revision. Use `passed` or `failed`
+   for completed checks, `cancelled` for explicit cancellation and
+   `incomplete` for missing results. The runner determines cancellation
+   from job state independently of the numeric exit. On authorized resume,
+   confirm cleanup and run a fresh attempt.
+4. Read `swarm:verification:SESSION:ATTEMPT` for the retained record.
+   A stale write returns an error. Read the current board before retrying.
+
+For example, start a retry of V1 on the local integration branch.
+
+```bash
+rev=$(git rev-parse refs/heads/integration)
+aide state set swarm:integration:run1 \
+  "{\"target\":\"integration\",\"revision\":\"$rev\",\"attempt\":\"V2\",\"previous\":\"V1\",\"status\":\"pending\"}"
+```
+
+After the complete gate passes on that revision, publish the result and
+release the pending task created with `--parent-session=run1`. Set `task`
+to its ID and `worker` to the absolute path of a clean checkout at that commit.
+
+```bash
+aide state set swarm:integration:run1 \
+  "{\"target\":\"integration\",\"revision\":\"$rev\",\"attempt\":\"V2\",\"status\":\"passed\"}"
+aide task release "$task" --parent-session=run1 --attempt=V2 --revision="$rev" --worktree="$worker"
+```
+
+Pass those exact values to the worker. Start work only after a successful claim.
+
+```bash
+token=$(aide task claim "$task" --agent=C --parent-session=run1 --attempt=V2 --revision="$rev" --worktree="$worker" --token-only) || exit 1
+# After the worker completes the assigned stage
+AIDE_CLAIM_TOKEN="$token" aide task complete "$task" --result="Design reviewed"
+unset token
+```
+
+Both operations check the current pass, repository identity, checkout HEAD
+and target branch. A stale claim leaves the task pending. Verify the new
+revision, refresh the checkout and release again. Keep the checkout isolated
+during work. Git refs can change after the handoff.
 
 ## Messages
 

@@ -58,7 +58,10 @@ type TaskStore interface {
 	CreateTask(t *memory.Task) error
 	GetTask(id string) (*memory.Task, error)
 	ListTasks(status memory.TaskStatus) ([]*memory.Task, error)
+	HandoffTask(h memory.TaskHandoff) (*memory.Task, error)
+	ClaimTaskInWorktree(taskID, agentID, worktree string) (*memory.Task, error)
 	ClaimTask(taskID, agentID string) (*memory.Task, error)
+	CompleteClaim(taskID, result, token string) error
 	CompleteTask(taskID, result string) error
 	UpdateTask(t *memory.Task) error
 	DeleteTask(id string) error

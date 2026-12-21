@@ -3037,6 +3037,9 @@ type Task struct {
 	ClaimedAt       *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=claimed_at,json=claimedAt,proto3" json:"claimed_at,omitempty"`
 	CompletedAt     *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
 	ParentSessionId string                 `protobuf:"bytes,11,opt,name=parent_session_id,json=parentSessionId,proto3" json:"parent_session_id,omitempty"` // Orchestrator session for swarm filtering
+	Attempt         string                 `protobuf:"bytes,12,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	Revision        string                 `protobuf:"bytes,13,opt,name=revision,proto3" json:"revision,omitempty"`
+	Target          string                 `protobuf:"bytes,14,opt,name=target,proto3" json:"target,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -3144,6 +3147,27 @@ func (x *Task) GetCompletedAt() *timestamppb.Timestamp {
 func (x *Task) GetParentSessionId() string {
 	if x != nil {
 		return x.ParentSessionId
+	}
+	return ""
+}
+
+func (x *Task) GetAttempt() string {
+	if x != nil {
+		return x.Attempt
+	}
+	return ""
+}
+
+func (x *Task) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+func (x *Task) GetTarget() string {
+	if x != nil {
+		return x.Target
 	}
 	return ""
 }
@@ -3509,6 +3533,7 @@ type TaskClaimResponse struct {
 	Task          *Task                  `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
 	Success       bool                   `protobuf:"varint,2,opt,name=success,proto3" json:"success,omitempty"`
 	Error         string                 `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
+	ClaimToken    string                 `protobuf:"bytes,4,opt,name=claim_token,json=claimToken,proto3" json:"claim_token,omitempty"` // Private, only on a successful claim
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3564,10 +3589,18 @@ func (x *TaskClaimResponse) GetError() string {
 	return ""
 }
 
+func (x *TaskClaimResponse) GetClaimToken() string {
+	if x != nil {
+		return x.ClaimToken
+	}
+	return ""
+}
+
 type TaskCompleteRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TaskId        string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
 	Result        string                 `protobuf:"bytes,2,opt,name=result,proto3" json:"result,omitempty"`
+	ClaimToken    string                 `protobuf:"bytes,3,opt,name=claim_token,json=claimToken,proto3" json:"claim_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3612,6 +3645,13 @@ func (x *TaskCompleteRequest) GetTaskId() string {
 func (x *TaskCompleteRequest) GetResult() string {
 	if x != nil {
 		return x.Result
+	}
+	return ""
+}
+
+func (x *TaskCompleteRequest) GetClaimToken() string {
+	if x != nil {
+		return x.ClaimToken
 	}
 	return ""
 }
@@ -13308,6 +13348,99 @@ func (x *AuditSecretsResponse) GetIssues() []string {
 	return nil
 }
 
+// A separate method makes old daemons reject guarded claims.
+type TaskHandoffRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	TaskId          string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	AgentId         string                 `protobuf:"bytes,2,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`
+	ParentSessionId string                 `protobuf:"bytes,3,opt,name=parent_session_id,json=parentSessionId,proto3" json:"parent_session_id,omitempty"`
+	Attempt         string                 `protobuf:"bytes,4,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	Revision        string                 `protobuf:"bytes,5,opt,name=revision,proto3" json:"revision,omitempty"`
+	Worktree        string                 `protobuf:"bytes,6,opt,name=worktree,proto3" json:"worktree,omitempty"`
+	Release         bool                   `protobuf:"varint,7,opt,name=release,proto3" json:"release,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *TaskHandoffRequest) Reset() {
+	*x = TaskHandoffRequest{}
+	mi := &file_aidememory_proto_msgTypes[218]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TaskHandoffRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TaskHandoffRequest) ProtoMessage() {}
+
+func (x *TaskHandoffRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_aidememory_proto_msgTypes[218]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TaskHandoffRequest.ProtoReflect.Descriptor instead.
+func (*TaskHandoffRequest) Descriptor() ([]byte, []int) {
+	return file_aidememory_proto_rawDescGZIP(), []int{218}
+}
+
+func (x *TaskHandoffRequest) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *TaskHandoffRequest) GetAgentId() string {
+	if x != nil {
+		return x.AgentId
+	}
+	return ""
+}
+
+func (x *TaskHandoffRequest) GetParentSessionId() string {
+	if x != nil {
+		return x.ParentSessionId
+	}
+	return ""
+}
+
+func (x *TaskHandoffRequest) GetAttempt() string {
+	if x != nil {
+		return x.Attempt
+	}
+	return ""
+}
+
+func (x *TaskHandoffRequest) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+func (x *TaskHandoffRequest) GetWorktree() string {
+	if x != nil {
+		return x.Worktree
+	}
+	return ""
+}
+
+func (x *TaskHandoffRequest) GetRelease() bool {
+	if x != nil {
+		return x.Release
+	}
+	return false
+}
+
 var File_aidememory_proto protoreflect.FileDescriptor
 
 const file_aidememory_proto_rawDesc = "" +
@@ -13532,7 +13665,7 @@ const file_aidememory_proto_rawDesc = "" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\"\x15\n" +
 	"\x13MessagePruneRequest\",\n" +
 	"\x14MessagePruneResponse\x12\x14\n" +
-	"\x05count\x18\x01 \x01(\x05R\x05count\"\x9a\x03\n" +
+	"\x05count\x18\x01 \x01(\x05R\x05count\"\xe8\x03\n" +
 	"\x04Task\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12 \n" +
@@ -13548,7 +13681,10 @@ const file_aidememory_proto_rawDesc = "" +
 	"claimed_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tclaimedAt\x12=\n" +
 	"\fcompleted_at\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\vcompletedAt\x12*\n" +
-	"\x11parent_session_id\x18\v \x01(\tR\x0fparentSessionId\"w\n" +
+	"\x11parent_session_id\x18\v \x01(\tR\x0fparentSessionId\x12\x18\n" +
+	"\aattempt\x18\f \x01(\tR\aattempt\x12\x1a\n" +
+	"\brevision\x18\r \x01(\tR\brevision\x12\x16\n" +
+	"\x06target\x18\x0e \x01(\tR\x06target\"w\n" +
 	"\x11TaskCreateRequest\x12\x14\n" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12*\n" +
@@ -13568,14 +13704,18 @@ const file_aidememory_proto_rawDesc = "" +
 	"\x10TaskClaimRequest\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x19\n" +
 	"\bagent_id\x18\x02 \x01(\tR\aagentId\x12\x1a\n" +
-	"\bworktree\x18\x03 \x01(\tR\bworktree\"i\n" +
+	"\bworktree\x18\x03 \x01(\tR\bworktree\"\x8a\x01\n" +
 	"\x11TaskClaimResponse\x12$\n" +
 	"\x04task\x18\x01 \x01(\v2\x10.aidememory.TaskR\x04task\x12\x18\n" +
 	"\asuccess\x18\x02 \x01(\bR\asuccess\x12\x14\n" +
-	"\x05error\x18\x03 \x01(\tR\x05error\"F\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\x12\x1f\n" +
+	"\vclaim_token\x18\x04 \x01(\tR\n" +
+	"claimToken\"g\n" +
 	"\x13TaskCompleteRequest\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x16\n" +
-	"\x06result\x18\x02 \x01(\tR\x06result\"V\n" +
+	"\x06result\x18\x02 \x01(\tR\x06result\x12\x1f\n" +
+	"\vclaim_token\x18\x03 \x01(\tR\n" +
+	"claimToken\"V\n" +
 	"\x14TaskCompleteResponse\x12$\n" +
 	"\x04task\x18\x01 \x01(\v2\x10.aidememory.TaskR\x04task\x12\x18\n" +
 	"\asuccess\x18\x02 \x01(\bR\asuccess\"\\\n" +
@@ -14396,7 +14536,15 @@ const file_aidememory_proto_rawDesc = "" +
 	"\x13AuditSecretsRequest\"H\n" +
 	"\x14AuditSecretsResponse\x12\x18\n" +
 	"\ascanned\x18\x01 \x01(\x04R\ascanned\x12\x16\n" +
-	"\x06issues\x18\x02 \x03(\tR\x06issues2\xf6\x05\n" +
+	"\x06issues\x18\x02 \x03(\tR\x06issues\"\xe0\x01\n" +
+	"\x12TaskHandoffRequest\x12\x17\n" +
+	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x19\n" +
+	"\bagent_id\x18\x02 \x01(\tR\aagentId\x12*\n" +
+	"\x11parent_session_id\x18\x03 \x01(\tR\x0fparentSessionId\x12\x18\n" +
+	"\aattempt\x18\x04 \x01(\tR\aattempt\x12\x1a\n" +
+	"\brevision\x18\x05 \x01(\tR\brevision\x12\x1a\n" +
+	"\bworktree\x18\x06 \x01(\tR\bworktree\x12\x18\n" +
+	"\arelease\x18\a \x01(\bR\arelease2\xf6\x05\n" +
 	"\rMemoryService\x12E\n" +
 	"\x06Update\x12\x1c.aidememory.MemoryAddRequest\x1a\x1d.aidememory.MemoryAddResponse\x12Q\n" +
 	"\fAuditSecrets\x12\x1f.aidememory.AuditSecretsRequest\x1a .aidememory.AuditSecretsResponse\x12B\n" +
@@ -14429,12 +14577,14 @@ const file_aidememory_proto_rawDesc = "" +
 	"\x04Send\x12\x1e.aidememory.MessageSendRequest\x1a\x1f.aidememory.MessageSendResponse\x12G\n" +
 	"\x04List\x12\x1e.aidememory.MessageListRequest\x1a\x1f.aidememory.MessageListResponse\x12D\n" +
 	"\x03Ack\x12\x1d.aidememory.MessageAckRequest\x1a\x1e.aidememory.MessageAckResponse\x12J\n" +
-	"\x05Prune\x12\x1f.aidememory.MessagePruneRequest\x1a .aidememory.MessagePruneResponse2\xc6\x04\n" +
+	"\x05Prune\x12\x1f.aidememory.MessagePruneRequest\x1a .aidememory.MessagePruneResponse2\xe4\x05\n" +
 	"\vTaskService\x12G\n" +
 	"\x06Create\x12\x1d.aidememory.TaskCreateRequest\x1a\x1e.aidememory.TaskCreateResponse\x12>\n" +
 	"\x03Get\x12\x1a.aidememory.TaskGetRequest\x1a\x1b.aidememory.TaskGetResponse\x12A\n" +
-	"\x04List\x12\x1b.aidememory.TaskListRequest\x1a\x1c.aidememory.TaskListResponse\x12D\n" +
-	"\x05Claim\x12\x1c.aidememory.TaskClaimRequest\x1a\x1d.aidememory.TaskClaimResponse\x12M\n" +
+	"\x04List\x12\x1b.aidememory.TaskListRequest\x1a\x1c.aidememory.TaskListResponse\x12H\n" +
+	"\aHandoff\x12\x1e.aidememory.TaskHandoffRequest\x1a\x1d.aidememory.TaskClaimResponse\x12D\n" +
+	"\x05Claim\x12\x1c.aidememory.TaskClaimRequest\x1a\x1d.aidememory.TaskClaimResponse\x12R\n" +
+	"\rCompleteClaim\x12\x1f.aidememory.TaskCompleteRequest\x1a .aidememory.TaskCompleteResponse\x12M\n" +
 	"\bComplete\x12\x1f.aidememory.TaskCompleteRequest\x1a .aidememory.TaskCompleteResponse\x12G\n" +
 	"\x06Update\x12\x1d.aidememory.TaskUpdateRequest\x1a\x1e.aidememory.TaskUpdateResponse\x12G\n" +
 	"\x06Delete\x12\x1d.aidememory.TaskDeleteRequest\x1a\x1e.aidememory.TaskDeleteResponse\x12D\n" +
@@ -14522,7 +14672,7 @@ func file_aidememory_proto_rawDescGZIP() []byte {
 	return file_aidememory_proto_rawDescData
 }
 
-var file_aidememory_proto_msgTypes = make([]protoimpl.MessageInfo, 244)
+var file_aidememory_proto_msgTypes = make([]protoimpl.MessageInfo, 245)
 var file_aidememory_proto_goTypes = []any{
 	(*Memory)(nil),                          // 0: aidememory.Memory
 	(*MemoryAddRequest)(nil),                // 1: aidememory.MemoryAddRequest
@@ -14742,103 +14892,104 @@ var file_aidememory_proto_goTypes = []any{
 	(*CodeReconcileResponse)(nil),           // 215: aidememory.CodeReconcileResponse
 	(*AuditSecretsRequest)(nil),             // 216: aidememory.AuditSecretsRequest
 	(*AuditSecretsResponse)(nil),            // 217: aidememory.AuditSecretsResponse
-	nil,                                     // 218: aidememory.Finding.MetadataEntry
-	nil,                                     // 219: aidememory.FindingAddRequest.MetadataEntry
-	nil,                                     // 220: aidememory.FindingStatsResponse.ByAnalyzerEntry
-	nil,                                     // 221: aidememory.FindingStatsResponse.BySeverityEntry
-	nil,                                     // 222: aidememory.SurveyEntry.MetadataEntry
-	nil,                                     // 223: aidememory.SurveyAddRequest.MetadataEntry
-	nil,                                     // 224: aidememory.SurveyStatsResponse.ByAnalyzerEntry
-	nil,                                     // 225: aidememory.SurveyStatsResponse.ByKindEntry
-	nil,                                     // 226: aidememory.StatusFindings.ByAnalyzerEntry
-	nil,                                     // 227: aidememory.StatusFindings.BySeverityEntry
-	nil,                                     // 228: aidememory.StatusFindings.AnalyzersEntry
-	nil,                                     // 229: aidememory.StatusSurvey.ByAnalyzerEntry
-	nil,                                     // 230: aidememory.StatusSurvey.ByKindEntry
-	nil,                                     // 231: aidememory.ObserveRecordRequest.AttrsEntry
-	nil,                                     // 232: aidememory.ObserveEvent.AttrsEntry
-	nil,                                     // 233: aidememory.TokenActivityBucket.ByStageEntry
-	nil,                                     // 234: aidememory.TokenTransformations.ByStageEntry
-	nil,                                     // 235: aidememory.TokenAccounting.ByStageEntry
-	nil,                                     // 236: aidememory.ModelUsageSource.CountersEntry
-	nil,                                     // 237: aidememory.TokenWork.ByToolEntry
-	nil,                                     // 238: aidememory.TokenStatsResponse.ByToolEntry
-	nil,                                     // 239: aidememory.TokenStatsResponse.BySavingTypeEntry
-	nil,                                     // 240: aidememory.TokenStatsResponse.ByDeliveryEntry
-	nil,                                     // 241: aidememory.TokenStatsResponse.CallsByToolEntry
-	nil,                                     // 242: aidememory.TokenStatsResponse.SavedByToolEntry
-	nil,                                     // 243: aidememory.TokenEventItem.AttrsEntry
-	(*timestamppb.Timestamp)(nil),           // 244: google.protobuf.Timestamp
+	(*TaskHandoffRequest)(nil),              // 218: aidememory.TaskHandoffRequest
+	nil,                                     // 219: aidememory.Finding.MetadataEntry
+	nil,                                     // 220: aidememory.FindingAddRequest.MetadataEntry
+	nil,                                     // 221: aidememory.FindingStatsResponse.ByAnalyzerEntry
+	nil,                                     // 222: aidememory.FindingStatsResponse.BySeverityEntry
+	nil,                                     // 223: aidememory.SurveyEntry.MetadataEntry
+	nil,                                     // 224: aidememory.SurveyAddRequest.MetadataEntry
+	nil,                                     // 225: aidememory.SurveyStatsResponse.ByAnalyzerEntry
+	nil,                                     // 226: aidememory.SurveyStatsResponse.ByKindEntry
+	nil,                                     // 227: aidememory.StatusFindings.ByAnalyzerEntry
+	nil,                                     // 228: aidememory.StatusFindings.BySeverityEntry
+	nil,                                     // 229: aidememory.StatusFindings.AnalyzersEntry
+	nil,                                     // 230: aidememory.StatusSurvey.ByAnalyzerEntry
+	nil,                                     // 231: aidememory.StatusSurvey.ByKindEntry
+	nil,                                     // 232: aidememory.ObserveRecordRequest.AttrsEntry
+	nil,                                     // 233: aidememory.ObserveEvent.AttrsEntry
+	nil,                                     // 234: aidememory.TokenActivityBucket.ByStageEntry
+	nil,                                     // 235: aidememory.TokenTransformations.ByStageEntry
+	nil,                                     // 236: aidememory.TokenAccounting.ByStageEntry
+	nil,                                     // 237: aidememory.ModelUsageSource.CountersEntry
+	nil,                                     // 238: aidememory.TokenWork.ByToolEntry
+	nil,                                     // 239: aidememory.TokenStatsResponse.ByToolEntry
+	nil,                                     // 240: aidememory.TokenStatsResponse.BySavingTypeEntry
+	nil,                                     // 241: aidememory.TokenStatsResponse.ByDeliveryEntry
+	nil,                                     // 242: aidememory.TokenStatsResponse.CallsByToolEntry
+	nil,                                     // 243: aidememory.TokenStatsResponse.SavedByToolEntry
+	nil,                                     // 244: aidememory.TokenEventItem.AttrsEntry
+	(*timestamppb.Timestamp)(nil),           // 245: google.protobuf.Timestamp
 }
 var file_aidememory_proto_depIdxs = []int32{
-	244, // 0: aidememory.Memory.created_at:type_name -> google.protobuf.Timestamp
-	244, // 1: aidememory.Memory.updated_at:type_name -> google.protobuf.Timestamp
-	244, // 2: aidememory.Memory.last_accessed:type_name -> google.protobuf.Timestamp
-	244, // 3: aidememory.MemoryAddRequest.created_at:type_name -> google.protobuf.Timestamp
-	244, // 4: aidememory.MemoryAddRequest.updated_at:type_name -> google.protobuf.Timestamp
+	245, // 0: aidememory.Memory.created_at:type_name -> google.protobuf.Timestamp
+	245, // 1: aidememory.Memory.updated_at:type_name -> google.protobuf.Timestamp
+	245, // 2: aidememory.Memory.last_accessed:type_name -> google.protobuf.Timestamp
+	245, // 3: aidememory.MemoryAddRequest.created_at:type_name -> google.protobuf.Timestamp
+	245, // 4: aidememory.MemoryAddRequest.updated_at:type_name -> google.protobuf.Timestamp
 	0,   // 5: aidememory.MemoryAddResponse.memory:type_name -> aidememory.Memory
 	0,   // 6: aidememory.MemoryGetResponse.memory:type_name -> aidememory.Memory
 	0,   // 7: aidememory.MemorySearchResponse.memories:type_name -> aidememory.Memory
 	0,   // 8: aidememory.MemoryListResponse.memories:type_name -> aidememory.Memory
-	244, // 9: aidememory.State.updated_at:type_name -> google.protobuf.Timestamp
+	245, // 9: aidememory.State.updated_at:type_name -> google.protobuf.Timestamp
 	15,  // 10: aidememory.StateGetResponse.state:type_name -> aidememory.State
-	244, // 11: aidememory.StateSetRequest.updated_at:type_name -> google.protobuf.Timestamp
+	245, // 11: aidememory.StateSetRequest.updated_at:type_name -> google.protobuf.Timestamp
 	15,  // 12: aidememory.StateSetResponse.state:type_name -> aidememory.State
 	15,  // 13: aidememory.StateListResponse.states:type_name -> aidememory.State
 	28,  // 14: aidememory.Applicability.any_of:type_name -> aidememory.ApplicabilitySelector
 	29,  // 15: aidememory.DecisionContext.applicability:type_name -> aidememory.Applicability
 	30,  // 16: aidememory.Decision.context:type_name -> aidememory.DecisionContext
 	203, // 17: aidememory.Decision.checkout:type_name -> aidememory.CheckoutProvenance
-	244, // 18: aidememory.Decision.created_at:type_name -> google.protobuf.Timestamp
+	245, // 18: aidememory.Decision.created_at:type_name -> google.protobuf.Timestamp
 	30,  // 19: aidememory.DecisionSetRequest.context:type_name -> aidememory.DecisionContext
 	203, // 20: aidememory.DecisionSetRequest.checkout:type_name -> aidememory.CheckoutProvenance
-	244, // 21: aidememory.DecisionSetRequest.created_at:type_name -> google.protobuf.Timestamp
+	245, // 21: aidememory.DecisionSetRequest.created_at:type_name -> google.protobuf.Timestamp
 	31,  // 22: aidememory.DecisionSetResponse.decision:type_name -> aidememory.Decision
 	31,  // 23: aidememory.DecisionGetResponse.decision:type_name -> aidememory.Decision
 	31,  // 24: aidememory.DecisionListResponse.decisions:type_name -> aidememory.Decision
 	31,  // 25: aidememory.DecisionHistoryResponse.decisions:type_name -> aidememory.Decision
-	244, // 26: aidememory.Message.created_at:type_name -> google.protobuf.Timestamp
-	244, // 27: aidememory.Message.expires_at:type_name -> google.protobuf.Timestamp
+	245, // 26: aidememory.Message.created_at:type_name -> google.protobuf.Timestamp
+	245, // 27: aidememory.Message.expires_at:type_name -> google.protobuf.Timestamp
 	44,  // 28: aidememory.MessageSendResponse.message:type_name -> aidememory.Message
 	44,  // 29: aidememory.MessageListResponse.messages:type_name -> aidememory.Message
-	244, // 30: aidememory.Task.created_at:type_name -> google.protobuf.Timestamp
-	244, // 31: aidememory.Task.claimed_at:type_name -> google.protobuf.Timestamp
-	244, // 32: aidememory.Task.completed_at:type_name -> google.protobuf.Timestamp
+	245, // 30: aidememory.Task.created_at:type_name -> google.protobuf.Timestamp
+	245, // 31: aidememory.Task.claimed_at:type_name -> google.protobuf.Timestamp
+	245, // 32: aidememory.Task.completed_at:type_name -> google.protobuf.Timestamp
 	53,  // 33: aidememory.TaskCreateResponse.task:type_name -> aidememory.Task
 	53,  // 34: aidememory.TaskGetResponse.task:type_name -> aidememory.Task
 	53,  // 35: aidememory.TaskListResponse.tasks:type_name -> aidememory.Task
 	53,  // 36: aidememory.TaskClaimResponse.task:type_name -> aidememory.Task
 	53,  // 37: aidememory.TaskCompleteResponse.task:type_name -> aidememory.Task
 	53,  // 38: aidememory.TaskUpdateResponse.task:type_name -> aidememory.Task
-	244, // 39: aidememory.Symbol.created_at:type_name -> google.protobuf.Timestamp
+	245, // 39: aidememory.Symbol.created_at:type_name -> google.protobuf.Timestamp
 	70,  // 40: aidememory.CodeSearchResponse.symbols:type_name -> aidememory.Symbol
 	70,  // 41: aidememory.CodeSymbolsResponse.symbols:type_name -> aidememory.Symbol
 	79,  // 42: aidememory.CodeIndexEvent.progress:type_name -> aidememory.CodeIndexProgress
 	78,  // 43: aidememory.CodeIndexEvent.summary:type_name -> aidememory.CodeIndexResponse
 	85,  // 44: aidememory.CodeTopReferencesResponse.symbols:type_name -> aidememory.SymbolRefCount
-	244, // 45: aidememory.CodeReference.created_at:type_name -> google.protobuf.Timestamp
+	245, // 45: aidememory.CodeReference.created_at:type_name -> google.protobuf.Timestamp
 	86,  // 46: aidememory.CodeSearchReferencesResponse.references:type_name -> aidememory.CodeReference
 	70,  // 47: aidememory.CodeGetContainingSymbolResponse.symbol:type_name -> aidememory.Symbol
-	244, // 48: aidememory.CodeGetFileInfoResponse.mod_time:type_name -> google.protobuf.Timestamp
+	245, // 48: aidememory.CodeGetFileInfoResponse.mod_time:type_name -> google.protobuf.Timestamp
 	202, // 49: aidememory.CodeReadCheckResponse.text_estimate:type_name -> aidememory.ReadCheckTextEstimate
-	218, // 50: aidememory.Finding.metadata:type_name -> aidememory.Finding.MetadataEntry
-	244, // 51: aidememory.Finding.created_at:type_name -> google.protobuf.Timestamp
-	219, // 52: aidememory.FindingAddRequest.metadata:type_name -> aidememory.FindingAddRequest.MetadataEntry
+	219, // 50: aidememory.Finding.metadata:type_name -> aidememory.Finding.MetadataEntry
+	245, // 51: aidememory.Finding.created_at:type_name -> google.protobuf.Timestamp
+	220, // 52: aidememory.FindingAddRequest.metadata:type_name -> aidememory.FindingAddRequest.MetadataEntry
 	98,  // 53: aidememory.FindingAddResponse.finding:type_name -> aidememory.Finding
 	98,  // 54: aidememory.FindingGetResponse.finding:type_name -> aidememory.Finding
 	98,  // 55: aidememory.FindingSearchResponse.findings:type_name -> aidememory.Finding
-	220, // 56: aidememory.FindingStatsResponse.by_analyzer:type_name -> aidememory.FindingStatsResponse.ByAnalyzerEntry
-	221, // 57: aidememory.FindingStatsResponse.by_severity:type_name -> aidememory.FindingStatsResponse.BySeverityEntry
+	221, // 56: aidememory.FindingStatsResponse.by_analyzer:type_name -> aidememory.FindingStatsResponse.ByAnalyzerEntry
+	222, // 57: aidememory.FindingStatsResponse.by_severity:type_name -> aidememory.FindingStatsResponse.BySeverityEntry
 	119, // 58: aidememory.SurveyRunResponse.results:type_name -> aidememory.SurveyRunResult
-	222, // 59: aidememory.SurveyEntry.metadata:type_name -> aidememory.SurveyEntry.MetadataEntry
-	244, // 60: aidememory.SurveyEntry.created_at:type_name -> google.protobuf.Timestamp
-	223, // 61: aidememory.SurveyAddRequest.metadata:type_name -> aidememory.SurveyAddRequest.MetadataEntry
+	223, // 59: aidememory.SurveyEntry.metadata:type_name -> aidememory.SurveyEntry.MetadataEntry
+	245, // 60: aidememory.SurveyEntry.created_at:type_name -> google.protobuf.Timestamp
+	224, // 61: aidememory.SurveyAddRequest.metadata:type_name -> aidememory.SurveyAddRequest.MetadataEntry
 	121, // 62: aidememory.SurveyAddResponse.entry:type_name -> aidememory.SurveyEntry
 	121, // 63: aidememory.SurveyGetResponse.entry:type_name -> aidememory.SurveyEntry
 	121, // 64: aidememory.SurveySearchResponse.entries:type_name -> aidememory.SurveyEntry
-	224, // 65: aidememory.SurveyStatsResponse.by_analyzer:type_name -> aidememory.SurveyStatsResponse.ByAnalyzerEntry
-	225, // 66: aidememory.SurveyStatsResponse.by_kind:type_name -> aidememory.SurveyStatsResponse.ByKindEntry
-	244, // 67: aidememory.Tombstone.deleted_at:type_name -> google.protobuf.Timestamp
+	225, // 65: aidememory.SurveyStatsResponse.by_analyzer:type_name -> aidememory.SurveyStatsResponse.ByAnalyzerEntry
+	226, // 66: aidememory.SurveyStatsResponse.by_kind:type_name -> aidememory.SurveyStatsResponse.ByKindEntry
+	245, // 67: aidememory.Tombstone.deleted_at:type_name -> google.protobuf.Timestamp
 	138, // 68: aidememory.TombstoneAddRequest.tombstone:type_name -> aidememory.Tombstone
 	138, // 69: aidememory.TombstoneAddResponse.tombstone:type_name -> aidememory.Tombstone
 	138, // 70: aidememory.TombstoneGetResponse.tombstone:type_name -> aidememory.Tombstone
@@ -14850,53 +15001,53 @@ var file_aidememory_proto_depIdxs = []int32{
 	156, // 76: aidememory.StatusResponse.survey:type_name -> aidememory.StatusSurvey
 	157, // 77: aidememory.StatusResponse.stores:type_name -> aidememory.StatusStore
 	158, // 78: aidememory.StatusResponse.grammars:type_name -> aidememory.StatusGrammar
-	226, // 79: aidememory.StatusFindings.by_analyzer:type_name -> aidememory.StatusFindings.ByAnalyzerEntry
-	227, // 80: aidememory.StatusFindings.by_severity:type_name -> aidememory.StatusFindings.BySeverityEntry
-	228, // 81: aidememory.StatusFindings.analyzers:type_name -> aidememory.StatusFindings.AnalyzersEntry
-	229, // 82: aidememory.StatusSurvey.by_analyzer:type_name -> aidememory.StatusSurvey.ByAnalyzerEntry
-	230, // 83: aidememory.StatusSurvey.by_kind:type_name -> aidememory.StatusSurvey.ByKindEntry
-	231, // 84: aidememory.ObserveRecordRequest.attrs:type_name -> aidememory.ObserveRecordRequest.AttrsEntry
-	244, // 85: aidememory.ObserveRecordRequest.timestamp:type_name -> google.protobuf.Timestamp
-	244, // 86: aidememory.ObserveEvent.timestamp:type_name -> google.protobuf.Timestamp
-	232, // 87: aidememory.ObserveEvent.attrs:type_name -> aidememory.ObserveEvent.AttrsEntry
+	227, // 79: aidememory.StatusFindings.by_analyzer:type_name -> aidememory.StatusFindings.ByAnalyzerEntry
+	228, // 80: aidememory.StatusFindings.by_severity:type_name -> aidememory.StatusFindings.BySeverityEntry
+	229, // 81: aidememory.StatusFindings.analyzers:type_name -> aidememory.StatusFindings.AnalyzersEntry
+	230, // 82: aidememory.StatusSurvey.by_analyzer:type_name -> aidememory.StatusSurvey.ByAnalyzerEntry
+	231, // 83: aidememory.StatusSurvey.by_kind:type_name -> aidememory.StatusSurvey.ByKindEntry
+	232, // 84: aidememory.ObserveRecordRequest.attrs:type_name -> aidememory.ObserveRecordRequest.AttrsEntry
+	245, // 85: aidememory.ObserveRecordRequest.timestamp:type_name -> google.protobuf.Timestamp
+	245, // 86: aidememory.ObserveEvent.timestamp:type_name -> google.protobuf.Timestamp
+	233, // 87: aidememory.ObserveEvent.attrs:type_name -> aidememory.ObserveEvent.AttrsEntry
 	162, // 88: aidememory.ObserveListResponse.events:type_name -> aidememory.ObserveEvent
 	162, // 89: aidememory.InstinctEvidence.snapshot:type_name -> aidememory.ObserveEvent
-	244, // 90: aidememory.InstinctProposal.proposed_at:type_name -> google.protobuf.Timestamp
+	245, // 90: aidememory.InstinctProposal.proposed_at:type_name -> google.protobuf.Timestamp
 	164, // 91: aidememory.InstinctProposal.evidence:type_name -> aidememory.InstinctEvidence
 	165, // 92: aidememory.InstinctProposal.proposed_instinct:type_name -> aidememory.InstinctProposedMemory
-	244, // 93: aidememory.InstinctProposal.last_reproposal_at:type_name -> google.protobuf.Timestamp
-	244, // 94: aidememory.InstinctProposal.expires_at:type_name -> google.protobuf.Timestamp
+	245, // 93: aidememory.InstinctProposal.last_reproposal_at:type_name -> google.protobuf.Timestamp
+	245, // 94: aidememory.InstinctProposal.expires_at:type_name -> google.protobuf.Timestamp
 	166, // 95: aidememory.InstinctListResponse.proposals:type_name -> aidememory.InstinctProposal
 	166, // 96: aidememory.InstinctGetResponse.proposal:type_name -> aidememory.InstinctProposal
 	166, // 97: aidememory.InstinctAddRequest.proposal:type_name -> aidememory.InstinctProposal
 	166, // 98: aidememory.InstinctAddResponse.proposal:type_name -> aidememory.InstinctProposal
 	166, // 99: aidememory.InstinctUpdateStatusResponse.proposal:type_name -> aidememory.InstinctProposal
-	244, // 100: aidememory.TokenStatsRequest.since:type_name -> google.protobuf.Timestamp
-	244, // 101: aidememory.TokenStatsRequest.until:type_name -> google.protobuf.Timestamp
-	244, // 102: aidememory.TokenActivityBucket.start:type_name -> google.protobuf.Timestamp
-	233, // 103: aidememory.TokenActivityBucket.by_stage:type_name -> aidememory.TokenActivityBucket.ByStageEntry
+	245, // 100: aidememory.TokenStatsRequest.since:type_name -> google.protobuf.Timestamp
+	245, // 101: aidememory.TokenStatsRequest.until:type_name -> google.protobuf.Timestamp
+	245, // 102: aidememory.TokenActivityBucket.start:type_name -> google.protobuf.Timestamp
+	234, // 103: aidememory.TokenActivityBucket.by_stage:type_name -> aidememory.TokenActivityBucket.ByStageEntry
 	179, // 104: aidememory.TokenActivity.buckets:type_name -> aidememory.TokenActivityBucket
-	244, // 105: aidememory.TokenChangeWindow.first:type_name -> google.protobuf.Timestamp
-	244, // 106: aidememory.TokenChangeWindow.last:type_name -> google.protobuf.Timestamp
+	245, // 105: aidememory.TokenChangeWindow.first:type_name -> google.protobuf.Timestamp
+	245, // 106: aidememory.TokenChangeWindow.last:type_name -> google.protobuf.Timestamp
 	181, // 107: aidememory.TokenChangeWindow.change:type_name -> aidememory.TokenChange
-	234, // 108: aidememory.TokenTransformations.by_stage:type_name -> aidememory.TokenTransformations.ByStageEntry
+	235, // 108: aidememory.TokenTransformations.by_stage:type_name -> aidememory.TokenTransformations.ByStageEntry
 	182, // 109: aidememory.TokenTransformations.windows:type_name -> aidememory.TokenChangeWindow
-	235, // 110: aidememory.TokenAccounting.by_stage:type_name -> aidememory.TokenAccounting.ByStageEntry
+	236, // 110: aidememory.TokenAccounting.by_stage:type_name -> aidememory.TokenAccounting.ByStageEntry
 	178, // 111: aidememory.TokenAccounting.arguments:type_name -> aidememory.TokenQuantity
 	180, // 112: aidememory.TokenAccounting.activity:type_name -> aidememory.TokenActivity
 	183, // 113: aidememory.TokenAccounting.transformations:type_name -> aidememory.TokenTransformations
 	193, // 114: aidememory.TokenAccounting.retrievals:type_name -> aidememory.TokenRetrievals
 	189, // 115: aidememory.TokenAccounting.work:type_name -> aidememory.TokenWork
 	187, // 116: aidememory.TokenAccounting.model_usage:type_name -> aidememory.TokenModelUsage
-	236, // 117: aidememory.ModelUsageSource.counters:type_name -> aidememory.ModelUsageSource.CountersEntry
+	237, // 117: aidememory.ModelUsageSource.counters:type_name -> aidememory.ModelUsageSource.CountersEntry
 	186, // 118: aidememory.TokenModelUsage.by_source:type_name -> aidememory.ModelUsageSource
 	178, // 119: aidememory.TokenWorkCounters.returned_text:type_name -> aidememory.TokenQuantity
 	188, // 120: aidememory.TokenWork.totals:type_name -> aidememory.TokenWorkCounters
-	237, // 121: aidememory.TokenWork.by_tool:type_name -> aidememory.TokenWork.ByToolEntry
-	244, // 122: aidememory.RetrievalStep.at:type_name -> google.protobuf.Timestamp
+	238, // 121: aidememory.TokenWork.by_tool:type_name -> aidememory.TokenWork.ByToolEntry
+	245, // 122: aidememory.RetrievalStep.at:type_name -> google.protobuf.Timestamp
 	178, // 123: aidememory.RetrievalStep.text:type_name -> aidememory.TokenQuantity
-	244, // 124: aidememory.RetrievalWindow.first:type_name -> google.protobuf.Timestamp
-	244, // 125: aidememory.RetrievalWindow.last:type_name -> google.protobuf.Timestamp
+	245, // 124: aidememory.RetrievalWindow.first:type_name -> google.protobuf.Timestamp
+	245, // 125: aidememory.RetrievalWindow.last:type_name -> google.protobuf.Timestamp
 	178, // 126: aidememory.RetrievalWindow.observed:type_name -> aidememory.TokenQuantity
 	178, // 127: aidememory.RetrievalWindow.unattributed:type_name -> aidememory.TokenQuantity
 	178, // 128: aidememory.RetrievalWindow.reference:type_name -> aidememory.TokenQuantity
@@ -14904,17 +15055,17 @@ var file_aidememory_proto_depIdxs = []int32{
 	190, // 130: aidememory.RetrievalWindow.sources:type_name -> aidememory.RetrievalSource
 	191, // 131: aidememory.RetrievalWindow.steps:type_name -> aidememory.RetrievalStep
 	192, // 132: aidememory.TokenRetrievals.windows:type_name -> aidememory.RetrievalWindow
-	238, // 133: aidememory.TokenStatsResponse.by_tool:type_name -> aidememory.TokenStatsResponse.ByToolEntry
-	239, // 134: aidememory.TokenStatsResponse.by_saving_type:type_name -> aidememory.TokenStatsResponse.BySavingTypeEntry
-	240, // 135: aidememory.TokenStatsResponse.by_delivery:type_name -> aidememory.TokenStatsResponse.ByDeliveryEntry
-	241, // 136: aidememory.TokenStatsResponse.calls_by_tool:type_name -> aidememory.TokenStatsResponse.CallsByToolEntry
-	242, // 137: aidememory.TokenStatsResponse.saved_by_tool:type_name -> aidememory.TokenStatsResponse.SavedByToolEntry
+	239, // 133: aidememory.TokenStatsResponse.by_tool:type_name -> aidememory.TokenStatsResponse.ByToolEntry
+	240, // 134: aidememory.TokenStatsResponse.by_saving_type:type_name -> aidememory.TokenStatsResponse.BySavingTypeEntry
+	241, // 135: aidememory.TokenStatsResponse.by_delivery:type_name -> aidememory.TokenStatsResponse.ByDeliveryEntry
+	242, // 136: aidememory.TokenStatsResponse.calls_by_tool:type_name -> aidememory.TokenStatsResponse.CallsByToolEntry
+	243, // 137: aidememory.TokenStatsResponse.saved_by_tool:type_name -> aidememory.TokenStatsResponse.SavedByToolEntry
 	184, // 138: aidememory.TokenStatsResponse.accounting:type_name -> aidememory.TokenAccounting
-	244, // 139: aidememory.TokenEventListRequest.since:type_name -> google.protobuf.Timestamp
-	244, // 140: aidememory.TokenEventListRequest.until:type_name -> google.protobuf.Timestamp
+	245, // 139: aidememory.TokenEventListRequest.since:type_name -> google.protobuf.Timestamp
+	245, // 140: aidememory.TokenEventListRequest.until:type_name -> google.protobuf.Timestamp
 	197, // 141: aidememory.TokenEventListResponse.events:type_name -> aidememory.TokenEventItem
-	244, // 142: aidememory.TokenEventItem.timestamp:type_name -> google.protobuf.Timestamp
-	243, // 143: aidememory.TokenEventItem.attrs:type_name -> aidememory.TokenEventItem.AttrsEntry
+	245, // 142: aidememory.TokenEventItem.timestamp:type_name -> google.protobuf.Timestamp
+	244, // 143: aidememory.TokenEventItem.attrs:type_name -> aidememory.TokenEventItem.AttrsEntry
 	15,  // 144: aidememory.StateChange.state:type_name -> aidememory.State
 	159, // 145: aidememory.ObserveBatchRecordRequest.events:type_name -> aidememory.ObserveRecordRequest
 	160, // 146: aidememory.ObserveBatchRecordResponse.results:type_name -> aidememory.ObserveRecordResponse
@@ -14960,164 +15111,168 @@ var file_aidememory_proto_depIdxs = []int32{
 	54,  // 186: aidememory.TaskService.Create:input_type -> aidememory.TaskCreateRequest
 	56,  // 187: aidememory.TaskService.Get:input_type -> aidememory.TaskGetRequest
 	58,  // 188: aidememory.TaskService.List:input_type -> aidememory.TaskListRequest
-	60,  // 189: aidememory.TaskService.Claim:input_type -> aidememory.TaskClaimRequest
-	62,  // 190: aidememory.TaskService.Complete:input_type -> aidememory.TaskCompleteRequest
-	64,  // 191: aidememory.TaskService.Update:input_type -> aidememory.TaskUpdateRequest
-	66,  // 192: aidememory.TaskService.Delete:input_type -> aidememory.TaskDeleteRequest
-	68,  // 193: aidememory.TaskService.Clear:input_type -> aidememory.TaskClearRequest
-	214, // 194: aidememory.CodeService.Reconcile:input_type -> aidememory.CodeReconcileRequest
-	71,  // 195: aidememory.CodeService.Search:input_type -> aidememory.CodeSearchRequest
-	73,  // 196: aidememory.CodeService.Symbols:input_type -> aidememory.CodeSymbolsRequest
-	75,  // 197: aidememory.CodeService.Stats:input_type -> aidememory.CodeStatsRequest
-	77,  // 198: aidememory.CodeService.Index:input_type -> aidememory.CodeIndexRequest
-	81,  // 199: aidememory.CodeService.Clear:input_type -> aidememory.CodeClearRequest
-	83,  // 200: aidememory.CodeService.TopReferences:input_type -> aidememory.CodeTopReferencesRequest
-	87,  // 201: aidememory.CodeService.SearchReferences:input_type -> aidememory.CodeSearchReferencesRequest
-	89,  // 202: aidememory.CodeService.GetFileReferences:input_type -> aidememory.CodeGetFileReferencesRequest
-	90,  // 203: aidememory.CodeService.GetContainingSymbol:input_type -> aidememory.CodeGetContainingSymbolRequest
-	92,  // 204: aidememory.CodeService.GetFileInfo:input_type -> aidememory.CodeGetFileInfoRequest
-	94,  // 205: aidememory.CodeService.ReadCheck:input_type -> aidememory.CodeReadCheckRequest
-	96,  // 206: aidememory.CodeService.RunDeadCodeAnalysis:input_type -> aidememory.CodeRunDeadCodeAnalysisRequest
-	99,  // 207: aidememory.FindingsService.Add:input_type -> aidememory.FindingAddRequest
-	207, // 208: aidememory.FindingsService.ReplaceAnalyzer:input_type -> aidememory.FindingReplaceAnalyzerRequest
-	209, // 209: aidememory.FindingsService.AddBatch:input_type -> aidememory.FindingAddBatchRequest
-	101, // 210: aidememory.FindingsService.Get:input_type -> aidememory.FindingGetRequest
-	103, // 211: aidememory.FindingsService.Delete:input_type -> aidememory.FindingDeleteRequest
-	105, // 212: aidememory.FindingsService.Search:input_type -> aidememory.FindingSearchRequest
-	107, // 213: aidememory.FindingsService.List:input_type -> aidememory.FindingListRequest
-	108, // 214: aidememory.FindingsService.GetFileFindings:input_type -> aidememory.FindingFileRequest
-	109, // 215: aidememory.FindingsService.ClearAnalyzer:input_type -> aidememory.FindingClearAnalyzerRequest
-	111, // 216: aidememory.FindingsService.Stats:input_type -> aidememory.FindingStatsRequest
-	113, // 217: aidememory.FindingsService.Clear:input_type -> aidememory.FindingClearRequest
-	115, // 218: aidememory.FindingsService.Accept:input_type -> aidememory.FindingAcceptRequest
-	116, // 219: aidememory.FindingsService.AcceptByFilter:input_type -> aidememory.FindingAcceptByFilterRequest
-	122, // 220: aidememory.SurveyService.Add:input_type -> aidememory.SurveyAddRequest
-	124, // 221: aidememory.SurveyService.Get:input_type -> aidememory.SurveyGetRequest
-	126, // 222: aidememory.SurveyService.Delete:input_type -> aidememory.SurveyDeleteRequest
-	128, // 223: aidememory.SurveyService.Search:input_type -> aidememory.SurveySearchRequest
-	130, // 224: aidememory.SurveyService.List:input_type -> aidememory.SurveyListRequest
-	131, // 225: aidememory.SurveyService.GetFileEntries:input_type -> aidememory.SurveyFileRequest
-	132, // 226: aidememory.SurveyService.ClearAnalyzer:input_type -> aidememory.SurveyClearAnalyzerRequest
-	134, // 227: aidememory.SurveyService.Stats:input_type -> aidememory.SurveyStatsRequest
-	136, // 228: aidememory.SurveyService.Clear:input_type -> aidememory.SurveyClearRequest
-	118, // 229: aidememory.SurveyService.Run:input_type -> aidememory.SurveyRunRequest
-	139, // 230: aidememory.TombstoneService.Add:input_type -> aidememory.TombstoneAddRequest
-	141, // 231: aidememory.TombstoneService.Get:input_type -> aidememory.TombstoneGetRequest
-	143, // 232: aidememory.TombstoneService.List:input_type -> aidememory.TombstoneListRequest
-	145, // 233: aidememory.TombstoneService.Delete:input_type -> aidememory.TombstoneDeleteRequest
-	147, // 234: aidememory.HealthService.Check:input_type -> aidememory.HealthCheckRequest
-	149, // 235: aidememory.StatusService.GetStatus:input_type -> aidememory.StatusRequest
-	177, // 236: aidememory.TokenService.GetTokenStats:input_type -> aidememory.TokenStatsRequest
-	195, // 237: aidememory.TokenService.ListTokenEvents:input_type -> aidememory.TokenEventListRequest
-	159, // 238: aidememory.ObserveService.RecordEvent:input_type -> aidememory.ObserveRecordRequest
-	204, // 239: aidememory.ObserveService.RecordBatch:input_type -> aidememory.ObserveBatchRecordRequest
-	161, // 240: aidememory.ObserveService.ListEvents:input_type -> aidememory.ObserveListRequest
-	176, // 241: aidememory.ObserveService.WatchEvents:input_type -> aidememory.ObserveWatchRequest
-	210, // 242: aidememory.InstinctService.Accept:input_type -> aidememory.InstinctAcceptRequest
-	167, // 243: aidememory.InstinctService.List:input_type -> aidememory.InstinctListRequest
-	169, // 244: aidememory.InstinctService.Get:input_type -> aidememory.InstinctGetRequest
-	171, // 245: aidememory.InstinctService.Add:input_type -> aidememory.InstinctAddRequest
-	173, // 246: aidememory.InstinctService.UpdateStatus:input_type -> aidememory.InstinctUpdateStatusRequest
-	175, // 247: aidememory.InstinctService.Watch:input_type -> aidememory.InstinctWatchRequest
-	198, // 248: aidememory.SwarmService.WatchTasks:input_type -> aidememory.SwarmWatchTasksRequest
-	199, // 249: aidememory.SwarmService.WatchMessages:input_type -> aidememory.SwarmWatchMessagesRequest
-	200, // 250: aidememory.SwarmService.WatchState:input_type -> aidememory.SwarmWatchStateRequest
-	2,   // 251: aidememory.MemoryService.Update:output_type -> aidememory.MemoryAddResponse
-	217, // 252: aidememory.MemoryService.AuditSecrets:output_type -> aidememory.AuditSecretsResponse
-	2,   // 253: aidememory.MemoryService.Add:output_type -> aidememory.MemoryAddResponse
-	4,   // 254: aidememory.MemoryService.Get:output_type -> aidememory.MemoryGetResponse
-	6,   // 255: aidememory.MemoryService.Search:output_type -> aidememory.MemorySearchResponse
-	8,   // 256: aidememory.MemoryService.List:output_type -> aidememory.MemoryListResponse
-	10,  // 257: aidememory.MemoryService.Delete:output_type -> aidememory.MemoryDeleteResponse
-	12,  // 258: aidememory.MemoryService.Clear:output_type -> aidememory.MemoryClearResponse
-	213, // 259: aidememory.MemoryService.Reindex:output_type -> aidememory.MemoryReindexResponse
-	14,  // 260: aidememory.MemoryService.Touch:output_type -> aidememory.MemoryTouchResponse
-	17,  // 261: aidememory.StateService.Get:output_type -> aidememory.StateGetResponse
-	19,  // 262: aidememory.StateService.Set:output_type -> aidememory.StateSetResponse
-	19,  // 263: aidememory.StateService.Init:output_type -> aidememory.StateSetResponse
-	19,  // 264: aidememory.StateService.InitBounded:output_type -> aidememory.StateSetResponse
-	19,  // 265: aidememory.StateService.Increment:output_type -> aidememory.StateSetResponse
-	21,  // 266: aidememory.StateService.List:output_type -> aidememory.StateListResponse
-	23,  // 267: aidememory.StateService.Delete:output_type -> aidememory.StateDeleteResponse
-	25,  // 268: aidememory.StateService.Clear:output_type -> aidememory.StateClearResponse
-	27,  // 269: aidememory.StateService.Cleanup:output_type -> aidememory.StateCleanupResponse
-	33,  // 270: aidememory.DecisionService.Set:output_type -> aidememory.DecisionSetResponse
-	35,  // 271: aidememory.DecisionService.Get:output_type -> aidememory.DecisionGetResponse
-	37,  // 272: aidememory.DecisionService.List:output_type -> aidememory.DecisionListResponse
-	39,  // 273: aidememory.DecisionService.History:output_type -> aidememory.DecisionHistoryResponse
-	41,  // 274: aidememory.DecisionService.Delete:output_type -> aidememory.DecisionDeleteResponse
-	43,  // 275: aidememory.DecisionService.Clear:output_type -> aidememory.DecisionClearResponse
-	46,  // 276: aidememory.MessageService.Send:output_type -> aidememory.MessageSendResponse
-	48,  // 277: aidememory.MessageService.List:output_type -> aidememory.MessageListResponse
-	50,  // 278: aidememory.MessageService.Ack:output_type -> aidememory.MessageAckResponse
-	52,  // 279: aidememory.MessageService.Prune:output_type -> aidememory.MessagePruneResponse
-	55,  // 280: aidememory.TaskService.Create:output_type -> aidememory.TaskCreateResponse
-	57,  // 281: aidememory.TaskService.Get:output_type -> aidememory.TaskGetResponse
-	59,  // 282: aidememory.TaskService.List:output_type -> aidememory.TaskListResponse
-	61,  // 283: aidememory.TaskService.Claim:output_type -> aidememory.TaskClaimResponse
-	63,  // 284: aidememory.TaskService.Complete:output_type -> aidememory.TaskCompleteResponse
-	65,  // 285: aidememory.TaskService.Update:output_type -> aidememory.TaskUpdateResponse
-	67,  // 286: aidememory.TaskService.Delete:output_type -> aidememory.TaskDeleteResponse
-	69,  // 287: aidememory.TaskService.Clear:output_type -> aidememory.TaskClearResponse
-	215, // 288: aidememory.CodeService.Reconcile:output_type -> aidememory.CodeReconcileResponse
-	72,  // 289: aidememory.CodeService.Search:output_type -> aidememory.CodeSearchResponse
-	74,  // 290: aidememory.CodeService.Symbols:output_type -> aidememory.CodeSymbolsResponse
-	76,  // 291: aidememory.CodeService.Stats:output_type -> aidememory.CodeStatsResponse
-	80,  // 292: aidememory.CodeService.Index:output_type -> aidememory.CodeIndexEvent
-	82,  // 293: aidememory.CodeService.Clear:output_type -> aidememory.CodeClearResponse
-	84,  // 294: aidememory.CodeService.TopReferences:output_type -> aidememory.CodeTopReferencesResponse
-	88,  // 295: aidememory.CodeService.SearchReferences:output_type -> aidememory.CodeSearchReferencesResponse
-	88,  // 296: aidememory.CodeService.GetFileReferences:output_type -> aidememory.CodeSearchReferencesResponse
-	91,  // 297: aidememory.CodeService.GetContainingSymbol:output_type -> aidememory.CodeGetContainingSymbolResponse
-	93,  // 298: aidememory.CodeService.GetFileInfo:output_type -> aidememory.CodeGetFileInfoResponse
-	95,  // 299: aidememory.CodeService.ReadCheck:output_type -> aidememory.CodeReadCheckResponse
-	97,  // 300: aidememory.CodeService.RunDeadCodeAnalysis:output_type -> aidememory.CodeRunDeadCodeAnalysisResponse
-	100, // 301: aidememory.FindingsService.Add:output_type -> aidememory.FindingAddResponse
-	208, // 302: aidememory.FindingsService.ReplaceAnalyzer:output_type -> aidememory.FindingReplaceAnalyzerResponse
-	208, // 303: aidememory.FindingsService.AddBatch:output_type -> aidememory.FindingReplaceAnalyzerResponse
-	102, // 304: aidememory.FindingsService.Get:output_type -> aidememory.FindingGetResponse
-	104, // 305: aidememory.FindingsService.Delete:output_type -> aidememory.FindingDeleteResponse
-	106, // 306: aidememory.FindingsService.Search:output_type -> aidememory.FindingSearchResponse
-	106, // 307: aidememory.FindingsService.List:output_type -> aidememory.FindingSearchResponse
-	106, // 308: aidememory.FindingsService.GetFileFindings:output_type -> aidememory.FindingSearchResponse
-	110, // 309: aidememory.FindingsService.ClearAnalyzer:output_type -> aidememory.FindingClearAnalyzerResponse
-	112, // 310: aidememory.FindingsService.Stats:output_type -> aidememory.FindingStatsResponse
-	114, // 311: aidememory.FindingsService.Clear:output_type -> aidememory.FindingClearResponse
-	117, // 312: aidememory.FindingsService.Accept:output_type -> aidememory.FindingAcceptResponse
-	117, // 313: aidememory.FindingsService.AcceptByFilter:output_type -> aidememory.FindingAcceptResponse
-	123, // 314: aidememory.SurveyService.Add:output_type -> aidememory.SurveyAddResponse
-	125, // 315: aidememory.SurveyService.Get:output_type -> aidememory.SurveyGetResponse
-	127, // 316: aidememory.SurveyService.Delete:output_type -> aidememory.SurveyDeleteResponse
-	129, // 317: aidememory.SurveyService.Search:output_type -> aidememory.SurveySearchResponse
-	129, // 318: aidememory.SurveyService.List:output_type -> aidememory.SurveySearchResponse
-	129, // 319: aidememory.SurveyService.GetFileEntries:output_type -> aidememory.SurveySearchResponse
-	133, // 320: aidememory.SurveyService.ClearAnalyzer:output_type -> aidememory.SurveyClearAnalyzerResponse
-	135, // 321: aidememory.SurveyService.Stats:output_type -> aidememory.SurveyStatsResponse
-	137, // 322: aidememory.SurveyService.Clear:output_type -> aidememory.SurveyClearResponse
-	120, // 323: aidememory.SurveyService.Run:output_type -> aidememory.SurveyRunResponse
-	140, // 324: aidememory.TombstoneService.Add:output_type -> aidememory.TombstoneAddResponse
-	142, // 325: aidememory.TombstoneService.Get:output_type -> aidememory.TombstoneGetResponse
-	144, // 326: aidememory.TombstoneService.List:output_type -> aidememory.TombstoneListResponse
-	146, // 327: aidememory.TombstoneService.Delete:output_type -> aidememory.TombstoneDeleteResponse
-	148, // 328: aidememory.HealthService.Check:output_type -> aidememory.HealthCheckResponse
-	150, // 329: aidememory.StatusService.GetStatus:output_type -> aidememory.StatusResponse
-	194, // 330: aidememory.TokenService.GetTokenStats:output_type -> aidememory.TokenStatsResponse
-	196, // 331: aidememory.TokenService.ListTokenEvents:output_type -> aidememory.TokenEventListResponse
-	160, // 332: aidememory.ObserveService.RecordEvent:output_type -> aidememory.ObserveRecordResponse
-	205, // 333: aidememory.ObserveService.RecordBatch:output_type -> aidememory.ObserveBatchRecordResponse
-	163, // 334: aidememory.ObserveService.ListEvents:output_type -> aidememory.ObserveListResponse
-	162, // 335: aidememory.ObserveService.WatchEvents:output_type -> aidememory.ObserveEvent
-	211, // 336: aidememory.InstinctService.Accept:output_type -> aidememory.InstinctAcceptResponse
-	168, // 337: aidememory.InstinctService.List:output_type -> aidememory.InstinctListResponse
-	170, // 338: aidememory.InstinctService.Get:output_type -> aidememory.InstinctGetResponse
-	172, // 339: aidememory.InstinctService.Add:output_type -> aidememory.InstinctAddResponse
-	174, // 340: aidememory.InstinctService.UpdateStatus:output_type -> aidememory.InstinctUpdateStatusResponse
-	166, // 341: aidememory.InstinctService.Watch:output_type -> aidememory.InstinctProposal
-	53,  // 342: aidememory.SwarmService.WatchTasks:output_type -> aidememory.Task
-	44,  // 343: aidememory.SwarmService.WatchMessages:output_type -> aidememory.Message
-	201, // 344: aidememory.SwarmService.WatchState:output_type -> aidememory.StateChange
-	251, // [251:345] is the sub-list for method output_type
-	157, // [157:251] is the sub-list for method input_type
+	218, // 189: aidememory.TaskService.Handoff:input_type -> aidememory.TaskHandoffRequest
+	60,  // 190: aidememory.TaskService.Claim:input_type -> aidememory.TaskClaimRequest
+	62,  // 191: aidememory.TaskService.CompleteClaim:input_type -> aidememory.TaskCompleteRequest
+	62,  // 192: aidememory.TaskService.Complete:input_type -> aidememory.TaskCompleteRequest
+	64,  // 193: aidememory.TaskService.Update:input_type -> aidememory.TaskUpdateRequest
+	66,  // 194: aidememory.TaskService.Delete:input_type -> aidememory.TaskDeleteRequest
+	68,  // 195: aidememory.TaskService.Clear:input_type -> aidememory.TaskClearRequest
+	214, // 196: aidememory.CodeService.Reconcile:input_type -> aidememory.CodeReconcileRequest
+	71,  // 197: aidememory.CodeService.Search:input_type -> aidememory.CodeSearchRequest
+	73,  // 198: aidememory.CodeService.Symbols:input_type -> aidememory.CodeSymbolsRequest
+	75,  // 199: aidememory.CodeService.Stats:input_type -> aidememory.CodeStatsRequest
+	77,  // 200: aidememory.CodeService.Index:input_type -> aidememory.CodeIndexRequest
+	81,  // 201: aidememory.CodeService.Clear:input_type -> aidememory.CodeClearRequest
+	83,  // 202: aidememory.CodeService.TopReferences:input_type -> aidememory.CodeTopReferencesRequest
+	87,  // 203: aidememory.CodeService.SearchReferences:input_type -> aidememory.CodeSearchReferencesRequest
+	89,  // 204: aidememory.CodeService.GetFileReferences:input_type -> aidememory.CodeGetFileReferencesRequest
+	90,  // 205: aidememory.CodeService.GetContainingSymbol:input_type -> aidememory.CodeGetContainingSymbolRequest
+	92,  // 206: aidememory.CodeService.GetFileInfo:input_type -> aidememory.CodeGetFileInfoRequest
+	94,  // 207: aidememory.CodeService.ReadCheck:input_type -> aidememory.CodeReadCheckRequest
+	96,  // 208: aidememory.CodeService.RunDeadCodeAnalysis:input_type -> aidememory.CodeRunDeadCodeAnalysisRequest
+	99,  // 209: aidememory.FindingsService.Add:input_type -> aidememory.FindingAddRequest
+	207, // 210: aidememory.FindingsService.ReplaceAnalyzer:input_type -> aidememory.FindingReplaceAnalyzerRequest
+	209, // 211: aidememory.FindingsService.AddBatch:input_type -> aidememory.FindingAddBatchRequest
+	101, // 212: aidememory.FindingsService.Get:input_type -> aidememory.FindingGetRequest
+	103, // 213: aidememory.FindingsService.Delete:input_type -> aidememory.FindingDeleteRequest
+	105, // 214: aidememory.FindingsService.Search:input_type -> aidememory.FindingSearchRequest
+	107, // 215: aidememory.FindingsService.List:input_type -> aidememory.FindingListRequest
+	108, // 216: aidememory.FindingsService.GetFileFindings:input_type -> aidememory.FindingFileRequest
+	109, // 217: aidememory.FindingsService.ClearAnalyzer:input_type -> aidememory.FindingClearAnalyzerRequest
+	111, // 218: aidememory.FindingsService.Stats:input_type -> aidememory.FindingStatsRequest
+	113, // 219: aidememory.FindingsService.Clear:input_type -> aidememory.FindingClearRequest
+	115, // 220: aidememory.FindingsService.Accept:input_type -> aidememory.FindingAcceptRequest
+	116, // 221: aidememory.FindingsService.AcceptByFilter:input_type -> aidememory.FindingAcceptByFilterRequest
+	122, // 222: aidememory.SurveyService.Add:input_type -> aidememory.SurveyAddRequest
+	124, // 223: aidememory.SurveyService.Get:input_type -> aidememory.SurveyGetRequest
+	126, // 224: aidememory.SurveyService.Delete:input_type -> aidememory.SurveyDeleteRequest
+	128, // 225: aidememory.SurveyService.Search:input_type -> aidememory.SurveySearchRequest
+	130, // 226: aidememory.SurveyService.List:input_type -> aidememory.SurveyListRequest
+	131, // 227: aidememory.SurveyService.GetFileEntries:input_type -> aidememory.SurveyFileRequest
+	132, // 228: aidememory.SurveyService.ClearAnalyzer:input_type -> aidememory.SurveyClearAnalyzerRequest
+	134, // 229: aidememory.SurveyService.Stats:input_type -> aidememory.SurveyStatsRequest
+	136, // 230: aidememory.SurveyService.Clear:input_type -> aidememory.SurveyClearRequest
+	118, // 231: aidememory.SurveyService.Run:input_type -> aidememory.SurveyRunRequest
+	139, // 232: aidememory.TombstoneService.Add:input_type -> aidememory.TombstoneAddRequest
+	141, // 233: aidememory.TombstoneService.Get:input_type -> aidememory.TombstoneGetRequest
+	143, // 234: aidememory.TombstoneService.List:input_type -> aidememory.TombstoneListRequest
+	145, // 235: aidememory.TombstoneService.Delete:input_type -> aidememory.TombstoneDeleteRequest
+	147, // 236: aidememory.HealthService.Check:input_type -> aidememory.HealthCheckRequest
+	149, // 237: aidememory.StatusService.GetStatus:input_type -> aidememory.StatusRequest
+	177, // 238: aidememory.TokenService.GetTokenStats:input_type -> aidememory.TokenStatsRequest
+	195, // 239: aidememory.TokenService.ListTokenEvents:input_type -> aidememory.TokenEventListRequest
+	159, // 240: aidememory.ObserveService.RecordEvent:input_type -> aidememory.ObserveRecordRequest
+	204, // 241: aidememory.ObserveService.RecordBatch:input_type -> aidememory.ObserveBatchRecordRequest
+	161, // 242: aidememory.ObserveService.ListEvents:input_type -> aidememory.ObserveListRequest
+	176, // 243: aidememory.ObserveService.WatchEvents:input_type -> aidememory.ObserveWatchRequest
+	210, // 244: aidememory.InstinctService.Accept:input_type -> aidememory.InstinctAcceptRequest
+	167, // 245: aidememory.InstinctService.List:input_type -> aidememory.InstinctListRequest
+	169, // 246: aidememory.InstinctService.Get:input_type -> aidememory.InstinctGetRequest
+	171, // 247: aidememory.InstinctService.Add:input_type -> aidememory.InstinctAddRequest
+	173, // 248: aidememory.InstinctService.UpdateStatus:input_type -> aidememory.InstinctUpdateStatusRequest
+	175, // 249: aidememory.InstinctService.Watch:input_type -> aidememory.InstinctWatchRequest
+	198, // 250: aidememory.SwarmService.WatchTasks:input_type -> aidememory.SwarmWatchTasksRequest
+	199, // 251: aidememory.SwarmService.WatchMessages:input_type -> aidememory.SwarmWatchMessagesRequest
+	200, // 252: aidememory.SwarmService.WatchState:input_type -> aidememory.SwarmWatchStateRequest
+	2,   // 253: aidememory.MemoryService.Update:output_type -> aidememory.MemoryAddResponse
+	217, // 254: aidememory.MemoryService.AuditSecrets:output_type -> aidememory.AuditSecretsResponse
+	2,   // 255: aidememory.MemoryService.Add:output_type -> aidememory.MemoryAddResponse
+	4,   // 256: aidememory.MemoryService.Get:output_type -> aidememory.MemoryGetResponse
+	6,   // 257: aidememory.MemoryService.Search:output_type -> aidememory.MemorySearchResponse
+	8,   // 258: aidememory.MemoryService.List:output_type -> aidememory.MemoryListResponse
+	10,  // 259: aidememory.MemoryService.Delete:output_type -> aidememory.MemoryDeleteResponse
+	12,  // 260: aidememory.MemoryService.Clear:output_type -> aidememory.MemoryClearResponse
+	213, // 261: aidememory.MemoryService.Reindex:output_type -> aidememory.MemoryReindexResponse
+	14,  // 262: aidememory.MemoryService.Touch:output_type -> aidememory.MemoryTouchResponse
+	17,  // 263: aidememory.StateService.Get:output_type -> aidememory.StateGetResponse
+	19,  // 264: aidememory.StateService.Set:output_type -> aidememory.StateSetResponse
+	19,  // 265: aidememory.StateService.Init:output_type -> aidememory.StateSetResponse
+	19,  // 266: aidememory.StateService.InitBounded:output_type -> aidememory.StateSetResponse
+	19,  // 267: aidememory.StateService.Increment:output_type -> aidememory.StateSetResponse
+	21,  // 268: aidememory.StateService.List:output_type -> aidememory.StateListResponse
+	23,  // 269: aidememory.StateService.Delete:output_type -> aidememory.StateDeleteResponse
+	25,  // 270: aidememory.StateService.Clear:output_type -> aidememory.StateClearResponse
+	27,  // 271: aidememory.StateService.Cleanup:output_type -> aidememory.StateCleanupResponse
+	33,  // 272: aidememory.DecisionService.Set:output_type -> aidememory.DecisionSetResponse
+	35,  // 273: aidememory.DecisionService.Get:output_type -> aidememory.DecisionGetResponse
+	37,  // 274: aidememory.DecisionService.List:output_type -> aidememory.DecisionListResponse
+	39,  // 275: aidememory.DecisionService.History:output_type -> aidememory.DecisionHistoryResponse
+	41,  // 276: aidememory.DecisionService.Delete:output_type -> aidememory.DecisionDeleteResponse
+	43,  // 277: aidememory.DecisionService.Clear:output_type -> aidememory.DecisionClearResponse
+	46,  // 278: aidememory.MessageService.Send:output_type -> aidememory.MessageSendResponse
+	48,  // 279: aidememory.MessageService.List:output_type -> aidememory.MessageListResponse
+	50,  // 280: aidememory.MessageService.Ack:output_type -> aidememory.MessageAckResponse
+	52,  // 281: aidememory.MessageService.Prune:output_type -> aidememory.MessagePruneResponse
+	55,  // 282: aidememory.TaskService.Create:output_type -> aidememory.TaskCreateResponse
+	57,  // 283: aidememory.TaskService.Get:output_type -> aidememory.TaskGetResponse
+	59,  // 284: aidememory.TaskService.List:output_type -> aidememory.TaskListResponse
+	61,  // 285: aidememory.TaskService.Handoff:output_type -> aidememory.TaskClaimResponse
+	61,  // 286: aidememory.TaskService.Claim:output_type -> aidememory.TaskClaimResponse
+	63,  // 287: aidememory.TaskService.CompleteClaim:output_type -> aidememory.TaskCompleteResponse
+	63,  // 288: aidememory.TaskService.Complete:output_type -> aidememory.TaskCompleteResponse
+	65,  // 289: aidememory.TaskService.Update:output_type -> aidememory.TaskUpdateResponse
+	67,  // 290: aidememory.TaskService.Delete:output_type -> aidememory.TaskDeleteResponse
+	69,  // 291: aidememory.TaskService.Clear:output_type -> aidememory.TaskClearResponse
+	215, // 292: aidememory.CodeService.Reconcile:output_type -> aidememory.CodeReconcileResponse
+	72,  // 293: aidememory.CodeService.Search:output_type -> aidememory.CodeSearchResponse
+	74,  // 294: aidememory.CodeService.Symbols:output_type -> aidememory.CodeSymbolsResponse
+	76,  // 295: aidememory.CodeService.Stats:output_type -> aidememory.CodeStatsResponse
+	80,  // 296: aidememory.CodeService.Index:output_type -> aidememory.CodeIndexEvent
+	82,  // 297: aidememory.CodeService.Clear:output_type -> aidememory.CodeClearResponse
+	84,  // 298: aidememory.CodeService.TopReferences:output_type -> aidememory.CodeTopReferencesResponse
+	88,  // 299: aidememory.CodeService.SearchReferences:output_type -> aidememory.CodeSearchReferencesResponse
+	88,  // 300: aidememory.CodeService.GetFileReferences:output_type -> aidememory.CodeSearchReferencesResponse
+	91,  // 301: aidememory.CodeService.GetContainingSymbol:output_type -> aidememory.CodeGetContainingSymbolResponse
+	93,  // 302: aidememory.CodeService.GetFileInfo:output_type -> aidememory.CodeGetFileInfoResponse
+	95,  // 303: aidememory.CodeService.ReadCheck:output_type -> aidememory.CodeReadCheckResponse
+	97,  // 304: aidememory.CodeService.RunDeadCodeAnalysis:output_type -> aidememory.CodeRunDeadCodeAnalysisResponse
+	100, // 305: aidememory.FindingsService.Add:output_type -> aidememory.FindingAddResponse
+	208, // 306: aidememory.FindingsService.ReplaceAnalyzer:output_type -> aidememory.FindingReplaceAnalyzerResponse
+	208, // 307: aidememory.FindingsService.AddBatch:output_type -> aidememory.FindingReplaceAnalyzerResponse
+	102, // 308: aidememory.FindingsService.Get:output_type -> aidememory.FindingGetResponse
+	104, // 309: aidememory.FindingsService.Delete:output_type -> aidememory.FindingDeleteResponse
+	106, // 310: aidememory.FindingsService.Search:output_type -> aidememory.FindingSearchResponse
+	106, // 311: aidememory.FindingsService.List:output_type -> aidememory.FindingSearchResponse
+	106, // 312: aidememory.FindingsService.GetFileFindings:output_type -> aidememory.FindingSearchResponse
+	110, // 313: aidememory.FindingsService.ClearAnalyzer:output_type -> aidememory.FindingClearAnalyzerResponse
+	112, // 314: aidememory.FindingsService.Stats:output_type -> aidememory.FindingStatsResponse
+	114, // 315: aidememory.FindingsService.Clear:output_type -> aidememory.FindingClearResponse
+	117, // 316: aidememory.FindingsService.Accept:output_type -> aidememory.FindingAcceptResponse
+	117, // 317: aidememory.FindingsService.AcceptByFilter:output_type -> aidememory.FindingAcceptResponse
+	123, // 318: aidememory.SurveyService.Add:output_type -> aidememory.SurveyAddResponse
+	125, // 319: aidememory.SurveyService.Get:output_type -> aidememory.SurveyGetResponse
+	127, // 320: aidememory.SurveyService.Delete:output_type -> aidememory.SurveyDeleteResponse
+	129, // 321: aidememory.SurveyService.Search:output_type -> aidememory.SurveySearchResponse
+	129, // 322: aidememory.SurveyService.List:output_type -> aidememory.SurveySearchResponse
+	129, // 323: aidememory.SurveyService.GetFileEntries:output_type -> aidememory.SurveySearchResponse
+	133, // 324: aidememory.SurveyService.ClearAnalyzer:output_type -> aidememory.SurveyClearAnalyzerResponse
+	135, // 325: aidememory.SurveyService.Stats:output_type -> aidememory.SurveyStatsResponse
+	137, // 326: aidememory.SurveyService.Clear:output_type -> aidememory.SurveyClearResponse
+	120, // 327: aidememory.SurveyService.Run:output_type -> aidememory.SurveyRunResponse
+	140, // 328: aidememory.TombstoneService.Add:output_type -> aidememory.TombstoneAddResponse
+	142, // 329: aidememory.TombstoneService.Get:output_type -> aidememory.TombstoneGetResponse
+	144, // 330: aidememory.TombstoneService.List:output_type -> aidememory.TombstoneListResponse
+	146, // 331: aidememory.TombstoneService.Delete:output_type -> aidememory.TombstoneDeleteResponse
+	148, // 332: aidememory.HealthService.Check:output_type -> aidememory.HealthCheckResponse
+	150, // 333: aidememory.StatusService.GetStatus:output_type -> aidememory.StatusResponse
+	194, // 334: aidememory.TokenService.GetTokenStats:output_type -> aidememory.TokenStatsResponse
+	196, // 335: aidememory.TokenService.ListTokenEvents:output_type -> aidememory.TokenEventListResponse
+	160, // 336: aidememory.ObserveService.RecordEvent:output_type -> aidememory.ObserveRecordResponse
+	205, // 337: aidememory.ObserveService.RecordBatch:output_type -> aidememory.ObserveBatchRecordResponse
+	163, // 338: aidememory.ObserveService.ListEvents:output_type -> aidememory.ObserveListResponse
+	162, // 339: aidememory.ObserveService.WatchEvents:output_type -> aidememory.ObserveEvent
+	211, // 340: aidememory.InstinctService.Accept:output_type -> aidememory.InstinctAcceptResponse
+	168, // 341: aidememory.InstinctService.List:output_type -> aidememory.InstinctListResponse
+	170, // 342: aidememory.InstinctService.Get:output_type -> aidememory.InstinctGetResponse
+	172, // 343: aidememory.InstinctService.Add:output_type -> aidememory.InstinctAddResponse
+	174, // 344: aidememory.InstinctService.UpdateStatus:output_type -> aidememory.InstinctUpdateStatusResponse
+	166, // 345: aidememory.InstinctService.Watch:output_type -> aidememory.InstinctProposal
+	53,  // 346: aidememory.SwarmService.WatchTasks:output_type -> aidememory.Task
+	44,  // 347: aidememory.SwarmService.WatchMessages:output_type -> aidememory.Message
+	201, // 348: aidememory.SwarmService.WatchState:output_type -> aidememory.StateChange
+	253, // [253:349] is the sub-list for method output_type
+	157, // [157:253] is the sub-list for method input_type
 	157, // [157:157] is the sub-list for extension type_name
 	157, // [157:157] is the sub-list for extension extendee
 	0,   // [0:157] is the sub-list for field type_name
@@ -15140,7 +15295,7 @@ func file_aidememory_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_aidememory_proto_rawDesc), len(file_aidememory_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   244,
+			NumMessages:   245,
 			NumExtensions: 0,
 			NumServices:   15,
 		},

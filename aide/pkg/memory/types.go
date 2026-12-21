@@ -105,8 +105,16 @@ const (
 	TaskStatusBlocked TaskStatus = "blocked"
 )
 
+// TaskHandoff identifies a verified dispatch. Release queues it, claim consumes it.
+type TaskHandoff struct {
+	TaskID, AgentID, ParentSessionID, Attempt, Revision, Worktree string
+	Release                                                       bool
+}
+
 // Task represents a swarm task that can be claimed by agents.
 type Task struct {
+	// ClaimToken is returned once to the winning caller. Board reads omit it.
+	ClaimToken      string     `json:"-"`
 	ID              string     `json:"id"`
 	Title           string     `json:"title"`
 	Description     string     `json:"description,omitempty"`
@@ -115,6 +123,9 @@ type Task struct {
 	ClaimedAt       time.Time  `json:"claimedAt,omitempty"`
 	CompletedAt     time.Time  `json:"completedAt,omitempty"`
 	Worktree        string     `json:"worktree,omitempty"`
+	Attempt         string     `json:"attempt,omitempty"`
+	Revision        string     `json:"revision,omitempty"`
+	Target          string     `json:"target,omitempty"`
 	Result          string     `json:"result,omitempty"`
 	ParentSessionID string     `json:"parentSessionId,omitempty"` // Orchestrator session that owns the swarm; empty = solo/project-root
 	CreatedAt       time.Time  `json:"createdAt"`

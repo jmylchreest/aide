@@ -1,7 +1,12 @@
 package store
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"log"
 	"time"
 
@@ -9,6 +14,13 @@ import (
 	"github.com/oklog/ulid/v2"
 	bolt "go.etcd.io/bbolt"
 )
+
+// Keep the verifier in the task row so claim and completion each need only
+// one transaction. Ordinary readers decode memory.Task and skip this field.
+type taskRecord struct {
+	memory.Task
+	ClaimDigest []byte `json:"claimDigest,omitempty"`
+}
 
 // AddTask creates a new task. If the task has no ID, one is generated automatically.
 func (s *BoltStore) AddTask(t *memory.Task) error {
@@ -20,6 +32,9 @@ func (s *BoltStore) AddTask(t *memory.Task) error {
 	}
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketTasks)
+		if t.Attempt != "" || b.Get([]byte(t.ID)) != nil {
+			return fmt.Errorf("new task must be unbound and unique")
+		}
 		data, err := json.Marshal(t)
 		if err != nil {
 			return err
@@ -52,8 +67,16 @@ func (s *BoltStore) GetTask(id string) (*memory.Task, error) {
 
 // ClaimTask atomically claims a task for an agent.
 func (s *BoltStore) ClaimTask(taskID, agentID string) (*memory.Task, error) {
-	var task memory.Task
+	return s.ClaimTaskInWorktree(taskID, agentID, "")
+}
 
+// ClaimTaskInWorktree stores the checkout in the same write as the claim.
+func (s *BoltStore) ClaimTaskInWorktree(taskID, agentID, worktree string) (*memory.Task, error) {
+	return s.transitionTask(taskID, agentID, worktree, nil)
+}
+
+func (s *BoltStore) transitionTask(taskID, agentID, worktree string, h *memory.TaskHandoff) (*memory.Task, error) {
+	var task taskRecord
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketTasks)
 		data := b.Get([]byte(taskID))
@@ -69,9 +92,28 @@ func (s *BoltStore) ClaimTask(taskID, agentID string) (*memory.Task, error) {
 			return ErrAlreadyClaimed
 		}
 
-		task.Status = memory.TaskStatusClaimed
-		task.ClaimedBy = agentID
-		task.ClaimedAt = time.Now()
+		if h != nil {
+			if err := s.validateHandoff(tx, &task.Task, *h); err != nil {
+				return err
+			}
+		} else if task.Attempt != "" {
+			return fmt.Errorf("verified task requires a revision-bound claim")
+		}
+		if h == nil || !h.Release {
+			if worktree != "" {
+				task.Worktree = worktree
+			}
+			var secret [32]byte
+			if _, err := rand.Read(secret[:]); err != nil {
+				return err
+			}
+			task.ClaimToken = base64.RawURLEncoding.EncodeToString(secret[:])
+			digest := sha256.Sum256([]byte(task.ClaimToken))
+			task.ClaimDigest = digest[:]
+			task.Status = memory.TaskStatusClaimed
+			task.ClaimedBy = agentID
+			task.ClaimedAt = time.Now()
+		}
 
 		data, err := json.Marshal(task)
 		if err != nil {
@@ -83,11 +125,17 @@ func (s *BoltStore) ClaimTask(taskID, agentID string) (*memory.Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &task, nil
+	return &task.Task, nil
 }
 
-// CompleteTask marks a task as done with a result.
+// CompleteTask supports direct completion of unclaimed standalone tasks.
 func (s *BoltStore) CompleteTask(taskID, result string) error {
+	return s.CompleteClaim(taskID, result, "")
+}
+
+// CompleteClaim consumes the winner's proof exactly once. A retry cannot
+// replace the result or move the timestamp, even with the original token.
+func (s *BoltStore) CompleteClaim(taskID, result, token string) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketTasks)
 		data := b.Get([]byte(taskID))
@@ -95,11 +143,30 @@ func (s *BoltStore) CompleteTask(taskID, result string) error {
 			return ErrNotFound
 		}
 
-		var task memory.Task
+		var task taskRecord
 		if err := json.Unmarshal(data, &task); err != nil {
 			return err
 		}
 
+		switch task.Status {
+		case memory.TaskStatusDone:
+			return fmt.Errorf("task already completed")
+		case memory.TaskStatusClaimed:
+			if len(task.ClaimDigest) == 0 {
+				return fmt.Errorf("task predates claim tokens, reconcile and re-create the task before retrying")
+			}
+			digest := sha256.Sum256([]byte(token))
+			if token == "" || subtle.ConstantTimeCompare(task.ClaimDigest, digest[:]) != 1 {
+				return fmt.Errorf("completion requires the winning claim token")
+			}
+		case memory.TaskStatusPending:
+			if task.ParentSessionID != "" || task.Attempt != "" || token != "" {
+				return fmt.Errorf("claim the task before completing it")
+			}
+		default:
+			return fmt.Errorf("cannot complete a task in status %q", task.Status)
+		}
+		task.ClaimDigest = nil
 		task.Status = memory.TaskStatusDone
 		task.CompletedAt = time.Now()
 		task.Result = result
@@ -116,9 +183,20 @@ func (s *BoltStore) CompleteTask(taskID, result string) error {
 func (s *BoltStore) UpdateTask(t *memory.Task) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketTasks)
-		// Verify task exists
-		if data := b.Get([]byte(t.ID)); data == nil {
+		current := b.Get([]byte(t.ID))
+		if current == nil {
 			return ErrNotFound
+		}
+		var saved memory.Task
+		if err := json.Unmarshal(current, &saved); err != nil {
+			return err
+		}
+		if saved.Status == memory.TaskStatusDone || saved.Status == memory.TaskStatusClaimed ||
+			t.Status == memory.TaskStatusDone || t.Status == memory.TaskStatusClaimed || saved.ParentSessionID != t.ParentSessionID {
+			return fmt.Errorf("use task claim and completion for ownership transitions")
+		}
+		if saved.Attempt != "" || t.Attempt != "" {
+			return fmt.Errorf("use a verified handoff to change a bound task")
 		}
 		data, err := json.Marshal(t)
 		if err != nil {

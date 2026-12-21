@@ -774,38 +774,10 @@ func (b *Backend) ListTasks(status string) ([]*memory.Task, error) {
 }
 
 func (b *Backend) ClaimTask(taskID, agentID string) (*memory.Task, error) {
-	ctx, cancel := b.rpcCtx()
-	defer cancel()
-
-	if b.useGRPC {
-		resp, err := b.grpcClient.Task.Claim(ctx, &grpcapi.TaskClaimRequest{
-			TaskId:  taskID,
-			AgentId: agentID,
-		})
-		if err != nil {
-			return nil, err
-		}
-		if !resp.Success {
-			return nil, fmt.Errorf("%s", resp.Error)
-		}
-		return adapter.ProtoToTask(resp.Task), nil
-	}
-
 	return b.store.ClaimTask(taskID, agentID)
 }
 
 func (b *Backend) CompleteTask(taskID, result string) error {
-	ctx, cancel := b.rpcCtx()
-	defer cancel()
-
-	if b.useGRPC {
-		_, err := b.grpcClient.Task.Complete(ctx, &grpcapi.TaskCompleteRequest{
-			TaskId: taskID,
-			Result: result,
-		})
-		return err
-	}
-
 	return b.store.CompleteTask(taskID, result)
 }
 

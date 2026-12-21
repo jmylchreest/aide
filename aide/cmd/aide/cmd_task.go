@@ -2,6 +2,10 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"slices"
+
+	"github.com/jmylchreest/aide/aide/pkg/memory"
 )
 
 func cmdTask(dbPath string, args []string) error {
@@ -18,6 +22,7 @@ func cmdTask(dbPath string, args []string) error {
 
 	return dispatchSubcmd("task", args, printTaskUsage, []subcmd{
 		{name: "create", handler: func(a []string) error { return taskCreate(backend, a) }},
+		{name: "release", handler: func(a []string) error { return taskHandoff(backend, a, true) }},
 		{name: "claim", handler: func(a []string) error { return taskClaim(backend, a) }},
 		{name: "complete", handler: func(a []string) error { return taskComplete(backend, a) }},
 		{name: "list", handler: func(a []string) error { return taskList(backend, a) }},
@@ -34,6 +39,7 @@ Usage:
 
 Subcommands:
   create     Create a new task
+  release    Bind a pending dependent to a verified checkout
   claim      Claim a task for an agent
   complete   Mark a task as complete
   list       List tasks
@@ -45,10 +51,16 @@ Options:
     --parent-session=ID  Orchestrator session for this swarm
     --description=DESC   Task description
 
+  release TASK_ID and guarded claim TASK_ID:
+    --parent-session=ID --attempt=ID --revision=FULL_SHA --worktree=ABSOLUTE_PATH
+    Supply the same four values at release and claim.
+
   claim TASK_ID:
     --agent=AGENT_ID     Claiming agent (required)
+    --token-only         Print only the private completion token
 
   complete TASK_ID:
+    --claim-token=TOKEN  Winning claim receipt (or AIDE_CLAIM_TOKEN)
     --result=RESULT      Completion result/summary
 
   list:
@@ -62,8 +74,8 @@ Options:
 
 Examples:
   aide task create "Implement user model" --description="Add User struct"
-  aide task claim task-abc123 --agent=executor-1
-  aide task complete task-abc123 --result="Done, added User model"
+  token=$(aide task claim task-abc123 --agent=executor-1 --token-only)
+  AIDE_CLAIM_TOKEN="$token" aide task complete task-abc123 --result="Done, added User model"
   aide task list --status=pending
   aide task clear --status=done`)
 }
@@ -86,6 +98,31 @@ func taskCreate(b *Backend, args []string) error {
 	return nil
 }
 
+func taskHandoff(b *Backend, args []string, release bool) error {
+	if len(args) == 0 {
+		return fmt.Errorf("task ID is required")
+	}
+	flags := args[1:]
+	h := memory.TaskHandoff{
+		TaskID:          args[0],
+		Release:         release,
+		AgentID:         parseFlag(flags, "--agent="),
+		ParentSessionID: parseFlag(flags, "--parent-session="),
+		Attempt:         parseFlag(flags, "--attempt="),
+		Revision:        parseFlag(flags, "--revision="),
+		Worktree:        parseFlag(flags, "--worktree="),
+	}
+	t, err := b.store.HandoffTask(h)
+	if err != nil {
+		return err
+	}
+	if !release {
+		return printClaim(t, args[1:])
+	}
+	fmt.Printf("Task %s %s at %s (%s)\n", t.ID, t.Status, t.Revision, t.Attempt)
+	return nil
+}
+
 func taskClaim(b *Backend, args []string) error {
 	if len(args) < 1 {
 		return fmt.Errorf("usage: aide task claim TASK_ID --agent=AGENT_ID")
@@ -98,24 +135,41 @@ func taskClaim(b *Backend, args []string) error {
 		return fmt.Errorf("--agent is required")
 	}
 
+	for _, flag := range []string{"--attempt=", "--revision=", "--worktree=", "--parent-session="} {
+		if parseFlag(args[1:], flag) != "" {
+			return taskHandoff(b, args, false)
+		}
+	}
 	task, err := b.ClaimTask(taskID, agentID)
 	if err != nil {
 		return fmt.Errorf("failed to claim task: %w", err)
 	}
 
-	fmt.Printf("Claimed task: %s by %s\n", task.ID, agentID)
+	return printClaim(task, args[1:])
+}
+
+func printClaim(task *memory.Task, flags []string) error {
+	if slices.Contains(flags, "--token-only") {
+		fmt.Println(task.ClaimToken)
+		return nil
+	}
+	fmt.Printf("Claimed task: %s by %s\nClaim token: %s\n", task.ID, task.ClaimedBy, task.ClaimToken)
 	return nil
 }
 
 func taskComplete(b *Backend, args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: aide task complete TASK_ID [--result=RESULT]")
+		return fmt.Errorf("usage: aide task complete TASK_ID [--claim-token=TOKEN] [--result=RESULT]")
 	}
 
 	taskID := args[0]
 	result := parseFlag(args[1:], "--result=")
 
-	if err := b.CompleteTask(taskID, result); err != nil {
+	token := parseFlag(args[1:], "--claim-token=")
+	if token == "" {
+		token = os.Getenv("AIDE_CLAIM_TOKEN")
+	}
+	if err := b.store.CompleteClaim(taskID, result, token); err != nil {
 		return fmt.Errorf("failed to complete task: %w", err)
 	}
 

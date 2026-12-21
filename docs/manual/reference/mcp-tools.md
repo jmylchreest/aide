@@ -245,6 +245,7 @@ Accepts (dismisses) findings so they're hidden from future output. Can accept by
 | `task_create`   | Create a new swarm task |
 | `task_get`      | Get full task details   |
 | `task_list`     | List tasks by status    |
+| `task_release`  | Bind a dependent to a verified checkout |
 | `task_claim`    | Atomically claim a task |
 | `task_complete` | Mark a task as done     |
 | `task_delete`   | Delete a task           |
@@ -267,17 +268,32 @@ Lists tasks, optionally filtered by status.
 
 **Parameters:** `status` (optional: pending, claimed, done, blocked)
 
+### task_release
+
+Use the [verified task protocol](cli.md#verified-dependent-tasks) with
+`state_set` and `state_get`. Supply `task_id`, `parent_session_id`,
+`attempt`, `revision` (full commit SHA) and `worktree` (absolute checkout
+path). The task stays pending until the worker claims it.
+
 ### task_claim
 
-Atomically claims a pending task for an agent. Prevents two agents from claiming the same task.
+Atomically claims a pending task for an agent. For a released task, repeat all five release fields and supply `agent_id`. Start work only on success.
+
+The successful response includes a private `claim_token` for this task.
+Retain it in the worker session for `task_complete`. Board reads and
+release responses omit it.
 
 **Parameters:** `task_id` (string), `agent_id` (string)
 
 ### task_complete
 
-Marks a claimed task as complete with a result summary.
+Supply the `claim_token` returned by this task’s successful claim. Direct
+completion remains available for pending standalone tasks. A repeated
+completion fails and preserves the original result and timestamp. Check
+`task_get` after an ambiguous timeout.
 
-**Parameters:** `task_id` (string), `result` (string)
+**Parameters:** `task_id` (string), `claim_token` (required for a claimed
+task), `result` (optional string)
 
 ### task_delete
 

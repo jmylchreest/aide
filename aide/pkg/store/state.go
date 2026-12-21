@@ -36,11 +36,7 @@ func (s *BoltStore) IncrementState(key, agent string) (*memory.State, error) {
 		}
 		result.Value = strconv.FormatInt(count+1, 10)
 		result.UpdatedAt = time.Now()
-		data, err := json.Marshal(&result)
-		if err != nil {
-			return err
-		}
-		return b.Put([]byte(key), data)
+		return putState(b, &result)
 	})
 	if err != nil {
 		return nil, err
@@ -62,14 +58,7 @@ func (s *BoltStore) InitState(proposed *memory.State) (*memory.State, bool, erro
 			return json.Unmarshal(data, &result)
 		}
 		result = *proposed
-		if result.UpdatedAt.IsZero() {
-			result.UpdatedAt = time.Now()
-		}
-		data, err := json.Marshal(&result)
-		if err != nil {
-			return err
-		}
-		if err := b.Put([]byte(result.Key), data); err != nil {
+		if err := putState(b, &result); err != nil {
 			return err
 		}
 		created = true
@@ -132,14 +121,7 @@ func (s *BoltStore) InitStateBounded(proposed *memory.State, maxAgentEntries int
 			return err
 		}
 		result = *proposed
-		if result.UpdatedAt.IsZero() {
-			result.UpdatedAt = time.Now()
-		}
-		data, err := json.Marshal(&result)
-		if err != nil {
-			return err
-		}
-		if err := b.Put([]byte(result.Key), data); err != nil {
+		if err := putState(b, &result); err != nil {
 			return err
 		}
 		created = true
@@ -156,16 +138,23 @@ func (s *BoltStore) InitStateBounded(proposed *memory.State, maxAgentEntries int
 // time.Now().
 func (s *BoltStore) SetState(st *memory.State) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(BucketState)
-		if st.UpdatedAt.IsZero() {
-			st.UpdatedAt = time.Now()
-		}
-		data, err := json.Marshal(st)
-		if err != nil {
-			return err
-		}
-		return b.Put([]byte(st.Key), data)
+		return putState(tx.Bucket(BucketState), st)
 	})
+}
+
+// All state writers share the same verification and history transaction.
+func putState(b *bolt.Bucket, st *memory.State) error {
+	if st.UpdatedAt.IsZero() {
+		st.UpdatedAt = time.Now()
+	}
+	if err := updateVerification(b, st); err != nil {
+		return err
+	}
+	data, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	return b.Put([]byte(st.Key), data)
 }
 
 // GetState retrieves a state value by key.
@@ -187,6 +176,9 @@ func (s *BoltStore) GetState(key string) (*memory.State, error) {
 
 // DeleteState removes a state key.
 func (s *BoltStore) DeleteState(key string) error {
+	if strings.HasPrefix(key, historyPrefix) {
+		return fmt.Errorf("verification history is read-only")
+	}
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketState)
 		return b.Delete([]byte(key))

@@ -461,6 +461,7 @@ func TestTaskOperations(t *testing.T) {
 	store, cleanup := setupTestDB(t)
 	defer cleanup()
 
+	var token string
 	t.Run("CreateAndClaimTask", func(t *testing.T) {
 		task := &memory.Task{
 			ID:          "task-1",
@@ -488,6 +489,7 @@ func TestTaskOperations(t *testing.T) {
 			t.Fatalf("failed to claim task: %v", err)
 		}
 
+		token = claimed.ClaimToken
 		if claimed.Status != memory.TaskStatusClaimed {
 			t.Errorf("expected status claimed, got %s", claimed.Status)
 		}
@@ -507,7 +509,7 @@ func TestTaskOperations(t *testing.T) {
 	})
 
 	t.Run("CompleteTask", func(t *testing.T) {
-		err := store.CompleteTask("task-1", "User model created at src/models/user.go")
+		err := store.CompleteClaim("task-1", "User model created at src/models/user.go", token)
 		if err != nil {
 			t.Fatalf("failed to complete task: %v", err)
 		}
