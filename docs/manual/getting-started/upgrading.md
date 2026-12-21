@@ -15,7 +15,16 @@ AIDE workers now need the private token from a successful claim to complete that
 2. Upgrade the plugin, CLI, daemon and workers together. Restart the daemon and reconnect assistant sessions.
 3. Run `aide doctor` and check `aide task list --json` before resuming dispatch. If a claim predates tokens, reconcile its effects with the coordinator and create a replacement task for any remaining work.
 
-Update scripts to capture `aide task claim --token-only` privately and supply `AIDE_CLAIM_TOKEN` to `aide task complete`. MCP workers pass `claim_token` from `task_claim` to `task_complete`. See [completion and retries](../reference/cli.md#completion-and-retries) for examples and downgrade precautions.
+For ordinary tasks, set `id` to the task ID and `agent` to the worker name. Capture the token privately and keep it in the same shell until completion.
+
+```bash
+token=$(aide task claim "$id" --agent="$agent" --token-only) || exit 1
+# After the assigned work succeeds, set result to the completion summary.
+AIDE_CLAIM_TOKEN="$token" aide task complete "$id" --result="$result" || exit 1
+unset token
+```
+
+For [released dependent tasks](../reference/cli.md#verified-dependent-tasks), include the verification and checkout fields in the claim. MCP workers pass `claim_token` from `task_claim` to `task_complete`. See [completion and retries](../reference/cli.md#completion-and-retries) for timeout recovery and downgrade precautions.
 
 ### Check existing records and choose testing guidance
 
