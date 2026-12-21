@@ -72,6 +72,7 @@ async function main(): Promise<void> {
         try {
           emitInjectionEvent(binary, cwd, {
             source: SOURCE,
+            delivery: { channel: "tool", reason: SOURCE },
             subtype: "guard",
             name: "large-file-advisory",
             content: result.advisory,
@@ -103,6 +104,7 @@ async function main(): Promise<void> {
           try {
             emitInjectionEvent(binary, cwd, {
               source: SOURCE,
+              delivery: { channel: "tool", reason: SOURCE },
               subtype: "guard",
               name: "smart-read-hint",
               content: hintResult.hint,

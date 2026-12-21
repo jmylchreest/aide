@@ -555,6 +555,7 @@ async function main(): Promise<void> {
           const startData = data as SubagentStartInput;
           emitInjectionEvent(binary, cwd, {
             source: "subagent-tracker",
+            delivery: { channel: "subagent", reason: "subagent-tracker" },
             subtype: "signal",
             name: "subagent-priming",
             content: additionalContext,

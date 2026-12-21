@@ -97,6 +97,7 @@ async function main(): Promise<void> {
         try {
           emitInjectionEvent(aideBinary, cwd, {
             source: SOURCE,
+            delivery: { channel: "tool", reason: SOURCE },
             subtype: "guard",
             content: reminder,
             sessionId,

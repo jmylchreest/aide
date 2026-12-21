@@ -101,9 +101,12 @@ import type { HostPort } from "./host.js";
 import { canonicalOpenCodeToolName, normaliseTool } from "./tools.js";
 import { debug } from "../../lib/logger.js";
 
+import { PrefixMonitor, type InjectionChannel } from "../../core/injection.js";
+
 const SOURCE = "opencode-engine";
 
 interface OpenCodeSessionState {
+  prefix?: PrefixMonitor;
   startup?: SessionState;
   memories?: MemoryInjection;
   welcome?: string;
@@ -849,6 +852,7 @@ function createToolAfterHandler(state: AideState): (
       recordObserveEventsBatch(state.binary, state.cwd, [
         injectionBatchEvent({
           source: "opencode-retrieval-hint",
+          delivery: { channel: "tool", reason: "retrieval-hint" },
           subtype: "context",
           sessionId: input.sessionID,
           content: appended,
@@ -981,22 +985,27 @@ function refreshWelcomeContext(
 // each transform; they are neither unique source counts nor provider usage.
 function recordPreparedContext(
   state: AideState,
-  source: string,
+  source: InjectionChannel | "command",
   sessionId: string | undefined,
   contents: string[],
   turnId?: string,
 ): void {
-  if (!state.binary || contents.length === 0) return;
+  if (!state.binary) return;
   const session = sessionId ? state.sessions.get(sessionId) : undefined;
+  const prefix = source === "system" && session
+    ? (session.prefix ??= new PrefixMonitor()).observe(contents)
+    : undefined;
+  if (!contents.length && prefix?.prefix_status !== "changed") return;
   recordObserveEventsBatch(
     state.binary,
     state.cwd,
-    contents.map((content) => {
+    (contents.length ? contents : [""]).map((content) => {
       const sources = source !== "command" && content === session?.welcome
         ? (session?.memories?.sources ?? [])
         : [];
       const provenance = sources.map(loomProvenance).filter((item) => item !== undefined);
       return injectionBatchEvent({
+        delivery: { channel: source === "command" ? "prompt" : source, reason: source },
         source: `opencode-${source}`,
         subtype: "context",
         sessionId,
@@ -1005,6 +1014,7 @@ function recordPreparedContext(
         redactPreview: sources.some(loomPreviewPrivate),
         attrs: {
           host: "opencode",
+          ...prefix,
           ...(turnId ? { turn_id: turnId } : {}),
           ...(provenance.length ? { loom_provenance: JSON.stringify(provenance) } : {}),
         },

@@ -71,6 +71,7 @@ async function main(): Promise<void> {
           // rollup keys on Event.Name via observeToTokenEvent.
           emitInjectionEvent(binary, cwd, {
             source: SOURCE,
+            delivery: { channel: "tool", reason: SOURCE },
             subtype: "enrichment",
             name: "enrichment",
             content: result.enrichment,

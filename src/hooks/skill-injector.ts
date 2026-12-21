@@ -247,6 +247,7 @@ async function main(): Promise<void> {
           for (const skill of matched) {
             emitInjectionEvent(binary, cwd, {
               source: SOURCE,
+              delivery: { channel: "prompt", reason: SOURCE },
               subtype: "skill",
               name: skill.name,
               // Actual source text, not a reconstruction of the formatter.

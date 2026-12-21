@@ -1,3 +1,4 @@
+import { deliveryAttributes, type Delivery } from "./injection.js";
 import type { InjectedSource } from "./types.js";
 /**
  * Read tracking — platform-agnostic core logic.
@@ -245,6 +246,7 @@ export function recordObserveEventsBatch(
  * receipt or a measurement of the full model prompt.
  */
 export function injectionBatchEvent(opts: {
+  delivery?: Delivery;
   source: string;
   subtype: string;
   content: string;
@@ -272,6 +274,7 @@ export function injectionBatchEvent(opts: {
         : { content_preview: previewContent(opts.content, 2000) }),
       // Protect the measurement from descriptive caller metadata. The Go
       // store computes estimates with the same estimator as other stages.
+      ...(opts.delivery ? deliveryAttributes(opts.delivery) : {}),
       accounting_version: "1",
       observation_stage: "aide_context",
       payload_bytes: String(Buffer.byteLength(opts.content, "utf8")),
@@ -337,16 +340,7 @@ export function recordObserveEvent(
 export function emitInjectionEvent(
   binary: string,
   cwd: string,
-  opts: {
-    source: string;
-    subtype: string;
-    content: string;
-    contentBoundary?: "source_text" | "appended_text";
-  redactPreview?: boolean;
-    sessionId?: string;
-    name?: string;
-    attrs?: Record<string, string>;
-  },
+  opts: Parameters<typeof injectionBatchEvent>[0],
 ): void {
   recordObserveEvent(binary, cwd, injectionBatchEvent(opts));
 }

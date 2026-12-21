@@ -216,6 +216,7 @@ async function main(): Promise<void> {
       try {
         emitInjectionEvent(binary, cwd, {
           source: SOURCE,
+          delivery: { channel: "subagent", reason: SOURCE },
           subtype: "signal",
           content: ctx,
           sessionId: data.session_id,

@@ -583,6 +583,7 @@ function resumeSessionContext(ctx: StartupContext, context: string) {
         observeBatch.push(
           injectionBatchEvent({
             source: "resume-checkpoint",
+            delivery: { channel: "startup", reason: "resume-checkpoint" },
             subtype: "session_memory",
             content: resume,
             sessionId,
@@ -636,6 +637,7 @@ function observeSessionStart(
         observeBatch.push(
           injectionBatchEvent({
             source: SOURCE,
+            delivery: { channel: "startup", reason: SOURCE },
             subtype: src.kind,
             name: redactPreview ? src.id : src.name,
             redactPreview,
