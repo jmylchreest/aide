@@ -8,7 +8,9 @@ The current register is based on [AIDE main at `e640d08`](https://github.com/jmy
 
 Use `planSkillInjection` in `src/core/skill-injection.ts` for automatic matches. Claude Code and Codex return its output through `UserPromptSubmit`. OpenCode persists it with the triggering message. Deliver tool advice with the matching result. Keep session-wide system text stable until compaction.
 
-Inspect `injection_channel` and `injection_reason` on prepared context events alongside `payload_bytes` and `content_boundary`. OpenCode reports `prefix_status` for AIDE system blocks and a zero-based `first_changed_block` when they change. Compare these with provider usage separately. The adapter sees only its own blocks, and the host may add or transform other content.
+Each automatic match supplies the full skill on first use. A repeated match in the same context window supplies a short reminder. AIDE compares the skill name, path, description and body. Changed skills, explicit commands and new context windows receive full instructions. When a hook cannot establish an active window it supplies the full skill. OpenCode tracks matches in memory per session. Claude Code and Codex use actor-specific fingerprints because each hook starts a new process.
+
+Inspect `injection_channel` and `injection_reason` on prepared context events alongside `payload_bytes` and `content_boundary`. OpenCode reports `prefix_status` for AIDE system blocks and a zero-based `first_changed_block` when they change. For repeated skills, `suppressed_skill_count` counts the bodies replaced by reminders. Compare these observations with provider usage separately. The adapter sees only its own blocks, and the host may add or transform other content.
 
 ## How events flow
 

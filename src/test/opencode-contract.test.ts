@@ -452,6 +452,18 @@ describe.each([
     if (host === "v2") expect(env.OPENCODE_SESSION_ID).toBeUndefined();
   });
 
+  it("reuses matches only within one session window and honours explicit commands", async () => {
+    expect(await d.start("ses_a", "please do magic")).toContain("SKILLBODY");
+    const repeat = await d.start("ses_a", "magic again");
+    expect(repeat).toContain("earlier AIDE skill instructions");
+    expect(repeat).not.toContain("SKILLBODY");
+    expect(await d.start("ses_b", "magic")).toContain("SKILLBODY");
+    await d.runCommand("ses_a", "aide:magic", "now");
+    expect(d.prompts().join("")).toContain("SKILLBODY");
+    await d.compaction("ses_a");
+    expect(await d.start("ses_a", "magic")).toContain("SKILLBODY");
+  });
+
   it("keeps system bytes stable across matches, tool steps, mode changes and commands", async () => {
     await d.start("ses_a", "hello");
     const prefix = await d.system("ses_a");

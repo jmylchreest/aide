@@ -101,7 +101,7 @@ import type { HostPort } from "./host.js";
 import { canonicalOpenCodeToolName, normaliseTool } from "./tools.js";
 import { debug } from "../../lib/logger.js";
 
-import { planSkillInjection } from "../../core/skill-injection.js";
+import { inMemoryClaims, planSkillInjection, type SkillClaim } from "../../core/skill-injection.js";
 import { PrefixMonitor, type InjectionChannel } from "../../core/injection.js";
 
 const SOURCE = "opencode-engine";
@@ -111,6 +111,7 @@ interface OpenCodeSessionState {
   startup?: SessionState;
   memories?: MemoryInjection;
   welcome?: string;
+  skillClaim?: SkillClaim;
   swarm?: boolean;
   pruningExplained?: boolean;
   welcomeSources?: MemoryInjection["sources"];
@@ -431,6 +432,8 @@ function establishContext(
 function handleCompacted(state: AideState, session: string): void {
   establishContext(state, session, "unknown");
   state.pruningTrackers.complete(session);
+  const active = state.sessions.get(session);
+  if (active) active.skillClaim = undefined;
   if (state.binary)
     updateContextWindow(
       state.binary,
@@ -602,9 +605,9 @@ async function handleUserPrompt(
   }
 
   const additions: string[] = [];
-  const add = (reason: string, text: string) => {
+  const add = (reason: string, text: string, attrs?: Record<string, string>) => {
     additions.push(text);
-    recordPreparedContext(state, "prompt", sessionId, [text], partId, reason);
+    recordPreparedContext(state, "prompt", sessionId, [text], partId, reason, attrs);
   };
   const update = refreshWelcomeContext(state, session);
   if (update) add("guidance-update", update);
@@ -612,9 +615,11 @@ async function handleUserPrompt(
   if (mode) add("swarm-transition", mode);
   if (!command && prompt) {
     const skills = discoverSkills(state.cwd, state.pluginRoot ?? undefined);
-    const { matched, delivery, text } = planSkillInjection(prompt, skills, "opencode");
+    const { matched, delivery, text, reused } = planSkillInjection(
+      prompt, skills, "opencode", () => session.skillClaim ??= inMemoryClaims(),
+    );
     if (matched.length) {
-      add(delivery.reason, text);
+      add(delivery.reason, text, { suppressed_skill_count: String(reused.length) });
       await state.host.log(
         "info",
         "Matched " + matched.length + " skills: " + matched.map(s => s.name).join(", "),
@@ -844,7 +849,7 @@ function createToolAfterHandler(state: AideState): (
     const append = (reason: string, text: string) => {
       const addition = "\n\n" + text;
       _output.output += addition;
-      recordPreparedContext(state, "tool", input.sessionID, [addition], input.turnId, reason, input.callID);
+      recordPreparedContext(state, "tool", input.sessionID, [addition], input.turnId, reason, { invocation_id: input.callID });
     };
     if (advisory) append("dependency-advisory", advisory);
     const mode = swarmTransition(state, session);
@@ -981,6 +986,7 @@ function createCompactionHandler(
 
     if (session) {
       refreshWelcomeContext(state, session, true);
+      session.skillClaim = undefined;
       session.swarm = false;
       session.pruningExplained = false;
     }
@@ -1043,7 +1049,7 @@ function recordPreparedContext(
   contents: string[],
   turnId?: string,
   reason: string = source,
-  callId?: string,
+  attrs?: Record<string, string>,
 ): void {
   if (!state.binary) return;
   const session = sessionId ? state.sessions.get(sessionId) : undefined;
@@ -1070,7 +1076,7 @@ function recordPreparedContext(
         attrs: {
           host: "opencode",
           ...prefix,
-          ...(callId ? { invocation_id: callId } : {}),
+          ...attrs,
           ...(turnId ? { turn_id: turnId } : {}),
           ...(provenance.length ? { loom_provenance: JSON.stringify(provenance) } : {}),
         },
