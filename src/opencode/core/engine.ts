@@ -101,7 +101,7 @@ import type { HostPort } from "./host.js";
 import { canonicalOpenCodeToolName, normaliseTool } from "./tools.js";
 import { debug } from "../../lib/logger.js";
 
-import { planSkillInjection } from "../../core/skill-injection.js";
+import { inMemoryClaims, planSkillInjection, type SkillClaim } from "../../core/skill-injection.js";
 import { PrefixMonitor, type InjectionChannel } from "../../core/injection.js";
 
 const SOURCE = "opencode-engine";
@@ -112,6 +112,7 @@ interface OpenCodeSessionState {
   memories?: MemoryInjection;
   delivery?: ContextDelivery;
   welcome?: string;
+  skillClaim?: SkillClaim;
   swarm?: boolean;
   pruningExplained?: boolean;
   welcomeSources?: MemoryInjection["sources"];
@@ -433,7 +434,10 @@ function handleCompacted(state: AideState, session: string): void {
   establishContext(state, session, "unknown");
   state.pruningTrackers.complete(session);
   const active = state.sessions.get(session);
-  if (active) active.delivery = undefined;
+  if (active) {
+    active.delivery = undefined;
+    active.skillClaim = undefined;
+  }
   if (state.binary)
     updateContextWindow(
       state.binary,
@@ -601,7 +605,12 @@ async function handleUserPrompt(
     }
   }
 
-  const additions: { reason: string; text: string; sources?: MemoryInjection["sources"] }[] = [];
+  const additions: {
+    reason: string;
+    text: string;
+    sources?: MemoryInjection["sources"];
+    attrs?: Record<string, string>;
+  }[] = [];
   const context = currentContext(state, session);
   const update = context && (session.delivery ??= new ContextDelivery()).prepare(context);
   if (update?.text) additions.push({ reason: "guidance-update", text: update.text, sources: update.sources });
@@ -617,9 +626,13 @@ async function handleUserPrompt(
   let matchLog: string | undefined;
   if (!command && prompt) {
     const skills = discoverSkills(state.cwd, state.pluginRoot ?? undefined);
-    const { matched, delivery, text } = planSkillInjection(prompt, skills, "opencode");
+    const { matched, delivery, text, reused } = planSkillInjection(
+      prompt, skills, "opencode", () => session.skillClaim ??= inMemoryClaims(),
+    );
     if (matched.length) {
-      additions.push({ reason: delivery.reason, text });
+      additions.push({
+        reason: delivery.reason, text, attrs: { suppressed_skill_count: String(reused.length) },
+      });
       matchLog = "Matched " + matched.length + " skills: " + matched.map(s => s.name).join(", ");
     }
   }
@@ -628,8 +641,8 @@ async function handleUserPrompt(
   session.memories = context;
   seen.add(partId);
   if (seen.size > 1000) seen.delete(seen.values().next().value!);
-  for (const { reason, text, sources } of additions) {
-    recordPreparedContext(state, "prompt", sessionId, [text], { turnId: partId, reason, sources });
+  for (const { reason, text, sources, attrs } of additions) {
+    recordPreparedContext(state, "prompt", sessionId, [text], { turnId: partId, reason, sources, attrs });
   }
   if (matchLog) await state.host.log("info", matchLog);
 }
@@ -994,6 +1007,7 @@ function createCompactionHandler(
     if (session) {
       session.memories = currentContext(state, session);
       session.delivery = undefined;
+      session.skillClaim = undefined;
       session.swarm = false;
       session.pruningExplained = false;
     }

@@ -84,6 +84,9 @@ def main(opencode, aide):
             follow_up = "PROBE-FOLLOW-UP continue"
             call("POST", f"/api/session/{other}/prompt", {"text": follow_up})
             call("POST", f"/api/experimental/session/{other}/wait")
+            repeat = "PROBE-REPEAT debug this again"
+            call("POST", f"/api/session/{other}/prompt", {"text": repeat})
+            call("POST", f"/api/experimental/session/{other}/wait")
             marker = "PROBE-CONTINUE the first session"
             call("POST", route + "/synthetic", {"text": marker})
             call("POST", wait_route)
@@ -99,6 +102,8 @@ def main(opencode, aide):
                        for m in messages if m["role"] == "user")
             ]
             assert matched and any(follow_up in str(m) for m in matched), "skill history lost"
+            assert any(repeat in str(m) and "earlier AIDE skill instructions" in str(m)
+                       for m in matched), "repeated skill did not reuse prior instructions"
             system = [m for m in matched[0] if m["role"] == "system"]
             assert "PROBE-INITIAL-RULE" not in str(system), "live decision leaked into system"
             assert "PROBE-INITIAL-RULE" in str(matched[0]), "initial decision missing"

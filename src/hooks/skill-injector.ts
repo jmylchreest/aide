@@ -30,6 +30,7 @@ import { getAnchoredRoot } from "../lib/anchor.js";
 import { loadGlobalConfig } from "../core/session-init.js";
 import { discoverSkills as coreDiscoverSkills } from "../core/skill-matcher.js";
 import { planSkillInjection } from "../core/skill-injection.js";
+import { hookSkillClaims } from "../core/hook-skill-claims.js";
 import type { Skill } from "../core/types.js";
 import {
   recordObserveEvent,
@@ -43,6 +44,7 @@ const SOURCE = "skill-injector";
 interface HookInput {
   hook_event_name: string;
   session_id: string;
+  agent_id?: string;
   cwd: string;
   prompt?: string;
   transcript_path?: string;
@@ -195,7 +197,12 @@ async function main(): Promise<void> {
     );
 
     debugLog("matchSkills starting...");
-    const plan = planSkillInjection(prompt, skills, detectPlatform());
+    const host = detectPlatform();
+    let binary: string | null | undefined;
+    const plan = planSkillInjection(prompt, skills, host, () => {
+      binary = findAideBinary(cwd, sessionId);
+      return binary ? hookSkillClaims(binary, cwd, host, sessionId, data.agent_id) : undefined;
+    });
     const { matched } = plan;
     debugLog(
       `matchSkills complete: ${matched.length} matches (${Date.now() - hookStart}ms)`,
@@ -213,12 +220,24 @@ async function main(): Promise<void> {
       // single "skill-injector" aggregate). Subtype="skill" keeps the
       // category roll-up; Name carries the per-skill identifier.
       try {
-        const binary = findAideBinary(cwd, sessionId);
+        binary ??= findAideBinary(cwd, sessionId);
         if (binary) {
-          for (const skill of matched) {
+          if (plan.reminder) {
+            emitInjectionEvent(binary, cwd, {
+              source: SOURCE,
+              delivery: { channel: "prompt", reason: "skill-reminder" },
+              subtype: "skill",
+              name: "skill-reminder",
+              content: plan.reminder,
+              sessionId,
+              attrs: { host, suppressed_skill_count: String(plan.reused.length) },
+            });
+          }
+          for (const skill of plan.fresh) {
             emitInjectionEvent(binary, cwd, {
               source: SOURCE,
               delivery: plan.delivery,
+              attrs: { host },
               subtype: "skill",
               name: skill.name,
               // Actual source text, not a reconstruction of the formatter.
