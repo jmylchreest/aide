@@ -8,6 +8,8 @@ The current register is based on [AIDE main at `e640d08`](https://github.com/jmy
 
 Use `planSkillInjection` in `src/core/skill-injection.ts` for automatic matches. Claude Code and Codex return its output through `UserPromptSubmit`. OpenCode persists it with the triggering message. Deliver tool advice with the matching result. Keep session-wide system text stable until compaction.
 
+OpenCode reads the current decisions, memories and guidance once per submitted prompt. Its Loom hash covers only part of this data. The first prompt in each window establishes the current set. Subsequent prompts replace or remove individual records by ID. The adapter advances the snapshot after appending the update. Earlier versions remain in stored conversation history. OpenCode claims dependency warnings when it can append them to a successful text result. A retry or the next prompt can deliver pending warnings after an error, missing callback or non-text result.
+
 Inspect `injection_channel` and `injection_reason` on prepared context events alongside `payload_bytes` and `content_boundary`. OpenCode reports `prefix_status` for AIDE system blocks and a zero-based `first_changed_block` when they change. Compare these with provider usage separately. The adapter sees only its own blocks, and the host may add or transform other content.
 
 ## How events flow

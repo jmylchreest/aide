@@ -41,7 +41,6 @@ import {
   runSessionInit,
   readSessionContext,
   buildWelcomeContext,
-  formatLoomGuidance,
 } from "../../core/session-init.js";
 import { syncMcpServers } from "../../core/mcp-sync.js";
 import {
@@ -51,7 +50,8 @@ import {
 import { enqueueObservation } from "../../lib/background-observability.js";
 import { isToolDenied } from "../../core/tool-enforcement.js";
 import { checkPersistence, getActiveMode } from "../../core/persistence-logic.js";
-import { dependencyAdvisory } from "../../core/dependency-advisory.js";
+import { ContextDelivery, startupSnapshot } from "../../core/context-delivery.js";
+import { prepareDependencyAdvisory } from "../../core/dependency-advisory.js";
 import { checkWriteGuard } from "../../core/write-guard.js";
 import {
   checkContextGuard,
@@ -110,13 +110,14 @@ interface OpenCodeSessionState {
   prefix?: PrefixMonitor;
   startup?: SessionState;
   memories?: MemoryInjection;
+  delivery?: ContextDelivery;
   welcome?: string;
   swarm?: boolean;
   pruningExplained?: boolean;
   welcomeSources?: MemoryInjection["sources"];
   agent?: string;
   processedPrompts: Set<string>;
-  dependencyAdvisories?: Map<string, string>;
+  dependencyAdvisories?: Map<string, () => string | undefined>;
 }
 
 interface AideState {
@@ -168,8 +169,8 @@ export interface AideEngine {
   readonly host: HostPort;
   /** Session became active (idempotent per session). */
   sessionStarted(sessionId: string): Promise<void>;
-  /** Return context to append once to this submitted message. */
-  userPrompt(sessionId: string, text: string, dedupKey?: string, command?: boolean): Promise<string>;
+  /** Commit the context snapshot only after the adapter appends it. */
+  userPrompt(sessionId: string, text: string, dedupKey: string, command: boolean, append: (text: string) => void): Promise<void>;
   /** Record the active agent from a trusted host event. */
   sessionAgent(sessionId: string, agent: string): void;
   /** Persistence/autopilot: text to continue with, or null to allow stop. */
@@ -243,8 +244,8 @@ export async function createEngine(opts: EngineOptions): Promise<AideEngine> {
       establishContext(state, sessionId, "startup");
       await handleSessionCreated(state, sessionId);
     },
-    userPrompt: (sessionId, text, dedupKey, command) =>
-      handleUserPrompt(state, sessionId, text, dedupKey, command),
+    userPrompt: (sessionId, text, dedupKey, command, append) =>
+      handleUserPrompt(state, sessionId, text, dedupKey, command, append),
     sessionAgent: (sessionId, agent) => {
       sessionState(state, sessionId).agent = agent;
     },
@@ -431,6 +432,8 @@ function establishContext(
 function handleCompacted(state: AideState, session: string): void {
   establishContext(state, session, "unknown");
   state.pruningTrackers.complete(session);
+  const active = state.sessions.get(session);
+  if (active) active.delivery = undefined;
   if (state.binary)
     updateContextWindow(
       state.binary,
@@ -488,8 +491,9 @@ async function handleSessionCreated(
 
   if (state.memories) {
     session.memories = state.memories;
-    session.welcomeSources = state.memories.sources;
-    session.welcome = buildWelcomeContext(session.startup, session.memories);
+    const startup = startupSnapshot(state.memories);
+    session.welcomeSources = startup.sources;
+    session.welcome = buildWelcomeContext(session.startup, startup);
   }
 
   // Log startup info
@@ -569,18 +573,14 @@ async function handleUserPrompt(
   state: AideState,
   sessionId: string,
   textContent: string,
-  partId?: string,
-  command = false,
-): Promise<string> {
-  if (!sessionId || sessionId === "unknown") return "";
+  partId: string,
+  command: boolean,
+  append: (text: string) => void,
+): Promise<void> {
+  if (!sessionId || sessionId === "unknown") return;
   const session = sessionState(state, sessionId);
-  if (partId) {
-    const seen = session.processedPrompts;
-    if (seen.has(partId)) return "";
-    seen.add(partId);
-    if (seen.size > 1000) seen.delete(seen.values().next().value!);
-  }
-
+  const seen = session.processedPrompts;
+  if (seen.has(partId)) return;
   const prompt = textContent;
 
   // Emit a user-prompt observe event so the convergence detector can find
@@ -601,27 +601,37 @@ async function handleUserPrompt(
     }
   }
 
-  const additions: string[] = [];
-  const add = (reason: string, text: string) => {
-    additions.push(text);
-    recordPreparedContext(state, "prompt", sessionId, [text], partId, reason);
-  };
-  const update = refreshWelcomeContext(state, session);
-  if (update) add("guidance-update", update);
+  const additions: { reason: string; text: string; sources?: MemoryInjection["sources"] }[] = [];
+  const context = currentContext(state, session);
+  const update = context && (session.delivery ??= new ContextDelivery()).prepare(context);
+  if (update?.text) additions.push({ reason: "guidance-update", text: update.text, sources: update.sources });
+
+  // Missing after hooks, failures and protocol results have no writable text channel.
+  for (const claim of session.dependencyAdvisories?.values() ?? []) {
+    const text = claim();
+    if (text) additions.push({ reason: "dependency-advisory", text });
+  }
+  session.dependencyAdvisories?.clear();
   const mode = swarmTransition(state, session);
-  if (mode) add("swarm-transition", mode);
+  if (mode) additions.push({ reason: "swarm-transition", text: mode });
+  let matchLog: string | undefined;
   if (!command && prompt) {
     const skills = discoverSkills(state.cwd, state.pluginRoot ?? undefined);
     const { matched, delivery, text } = planSkillInjection(prompt, skills, "opencode");
     if (matched.length) {
-      add(delivery.reason, text);
-      await state.host.log(
-        "info",
-        "Matched " + matched.length + " skills: " + matched.map(s => s.name).join(", "),
-      );
+      additions.push({ reason: delivery.reason, text });
+      matchLog = "Matched " + matched.length + " skills: " + matched.map(s => s.name).join(", ");
     }
   }
-  return additions.join("\n\n");
+  if (additions.length) append(additions.map(item => item.text).join("\n\n"));
+  update?.acknowledge();
+  session.memories = context;
+  seen.add(partId);
+  if (seen.size > 1000) seen.delete(seen.values().next().value!);
+  for (const { reason, text, sources } of additions) {
+    recordPreparedContext(state, "prompt", sessionId, [text], { turnId: partId, reason, sources });
+  }
+  if (matchLog) await state.host.log("info", matchLog);
 }
 
 // =============================================================================
@@ -660,11 +670,11 @@ function createToolBeforeHandler(
       debug(SOURCE, `Write guard check failed (non-fatal): ${err}`);
     }
 
-    const advisory = dependencyAdvisory(input.tool, tool.args, state.toolCwd, input.sessionID, state.binary);
+    const advisory = prepareDependencyAdvisory(input.tool, tool.args, state.toolCwd, input.sessionID, state.binary);
     if (advisory) {
       const session = sessionState(state, input.sessionID);
       // V1 can omit the after hook for failed tools.
-      const pending = session.dependencyAdvisories ??= new Map<string, string>();
+      const pending = session.dependencyAdvisories ??= new Map();
       pending.set(input.callID, advisory);
       if (pending.size > 256) pending.delete(pending.keys().next().value!);
     }
@@ -804,8 +814,6 @@ function createToolAfterHandler(state: AideState): (
     }
 
     const session = sessionState(state, input.sessionID);
-    const advisory = session.dependencyAdvisories?.get(input.callID);
-    session.dependencyAdvisories?.delete(input.callID);
     // Existing mutations apply only to the rendered-string contract. Never
     // invent an output property on a protocol result or count that as a change.
     if (failed || typeof _output.output !== "string") return;
@@ -844,9 +852,13 @@ function createToolAfterHandler(state: AideState): (
     const append = (reason: string, text: string) => {
       const addition = "\n\n" + text;
       _output.output += addition;
-      recordPreparedContext(state, "tool", input.sessionID, [addition], input.turnId, reason, input.callID);
+      recordPreparedContext(state, "tool", input.sessionID, [addition], {
+        turnId: input.turnId, reason, attrs: { invocation_id: input.callID },
+      });
     };
+    const advisory = session.dependencyAdvisories?.get(input.callID)?.();
     if (advisory) append("dependency-advisory", advisory);
+    session.dependencyAdvisories?.delete(input.callID);
     const mode = swarmTransition(state, session);
     if (mode) append("swarm-transition", mode);
     if (!session.pruningExplained && state.pruningTrackers.hasPruned(input.sessionID)) {
@@ -980,58 +992,30 @@ function createCompactionHandler(
     }
 
     if (session) {
-      refreshWelcomeContext(state, session, true);
+      session.memories = currentContext(state, session);
+      session.delivery = undefined;
       session.swarm = false;
       session.pruningExplained = false;
     }
 
-    if (session?.welcome) {
-      output.context.push(session.welcome);
-      recordPreparedContext(state, "compaction", input.sessionID, [session.welcome]);
+    if (session?.startup && session.memories) {
+      const summary = buildWelcomeContext(session.startup, session.memories);
+      output.context.push(summary);
+      recordPreparedContext(state, "compaction", input.sessionID, [summary], {
+        sources: session.memories.sources,
+      });
     }
   };
 }
 
-// =============================================================================
-// The welcome snapshot is fixed until compaction. Send live guidance on the next prompt.
-// =============================================================================
-
-function refreshWelcomeContext(
-  state: AideState,
-  session: OpenCodeSessionState,
-  force = false,
-): string | undefined {
-  const previousHash = session.memories?.loomContextHash;
-  if (!state.binary || !session.startup || (!force && !previousHash)) return;
-
-  const context = readSessionContext(
-    state.binary,
-    state.cwd,
-    getProjectName(state.cwd),
-    2,
-    force ? undefined : previousHash,
-  );
-  if (!context) return;
-
+// The Loom hash excludes local decisions and memories. Refresh on submission,
+// never on each inference step, and keep the prior snapshot on a failed read.
+function currentContext(state: AideState, session: OpenCodeSessionState): MemoryInjection | undefined {
+  if (!state.binary || !session.startup) return session.memories;
+  const context = readSessionContext(state.binary, state.cwd, getProjectName(state.cwd), 2);
+  if (!context) return session.memories;
   for (const diagnostic of context.personalContextDiagnostics ?? []) debug(SOURCE, diagnostic);
-  const prior = session.memories;
-  session.memories = context;
-  if (force) {
-    session.welcome = buildWelcomeContext(session.startup, context);
-    session.welcomeSources = context.sources;
-    return;
-  }
-  const updates: string[] = [];
-  if (JSON.stringify(prior?.personalContext) !== JSON.stringify(context.personalContext)) {
-    updates.push("Replace previous Loom guidance and references with the following:",
-      context.personalContext?.length ? formatLoomGuidance(context.personalContext) : "(none)");
-  }
-  const decisions = (value?: MemoryInjection) =>
-    [...(value?.static.overridingDecisions ?? []), ...(value?.static.decisions ?? [])];
-  if (JSON.stringify(decisions(prior)) !== JSON.stringify(decisions(context))) {
-    updates.push("Replace previous project decisions with the following:", decisions(context).join("\n") || "(none)");
-  }
-  return updates.join("\n");
+  return context;
 }
 
 // Count the exact strings this adapter adds. These observations can recur on
@@ -1041,11 +1025,15 @@ function recordPreparedContext(
   source: InjectionChannel | "command",
   sessionId: string | undefined,
   contents: string[],
-  turnId?: string,
-  reason: string = source,
-  callId?: string,
+  options: {
+    turnId?: string;
+    reason?: string;
+    attrs?: Record<string, string>;
+    sources?: MemoryInjection["sources"];
+  } = {},
 ): void {
   if (!state.binary) return;
+  const { reason = source, turnId } = options;
   const session = sessionId ? state.sessions.get(sessionId) : undefined;
   const prefix = source === "system" && session
     ? (session.prefix ??= new PrefixMonitor()).observe(contents)
@@ -1055,9 +1043,7 @@ function recordPreparedContext(
     state.binary,
     state.cwd,
     (contents.length ? contents : [""]).map((content) => {
-      const sources = source !== "command" && content === session?.welcome
-        ? (session?.welcomeSources ?? [])
-        : [];
+      const sources = options.sources ?? (source === "system" ? session?.welcomeSources : undefined) ?? [];
       const provenance = sources.map(loomProvenance).filter((item) => item !== undefined);
       return injectionBatchEvent({
         delivery: { channel: source === "command" ? "prompt" : source, reason },
@@ -1070,7 +1056,7 @@ function recordPreparedContext(
         attrs: {
           host: "opencode",
           ...prefix,
-          ...(callId ? { invocation_id: callId } : {}),
+          ...options.attrs,
           ...(turnId ? { turn_id: turnId } : {}),
           ...(provenance.length ? { loom_provenance: JSON.stringify(provenance) } : {}),
         },
@@ -1120,7 +1106,7 @@ function createSystemTransformHandler(
       "system",
       _input.sessionID,
       output.system.slice(previousLength),
-      _input.turnId,
+      { turnId: _input.turnId },
     );
   };
 }
