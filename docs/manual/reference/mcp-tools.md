@@ -273,7 +273,7 @@ Lists tasks, optionally filtered by status.
 Use the [verified task protocol](cli.md#verified-dependent-tasks) with
 `state_set` and `state_get`. Supply `task_id`, `parent_session_id`,
 `attempt`, `revision` (full commit SHA) and `worktree` (absolute checkout
-path). The task stays pending until the worker claims it.
+path). Release and claim both require a clean worker checkout. The task stays pending until the worker claims it.
 
 ### task_claim
 

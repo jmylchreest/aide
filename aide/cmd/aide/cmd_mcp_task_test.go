@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -88,8 +90,9 @@ func TestSwarmTaskParentAcrossSharedDaemon(t *testing.T) {
 	}
 }
 
-func TestVerifiedTaskAcrossDaemon(t *testing.T) {
-	path := electionRoot(t)
+func verifiedCheckout(t *testing.T) (path, head, worker string) {
+	t.Helper()
+	path = electionRoot(t)
 	root := store.ProjectRootFromDB(path)
 	git := func(args ...string) string {
 		t.Helper()
@@ -101,9 +104,62 @@ func TestVerifiedTaskAcrossDaemon(t *testing.T) {
 	}
 	git("init", "-b", "target")
 	git("commit", "--allow-empty", "-m", "H")
-	head := git("rev-parse", "HEAD")
-	worker := root + "/worker"
+	head = git("rev-parse", "HEAD")
+	worker = filepath.Join(root, "worker")
 	git("worktree", "add", "--detach", worker, head)
+	return path, head, worker
+}
+
+func TestVerifiedTaskCLI(t *testing.T) {
+	path, head, worker := verifiedCheckout(t)
+	primary, stop := mustJoin(t, path)
+	defer stop()
+	task := &memory.Task{Status: memory.TaskStatusPending, ParentSessionID: "run"}
+	if err := primary.store().CreateTask(task); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"pending", "passed"} {
+		if err := primary.store().SetState(&memory.State{Key: "swarm:integration:run", Value: fmt.Sprintf(`{"target":"target","attempt":"a","revision":%q,"status":%q}`, head, status)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := []string{task.ID, "--attempt=a", "--parent-session=run", "--revision=" + head, "--worktree=" + worker}
+	if err := cmdTask(path, append([]string{"release"}, args...)); err != nil {
+		t.Fatal(err)
+	}
+	claim := append([]string{"claim"}, args...)
+	claim = append(claim, "--agent=C", "--token-only")
+	// The checkout can change after dispatch without moving HEAD.
+	file := filepath.Join(worker, "change")
+	if err := os.WriteFile(file, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("git", "-C", worker, "add", "change").Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdTask(path, claim); err == nil || !strings.Contains(err.Error(), "clean") {
+		t.Fatalf("claim with staged changes: %v", err)
+	}
+	if err := exec.Command("git", "-C", worker, "rm", "-f", "change").Run(); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	out := captureStdout(t, func() { err = cmdTask(path, claim) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AIDE_CLAIM_TOKEN", strings.TrimSpace(out))
+	if err := cmdTask(path, []string{"complete", task.ID, "--result=checked"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := primary.store().GetTask(task.ID)
+	if err != nil || got.Status != memory.TaskStatusDone || got.Result != "checked" {
+		t.Fatalf("completion: %+v %v", got, err)
+	}
+}
+
+func TestVerifiedTaskAcrossDaemon(t *testing.T) {
+	path, head, worker := verifiedCheckout(t)
 	primary, stop := mustJoin(t, path)
 	defer stop()
 	client, closeClient := mustJoin(t, path)

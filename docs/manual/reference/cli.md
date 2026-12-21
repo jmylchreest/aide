@@ -185,7 +185,7 @@ AIDE_CLAIM_TOKEN="$token" aide task complete "$task" --result="Design reviewed"
 unset token
 ```
 
-Both operations check the current pass, repository identity, checkout HEAD
+Both operations check the current pass, repository identity, clean worker checkout, HEAD
 and target branch. A stale claim leaves the task pending. Verify the new
 revision, refresh the checkout and release again. Keep the checkout isolated
 during work. Git refs can change after the handoff.
@@ -223,7 +223,7 @@ aide state clear --agent=worker-1
 | `state init-bounded` | Create absent state atomically within a per-agent entry limit |
 | `state get`   | Get a state value                       |
 | `state list`  | List all state entries                  |
-| `state clear` | Clear state for an agent                |
+| `state clear` | Clear agent state or use `--all` to clear mutable state. Verification history survives both operations. |
 
 `state increment KEY [--agent=ID] [--json]` returns the persisted value from
 one transaction. Invalid or overflowing counters produce an error without

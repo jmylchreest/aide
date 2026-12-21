@@ -208,35 +208,28 @@ func (s *BoltStore) ListState(agentFilter string) ([]*memory.State, error) {
 	return states, err
 }
 
-// ClearState removes all state entries for an agent (or all if agentID is empty).
+// ClearState clears mutable state. Retain attempt IDs so late results cannot
+// attach to a new run after a board is cleared.
 func (s *BoltStore) ClearState(agentID string) (int, error) {
 	var count int
-	var keysToDelete [][]byte
-
-	// First, collect keys to delete.
-	err := s.db.View(func(tx *bolt.Tx) error {
+	err := s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketState)
-		return b.ForEach(func(k, v []byte) error {
-			if agentID == "" {
-				// Delete all.
-				keysToDelete = append(keysToDelete, k)
-			} else {
-				// Delete only agent-specific keys.
+		var keysToDelete [][]byte
+		if err := b.ForEach(func(k, v []byte) error {
+			if strings.HasPrefix(string(k), historyPrefix) {
+				return nil
+			}
+			if agentID != "" {
 				var st memory.State
-				if err := json.Unmarshal(v, &st); err == nil && st.Agent == agentID {
-					keysToDelete = append(keysToDelete, k)
+				if json.Unmarshal(v, &st) != nil || st.Agent != agentID {
+					return nil
 				}
 			}
+			keysToDelete = append(keysToDelete, k)
 			return nil
-		})
-	})
-	if err != nil {
-		return 0, err
-	}
-
-	// Then delete them.
-	err = s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(BucketState)
+		}); err != nil {
+			return err
+		}
 		for _, k := range keysToDelete {
 			if err := b.Delete(k); err != nil {
 				return err

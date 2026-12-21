@@ -81,7 +81,7 @@ Options:
 
   clear:
     --agent=AGENT_ID   Clear state for specific agent
-    --all              Clear all state entries
+    --all              Clear mutable state and retain verification history
 
   cleanup:
     --older-than=DUR   Max age for stale entries (default: 1h)

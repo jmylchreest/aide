@@ -52,7 +52,7 @@ func checkCheckout(project, worker, target, revision string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	read := func(dir string, args ...string) (string, error) {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "rev-parse"}, args...)...)
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 		cmd.Env = []string{}
 		for _, kv := range os.Environ() {
 			if !strings.HasPrefix(strings.ToUpper(kv), "GIT_") {
@@ -61,12 +61,12 @@ func checkCheckout(project, worker, target, revision string) error {
 		}
 		out, err := cmd.Output()
 		if err != nil {
-			return "", fmt.Errorf("read Git revision in %s: %w", dir, err)
+			return "", fmt.Errorf("inspect Git checkout in %s: %w", dir, err)
 		}
 		return strings.TrimSpace(string(out)), nil
 	}
 	common := func(dir string) (os.FileInfo, error) {
-		path, err := read(dir, "--path-format=absolute", "--git-common-dir")
+		path, err := read(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 		if err != nil {
 			return nil, err
 		}
@@ -83,21 +83,29 @@ func checkCheckout(project, worker, target, revision string) error {
 	if !os.SameFile(origin, checkout) {
 		return fmt.Errorf("worktree belongs to another repository")
 	}
-	root, err := read(worker, "--show-toplevel")
+	root, err := read(worker, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return err
 	}
 	if filepath.Clean(root) != filepath.Clean(worker) {
 		return fmt.Errorf("expected worktree root")
 	}
-	head, err := read(worker, "--verify", "HEAD")
+	// HEAD alone misses changes staged or written between release and claim.
+	changes, err := read(worker, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=none")
+	if err != nil {
+		return err
+	}
+	if changes != "" {
+		return fmt.Errorf("verified handoff requires a clean worker checkout")
+	}
+	head, err := read(worker, "rev-parse", "--verify", "HEAD")
 	if err != nil {
 		return err
 	}
 	if head != revision {
 		return fmt.Errorf("worker HEAD is %s, expected %s", head, revision)
 	}
-	current, err := read(project, "--verify", ref.String())
+	current, err := read(project, "rev-parse", "--verify", ref.String())
 	if err != nil {
 		return err
 	}

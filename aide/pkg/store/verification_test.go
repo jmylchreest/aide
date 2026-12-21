@@ -118,6 +118,24 @@ func TestHandoffTargetMovesBeforeClaim(t *testing.T) {
 	}
 	verify("one", "", head)
 	h := memory.TaskHandoff{TaskID: task.ID, ParentSessionID: "parent", Revision: head, Worktree: worker, Attempt: "one", Release: true}
+	dirty := filepath.Join(worker, "unverified")
+	checkDirty := func() {
+		t.Helper()
+		if err := os.WriteFile(dirty, []byte("unverified"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.HandoffTask(h); err == nil || !strings.Contains(err.Error(), "clean") {
+			t.Fatalf("dirty checkout accepted or wrong error (release=%t): %v", h.Release, err)
+		}
+		got, err := s.GetTask(task.ID)
+		if err != nil || got.Status != memory.TaskStatusPending || got.ClaimedBy != "" || (h.Release && got.Attempt != "") {
+			t.Fatalf("dirty checkout mutated task: %+v, %v", got, err)
+		}
+		if err := os.Remove(dirty); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkDirty()
 	if _, err = s.HandoffTask(h); err != nil {
 		t.Fatal(err)
 	}
@@ -126,6 +144,7 @@ func TestHandoffTargetMovesBeforeClaim(t *testing.T) {
 	}
 	h.Release = false
 	h.AgentID = "C"
+	checkDirty()
 	wrong := h
 	wrong.ParentSessionID = "other"
 	if _, err = s.HandoffTask(wrong); err == nil {
@@ -207,5 +226,28 @@ func TestVerificationUpgrade(t *testing.T) {
 	key := "swarm:verification:parent:one"
 	if s.SetState(&memory.State{Key: key, Value: "{}"}) == nil || s.DeleteState(key) == nil {
 		t.Fatal("mutable history")
+	}
+}
+
+func TestClearStatePreservesVerificationHistory(t *testing.T) {
+	s, closeDB := setupTestDB(t)
+	defer closeDB()
+	head := strings.Repeat("b", 40)
+	for _, status := range []string{"pending", "cancelled"} {
+		if err := publishVerification(s, "one", "", head, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.ClearState(""); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishVerification(s, "one", "", head, "pending"); err == nil {
+		t.Fatal("clear allowed reuse of a cancelled attempt")
+	}
+	if got := boardSnapshot(t, s, "swarm:verification:parent:one"); got.Status != "cancelled" {
+		t.Fatal(got)
+	}
+	if err := publishVerification(s, "two", "", head, "pending"); err != nil {
+		t.Fatal(err)
 	}
 }

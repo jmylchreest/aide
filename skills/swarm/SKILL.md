@@ -56,7 +56,7 @@ track its outcome and report blockers. Use the following pipeline for code.
 
 Work in the assigned worktree. Claim one ready task at a time as the assigned
 owner. Carry the same case IDs, expected outcomes and open risks through each
-handoff. Attach evidence to the task before completing it.
+handoff. Include the evidence in the completion result.
 
 For each AIDE stage, retain the winning `task_claim` response's private
 `claim_token` and supply it to `task_complete` for that same task. Keep the
