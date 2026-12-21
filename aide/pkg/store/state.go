@@ -36,11 +36,7 @@ func (s *BoltStore) IncrementState(key, agent string) (*memory.State, error) {
 		}
 		result.Value = strconv.FormatInt(count+1, 10)
 		result.UpdatedAt = time.Now()
-		data, err := json.Marshal(&result)
-		if err != nil {
-			return err
-		}
-		return b.Put([]byte(key), data)
+		return putState(b, &result)
 	})
 	if err != nil {
 		return nil, err
@@ -62,14 +58,7 @@ func (s *BoltStore) InitState(proposed *memory.State) (*memory.State, bool, erro
 			return json.Unmarshal(data, &result)
 		}
 		result = *proposed
-		if result.UpdatedAt.IsZero() {
-			result.UpdatedAt = time.Now()
-		}
-		data, err := json.Marshal(&result)
-		if err != nil {
-			return err
-		}
-		if err := b.Put([]byte(result.Key), data); err != nil {
+		if err := putState(b, &result); err != nil {
 			return err
 		}
 		created = true
@@ -132,14 +121,7 @@ func (s *BoltStore) InitStateBounded(proposed *memory.State, maxAgentEntries int
 			return err
 		}
 		result = *proposed
-		if result.UpdatedAt.IsZero() {
-			result.UpdatedAt = time.Now()
-		}
-		data, err := json.Marshal(&result)
-		if err != nil {
-			return err
-		}
-		if err := b.Put([]byte(result.Key), data); err != nil {
+		if err := putState(b, &result); err != nil {
 			return err
 		}
 		created = true
@@ -156,16 +138,23 @@ func (s *BoltStore) InitStateBounded(proposed *memory.State, maxAgentEntries int
 // time.Now().
 func (s *BoltStore) SetState(st *memory.State) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(BucketState)
-		if st.UpdatedAt.IsZero() {
-			st.UpdatedAt = time.Now()
-		}
-		data, err := json.Marshal(st)
-		if err != nil {
-			return err
-		}
-		return b.Put([]byte(st.Key), data)
+		return putState(tx.Bucket(BucketState), st)
 	})
+}
+
+// All state writers share the same verification and history transaction.
+func putState(b *bolt.Bucket, st *memory.State) error {
+	if st.UpdatedAt.IsZero() {
+		st.UpdatedAt = time.Now()
+	}
+	if err := updateVerification(b, st); err != nil {
+		return err
+	}
+	data, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	return b.Put([]byte(st.Key), data)
 }
 
 // GetState retrieves a state value by key.
@@ -187,6 +176,9 @@ func (s *BoltStore) GetState(key string) (*memory.State, error) {
 
 // DeleteState removes a state key.
 func (s *BoltStore) DeleteState(key string) error {
+	if strings.HasPrefix(key, historyPrefix) {
+		return fmt.Errorf("verification history is read-only")
+	}
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketState)
 		return b.Delete([]byte(key))
@@ -216,35 +208,28 @@ func (s *BoltStore) ListState(agentFilter string) ([]*memory.State, error) {
 	return states, err
 }
 
-// ClearState removes all state entries for an agent (or all if agentID is empty).
+// ClearState clears mutable state. Retain attempt IDs so late results cannot
+// attach to a new run after a board is cleared.
 func (s *BoltStore) ClearState(agentID string) (int, error) {
 	var count int
-	var keysToDelete [][]byte
-
-	// First, collect keys to delete.
-	err := s.db.View(func(tx *bolt.Tx) error {
+	err := s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketState)
-		return b.ForEach(func(k, v []byte) error {
-			if agentID == "" {
-				// Delete all.
-				keysToDelete = append(keysToDelete, k)
-			} else {
-				// Delete only agent-specific keys.
+		var keysToDelete [][]byte
+		if err := b.ForEach(func(k, v []byte) error {
+			if strings.HasPrefix(string(k), historyPrefix) {
+				return nil
+			}
+			if agentID != "" {
 				var st memory.State
-				if err := json.Unmarshal(v, &st); err == nil && st.Agent == agentID {
-					keysToDelete = append(keysToDelete, k)
+				if json.Unmarshal(v, &st) != nil || st.Agent != agentID {
+					return nil
 				}
 			}
+			keysToDelete = append(keysToDelete, k)
 			return nil
-		})
-	})
-	if err != nil {
-		return 0, err
-	}
-
-	// Then delete them.
-	err = s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(BucketState)
+		}); err != nil {
+			return err
+		}
 		for _, k := range keysToDelete {
 			if err := b.Delete(k); err != nil {
 				return err

@@ -31,14 +31,27 @@ type TaskListInput struct {
 	Status          string `json:"status,omitempty" jsonschema:"Filter by status: pending, claimed, done, blocked. Omit for all tasks."`
 }
 
+type TaskReleaseInput struct {
+	TaskID          string `json:"task_id"`
+	ParentSessionID string `json:"parent_session_id"`
+	Attempt         string `json:"attempt"`
+	Revision        string `json:"revision"`
+	Worktree        string `json:"worktree"`
+}
+
 type TaskClaimInput struct {
-	TaskID  string `json:"task_id" jsonschema:"The task ID to claim"`
-	AgentID string `json:"agent_id" jsonschema:"Your agent ID (required)"`
+	ParentSessionID string `json:"parent_session_id,omitempty"`
+	Attempt         string `json:"attempt,omitempty"`
+	Revision        string `json:"revision,omitempty"`
+	Worktree        string `json:"worktree,omitempty"`
+	TaskID          string `json:"task_id" jsonschema:"The task ID to claim"`
+	AgentID         string `json:"agent_id" jsonschema:"Your agent ID (required)"`
 }
 
 type TaskCompleteInput struct {
-	TaskID string `json:"task_id" jsonschema:"The task ID to mark as complete"`
-	Result string `json:"result,omitempty" jsonschema:"Completion result or summary"`
+	ClaimToken string `json:"claim_token,omitempty" jsonschema:"Private claim_token returned by task_claim. Required for claimed tasks."`
+	TaskID     string `json:"task_id" jsonschema:"The task ID to mark as complete"`
+	Result     string `json:"result,omitempty" jsonschema:"Completion result or summary"`
 }
 
 type TaskDeleteInput struct {
@@ -81,8 +94,12 @@ Omit status to see all tasks.`,
 	}, s.handleTaskList)
 
 	mcp.AddTool(s.server, &mcp.Tool{
+		Name:        "task_release",
+		Description: "Bind a pending dependent to a passing attempt, full target SHA and absolute worker checkout path. Pass the same fields to task_claim.",
+	}, s.handleTaskRelease)
+	mcp.AddTool(s.server, &mcp.Tool{
 		Name: "task_claim",
-		Description: `Claim a pending task for your agent.
+		Description: `Claim a pending task for your agent. Keep claim_token private and pass it to task_complete. For a verified release, supply every field from task_release.
 
 Atomically transitions a task from "pending" to "claimed" and assigns it
 to the specified agent. Fails if the task is already claimed or not pending.`,
@@ -90,7 +107,7 @@ to the specified agent. Fails if the task is already claimed or not pending.`,
 
 	mcp.AddTool(s.server, &mcp.Tool{
 		Name: "task_complete",
-		Description: `Mark a task as done with an optional result summary.
+		Description: `Mark a task as done with the winning claim_token and an optional result summary.
 
 Transitions the task to "done" status and records the completion result.`,
 	}, s.handleTaskComplete)
@@ -173,6 +190,21 @@ func (s *MCPServer) handleTaskList(_ context.Context, _ *mcp.CallToolRequest, in
 	return textResult(formatTasksMarkdown(tasks)), nil, nil
 }
 
+func (s *MCPServer) handleTaskRelease(_ context.Context, _ *mcp.CallToolRequest, input TaskReleaseInput) (*mcp.CallToolResult, any, error) {
+	task, err := s.store().HandoffTask(memory.TaskHandoff{
+		TaskID:          input.TaskID,
+		ParentSessionID: input.ParentSessionID,
+		Attempt:         input.Attempt,
+		Revision:        input.Revision,
+		Worktree:        input.Worktree,
+		Release:         true,
+	})
+	if err != nil {
+		return errorResult(err.Error()), nil, nil
+	}
+	return textResult(formatTaskJSON(task)), nil, nil
+}
+
 func (s *MCPServer) handleTaskClaim(_ context.Context, _ *mcp.CallToolRequest, input TaskClaimInput) (*mcp.CallToolResult, any, error) {
 	mcpLog.Printf("tool: task_claim task=%s agent=%s", input.TaskID, input.AgentID)
 
@@ -183,7 +215,20 @@ func (s *MCPServer) handleTaskClaim(_ context.Context, _ *mcp.CallToolRequest, i
 		return errorResult("'agent_id' is required"), nil, nil
 	}
 
-	task, err := s.store().ClaimTask(input.TaskID, input.AgentID)
+	var task *memory.Task
+	var err error
+	if input.ParentSessionID != "" || input.Attempt != "" || input.Revision != "" || input.Worktree != "" {
+		task, err = s.store().HandoffTask(memory.TaskHandoff{
+			TaskID:          input.TaskID,
+			AgentID:         input.AgentID,
+			ParentSessionID: input.ParentSessionID,
+			Attempt:         input.Attempt,
+			Revision:        input.Revision,
+			Worktree:        input.Worktree,
+		})
+	} else {
+		task, err = s.store().ClaimTask(input.TaskID, input.AgentID)
+	}
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return errorResult(fmt.Sprintf("task not found: %s", input.TaskID)), nil, nil
@@ -196,7 +241,14 @@ func (s *MCPServer) handleTaskClaim(_ context.Context, _ *mcp.CallToolRequest, i
 	}
 
 	mcpLog.Printf("  claimed: %s by %s", task.ID, input.AgentID)
-	return textResult(formatTaskJSON(task)), nil, nil
+	data, err := json.MarshalIndent(struct {
+		*memory.Task
+		Token string `json:"claim_token"`
+	}{task, task.ClaimToken}, "", "  ")
+	if err != nil {
+		return errorResult(err.Error()), nil, nil
+	}
+	return textResult(string(data)), nil, nil
 }
 
 func (s *MCPServer) handleTaskComplete(_ context.Context, _ *mcp.CallToolRequest, input TaskCompleteInput) (*mcp.CallToolResult, any, error) {
@@ -206,7 +258,7 @@ func (s *MCPServer) handleTaskComplete(_ context.Context, _ *mcp.CallToolRequest
 		return errorResult("'task_id' is required"), nil, nil
 	}
 
-	if err := s.store().CompleteTask(input.TaskID, input.Result); err != nil {
+	if err := s.store().CompleteClaim(input.TaskID, input.Result, input.ClaimToken); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return errorResult(fmt.Sprintf("task not found: %s", input.TaskID)), nil, nil
 		}

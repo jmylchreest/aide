@@ -448,6 +448,16 @@ func (c *CombinedStore) GetTask(id string) (*memory.Task, error) {
 func (c *CombinedStore) ListTasks(status memory.TaskStatus) ([]*memory.Task, error) {
 	return c.bolt.ListTasks(status)
 }
+func (c *CombinedStore) HandoffTask(h memory.TaskHandoff) (*memory.Task, error) {
+	return c.bolt.HandoffTask(h)
+}
+
+func (c *CombinedStore) ClaimTaskInWorktree(taskID, agentID, worktree string) (*memory.Task, error) {
+	return c.bolt.ClaimTaskInWorktree(taskID, agentID, worktree)
+}
+func (c *CombinedStore) CompleteClaim(taskID, result, token string) error {
+	return c.bolt.CompleteClaim(taskID, result, token)
+}
 func (c *CombinedStore) ClaimTask(taskID, agentID string) (*memory.Task, error) {
 	return c.bolt.ClaimTask(taskID, agentID)
 }

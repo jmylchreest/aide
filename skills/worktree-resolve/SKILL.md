@@ -60,19 +60,11 @@ Example state file:
 
 ### 2. For Each Worktree Branch
 
-For a swarm with a known parent session, report the submitted revisions to AIDE Web
-from the primary checkout. Before merging or deleting branches, capture each
-worker's final commit with `git rev-parse --verify 'refs/heads/feat/example^{commit}'`
-using the actual branch name. Use `state_set` with the key
-`swarm:integration:<parent-session>` and a JSON string shaped like this example.
-
-```json
-{"target":"feature/export","workers":[{"agent":"reader","branch":"feat/example","commit":"<full worker commit ID>"}]}
-```
-
-Use the task's parent session ID, actual target branch and claimant IDs. Keep
-all workers for that run together in the value. Skip reporting if the session
-or revisions are unknown. AIDE Web checks ancestry itself. A squash merge may
+For a swarm, give the orchestrator each claimant ID, branch and full worker
+commit from `git rev-parse --verify 'refs/heads/feat/example^{commit}'` before
+merging or deleting branches. Use the actual branch. Keep earlier workers
+in the batch. The orchestrator owns the integration record and gate run.
+AIDE Web checks ancestry itself. A squash merge may
 leave the original revision unconfirmed.
 
 Run these steps for every `feat/*` branch from swarm:
@@ -255,22 +247,16 @@ git branch -d feat/<name>
 
 ### 6. Final Verification
 
-```bash
-# Ensure all tests pass on the target
-test "$(git branch --show-current)" = "$target" || exit 1
-npm test
-npm run lint
-npm run build
+Confirm the clean target branch and full commit. For swarm work, give the
+orchestrator the merged batch before verification. The orchestrator opens
+a pending attempt on `swarm:integration:<parent ID>`, runs the combined
+checks once for that revision and publishes the terminal result. Report
+missing checks as incomplete and hold dependants until a fresh pass.
 
-# Confirm this run’s resolved worktrees are gone
-git worktree list
-```
-
-If you reported revisions, update the same value after verification, preserving
-`target` and `workers`. Add a `check` object with `commit` set to the full target
-commit tested, `result` set to `passed` or `failed`, and a short factual `summary`.
-Only report checks run on a clean checkout of that revision. Skip the check if
-the tested revision is uncertain. Reporting is optional and never gates merges.
+For standalone resolution, run the project's required checks on the merged
+target. For both workflows, run each gate in a separate shell invocation
+and capture its exit status and selected cases. Check cleanup separately
+with `git worktree list`.
 
 ## Summary Report
 
@@ -341,8 +327,8 @@ git branch --list 'feat/*'  # Should be empty for merged branches
 # Verify the target checkout is clean
 git status
 
-# Verify final tests pass
-npm test && npm run lint && npm run build
+# Confirm the final verification report covers this revision
+git rev-parse HEAD
 ```
 
 ## Safety Notes

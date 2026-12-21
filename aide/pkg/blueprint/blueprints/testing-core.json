@@ -1,0 +1,31 @@
+{
+  "schema_version": 2,
+  "name": "testing-core",
+  "display_name": "Testing fundamentals",
+  "description": "An independent example can catch a mistaken assumption shared by the test and implementation.",
+  "version": "0.1.0",
+  "tags": [
+    "testing"
+  ],
+  "includes": [],
+  "default_applicability": {
+    "kind": "project"
+  },
+  "decisions": [
+    {
+      "topic": "testing-expectations",
+      "decision": "Derive expected outcomes from the requirement or a known example. Include a case that distinguishes a plausible incorrect result.",
+      "rationale": "An independent example can catch a mistaken assumption shared by the test and implementation."
+    },
+    {
+      "topic": "testing-lifecycle",
+      "decision": "When testing a state transition, trace the production caller through setup, mutation and cleanup. Exercise the same sequence in the fixture, including updates to related state. Check the fixture against that sequence before attributing a failure to the product.",
+      "rationale": "A partial fixture can produce a failure that users never encounter."
+    },
+    {
+      "topic": "testing-evidence",
+      "decision": "For each verification command, check the runner exit status and selected cases. Report the checks run, failures, retries and outstanding work. Classify setup failures and empty selections separately.",
+      "rationale": "A successful retry or empty selection can hide missing evidence."
+    }
+  ]
+}

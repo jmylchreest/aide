@@ -234,3 +234,21 @@ describe("bundled memory skills", () => {
     expect(matches("Remove this obsolete memory.")).toContain("forget");
   });
 });
+
+describe("bundled testing skills", () => {
+  const bundled = discoverSkills(process.cwd(), process.cwd());
+  it.each([
+    ["plan tests for task claims", "testing-plan"],
+    ["audit the test suite", "test-audit"],
+    ["write a journey test", "test-journey"],
+    ["write tests for task claims", "test"],
+    ["verify the implementation", "verify"],
+    ["implement the feature", "implement"],
+    ["design the feature", "design"],
+    ["parallel agents", "swarm"],
+  ])("routes %s to %s", (prompt, skill) => {
+    for (const platform of ["claude-code", "opencode"] as const) {
+      expect(matchSkills(prompt, bundled, 1, platform)[0]?.name).toBe(skill);
+    }
+  });
+});

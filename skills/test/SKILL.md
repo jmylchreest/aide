@@ -1,6 +1,6 @@
 ---
 name: test
-description: Write and run tests for code
+description: Plan, write or run focused tests for existing behaviour or a story TEST stage
 triggers:
   - "write tests"
   - "add tests"
@@ -8,251 +8,27 @@ triggers:
   - "run tests"
 ---
 
-# Test Mode
+# Test the requested behaviour
 
-Write comprehensive tests and run test suites.
+Read the request, applicable decisions, supplied testing plan and nearest examples. Keep the requested scope. Reuse the story and case IDs, expected outcomes and required checks. For a small change, one sentence linking the risk to an observable result is enough.
 
-## Prerequisites
+## Match stateful fixtures to production
 
-Before starting:
+For changes that span state transitions, trace the production caller before copying a nearby test. Follow the operation through its writes, related state cleanup and notifications. Exercise that entry point directly when practical. When modelling it at a lower level, reproduce the complete sequence in order.
 
-- Identify the code to be tested (function, module, feature)
-- Understand the testing framework used in the project
+In a plan, name the production path to check. When only an excerpt is available, make confirming the caller and its side effects the first implementation step. Keep that part of the fixture provisional.
 
-## Workflow
+Assert the expected state independently at each transition. Two paths can agree while reading the same stale state. Before reporting a product defect, compare the fixture with the production sequence and rerun with any missing steps restored. Report unresolved differences as limits on diagnosis.
 
-### Step 1: Check Project Testing Decisions
+## Choose the job
 
-Use the `mcp__plugin_aide_aide__decision_get` tool with topic `testing` to check for testing framework decisions.
+- **Plan only.** Describe the smallest check that distinguishes correct behaviour from a plausible defect. Name the public entry point, setup, action and independent expected result. For stateful behaviour, include later transitions, stale state and unaffected data. Label proposed tests as future work. End with the plan.
+- **Run only.** Run the requested checks against the supplied files. Preserve the workspace. Explain the earliest failure, what ran and what remains unknown.
+- **Existing behaviour or work inherited mid-change.** Capture the current public result before editing. Add focused regression or boundary assertions through the nearest real entry point. An initial pass is valid characterisation. For a reported defect, derive the expected result from the contract and try to reproduce the discrepancy first.
+- **New story under TDD.** Express each new acceptance criterion as a runnable check before production edits. Observe the intended assertion fail against the starting implementation. Check selection, inputs and expectations if it passes. Hand an already satisfied requirement back for review. Keep TEST separate from DEV unless assigned both.
 
-Common frameworks by language:
+## Establish the evidence
 
-- **TypeScript/JavaScript:** Vitest, Jest, Mocha
-- **Go:** built-in `go test`
-- **Python:** pytest, unittest
+Use the repository's runner, working directory and actual selectors. Confirm them from local files before proposing a command. Mark the invocation pending when evidence is missing. Follow existing test conventions, isolate mutable state and clean up owned resources. Preserve previous expectations, runner and production behaviour during TEST.
 
-### Step 2: Discover Existing Test Patterns
-
-Use `Glob` to find test files:
-
-- Pattern: `**/*.test.ts`, `**/*.spec.ts` (TypeScript)
-- Pattern: `**/*_test.go` (Go)
-- Pattern: `**/test_*.py`, `**/*_test.py` (Python)
-
-Use **Grep** to find test patterns in existing test files:
-
-- `Grep pattern="describe\(" include="*.test.*"` — find test suites
-- `Grep pattern="it\(|test\(" include="*.test.*"` — find test cases
-
-Read an existing test file to understand:
-
-- Import patterns
-- Setup/teardown patterns
-- Mocking approach
-- Assertion style
-
-### Step 3: Analyze Target Code
-
-Use `mcp__plugin_aide_aide__code_symbols` with the target file path to get function signatures.
-Use `mcp__plugin_aide_aide__code_search` to find related types.
-
-Identify:
-
-- Input parameters and types
-- Return type
-- Side effects
-- Dependencies to mock
-- Edge cases
-
-### Step 4: Write Tests
-
-Follow the project's testing conventions. Cover these scenarios:
-
-**Test Categories:**
-
-1. **Happy path** - Normal, expected inputs
-2. **Edge cases** - Empty, null, boundary values
-3. **Error cases** - Invalid inputs, expected failures
-4. **Async behavior** - If applicable
-
-**Naming convention:**
-
-- Descriptive names that explain what is being tested
-- Format: "should [expected behavior] when [condition]"
-
-### Step 5: Run Tests
-
-```bash
-# TypeScript/JavaScript
-npm test                    # Run all tests
-npm test -- --grep "name"   # Run specific test
-npm run test:coverage       # Run with coverage
-
-# Go
-go test ./...               # Run all tests
-go test -v ./pkg/...        # Verbose output
-go test -cover ./...        # With coverage
-
-# Python
-pytest                      # Run all tests
-pytest -v                   # Verbose
-pytest --cov                # With coverage
-```
-
-### Step 6: Verify Coverage
-
-```bash
-# Check coverage report
-npm run test:coverage
-
-# Go
-go test -coverprofile=coverage.out ./...
-go tool cover -html=coverage.out
-```
-
-**Coverage targets:**
-
-- New code: aim for >80%
-- Critical paths: aim for >90%
-- Focus on meaningful tests, not just coverage numbers
-
-## Failure Handling
-
-| Failure            | Action                                                  |
-| ------------------ | ------------------------------------------------------- |
-| Test imports fail  | Check path aliases, ensure test config matches main     |
-| Mock not working   | Verify mock setup, check dependency injection           |
-| Async test timeout | Add proper await, increase timeout if needed            |
-| Flaky test         | Check for shared state, timing issues, or external deps |
-| Coverage too low   | Add edge case tests, error path tests                   |
-
-## Test Structure Templates
-
-### TypeScript/JavaScript (Vitest/Jest)
-
-```typescript
-import { describe, it, expect, beforeEach, vi } from "vitest";
-import { functionToTest } from "./module";
-
-describe("functionToTest", () => {
-  beforeEach(() => {
-    // Reset state before each test
-    vi.clearAllMocks();
-  });
-
-  it("should return expected result for valid input", () => {
-    const result = functionToTest("valid input");
-    expect(result).toBe("expected output");
-  });
-
-  it("should handle empty input", () => {
-    const result = functionToTest("");
-    expect(result).toBe("");
-  });
-
-  it("should throw error for null input", () => {
-    expect(() => functionToTest(null)).toThrow("Input required");
-  });
-
-  it("should handle async operation", async () => {
-    const result = await functionToTest("async input");
-    expect(result).resolves.toBe("async output");
-  });
-});
-```
-
-### Go
-
-```go
-func TestFunctionName(t *testing.T) {
-    tests := []struct {
-        name    string
-        input   string
-        want    string
-        wantErr bool
-    }{
-        {"valid input", "input", "expected", false},
-        {"empty input", "", "", false},
-        {"invalid input", "bad", "", true},
-    }
-
-    for _, tt := range tests {
-        t.Run(tt.name, func(t *testing.T) {
-            got, err := FunctionName(tt.input)
-            if (err != nil) != tt.wantErr {
-                t.Errorf("error = %v, wantErr %v", err, tt.wantErr)
-                return
-            }
-            if got != tt.want {
-                t.Errorf("got = %v, want %v", got, tt.want)
-            }
-        })
-    }
-}
-```
-
-### Python
-
-```python
-import pytest
-from module import function_to_test
-
-class TestFunctionToTest:
-    def test_valid_input(self):
-        assert function_to_test("input") == "expected"
-
-    def test_empty_input(self):
-        assert function_to_test("") == ""
-
-    def test_invalid_input_raises(self):
-        with pytest.raises(ValueError):
-            function_to_test(None)
-
-    @pytest.fixture
-    def mock_dependency(self, mocker):
-        return mocker.patch("module.dependency")
-```
-
-## MCP Tools
-
-- `mcp__plugin_aide_aide__code_search` - Find existing tests, patterns, types
-- `mcp__plugin_aide_aide__code_symbols` - Understand function signatures to test
-- `mcp__plugin_aide_aide__decision_get` - Check testing framework decisions
-
-## Verification Criteria
-
-Before completing:
-
-- [ ] All new tests pass
-- [ ] Existing tests still pass
-- [ ] Coverage meets project standards
-- [ ] Tests are deterministic (not flaky)
-- [ ] Tests follow project conventions
-
-## Output Format
-
-```markdown
-## Tests Added
-
-### Files
-
-- `path/to/file.test.ts` - 5 tests for UserService
-
-### Test Cases
-
-1. should create user with valid data
-2. should reject duplicate email
-3. should hash password before saving
-4. should handle empty name
-5. should validate email format
-
-### Coverage
-
-- New code: 92%
-- Total project: 84%
-
-### Verification
-
-- All tests: PASS
-- No flaky tests observed
-```
+Check that the intended assertions ran. Distinguish setup errors, skipped checks and zero matches from behaviour failures. A runner that stops early leaves later cases unobserved. Report the blocker and next step. For executed work, give the command, scope, observed result and remaining gaps. Pass changed test paths and per-case evidence to DEV when assigned. Keep decisions local to the task.

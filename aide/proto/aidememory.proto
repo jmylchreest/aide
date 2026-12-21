@@ -375,7 +375,12 @@ service TaskService {
   rpc Create(TaskCreateRequest) returns (TaskCreateResponse);
   rpc Get(TaskGetRequest) returns (TaskGetResponse);
   rpc List(TaskListRequest) returns (TaskListResponse);
+  rpc Handoff(TaskHandoffRequest) returns (TaskClaimResponse);
   rpc Claim(TaskClaimRequest) returns (TaskClaimResponse);
+  // A separate method prevents legacy clients or servers from silently losing the receipt.
+  rpc ClaimWithToken(TaskClaimRequest) returns (TaskClaimResponse);
+  // Distinct method prevents an older daemon from ignoring the proof.
+  rpc CompleteClaim(TaskCompleteRequest) returns (TaskCompleteResponse);
   rpc Complete(TaskCompleteRequest) returns (TaskCompleteResponse);
   rpc Update(TaskUpdateRequest) returns (TaskUpdateResponse);
   rpc Delete(TaskDeleteRequest) returns (TaskDeleteResponse);
@@ -394,6 +399,9 @@ message Task {
   google.protobuf.Timestamp claimed_at = 9;
   google.protobuf.Timestamp completed_at = 10;
   string parent_session_id = 11;  // Orchestrator session for swarm filtering
+  string attempt = 12;
+  string revision = 13;
+  string target = 14;
 }
 
 message TaskCreateRequest {
@@ -434,11 +442,13 @@ message TaskClaimResponse {
   Task task = 1;
   bool success = 2;
   string error = 3;
+  string claim_token = 4;  // Private, only on a successful claim
 }
 
 message TaskCompleteRequest {
   string task_id = 1;
   string result = 2;
+  string claim_token = 3;
 }
 
 message TaskCompleteResponse {
@@ -1553,4 +1563,15 @@ message AuditSecretsRequest {}
 message AuditSecretsResponse {
   uint64 scanned = 1;
   repeated string issues = 2;
+}
+
+// A separate method makes old daemons reject guarded claims.
+message TaskHandoffRequest {
+  string task_id = 1;
+  string agent_id = 2;
+  string parent_session_id = 3;
+  string attempt = 4;
+  string revision = 5;
+  string worktree = 6;
+  bool release = 7;
 }

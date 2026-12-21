@@ -1061,36 +1061,48 @@ func (s *taskServiceImpl) List(ctx context.Context, req *TaskListRequest) (*Task
 	}, nil
 }
 
-func (s *taskServiceImpl) Claim(ctx context.Context, req *TaskClaimRequest) (*TaskClaimResponse, error) {
-	task, err := s.store.ClaimTask(req.TaskId, req.AgentId)
+func (s *taskServiceImpl) Handoff(_ context.Context, req *TaskHandoffRequest) (*TaskClaimResponse, error) {
+	task, err := s.store.HandoffTask(memory.TaskHandoff{
+		TaskID:          req.TaskId,
+		AgentID:         req.AgentId,
+		ParentSessionID: req.ParentSessionId,
+		Attempt:         req.Attempt,
+		Revision:        req.Revision,
+		Worktree:        req.Worktree,
+		Release:         req.Release,
+	})
 	if err != nil {
-		return &TaskClaimResponse{
-			Success: false,
-			Error:   err.Error(),
-		}, nil
+		return &TaskClaimResponse{Error: err.Error()}, nil
 	}
+	return s.claimResponse(task), nil
+}
 
-	// Update worktree if provided and persist
-	if req.Worktree != "" {
-		task.Worktree = req.Worktree
-		if err := s.store.UpdateTask(task); err != nil {
-			return &TaskClaimResponse{
-				Success: false,
-				Error:   "claimed but failed to set worktree: " + err.Error(),
-			}, nil
-		}
+func (s *taskServiceImpl) Claim(context.Context, *TaskClaimRequest) (*TaskClaimResponse, error) {
+	return nil, status.Error(codes.FailedPrecondition, "upgrade the AIDE worker to claim tasks with a completion token")
+}
+
+func (s *taskServiceImpl) ClaimWithToken(ctx context.Context, req *TaskClaimRequest) (*TaskClaimResponse, error) {
+	task, err := s.store.ClaimTaskInWorktree(req.TaskId, req.AgentId, req.Worktree)
+	if err != nil {
+		return &TaskClaimResponse{Error: err.Error()}, nil
 	}
+	return s.claimResponse(task), nil
+}
 
-	s.publishTask(task)
-
-	return &TaskClaimResponse{
-		Task:    taskToProto(task),
-		Success: true,
-	}, nil
+func (s *taskServiceImpl) claimResponse(task *memory.Task) *TaskClaimResponse {
+	// The event bus is shared with observers. Only the RPC caller gets proof.
+	public := *task
+	public.ClaimToken = ""
+	s.publishTask(&public)
+	return &TaskClaimResponse{Task: taskToProto(&public), Success: true, ClaimToken: task.ClaimToken}
 }
 
 func (s *taskServiceImpl) Complete(ctx context.Context, req *TaskCompleteRequest) (*TaskCompleteResponse, error) {
-	if err := s.store.CompleteTask(req.TaskId, req.Result); err != nil {
+	return s.CompleteClaim(ctx, req)
+}
+
+func (s *taskServiceImpl) CompleteClaim(_ context.Context, req *TaskCompleteRequest) (*TaskCompleteResponse, error) {
+	if err := s.store.CompleteClaim(req.TaskId, req.Result, req.ClaimToken); err != nil {
 		return nil, fmt.Errorf("complete task: %w", err)
 	}
 
@@ -3018,6 +3030,9 @@ func taskToProto(t *memory.Task) *Task {
 		Worktree:        t.Worktree,
 		Result:          t.Result,
 		ParentSessionId: t.ParentSessionID,
+		Attempt:         t.Attempt,
+		Revision:        t.Revision,
+		Target:          t.Target,
 		CreatedAt:       timestamppb.New(t.CreatedAt),
 		ClaimedAt:       timestamppb.New(t.ClaimedAt),
 		CompletedAt:     timestamppb.New(t.CompletedAt),

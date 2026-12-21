@@ -30,6 +30,21 @@ A blueprint is a JSON file containing a list of decisions with topic, rationale,
 4. Skips user-set decisions; upgrades blueprint-set decisions if the version is newer and content changed
 5. Sets `decided_by: "blueprint:<name>@<version>"` for provenance tracking
 
+## Testing
+
+AIDE shares three project decisions from `testing-core` in this repository. Other projects can choose them with `aide blueprint import testing-core`. They cover independent expectations, production lifecycle fidelity and verification evidence.
+
+Choose an extension explicitly with `aide blueprint import NAME`. Each includes `testing-core`.
+
+| Name | When to use it |
+| --- | --- |
+| `testing-characterisation` | Preserve observed behavior through a refactor. |
+| `testing-tdd` | Demonstrate the intended failure before adding new behavior. |
+| `testing-journeys` | Check observable effects across a workflow. |
+| `testing-tla-plus` | Explore competing task claims with an optional bounded model. Run real store contention tests with `go test -race` independently. |
+
+Importing the model guidance installs no tools. Java and TLC are only relevant when you choose to run TLC.
+
 ## Auto-Detection
 
 `aide blueprint import --detect` scans your project and imports matching blueprints automatically. Detection is powered by the same [project marker index](./grammar.md#project-marker-index) used by the grammar/pack system.

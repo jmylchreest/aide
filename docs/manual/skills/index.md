@@ -29,9 +29,9 @@ Skills fall into several categories:
 
 | Category        | Skills                                             | Purpose                                      |
 | --------------- | -------------------------------------------------- | -------------------------------------------- |
-| **Planning**    | plan-swarm, decide, design                         | Decompose work, make decisions, create specs |
-| **Development** | test, implement, build-fix                         | TDD, implementation, fixing build issues     |
-| **Quality**     | verify, review, patterns, assess-findings, semgrep | QA, code review, static analysis, security   |
+| **Planning**    | plan-swarm, decide, design, testing-plan                         | Decompose work, make decisions, create specs |
+| **Development** | test, test-journey, implement, build-fix                         | TDD, implementation, fixing build issues     |
+| **Quality**     | verify, test-audit, review, patterns, assess-findings, semgrep | QA, code review, static analysis, security   |
 | **Operations**  | swarm, autopilot, debug, perf                      | Parallel execution, persistence, debugging   |
 | **Knowledge**   | memorise, recall, forget                           | Memory management                            |
 | **Code**        | code-search, survey, git, worktree-resolve         | Code navigation, codebase survey, git ops    |
@@ -60,6 +60,6 @@ Skills are **automatically reloaded** when files change. Edit a skill file and i
 ## Next Steps
 
 - [Built-in Skills](./built-in.md)\
-  Full reference of all 26 built-in skills
+  Full reference of all 29 built-in skills
 - [Custom Skills](./custom.md)\
   Create your own project-specific skills

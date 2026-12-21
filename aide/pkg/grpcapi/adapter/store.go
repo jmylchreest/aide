@@ -533,30 +533,70 @@ func (g *StoreAdapter) ListTasks(status memory.TaskStatus) ([]*memory.Task, erro
 	return ProtoToTasks(resp.Tasks), nil
 }
 
-func (g *StoreAdapter) ClaimTask(taskID, agentID string) (*memory.Task, error) {
+func (g *StoreAdapter) HandoffTask(h memory.TaskHandoff) (*memory.Task, error) {
 	ctx, cancel := g.rpcCtx()
 	defer cancel()
-	resp, err := g.client.Task.Claim(ctx, &grpcapi.TaskClaimRequest{
-		TaskId:  taskID,
-		AgentId: agentID,
+	resp, err := g.client.Task.Handoff(ctx, &grpcapi.TaskHandoffRequest{
+		TaskId:          h.TaskID,
+		AgentId:         h.AgentID,
+		ParentSessionId: h.ParentSessionID,
+		Attempt:         h.Attempt,
+		Revision:        h.Revision,
+		Worktree:        h.Worktree,
+		Release:         h.Release,
 	})
 	if err != nil {
-		return nil, err
+		return nil, taskProtocolError(err)
 	}
 	if !resp.Success {
 		return nil, fmt.Errorf("%s", resp.Error)
 	}
-	return ProtoToTask(resp.Task), nil
+	return claimedTask(resp)
+}
+
+func claimedTask(resp *grpcapi.TaskClaimResponse) (*memory.Task, error) {
+	task := ProtoToTask(resp.Task)
+	if task == nil || (task.Status == memory.TaskStatusClaimed && resp.ClaimToken == "") {
+		return nil, fmt.Errorf("missing claim receipt, check the AIDE daemon version and task status")
+	}
+	task.ClaimToken = resp.ClaimToken
+	return task, nil
+}
+
+func (g *StoreAdapter) ClaimTask(taskID, agentID string) (*memory.Task, error) {
+	return g.ClaimTaskInWorktree(taskID, agentID, "")
+}
+
+func (g *StoreAdapter) ClaimTaskInWorktree(taskID, agentID, worktree string) (*memory.Task, error) {
+	ctx, cancel := g.rpcCtx()
+	defer cancel()
+	resp, err := g.client.Task.ClaimWithToken(ctx, &grpcapi.TaskClaimRequest{
+		TaskId:   taskID,
+		AgentId:  agentID,
+		Worktree: worktree,
+	})
+	if err != nil {
+		return nil, taskProtocolError(err)
+	}
+	if !resp.Success {
+		return nil, fmt.Errorf("%s", resp.Error)
+	}
+	return claimedTask(resp)
 }
 
 func (g *StoreAdapter) CompleteTask(taskID, result string) error {
+	return g.CompleteClaim(taskID, result, "")
+}
+
+func (g *StoreAdapter) CompleteClaim(taskID, result, token string) error {
 	ctx, cancel := g.rpcCtx()
 	defer cancel()
-	_, err := g.client.Task.Complete(ctx, &grpcapi.TaskCompleteRequest{
-		TaskId: taskID,
-		Result: result,
+	_, err := g.client.Task.CompleteClaim(ctx, &grpcapi.TaskCompleteRequest{
+		TaskId:     taskID,
+		Result:     result,
+		ClaimToken: token,
 	})
-	return err
+	return taskProtocolError(err)
 }
 
 func (g *StoreAdapter) UpdateTask(t *memory.Task) error {
@@ -865,3 +905,11 @@ func (g *StoreAdapter) PruneCompletedTasks(maxAge time.Duration) (int, error) {
 func (g *StoreAdapter) Emit(e *observe.Event) { _ = g.AddObserveEvent(e) }
 
 func decisionPrecedence(n int) *int32 { p := int32(n); return &p }
+
+// Never retry a token-aware operation using a legacy mutating RPC.
+func taskProtocolError(err error) error {
+	if status.Code(err) == codes.Unimplemented {
+		return fmt.Errorf("upgrade and restart the AIDE daemon for claim token support: %w", err)
+	}
+	return err
+}
