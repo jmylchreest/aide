@@ -43,10 +43,12 @@ Each story agent executes these stages in order:
 | Stage      | Skill             | Purpose                                         |
 | ---------- | ----------------- | ----------------------------------------------- |
 | **DESIGN** | `/aide:design`    | Technical spec, interfaces, acceptance criteria |
-| **TEST**   | `/aide:test`      | Write failing tests (TDD)                       |
+| **TEST**   | `/aide:test`      | Show a failing new case or capture a baseline                       |
 | **DEV**    | `/aide:implement` | Make tests pass                                 |
-| **VERIFY** | `/aide:verify`    | Full QA validation                              |
+| **VERIFY** | `/aide:verify`    | Check case selection, results and gaps                              |
 | **DOCS**   | `/aide:docs`      | Update documentation                            |
+
+Each worker keeps its winning claim token private and supplies it when completing that stage. Before dispatching dependants, verify the merged batch and bind the entry task to the passing attempt and revision. Follow the [upgrade and handoff procedure](../reference/cli.md#completion-and-retries) when changing daemon or worker versions.
 
 Agents send `status` messages at each stage transition, making progress visible to the orchestrator and other agents.
 

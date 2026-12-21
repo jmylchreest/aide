@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "name": "testing-characterisation",
+  "display_name": "Characterisation testing",
+  "description": "The baseline identifies what an existing caller relies on.",
+  "version": "0.1.0",
+  "tags": [
+    "testing"
+  ],
+  "includes": [
+    "testing-core"
+  ],
+  "default_applicability": "Existing behaviour selected for preservation",
+  "decisions": [
+    {
+      "topic": "testing-baseline-behaviour",
+      "decision": "Before changing an existing behaviour selected for preservation, run a representative example and capture its observable result. Repeat it after the change. Label known defects separately from compatibility requirements.",
+      "rationale": "The baseline identifies what an existing caller relies on."
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "schema_version": 2,
+  "name": "testing-tla-plus",
+  "display_name": "Optional TLA+ checks for task claims",
+  "description": "Explore competing claims alongside a real store contention test.",
+  "version": "0.2.0",
+  "tags": ["testing"],
+  "includes": ["testing-core"],
+  "default_applicability": "Competing claims on one pending AIDE task",
+  "decisions": [
+    {
+      "topic": "testing-model-scope",
+      "decision": "For competing task claims, include a real Bolt store contention test under Go’s race detector (`go test -race`) in every verification plan. Run that test during verification independently of model checking. Offer a bounded TLA+ check as an option. Name the actors, action boundaries, assumptions and safety invariants. Track successful callers independently from the stored owner.",
+      "rationale": "A single owner field can hide an earlier successful response."
+    },
+    {
+      "topic": "testing-model-evidence",
+      "decision": "When using TLA+, map each action to the implementation. Record checker version, bounds, completed exploration and a reachable success. Check a deliberately broken variant and replay its counterexample in a store test. Report missing tools and incomplete runs separately.",
+      "rationale": "A reproducible trace connects the model to implementation evidence."
+    }
+  ]
+}

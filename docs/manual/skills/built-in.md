@@ -1,6 +1,6 @@
 # Built-in Skills
 
-AIDE ships with 26 built-in skills covering the full development lifecycle. Each skill is a markdown file that injects structured instructions when triggered.
+AIDE ships with 29 built-in skills covering the full development lifecycle. Each skill is a markdown file that injects structured instructions when triggered.
 
 ## Planning & Design
 
@@ -33,9 +33,21 @@ Technical spec with interfaces, decisions, and acceptance criteria.
 
 ## Development
 
+### testing-plan
+
+Ask “plan tests for task claims” for a read-only plan. Carry forward case IDs, independent expected results and commands. Design includes a short testing section for changes that already have a design brief.
+
+### test-audit
+
+Ask “audit the test suite” to identify missing cases, weak assertions and unreliable evidence. The audit returns prioritised findings in chat. Request repairs separately.
+
+### test-journey
+
+Ask “write a journey test” for one workflow across real boundaries. Specify the actor, starting state and observable result. Ask for a proposal to keep the work read-only.
+
 ### test
 
-Creates a test suite with coverage verification following TDD principles.
+Capture current behavior for inherited code or demonstrate a failing case for new behavior. Match the production lifecycle.
 
 |              |                                                      |
 | ------------ | ---------------------------------------------------- |
@@ -44,12 +56,12 @@ Creates a test suite with coverage verification following TDD principles.
 
 ### implement
 
-Implements the code needed to make failing tests pass.
+Implement the contract and check mutable results against independent expectations.
 
 |              |                                                                                        |
 | ------------ | -------------------------------------------------------------------------------------- |
 | **Triggers** | `implement this`, `implement the`, `make tests pass`, `dev stage`, `development stage` |
-| **Use when** | You have failing tests and need to write the implementation                            |
+| **Use when** | Implementing a change or taking a tested story through DEV                            |
 
 ### build-fix
 
@@ -64,7 +76,7 @@ Iteratively fixes build, lint, and type errors until the build is clean.
 
 ### verify
 
-Runs tests, lint and type checks, then checks for debug artifacts.
+Check which cases ran, capture exit statuses and report failures, retries and outstanding checks.
 
 |              |                                                                                     |
 | ------------ | ----------------------------------------------------------------------------------- |

@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "name": "testing-tdd",
+  "display_name": "Test-driven development",
+  "description": "The initial failure demonstrates that the example detects the missing behaviour.",
+  "version": "0.1.0",
+  "tags": [
+    "testing"
+  ],
+  "includes": [
+    "testing-core"
+  ],
+  "default_applicability": "New behaviour selected for test-driven development",
+  "decisions": [
+    {
+      "topic": "testing-tdd-cycle",
+      "decision": "For new behaviour under TDD, run an example against the starting implementation and observe the intended failure. Implement the smallest change that passes, then refactor and rerun. Investigate an initial pass by checking test selection, assertions and existing behaviour.",
+      "rationale": "The initial failure demonstrates that the example detects the missing behaviour."
+    }
+  ]
+}

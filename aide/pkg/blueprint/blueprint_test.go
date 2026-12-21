@@ -566,3 +566,17 @@ func TestLanguageBlueprintsAreOrdinary(t *testing.T) {
 		}
 	}
 }
+
+func TestTestingBlueprintsIncludeOnlyCore(t *testing.T) {
+	for _, name := range []string{"testing-characterisation", "testing-tdd", "testing-journeys", "testing-tla-plus"} {
+		t.Run(name, func(t *testing.T) {
+			profiles, err := ResolveWithIncludes(name, "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(profiles) != 2 || profiles[0].Name != "testing-core" || profiles[1].Name != name {
+				t.Fatalf("expected testing-core followed by %s, got %v", name, profiles)
+			}
+		})
+	}
+}

@@ -1,0 +1,26 @@
+{
+  "schema_version": 2,
+  "name": "testing-journeys",
+  "display_name": "Journey testing",
+  "description": "A single success response can conceal a missing state change.",
+  "version": "0.1.0",
+  "tags": [
+    "testing"
+  ],
+  "includes": [
+    "testing-core"
+  ],
+  "default_applicability": "End-to-end user and service workflows",
+  "decisions": [
+    {
+      "topic": "testing-critical-journeys",
+      "decision": "For a critical journey, define the actor, starting state and visible outcome. Exercise the real local interfaces and check both successful and failed paths at independent observation points.",
+      "rationale": "A single success response can conceal a missing state change."
+    },
+    {
+      "topic": "testing-journey-isolation",
+      "decision": "Give each journey its own data and resources. Wait for observable readiness, verify recovery and release resources on every exit.",
+      "rationale": "Independent state keeps the result stable across runs and execution orders."
+    }
+  ]
+}

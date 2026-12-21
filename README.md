@@ -46,7 +46,7 @@ Install pins the exact version in `opencode.json`; re-run it with `@latest` to u
 | **Code Index**      | Fast symbol search, call graphs, and references via tree-sitter                  |
 | **Static Analysis** | Detects complexity, coupling, secrets, and code duplication                      |
 | **Survey**          | Maps codebase structure: modules, entry points, tech stack, churn hotspots       |
-| **Skills**          | 26 built-in workflows triggered by natural language                              |
+| **Skills**          | 29 built-in workflows triggered by natural language                              |
 | **Swarm**           | Parallel agents with full SDLC pipelines (design, test, implement, verify, docs) |
 | **MCP tools**       | Search, record and inspect project context from your assistant                   |
 
@@ -112,9 +112,12 @@ Skills are markdown workflows triggered by keywords. Type naturally — trigger 
 | **decide**           | `help me decide on auth strategy`       | Structured decision interview, records choices         |
 | **design**           | `design the auth system`                | Technical spec with interfaces and acceptance criteria |
 | **survey**           | `survey this codebase`                  | Maps modules, tech stack, entry points, and churn      |
-| **test**             | `write tests for auth`                  | Test suite with coverage verification                  |
-| **implement**        | `implement the feature`                 | TDD — make failing tests pass                          |
-| **verify**           | `verify the implementation`             | Full QA: tests, lint, types, build, debug artifacts    |
+| **testing-plan** | `plan tests for auth` | Read-only cases and runnable checks |
+| **test-audit** | `audit the test suite` | Find gaps and weak assertions |
+| **test-journey** | `write a journey test` | Check a workflow across real boundaries |
+| **test**             | `write tests for auth`                  | Test new or inherited behavior                  |
+| **implement**        | `implement the feature`                 | Implement against independent expectations                          |
+| **verify**           | `verify the implementation`             | Check selected cases, outcomes and gaps    |
 | **docs**             | `update the documentation`              | Updates docs to match implementation                   |
 | **autopilot**        | `autopilot fix all failing tests`       | Persistent — won't stop until verified complete        |
 | **build-fix**        | `fix the build errors`                  | Iteratively fixes build/lint/type errors               |

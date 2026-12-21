@@ -14,7 +14,7 @@ triggers:
 
 # Design Mode
 
-Output a technical design specification that downstream SDLC stages can consume.
+For a full design, produce a specification that downstream stages can use. For a plan-only request, return just the short testing plan in chat and stop. Keep planning read-only, including test execution, decisions and memory. Respect the requested scope when a supplied story describes future implementation work.
 
 ## Purpose
 
@@ -85,7 +85,7 @@ Request → Controller → Service → Repository → Database
 
 ### Step 5: Record Key Decisions
 
-Store architectural decisions for future reference:
+Explain architectural choices in the design. Persist only decisions explicitly adopted by the user. Keep task-specific testing choices in the plan. For an authorised write:
 
 ```bash
 ./.aide/bin/aide decision set "<feature>-storage" "PostgreSQL with JSONB for metadata" \
@@ -118,7 +118,25 @@ List specific, testable criteria for the TEST stage:
 - [ ] User name can be updated
 ```
 
-## Required Output Format
+### Step 7: Plan verification
+
+Embed verification in the design. Use the acceptance cases as the plan for small changes and combine overlapping sections. Read effective scoped rules, nearby tests, scripts and CI. Resolve material conflicts before claiming readiness.
+
+Trace each mutation from its production caller through related writes and cleanup. Use that path in fixtures. When source is partial, name the missing evidence and the inspection needed before implementation.
+
+Keep each accepted ID verbatim on its original behaviour alone. Group its boundary examples together. Give each new behaviour a fresh, independent ID. Reserve accepted IDs exclusively for their cases, including in headings and prefixes. Explain proposed expectation changes separately.
+
+For a handoff to an implementer, end the plan with one instruction to report each case ID verbatim beside its observed result or pending status. Use the report when the test format has fixed fields.
+
+Use one line per behaviour with ID, starting expectation, action and observable result. Cite the requirement or independent example. Choose the smallest check that exposes a plausible wrong result. Share prerequisites, completion criteria and residual risk once. Mark execution pending.
+
+Give a runnable command only when local evidence confirms the exact working directory, runner, package path and selector. Label future tests as planned. With incomplete evidence, name the check, required flags and missing facts, and mark the invocation pending. Keep unconfirmed invocations at the check level.
+
+Reuse sufficient plans inline. Scale detail to risk. For a small change aim for 100 words, up to 180 for several risks. Fold optional checks into their relevant case. Keep required evidence intact.
+
+Preserve observed behaviour for coverage or refactors. An immediate pass can be valid. Reproduce defects before fixing them. Under TDD confirm the intended failure before implementation. Otherwise start with an acceptance example. Separate setup errors from behavioural failures.
+
+## Full Design Output Format
 
 ```markdown
 # Design: [Feature Name]
@@ -152,6 +170,10 @@ List specific, testable criteria for the TEST stage:
 - [ ] Criterion 2
 - [ ] Criterion 3
 
+## Testing Plan (merge into acceptance criteria for small changes)
+
+[Additional checks and limits from Step 7]
+
 ## Files to Create/Modify
 
 - `path/to/file.ts` - [purpose]
@@ -173,16 +195,12 @@ List specific, testable criteria for the TEST stage:
 
 1. List specific ambiguities
 2. State assumptions you're making
-3. Record assumptions: `./.aide/bin/aide memory add --category=decision --tags=project:<name>,session:${AIDE_SESSION_ID},source:inferred "Assumed X because Y"`
-4. Proceed with reasonable defaults
+3. Keep assumptions in the design. Ask when ambiguity changes acceptance.
+4. Proceed with reasonable defaults for the remaining work.
 
 ### Conflicting Patterns Found
 
-1. Document the conflicting patterns
-2. Choose one and record the decision:
-   ```bash
-   ./.aide/bin/aide decision set "<topic>" "<choice>" --rationale="<why this over alternatives>"
-   ```
+Document relevant patterns and their scopes. Explain the proposed resolution in the design. Seek a decision for material conflicts.
 
 ### Too Large / Too Vague
 
@@ -196,7 +214,7 @@ Before completing design:
 
 - [ ] Interfaces are defined with types
 - [ ] Data flow is documented
-- [ ] Key decisions are recorded in aide
+- [ ] Key choices and testing cases are recorded in the design
 - [ ] Acceptance criteria are testable
 - [ ] Files to modify are listed
 - [ ] Dependencies are identified
@@ -212,7 +230,7 @@ When storing memories from this skill (assumptions, decisions, discoveries), alw
 
 ## Completion
 
-When design is complete:
+When a full design is complete and its acceptance criteria are settled:
 
 1. Output the full design document
 2. Confirm: "Design complete. Ready for TEST stage."
