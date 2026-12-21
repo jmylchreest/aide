@@ -1,7 +1,4 @@
-/**
- * V1 event handling: user prompts come from `message.part.updated` text
- * parts, which carry no role. Assistant text must not be matched as a prompt.
- */
+/** Only chat.message may initiate prompt injection. */
 vi.mock("../lib/background-observability.js", () => ({ enqueueObservation: vi.fn(() => true) }));
 vi.mock("child_process", () => ({ execFileSync: vi.fn(() => "") }));
 vi.mock("../core/mcp-sync.js", () => ({ syncMcpServers: vi.fn() }));
@@ -11,7 +8,7 @@ vi.mock("../core/session-init.js", async (original) => ({
   loadConfig: () => ({}),
   cleanupStaleStateFiles: vi.fn(),
   resetHudState: vi.fn(),
-  runSessionInit: () => ({}),
+  runSessionInit: () => ({ static: { decisions: [], project: [], global: [] }, dynamic: { sessions: [] } }),
   initializeSession: (sessionId: string) => ({ sessionId, cwd: "/tmp", startedAt: "t" }),
   buildWelcomeContext: () => "<aide-welcome>WELCOME</aide-welcome>",
   getProjectName: () => "test",
@@ -43,9 +40,17 @@ async function session(text: string, role: "user" | "assistant") {
   await hooks.event!({
     event: { type: "message.part.updated", properties: { part: { id: "p1", type: "text", text, sessionID: sid, messageID: "m1" } } },
   });
+  const parts = [{ id: "p1", type: "text", text }];
+  if (role === "user") {
+    for (let i = 0; i < 2; i++) {
+      await hooks["chat.message"]!({ sessionID: sid }, { message: { id: "m1" }, parts });
+    }
+    expect(parts).toHaveLength(2);
+  }
   const out = { system: [] as string[] };
   await hooks["experimental.chat.system.transform"]!({ sessionID: sid, model: { providerID: "p", modelID: "m" } }, out);
-  return out.system.join("\n");
+  expect(out.system.join("")).not.toContain("SKILLBODY");
+  return parts.slice(1).map(p => p.text).join("");
 }
 
 describe("V1 prompt detection", () => {

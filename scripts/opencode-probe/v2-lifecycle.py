@@ -72,8 +72,17 @@ def main(opencode, aide):
             call("POST", route + "/prompt", {"text": "Hello from the first session."})
             call("POST", wait_route)
 
+            def set_rule(value):
+                subprocess.run([aide, "decision", "set", "probe-rule", value,
+                                "--rationale=exercise context refresh"], check=True)
+
+            set_rule("PROBE-INITIAL-RULE")
             other = call("POST", "/api/session", {"title": "Other Aide probe session"})["data"]["id"]
             call("POST", f"/api/session/{other}/prompt", {"text": "Please debug this failing build."})
+            call("POST", f"/api/experimental/session/{other}/wait")
+            set_rule("PROBE-UPDATED-RULE")
+            follow_up = "PROBE-FOLLOW-UP continue"
+            call("POST", f"/api/session/{other}/prompt", {"text": follow_up})
             call("POST", f"/api/experimental/session/{other}/wait")
             marker = "PROBE-CONTINUE the first session"
             call("POST", route + "/synthetic", {"text": marker})
@@ -84,6 +93,25 @@ def main(opencode, aide):
             def model_requests():
                 return [json.loads(line)["body"]["messages"] for line in requests.read_text().splitlines()]
 
+            matched = [
+                messages for messages in model_requests()
+                if any("Please debug this failing build." in str(m.get("content"))
+                       for m in messages if m["role"] == "user")
+            ]
+            assert matched and any(follow_up in str(m) for m in matched), "skill history lost"
+            system = [m for m in matched[0] if m["role"] == "system"]
+            assert "PROBE-INITIAL-RULE" not in str(system), "live decision leaked into system"
+            assert "PROBE-INITIAL-RULE" in str(matched[0]), "initial decision missing"
+            follow_up_messages = [m for m in matched[-1] if follow_up in str(m.get("content"))]
+            assert "PROBE-UPDATED-RULE" in str(follow_up_messages), "changed decision missing"
+            assert "PROBE-INITIAL-RULE" not in str(follow_up_messages), "stale decision repeated"
+            for messages in matched:
+                assert [m for m in messages if m["role"] == "system"] == system, "system prefix changed"
+                assert sum(str(m.get("content")).count("<aide-skills>")
+                           for m in messages if m["role"] == "user") == 1
+                assert all("<aide-skills>" not in str(m.get("content"))
+                           for m in messages if m["role"] == "system")
+
             continuation = [
                 messages for messages in model_requests()
                 if any(marker in str(message.get("content")) for message in messages)
@@ -91,7 +119,7 @@ def main(opencode, aide):
             assert continuation, "the first session did not resume"
             assert all(
                 "### debug" not in str(message.get("content"))
-                for messages in continuation for message in messages if message["role"] == "system"
+                for messages in continuation for message in messages if message["role"] in ("system", "user")
             ), "the first session inherited the second session's matched skill"
 
             attachment = project / "probe-attachment.txt"

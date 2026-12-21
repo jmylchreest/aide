@@ -80,6 +80,7 @@ async function main(): Promise<void> {
       const provenance = src && loomProvenance(src, index);
       return injectionBatchEvent({
         source: SOURCE,
+        delivery: { channel: "prompt", reason: SOURCE },
         subtype: record.kind,
         name: record.source_id,
         content: record.content,

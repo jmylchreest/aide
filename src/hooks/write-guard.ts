@@ -72,6 +72,7 @@ async function main(): Promise<void> {
         if (binary && result.message) {
           emitInjectionEvent(binary, cwd, {
             source: SOURCE,
+            delivery: { channel: "tool", reason: SOURCE },
             subtype: "guard",
             content: result.message,
             sessionId,

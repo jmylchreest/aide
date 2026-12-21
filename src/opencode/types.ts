@@ -191,6 +191,14 @@ export interface Hooks {
   /** Modify OpenCode config (register commands, etc.) */
   config?: (input: OpenCodeConfig) => Promise<void>;
 
+  "chat.message"?: (
+    input: { sessionID: string; messageID?: string },
+    output: {
+      message: { id: string };
+      parts: Array<{ type: string; id: string; text?: string; synthetic?: boolean; ignored?: boolean; messageID?: string; sessionID?: string }>;
+    },
+  ) => Promise<void>;
+
   /** Model request parameters identify the active agent, including on resume. */
   "chat.params"?: (input: { sessionID: string; agent: string }) => Promise<void>;
 

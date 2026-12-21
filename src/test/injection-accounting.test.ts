@@ -1,3 +1,4 @@
+import { PrefixMonitor } from "../core/injection.js";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("child_process", () => ({ execFileSync: vi.fn() }));
@@ -99,4 +100,19 @@ describe("prepared context accounting", () => {
     recordObserveEventsBatch("aide", "/project", [event]);
     expect(queued()).toMatchObject(event);
   });
+});
+
+it("locates a changed or removed system block without retaining caller mutations", () => {
+  const monitor = new PrefixMonitor();
+  const blocks = ["welcome", "skill"];
+  expect(monitor.observe(blocks).prefix_status).toBe("initial");
+  expect(monitor.observe(blocks).prefix_status).toBe("stable");
+  blocks.pop();
+  expect(monitor.observe(blocks)).toEqual({ prefix_status: "changed", first_changed_block: "1" });
+  expect(monitor.observe([]).first_changed_block).toBe("0");
+  const event = injectionBatchEvent({
+    source: "skill-injector", subtype: "skill", content: "x",
+    delivery: { channel: "prompt", reason: "match" },
+  });
+  expect(event.attrs).toMatchObject({ injection_channel: "prompt", injection_reason: "match" });
 });

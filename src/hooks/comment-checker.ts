@@ -91,6 +91,7 @@ async function main(): Promise<void> {
         if (binary && result.warning) {
           emitInjectionEvent(binary, cwd, {
             source: SOURCE,
+            delivery: { channel: "tool", reason: SOURCE },
             subtype: "guard",
             content: result.warning,
             sessionId,

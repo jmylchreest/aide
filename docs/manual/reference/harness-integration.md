@@ -4,6 +4,14 @@ AIDE translates host events at the adapter boundary. This register covers the ho
 
 The current register is based on [AIDE main at `e640d08`](https://github.com/jmylchreest/aide/tree/e640d08). Both OpenCode adapters are on main. The Loom section describes extensions under development in issue #140.
 
+## Context delivery and cache diagnostics
+
+Use `planSkillInjection` in `src/core/skill-injection.ts` for automatic matches. Claude Code and Codex return its output through `UserPromptSubmit`. OpenCode persists it with the triggering message. Deliver tool advice with the matching result. Keep session-wide system text stable until compaction.
+
+OpenCode reads the current decisions, memories and guidance once per submitted prompt. Its Loom hash covers only part of this data. The first prompt in each window establishes the current set. Subsequent prompts replace or remove individual records by ID. The adapter advances the snapshot after appending the update. Earlier versions remain in stored conversation history. OpenCode claims dependency warnings when it can append them to a successful text result. A retry or the next prompt can deliver pending warnings after an error, missing callback or non-text result.
+
+Inspect `injection_channel` and `injection_reason` on prepared context events alongside `payload_bytes` and `content_boundary`. OpenCode reports `prefix_status` for AIDE system blocks and a zero-based `first_changed_block` when they change. Compare these with provider usage separately. The adapter sees only its own blocks, and the host may add or transform other content.
+
 ## How events flow
 
 ```mermaid
@@ -93,14 +101,14 @@ The [OpenCode V1 adapter](https://github.com/jmylchreest/aide/blob/e640d08/src/o
 | event [`session.compacted`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L483) | `compacted` | Use the session ID to confirm that compaction completed. |
 | event [`session.idle`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L476) | `persistenceReason`, `sessionStopped` | Re-prompt an idle session when persistence requires it, then queue the session summary and reflection. |
 | event [`session.deleted`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L577) | `sessionEnded` | Use the session ID to clean up tracked session state. |
-| event [`message.updated`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L146) | `onEvent` | Remember assistant message IDs so their streamed text cannot trigger user-prompt skill matching. |
-| event [`message.part.updated`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L407) | `openCodeUsageEvent`, `userPrompt` | Read `properties.part` and its session/message identity. Observe usage and match skills where applicable. |
+| [`chat.message`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L234) | `userPrompt` | Match the submitted user text once and append context as a synthetic part. |
+| event [`message.part.updated`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/js/src/gen/types.gen.ts#L407) | `openCodeUsageEvent` | Observe usage from streamed parts. |
 | [`tool.execute.before`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L266) | `toolBefore` | Use tool name, call ID, session ID, and arguments for policy and tracking. |
 | [`tool.execute.after`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L274) | `toolAfter` | Use the completed tool's identity and output for observation and supported output adjustments. |
 | [`permission.ask`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L261) | `permission` | Check host permission requests against AIDE's agent-role policy. |
 | [`shell.env`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L270) | `shellEnv` | Add the AIDE session and actor environment to the host shell boundary. |
 | [`experimental.session.compacting`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L305) | `compaction` | Preserve context and prepare a partial summary before compaction. |
-| [`experimental.chat.system.transform`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L291) | `systemTransform` | Receives system text blocks, session context, and model identity. Appends AIDE's welcome, skill, and session context. The registered interface supplies no typed loaded-file paths. |
+| [`experimental.chat.system.transform`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L291) | `systemTransform` | Receives system text blocks, session context, and model identity. Appends the stable welcome snapshot. The registered interface supplies no typed loaded-file paths. |
 
 #### Additional OpenCode V1 hooks and events
 
@@ -110,7 +118,7 @@ The rest of the [OpenCode 1.19.6 plugin callback interface](https://github.com/a
 | --- | --- |
 | [`dispose`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L223) | Plugin unload. AIDE tracks session deletion through the event listener. |
 | [`tool`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L226), [`auth`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L229), [`provider`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L230), [`tool.definition`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L334) | Tool definitions, authentication, provider behavior, and tool schema transforms. |
-| [`chat.message`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L234), [`chat.headers`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L257) | Prompt admission and request headers. |
+| [`chat.headers`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L257) | Request headers. |
 | [`experimental.chat.messages.transform`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L282), [`experimental.text.complete`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L327) | Transform conversation messages or completed text. |
 | [`experimental.provider.small_model`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L297) | Small-model selection. |
 | [`experimental.compaction.autocontinue`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/plugin/src/index.ts#L316) | Automatic continuation after compaction. |
@@ -131,7 +139,7 @@ The V2 adapter registers hooks and transforms once per OpenCode location and rou
 
 | OpenCode V2 boundary | AIDE behavior |
 | --- | --- |
-| [`session.prompt`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L210) | Lazily initialize the session and handle the submitted prompt and skill matching. |
+| [`session.prompt`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L210) | Initialize the session and append matched skills and guidance updates after the original text to preserve attachment offsets. |
 | [`session.context`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L211) | Ensure the session is started, run the shared system transform, and append text to `event.system` before a model request. |
 | [`session.compaction`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L212) | Run the shared compaction handler and add preserved context. |
 | [`session.experimental.idle`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L223) | Apply V2 persistence while the current execution is still active. The adapter can queue synthetic continuation input. |

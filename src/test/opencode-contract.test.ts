@@ -15,7 +15,7 @@ vi.mock("../core/session-init.js", async (original) => {
     loadConfig: () => ({}),
     cleanupStaleStateFiles: vi.fn(),
     resetHudState: vi.fn(),
-    runSessionInit: vi.fn(() => ({})),
+    runSessionInit: vi.fn(() => ({ static: { decisions: [], project: [], global: [] }, dynamic: { sessions: [] } })),
     readSessionContext: vi.fn(actual.readSessionContext),
     initializeSession: (sessionId: string) => ({ sessionId, cwd: "/tmp", startedAt: "t" }),
     buildWelcomeContext: () => "<aide-welcome>WELCOME</aide-welcome>",
@@ -81,7 +81,7 @@ const fx = <T = any>(host: string, name: string): T =>
 /** What every host adapter must let the suite do. */
 interface Driver {
   /** Start a session the way the host first signals it, with a user prompt. */
-  start(sessionId: string, prompt: string): Promise<void>;
+  start(sessionId: string, prompt: string): Promise<string>;
   /** Run the per-request system hook; return text aide added. */
   system(sessionId: string): Promise<string[]>;
   compaction(sessionId: string): Promise<string[]>;
@@ -103,6 +103,7 @@ interface Driver {
 
 interface V2Driver extends Driver {
   dispose(): Promise<void>;
+  writeResult(sessionId: string, status?: "failed" | "empty"): Promise<string>;
   writeCall(sessionId: string, path: string, content?: string): Promise<void>;
   commandPrompt(): Parameters<V2Context["session"]["prompt"]>[0] | undefined;
   errorWrite(sessionId: string): Promise<void> | void;
@@ -130,12 +131,10 @@ async function v1Driver(): Promise<Driver> {
   return {
     async start(sid, prompt) {
       await hooks.event!({ event: { type: "session.created", properties: { info: { id: sid } } } });
-      await hooks.event!({
-        event: {
-          type: "message.part.updated",
-          properties: { part: { id: `p-${++promptNumber}`, type: "text", text: prompt, sessionID: sid, messageID: "m" } },
-        },
-      });
+      const id = "p-" + ++promptNumber;
+      const parts = [{ id, type: "text", text: prompt }];
+      await hooks["chat.message"]!({ sessionID: sid }, { message: { id }, parts });
+      return parts.map(p => p.text).join("\n");
     },
     async system(sid) {
       const out = { system: ["host system"] };
@@ -277,14 +276,25 @@ async function v2Driver(location?: V2Context["location"]): Promise<V2Driver> {
   const contextFx = fx("v2", "hook_session.context.json");
   return {
     dispose,
+    async writeResult(sid, status) {
+      if (status === "failed") {
+        await call("tool.execute.after", { sessionID: sid, id: "write", tool: "write", input: {}, status: "error", error: new Error("failed") });
+        return "";
+      }
+      const result = { content: status === "empty" ? [] : [{ type: "text", text: "ok" }] };
+      await call("tool.execute.after", { sessionID: sid, id: "write", tool: "write", input: {}, status: "completed", result });
+      return result.content[0]?.text ?? "";
+    },
     async writeCall(sid, path, content) {
       await call("tool.execute.before", { sessionID: sid, id: "write", tool: "write", input: { path, content } });
     },
     async start(sid, prompt) {
       const e = fx("v2", "hook_session.prompt.json");
+      const submitted = { text: prompt, files: [] };
       await call("session.prompt", {
-        ...e, sessionID: sid, messageID: `p-${++promptNumber}`, prompt: { text: prompt, files: [] },
+        ...e, sessionID: sid, messageID: "p-" + ++promptNumber, prompt: submitted,
       });
+      return submitted.text;
     },
     async system(sid) {
       const e = { ...contextFx, sessionID: sid, system: [{ type: "text", text: "host system" }] };
@@ -375,8 +385,29 @@ describe.each([
   });
 
   it("matches skills from the user prompt and injects them", async () => {
-    await d.start("ses_a", "please do magic");
-    expect(await d.system("ses_a")).toContain("<skills>SKILLBODY</skills>");
+    expect(await d.start("ses_a", "please do magic")).toContain("<skills>SKILLBODY</skills>");
+    expect((await d.system("ses_a")).join("")).not.toContain("SKILLBODY");
+  });
+
+  it("restores live context after compaction and never promotes it to system", async () => {
+    const snapshot = {
+      static: { decisions: ["rule"], overridingDecisions: ["priority"], project: ["project note"], global: ["preference"] },
+      dynamic: { sessions: [] },
+    };
+    const submit = async (id: string) => {
+      vi.mocked(readSessionContext).mockReturnValueOnce(snapshot);
+      return d.start(id, "hello");
+    };
+    const initial = await submit("ses_a");
+    expect(initial).toContain("Overriding decision: priority");
+    expect(initial).toContain("Global preference: preference");
+    expect(await submit("ses_a")).not.toContain("project note");
+    expect(await submit("ses_b")).toContain("project note");
+    const prefix = await d.system("ses_a");
+    expect(prefix.join("")).not.toContain("project note");
+    await d.compaction("ses_a");
+    expect(await submit("ses_a")).toContain("project note");
+    expect(await d.system("ses_a")).toEqual(prefix);
   });
 
   it("adds aide context to compaction", async () => {
@@ -446,13 +477,22 @@ describe.each([
     if (host === "v2") expect(env.OPENCODE_SESSION_ID).toBeUndefined();
   });
 
-  it("isolates matched skills and clears them when the next prompt does not match", async () => {
+  it("keeps system bytes stable across matches, tool steps, mode changes and commands", async () => {
     await d.start("ses_a", "hello");
-    await d.start("ses_b", "please do magic");
-    expect(await d.system("ses_a")).not.toContain("<skills>SKILLBODY</skills>");
-    expect(await d.system("ses_b")).toContain("<skills>SKILLBODY</skills>");
-    await d.start("ses_b", "hello again");
-    expect(await d.system("ses_b")).not.toContain("<skills>SKILLBODY</skills>");
+    const prefix = await d.system("ses_a");
+    expect(await d.start("ses_a", "please do magic")).toContain("SKILLBODY");
+    expect(await d.start("ses_b", "hello")).not.toContain("SKILLBODY");
+    expect(await d.system("ses_a")).toEqual(prefix);
+    await d.readCall("ses_a");
+    expect(await d.system("ses_a")).toEqual(prefix);
+    vi.mocked(getState).mockReturnValue("swarm");
+    const next = await d.start("ses_a", "hello again");
+    expect(next).toContain("<aide-messaging>");
+    expect(next).not.toContain("SKILLBODY");
+    expect(await d.system("ses_a")).toEqual(prefix);
+    vi.mocked(getState).mockReturnValue(null);
+    await d.runCommand("ses_a", "aide:magic", "now");
+    expect(await d.system("ses_a")).toEqual(prefix);
   });
 
   it("enforces the requesting agent's role only in swarm mode", async () => {
@@ -479,6 +519,36 @@ describe("OpenCode v2 specifics", () => {
     vi.mocked(checkPersistence).mockReturnValue(null);
   });
 
+  it.each(["failed", "empty"] as const)("preserves dependency advice after a %s write result", async status => {
+    const directory = mkdtempSync(join(tmpdir(), "aide-advisory-retry-"));
+    mkdirSync(join(directory, ".git"));
+    const driver = await v2Driver({ directory });
+    try {
+      const write = async () => {
+        vi.mocked(listMemoriesJson).mockReturnValueOnce([{
+          id: "1", category: "abandoned", content: "Use the native API.",
+          tags: ["project:test", "package:npm:old"],
+        }]);
+        await driver.writeCall("ses_retry", "package.json", '{"dependencies":{"old":"1"}}');
+      };
+      vi.mocked(incrementState).mockReturnValueOnce(1);
+      await write();
+      await driver.writeResult("ses_retry", status);
+      expect(incrementState).not.toHaveBeenCalled();
+      if (status === "failed") {
+        await write();
+        expect(await driver.writeResult("ses_retry")).toContain("Use the native API.");
+      } else {
+        expect(await driver.start("ses_retry", "continue")).toContain("Use the native API.");
+      }
+      expect(incrementState).toHaveBeenCalledOnce();
+      expect(await driver.start("ses_retry", "continue")).not.toContain("Use the native API.");
+    } finally {
+      await driver.dispose();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("injects an abandoned-dependency advisory for a V2 manifest write", async () => {
     const directory = mkdtempSync(join(tmpdir(), "aide-opencode-advisory-"));
     mkdirSync(join(directory, ".git"));
@@ -490,7 +560,7 @@ describe("OpenCode v2 specifics", () => {
       }]);
       vi.mocked(incrementState).mockReturnValueOnce(1);
       await driver.writeCall("ses_advisory", "package.json", '{"dependencies":{"old":"1"}}');
-      expect((await driver.system("ses_advisory")).join("\n")).toContain("Use the native API.");
+      expect(await driver.writeResult("ses_advisory")).toContain("Use the native API.");
     } finally {
       await driver.dispose();
       rmSync(directory, { recursive: true, force: true });
@@ -604,7 +674,7 @@ describe("OpenCode v2 specifics", () => {
     await d.executeCommand("ses_a", prompt);
     expect(d.commandPrompt()).toMatchObject({ files: prompt.files, delivery: "steer" });
     expect(d.commandPrompt()?.text).toMatch(/^ @file\n\n<aide-instructions>/);
-    expect(await d.system("ses_a")).toContain("<skills>SKILLBODY</skills>");
+    expect(await d.system("ses_a")).not.toContain("<skills>SKILLBODY</skills>");
   });
 
   it("records a failed mutation without creating a success memory", async () => {

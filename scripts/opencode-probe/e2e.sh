@@ -40,7 +40,7 @@ V1_EXPECT=(
   "hook tool.execute.after write"
   "Queued Bash execute/shell"
   "Queued Write modify/file"
-  "Stored partial: Created file"
+  "partial-memory .*Stored partial"
   "event session.idle"
 )
 # V1 1.19.x also calls the default export's setup() with its V1 context; it
@@ -62,7 +62,7 @@ V2_EXPECT=(
   "Queued Bash execute/shell"
   "Queued Read consume/file"
   "Queued Write modify/file"
-  "Stored partial: Created file"
+  "partial-memory .*Stored partial"
   "event session.step.ended .*usage=recorded"
   "event session.execution.succeeded"
   "cleanup: ending [1-9]"
