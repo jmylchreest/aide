@@ -3,7 +3,7 @@
   "name": "testing-characterisation",
   "display_name": "Characterisation testing",
   "description": "The baseline identifies what an existing caller relies on.",
-  "version": "0.1.0",
+  "version": "0.4.0",
   "tags": [
     "testing"
   ],
