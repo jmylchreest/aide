@@ -546,7 +546,7 @@ func (g *StoreAdapter) HandoffTask(h memory.TaskHandoff) (*memory.Task, error) {
 		Release:         h.Release,
 	})
 	if err != nil {
-		return nil, err
+		return nil, taskProtocolError(err)
 	}
 	if !resp.Success {
 		return nil, fmt.Errorf("%s", resp.Error)
@@ -570,13 +570,13 @@ func (g *StoreAdapter) ClaimTask(taskID, agentID string) (*memory.Task, error) {
 func (g *StoreAdapter) ClaimTaskInWorktree(taskID, agentID, worktree string) (*memory.Task, error) {
 	ctx, cancel := g.rpcCtx()
 	defer cancel()
-	resp, err := g.client.Task.Claim(ctx, &grpcapi.TaskClaimRequest{
+	resp, err := g.client.Task.ClaimWithToken(ctx, &grpcapi.TaskClaimRequest{
 		TaskId:   taskID,
 		AgentId:  agentID,
 		Worktree: worktree,
 	})
 	if err != nil {
-		return nil, err
+		return nil, taskProtocolError(err)
 	}
 	if !resp.Success {
 		return nil, fmt.Errorf("%s", resp.Error)
@@ -596,7 +596,7 @@ func (g *StoreAdapter) CompleteClaim(taskID, result, token string) error {
 		Result:     result,
 		ClaimToken: token,
 	})
-	return err
+	return taskProtocolError(err)
 }
 
 func (g *StoreAdapter) UpdateTask(t *memory.Task) error {
@@ -905,3 +905,11 @@ func (g *StoreAdapter) PruneCompletedTasks(maxAge time.Duration) (int, error) {
 func (g *StoreAdapter) Emit(e *observe.Event) { _ = g.AddObserveEvent(e) }
 
 func decisionPrecedence(n int) *int32 { p := int32(n); return &p }
+
+// Never retry a token-aware operation using a legacy mutating RPC.
+func taskProtocolError(err error) error {
+	if status.Code(err) == codes.Unimplemented {
+		return fmt.Errorf("upgrade and restart the AIDE daemon for claim token support: %w", err)
+	}
+	return err
+}

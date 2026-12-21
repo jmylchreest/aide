@@ -377,6 +377,8 @@ service TaskService {
   rpc List(TaskListRequest) returns (TaskListResponse);
   rpc Handoff(TaskHandoffRequest) returns (TaskClaimResponse);
   rpc Claim(TaskClaimRequest) returns (TaskClaimResponse);
+  // A separate method prevents legacy clients or servers from silently losing the receipt.
+  rpc ClaimWithToken(TaskClaimRequest) returns (TaskClaimResponse);
   // Distinct method prevents an older daemon from ignoring the proof.
   rpc CompleteClaim(TaskCompleteRequest) returns (TaskCompleteResponse);
   rpc Complete(TaskCompleteRequest) returns (TaskCompleteResponse);

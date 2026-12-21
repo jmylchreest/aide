@@ -2,6 +2,7 @@ package store
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/jmylchreest/aide/aide/pkg/memory"
@@ -122,5 +123,24 @@ func TestCompletionProofAndConcurrentRetries(t *testing.T) {
 	unchanged, err := s.GetTask("one")
 	if err != nil || *unchanged != *finished {
 		t.Fatal("terminal evidence changed")
+	}
+}
+
+func TestPreTokenClaimRequiresReconciliation(t *testing.T) {
+	s, closeDB := setupTestDB(t)
+	defer closeDB()
+	// AddTask writes the plain Task JSON used before claim digests.
+	task := &memory.Task{Status: memory.TaskStatusClaimed, ClaimedBy: "old"}
+	if err := s.AddTask(task); err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range []string{"", "old"} {
+		if err := s.CompleteClaim(task.ID, "unverified", token); err == nil || !strings.Contains(err.Error(), "reconcile") {
+			t.Fatalf("legacy completion: %v", err)
+		}
+	}
+	saved, err := s.GetTask(task.ID)
+	if err != nil || saved.Status != memory.TaskStatusClaimed || saved.Result != "" {
+		t.Fatalf("legacy claim changed: %+v, %v", saved, err)
 	}
 }

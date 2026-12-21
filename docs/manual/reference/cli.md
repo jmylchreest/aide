@@ -121,7 +121,16 @@ A repeated completion returns an error, including a retry with the same
 result. After a timeout, read the task with `aide task list --json` and
 compare the saved result. The first completion time and result are final.
 
-Finish in-flight claims before upgrading the daemon and workers together.
+Pause dispatch and finish in-flight claims before upgrading. Stop old workers,
+including CLI processes that can open the store directly. Upgrade the daemon,
+board publishers and workers together, then restart the daemon and reconnect
+MCP sessions. Resume dispatch after checking the board.
+
+Across gRPC, an old worker gets an upgrade error before a new daemon records
+a claim. A new worker encountering a legacy daemon receives a restart request
+and leaves the task untouched. The worker never retries via the legacy claim
+or completion methods. The same precautions apply before a downgrade.
+
 Board reads omit the token. If a worker loses it or a claim predates
 tokens, stop the worker, reconcile its effects with the coordinator and
 create a replacement task for any remaining work.

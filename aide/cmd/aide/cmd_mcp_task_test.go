@@ -8,6 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jmylchreest/aide/aide/pkg/grpcapi"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 	"github.com/jmylchreest/aide/aide/pkg/store"
 )
@@ -232,5 +236,32 @@ func TestTaskCLIClaimReceipt(t *testing.T) {
 				t.Fatal("terminal evidence changed")
 			}
 		})
+	}
+}
+
+func TestLegacyClaimLeavesTaskAvailable(t *testing.T) {
+	path := electionRoot(t)
+	primary, stop := mustJoin(t, path)
+	defer stop()
+	worker, closeWorker := mustJoin(t, path)
+	defer closeWorker()
+	task := &memory.Task{Title: "upgrade", Status: memory.TaskStatusPending}
+	if err := primary.store().CreateTask(task); err != nil {
+		t.Fatal(err)
+	}
+	rpc := worker.grpcClient().Task
+	_, err := rpc.Claim(t.Context(), &grpcapi.TaskClaimRequest{TaskId: task.ID, AgentId: "old"})
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("legacy claim: %v", err)
+	}
+	winner, err := worker.store().ClaimTask(task.ID, "new")
+	if err != nil || winner.ClaimToken == "" {
+		t.Fatalf("token-aware claim failed: %v", err)
+	}
+	if _, err := rpc.Complete(t.Context(), &grpcapi.TaskCompleteRequest{TaskId: task.ID, Result: "old"}); err == nil {
+		t.Fatal("legacy completion accepted")
+	}
+	if err := worker.store().CompleteClaim(task.ID, "new", winner.ClaimToken); err != nil {
+		t.Fatal(err)
 	}
 }

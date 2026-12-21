@@ -1381,16 +1381,17 @@ var MessageService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
-	TaskService_Create_FullMethodName        = "/aidememory.TaskService/Create"
-	TaskService_Get_FullMethodName           = "/aidememory.TaskService/Get"
-	TaskService_List_FullMethodName          = "/aidememory.TaskService/List"
-	TaskService_Handoff_FullMethodName       = "/aidememory.TaskService/Handoff"
-	TaskService_Claim_FullMethodName         = "/aidememory.TaskService/Claim"
-	TaskService_CompleteClaim_FullMethodName = "/aidememory.TaskService/CompleteClaim"
-	TaskService_Complete_FullMethodName      = "/aidememory.TaskService/Complete"
-	TaskService_Update_FullMethodName        = "/aidememory.TaskService/Update"
-	TaskService_Delete_FullMethodName        = "/aidememory.TaskService/Delete"
-	TaskService_Clear_FullMethodName         = "/aidememory.TaskService/Clear"
+	TaskService_Create_FullMethodName         = "/aidememory.TaskService/Create"
+	TaskService_Get_FullMethodName            = "/aidememory.TaskService/Get"
+	TaskService_List_FullMethodName           = "/aidememory.TaskService/List"
+	TaskService_Handoff_FullMethodName        = "/aidememory.TaskService/Handoff"
+	TaskService_Claim_FullMethodName          = "/aidememory.TaskService/Claim"
+	TaskService_ClaimWithToken_FullMethodName = "/aidememory.TaskService/ClaimWithToken"
+	TaskService_CompleteClaim_FullMethodName  = "/aidememory.TaskService/CompleteClaim"
+	TaskService_Complete_FullMethodName       = "/aidememory.TaskService/Complete"
+	TaskService_Update_FullMethodName         = "/aidememory.TaskService/Update"
+	TaskService_Delete_FullMethodName         = "/aidememory.TaskService/Delete"
+	TaskService_Clear_FullMethodName          = "/aidememory.TaskService/Clear"
 )
 
 // TaskServiceClient is the client API for TaskService service.
@@ -1402,6 +1403,8 @@ type TaskServiceClient interface {
 	List(ctx context.Context, in *TaskListRequest, opts ...grpc.CallOption) (*TaskListResponse, error)
 	Handoff(ctx context.Context, in *TaskHandoffRequest, opts ...grpc.CallOption) (*TaskClaimResponse, error)
 	Claim(ctx context.Context, in *TaskClaimRequest, opts ...grpc.CallOption) (*TaskClaimResponse, error)
+	// A separate method prevents legacy clients or servers from silently losing the receipt.
+	ClaimWithToken(ctx context.Context, in *TaskClaimRequest, opts ...grpc.CallOption) (*TaskClaimResponse, error)
 	// Distinct method prevents an older daemon from ignoring the proof.
 	CompleteClaim(ctx context.Context, in *TaskCompleteRequest, opts ...grpc.CallOption) (*TaskCompleteResponse, error)
 	Complete(ctx context.Context, in *TaskCompleteRequest, opts ...grpc.CallOption) (*TaskCompleteResponse, error)
@@ -1468,6 +1471,16 @@ func (c *taskServiceClient) Claim(ctx context.Context, in *TaskClaimRequest, opt
 	return out, nil
 }
 
+func (c *taskServiceClient) ClaimWithToken(ctx context.Context, in *TaskClaimRequest, opts ...grpc.CallOption) (*TaskClaimResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TaskClaimResponse)
+	err := c.cc.Invoke(ctx, TaskService_ClaimWithToken_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *taskServiceClient) CompleteClaim(ctx context.Context, in *TaskCompleteRequest, opts ...grpc.CallOption) (*TaskCompleteResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(TaskCompleteResponse)
@@ -1527,6 +1540,8 @@ type TaskServiceServer interface {
 	List(context.Context, *TaskListRequest) (*TaskListResponse, error)
 	Handoff(context.Context, *TaskHandoffRequest) (*TaskClaimResponse, error)
 	Claim(context.Context, *TaskClaimRequest) (*TaskClaimResponse, error)
+	// A separate method prevents legacy clients or servers from silently losing the receipt.
+	ClaimWithToken(context.Context, *TaskClaimRequest) (*TaskClaimResponse, error)
 	// Distinct method prevents an older daemon from ignoring the proof.
 	CompleteClaim(context.Context, *TaskCompleteRequest) (*TaskCompleteResponse, error)
 	Complete(context.Context, *TaskCompleteRequest) (*TaskCompleteResponse, error)
@@ -1557,6 +1572,9 @@ func (UnimplementedTaskServiceServer) Handoff(context.Context, *TaskHandoffReque
 }
 func (UnimplementedTaskServiceServer) Claim(context.Context, *TaskClaimRequest) (*TaskClaimResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Claim not implemented")
+}
+func (UnimplementedTaskServiceServer) ClaimWithToken(context.Context, *TaskClaimRequest) (*TaskClaimResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ClaimWithToken not implemented")
 }
 func (UnimplementedTaskServiceServer) CompleteClaim(context.Context, *TaskCompleteRequest) (*TaskCompleteResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CompleteClaim not implemented")
@@ -1684,6 +1702,24 @@ func _TaskService_Claim_Handler(srv interface{}, ctx context.Context, dec func(i
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TaskService_ClaimWithToken_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TaskClaimRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).ClaimWithToken(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_ClaimWithToken_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).ClaimWithToken(ctx, req.(*TaskClaimRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _TaskService_CompleteClaim_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(TaskCompleteRequest)
 	if err := dec(in); err != nil {
@@ -1800,6 +1836,10 @@ var TaskService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Claim",
 			Handler:    _TaskService_Claim_Handler,
+		},
+		{
+			MethodName: "ClaimWithToken",
+			Handler:    _TaskService_ClaimWithToken_Handler,
 		},
 		{
 			MethodName: "CompleteClaim",

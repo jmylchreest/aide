@@ -1077,7 +1077,11 @@ func (s *taskServiceImpl) Handoff(_ context.Context, req *TaskHandoffRequest) (*
 	return s.claimResponse(task), nil
 }
 
-func (s *taskServiceImpl) Claim(ctx context.Context, req *TaskClaimRequest) (*TaskClaimResponse, error) {
+func (s *taskServiceImpl) Claim(context.Context, *TaskClaimRequest) (*TaskClaimResponse, error) {
+	return nil, status.Error(codes.FailedPrecondition, "upgrade the AIDE worker to claim tasks with a completion token")
+}
+
+func (s *taskServiceImpl) ClaimWithToken(ctx context.Context, req *TaskClaimRequest) (*TaskClaimResponse, error) {
 	task, err := s.store.ClaimTaskInWorktree(req.TaskId, req.AgentId, req.Worktree)
 	if err != nil {
 		return &TaskClaimResponse{Error: err.Error()}, nil
