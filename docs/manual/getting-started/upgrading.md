@@ -5,6 +5,24 @@ the npm package used to launch MCP, the executable on disk, the running MCP
 process, and the primary process that owns the project's stores. Updating one
 does not replace the others automatically.
 
+## Moving from 0.3.0 to 0.4.0
+
+### Finish active claims before upgrading
+
+AIDE workers now need the private token from a successful claim to complete that task. Earlier claims have no token. Pause dispatch and finish active claims with the current workers before replacing any component.
+
+1. Stop the workers and project daemon. Include clients that open the store directly.
+2. Upgrade the plugin, CLI, daemon and workers together. Restart the daemon and reconnect assistant sessions.
+3. Run `aide doctor` and check `aide task list --json` before resuming dispatch. If a claim predates tokens, reconcile its effects with the coordinator and create a replacement task for any remaining work.
+
+Update scripts to capture `aide task claim --token-only` privately and supply `AIDE_CLAIM_TOKEN` to `aide task complete`. MCP workers pass `claim_token` from `task_claim` to `task_complete`. See [completion and retries](../reference/cli.md#completion-and-retries) for examples and downgrade precautions.
+
+### Check existing records and choose testing guidance
+
+Run `aide secrets audit` to check existing records for suspected credentials. The audit leaves stored content unchanged. Review any flagged records before sharing them.
+
+The new `testing-plan`, `test-audit` and `test-journey` skills are available on demand. To adopt the shared testing guidance in your own project, run `aide blueprint import testing-core`. Choose [specialist testing blueprints](../features/blueprints.md#testing) separately.
+
 ## Moving from 0.2.5 to 0.3.0
 
 Update the plugin and its executable together, then restart the assistant and any older project daemon. Reopen the dashboard so it can use the new session and worktree data. Older sessions may lack request IDs, prices or tool links.

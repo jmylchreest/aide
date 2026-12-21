@@ -3,7 +3,7 @@
   "name": "testing-core",
   "display_name": "Testing fundamentals",
   "description": "An independent example can catch a mistaken assumption shared by the test and implementation.",
-  "version": "0.1.0",
+  "version": "0.4.0",
   "tags": [
     "testing"
   ],

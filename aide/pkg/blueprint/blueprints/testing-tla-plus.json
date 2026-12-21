@@ -3,7 +3,7 @@
   "name": "testing-tla-plus",
   "display_name": "Optional TLA+ checks for task claims",
   "description": "Explore competing claims alongside a real store contention test.",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "tags": ["testing"],
   "includes": ["testing-core"],
   "default_applicability": "Competing claims on one pending AIDE task",
