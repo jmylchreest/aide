@@ -28,11 +28,8 @@ import {
 import { setSessionContext } from "../lib/anchor.js";
 import { getAnchoredRoot } from "../lib/anchor.js";
 import { loadGlobalConfig } from "../core/session-init.js";
-import {
-  discoverSkills as coreDiscoverSkills,
-  matchSkills as coreMatchSkills,
-  formatSkillsContext as coreFormatSkillsContext,
-} from "../core/skill-matcher.js";
+import { discoverSkills as coreDiscoverSkills } from "../core/skill-matcher.js";
+import { planSkillInjection } from "../core/skill-injection.js";
 import type { Skill } from "../core/types.js";
 import {
   recordObserveEvent,
@@ -59,9 +56,6 @@ interface HookOutput {
     additionalContext?: string;
   };
 }
-
-// Skill types, discovery, matching, and formatting are now in core
-// Import aliases used below: coreDiscoverSkills, coreMatchSkills, coreFormatSkillsContext
 
 // Module-level logger (initialized in main)
 let log: Logger | null = null;
@@ -114,28 +108,6 @@ function discoverSkills(cwd: string): Skill[] {
   const skills = coreDiscoverSkills(cwd, pluginRoot || undefined);
   log?.end("discoverSkills", { totalSkills: skills.length });
   return skills;
-}
-
-/**
- * Match skills to prompt — delegates to core
- */
-function matchSkills(
-  prompt: string,
-  skills: Skill[],
-  maxResults = 3,
-  platform?: string,
-): Skill[] {
-  log?.start("matchSkills");
-  const matched = coreMatchSkills(prompt, skills, maxResults, platform);
-  log?.end("matchSkills", { checked: skills.length, matched: matched.length });
-  return matched;
-}
-
-/**
- * Format skills for injection — delegates to core
- */
-function formatSkillsContext(skills: Skill[]): string {
-  return coreFormatSkillsContext(skills);
 }
 
 // Debug helper - writes to debug.log (not stderr)
@@ -223,7 +195,8 @@ async function main(): Promise<void> {
     );
 
     debugLog("matchSkills starting...");
-    const matched = matchSkills(prompt, skills, 3, detectPlatform());
+    const plan = planSkillInjection(prompt, skills, detectPlatform());
+    const { matched } = plan;
     debugLog(
       `matchSkills complete: ${matched.length} matches (${Date.now() - hookStart}ms)`,
     );
@@ -235,8 +208,6 @@ async function main(): Promise<void> {
         `Injecting ${matched.length} skills: ${matched.map((s) => s.name).join(", ")}`,
       );
 
-      const skillContext = formatSkillsContext(matched);
-
       // Record one observe event per matched skill so the dashboard can
       // attribute injected tokens to the specific skills (not just a
       // single "skill-injector" aggregate). Subtype="skill" keeps the
@@ -247,7 +218,7 @@ async function main(): Promise<void> {
           for (const skill of matched) {
             emitInjectionEvent(binary, cwd, {
               source: SOURCE,
-              delivery: { channel: "prompt", reason: SOURCE },
+              delivery: plan.delivery,
               subtype: "skill",
               name: skill.name,
               // Actual source text, not a reconstruction of the formatter.
@@ -268,7 +239,7 @@ async function main(): Promise<void> {
         continue: true,
         hookSpecificOutput: {
           hookEventName: "UserPromptSubmit",
-          additionalContext: skillContext,
+          additionalContext: plan.text,
         },
       };
       emitHookResult(output);

@@ -51,24 +51,12 @@ Deploy instructions.
     rmSync(tempHome, { recursive: true, force: true });
   });
 
-  it("matches skills from message.part.updated and injects in system transform", async () => {
+  it("appends skills to the user message without editing the original text", async () => {
     const hooks = await createHooks(projectDir, projectDir, mockClient);
-
-    await hooks.event?.({
-      event: {
-        type: "message.part.updated",
-        properties: {
-          part: {
-            id: "p-1",
-            sessionID: "s-1",
-            messageID: "m-1",
-            type: "text",
-            text: "please deploy this",
-          },
-        },
-      },
-    });
-
+    const parts = [{ id: "p", type: "text", text: "please deploy this" }];
+    await hooks["chat.message"]!({ sessionID: "s-1" }, { message: { id: "m" }, parts });
+    expect(parts[0].text).toBe("please deploy this");
+    expect(parts[1]).toMatchObject({ synthetic: true, text: expect.stringContaining("Deploy Skill") });
     const output = { system: [] as string[] };
     await hooks["experimental.chat.system.transform"]?.(
       { sessionID: "s-1", model: { providerID: "x", modelID: "y" } },
@@ -76,8 +64,7 @@ Deploy instructions.
     );
 
     const combined = output.system.join("\n");
-    expect(combined).toContain("<aide-skills>");
-    expect(combined).toContain("Deploy Skill");
+    expect(combined).not.toContain("<aide-skills>");
   });
 
   it.skipIf(process.platform === "win32")("refreshes and removes Loom context without reinitializing the session", async () => {
@@ -115,16 +102,21 @@ esac
       return output.system.join("\n");
     }
 
+    async function submit(id: string) {
+      const parts = [{ id, type: "text", text: "hello" }];
+      await hooks["chat.message"]!({ sessionID: "s-1" }, { message: { id }, parts });
+      return parts.slice(1).map(p => p.text).join("");
+    }
+    const prefix = await prompt();
+    expect(prefix).toContain("Initial Loom guidance");
     writeFileSync(config, JSON.stringify({ not_modified: true }));
-    expect(await prompt()).toContain("Initial Loom guidance");
-
+    expect(await submit("one")).toBe("");
     context("changed", "New Loom guidance");
-    const updated = await prompt();
-    expect(updated).toContain("New Loom guidance");
-    expect(updated).not.toContain("Initial Loom guidance");
-
+    expect(await submit("two")).toContain("New Loom guidance");
+    expect(await prompt()).toBe(prefix);
     context("removed");
-    expect(await prompt()).not.toContain("New Loom guidance");
+    expect(await submit("three")).toContain("(none)");
+    expect(await prompt()).toBe(prefix);
     const requests = readFileSync(join(projectDir, "context-requests.log"), "utf8").trim().split("\n");
     expect(requests.filter((request) => request.startsWith("session init"))).toHaveLength(1);
     expect(requests.filter((request) => request.startsWith("session context"))).toHaveLength(3);
@@ -170,7 +162,7 @@ esac
     ).toBe(true);
   });
 
-  it("command handler injects skill into output parts and pending context", async () => {
+  it("command handler injects skill into output parts once", async () => {
     const hooks = await createHooks(projectDir, projectDir, mockClient);
 
     const parts: Array<{ type: string; text: string }> = [];
@@ -184,13 +176,12 @@ esac
     expect(parts[0].text).toContain("Deploy instructions");
     expect(parts[0].text).toContain("<aide-instructions>");
 
-    // System transform should also have the pending context
     const output = { system: [] as string[] };
     await hooks["experimental.chat.system.transform"]?.(
       { sessionID: "s-1", model: { providerID: "x", modelID: "y" } },
       output,
     );
     const combined = output.system.join("\n");
-    expect(combined).toContain("Deploy instructions");
+    expect(combined).not.toContain("Deploy instructions");
   });
 });

@@ -5,7 +5,7 @@
  * V1 events/hooks used:
  *   session.created → sessionStarted       session.idle → persistence re-prompt + sessionStopped
  *   session.deleted → sessionEnded         session.compacted → compacted
- *   message.part.updated → usage + userPrompt (text parts, deduped by part id)
+ *   message.part.updated → usage, chat.message → userPrompt
  *   config → aide:<skill> commands + skills.paths   command.execute.before → activateSkill
  *   tool.execute.*, experimental.*, permission.ask, shell.env → engine handlers
  */
@@ -47,10 +47,24 @@ export async function createHooks(
 }
 
 export function v1Hooks(engine: AideEngine): Hooks {
-  const assistantMessages = new Set<string>();
   return {
-    event: ({ event }) => onEvent(engine, event, assistantMessages),
+    event: ({ event }) => onEvent(engine, event),
     config: async (input) => registerCommands(engine, input),
+    "chat.message": async ({ sessionID }, { message, parts }) => {
+      await engine.sessionStarted(sessionID);
+      const last = parts.at(-1);
+      if (!last) return;
+      const texts = parts.filter(p => p.type === "text" && !p.synthetic && !p.ignored);
+      const command = texts.some(p => p.text?.startsWith("<aide-instructions>"));
+      const addition = await engine.userPrompt(sessionID, texts.map(p => p.text).join("\n"), message.id, command);
+      if (addition) {
+        // Store a distinct synthetic part after the original parts. Preserve file mention offsets.
+        parts.push({
+          type: "text", id: last.id + "_aide", sessionID,
+          messageID: message.id, synthetic: true, text: addition,
+        });
+      }
+    },
     "chat.params": async ({ sessionID, agent }) => {
       if (agent) engine.sessionAgent(sessionID, agent);
     },
@@ -109,7 +123,6 @@ const HANDLED_EVENTS = new Set([
 async function onEvent(
   engine: AideEngine,
   event: OpenCodeEvent,
-  assistantMessages: Set<string>,
 ): Promise<void> {
   if (HANDLED_EVENTS.has(event.type))
     debug(SOURCE, `event ${event.type} session=${short(extractSessionId(event))}`);
@@ -140,32 +153,11 @@ async function onEvent(
     case "session.deleted":
       await engine.sessionEnded(extractSessionId(event));
       break;
-    case "message.updated": {
-      // Text parts carry no role; remember assistant messages (announced
-      // before their parts stream) so their text isn't treated as a prompt.
-      const info = event.properties.info as { id?: string; role?: string } | undefined;
-      if (info?.id && info.role === "assistant") {
-        assistantMessages.add(info.id);
-        if (assistantMessages.size > 1000) {
-          const keep = Array.from(assistantMessages).slice(-500);
-          assistantMessages.clear();
-          for (const id of keep) assistantMessages.add(id);
-        }
-      }
-      break;
-    }
     case "message.part.updated": {
       const part = event.properties.part as OpenCodePart | undefined;
       if (!part) break;
       const usage = openCodeUsageEvent(part);
       if (usage) engine.recordObserve([usage]);
-      // Skill matching: user text parts only
-      const messageID = (part as { messageID?: string }).messageID;
-      if (part.type === "text" && !part.synthetic && !part.ignored &&
-          !(messageID && assistantMessages.has(messageID))) {
-        const text = (part as { text?: string }).text;
-        if (text) await engine.userPrompt(extractSessionId(event), text, part.id || "");
-      }
       break;
     }
     default:

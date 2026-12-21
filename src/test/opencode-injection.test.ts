@@ -84,7 +84,9 @@ describe("OpenCode prepared context observations", () => {
     const events = recorded();
     const texts = [parts.parts[1].text, ...system.system.slice(1), ...repeated.system];
     expect(events).toHaveLength(texts.length);
-    expect(texts).toContain("<skills>é🦊</skills>");
+    expect(texts.filter(text => text.includes("é🦊"))).toHaveLength(1);
+    expect(events[0].attrs.injection_channel).toBe("prompt");
+    expect(events.at(-1).attrs.prefix_status).toBe("stable");
     for (let i = 0; i < events.length; i++) {
       expect(events[i]).toMatchObject({
         kind: "injection",
@@ -124,9 +126,11 @@ it("delivers a pending dependency advisory once to the originating OpenCode sess
   const hooks=await createHooks("/tmp","/tmp",{} as OpenCodeClient);
   vi.mocked(dependencyAdvisory).mockReturnValueOnce("Recorded dependency alternative");
   await hooks["tool.execute.before"]!({tool:"apply_patch",sessionID:"first",callID:"call"},{args:{patchText:"fixture"}});
-  for(const [sessionID,expected] of [["second",false],["first",true],["first",false]] as const){
-    const output={system:[] as string[]};
-    await hooks["experimental.chat.system.transform"]!({sessionID,model:{providerID:"p",modelID:"m"}},output);
-    expect(output.system.includes("Recorded dependency alternative")).toBe(expected);
+  for (const [sessionID, callID, expected] of [
+    ["second", "call", false], ["first", "other", false], ["first", "call", true], ["first", "call", false],
+  ] as const) {
+    const output = { output: "ok" };
+    await hooks["tool.execute.after"]!({ sessionID, tool: "apply_patch", callID }, output);
+    expect(output.output.includes("Recorded dependency alternative")).toBe(expected);
   }
 });

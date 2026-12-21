@@ -13,7 +13,7 @@
  *   AideEngine method      V1 source                         V2 source
  *   ─────────────────────  ────────────────────────────────  ──────────────────────────────
  *   sessionStarted         event session.created             first session.prompt hook
- *   userPrompt             event message.part.updated        session.prompt hook
+ *   userPrompt             chat.message hook                 session.prompt hook
  *   persistenceReason      event session.idle                session.experimental.idle hook
  *   sessionStopped         event session.idle                event session.execution.*
  *   sessionEnded           event session.deleted             location shutdown (cleanup)
@@ -41,11 +41,11 @@ import {
   runSessionInit,
   readSessionContext,
   buildWelcomeContext,
+  formatLoomGuidance,
 } from "../../core/session-init.js";
 import { syncMcpServers } from "../../core/mcp-sync.js";
 import {
   discoverSkills,
-  matchSkills,
   formatSkillsContext,
 } from "../../core/skill-matcher.js";
 import { enqueueObservation } from "../../lib/background-observability.js";
@@ -101,6 +101,7 @@ import type { HostPort } from "./host.js";
 import { canonicalOpenCodeToolName, normaliseTool } from "./tools.js";
 import { debug } from "../../lib/logger.js";
 
+import { planSkillInjection } from "../../core/skill-injection.js";
 import { PrefixMonitor, type InjectionChannel } from "../../core/injection.js";
 
 const SOURCE = "opencode-engine";
@@ -110,10 +111,12 @@ interface OpenCodeSessionState {
   startup?: SessionState;
   memories?: MemoryInjection;
   welcome?: string;
-  skillsContext?: string;
+  swarm?: boolean;
+  pruningExplained?: boolean;
+  welcomeSources?: MemoryInjection["sources"];
   agent?: string;
   processedPrompts: Set<string>;
-  dependencyAdvisories?: string[];
+  dependencyAdvisories?: Map<string, string>;
 }
 
 interface AideState {
@@ -165,8 +168,8 @@ export interface AideEngine {
   readonly host: HostPort;
   /** Session became active (idempotent per session). */
   sessionStarted(sessionId: string): Promise<void>;
-  /** User prompt text; dedupKey suppresses re-processing of the same part. */
-  userPrompt(sessionId: string, text: string, dedupKey?: string): Promise<void>;
+  /** Return context to append once to this submitted message. */
+  userPrompt(sessionId: string, text: string, dedupKey?: string, command?: boolean): Promise<string>;
   /** Record the active agent from a trusted host event. */
   sessionAgent(sessionId: string, agent: string): void;
   /** Persistence/autopilot: text to continue with, or null to allow stop. */
@@ -240,8 +243,8 @@ export async function createEngine(opts: EngineOptions): Promise<AideEngine> {
       establishContext(state, sessionId, "startup");
       await handleSessionCreated(state, sessionId);
     },
-    userPrompt: (sessionId, text, dedupKey) =>
-      handleUserPrompt(state, sessionId, text, dedupKey),
+    userPrompt: (sessionId, text, dedupKey, command) =>
+      handleUserPrompt(state, sessionId, text, dedupKey, command),
     sessionAgent: (sessionId, agent) => {
       sessionState(state, sessionId).agent = agent;
     },
@@ -325,11 +328,6 @@ async function activateSkill(
     // Format the skill content for injection
     const context = formatSkillsContext([skill]);
 
-    // Store for system transform injection (into system prompt)
-    sessionState(state, sessionId).skillsContext = context;
-
-    // The caller also injects this into the user message so the model sees
-    // the instructions directly, and doesn't call the native "skill" tool.
     const instruction = `<aide-instructions>\n${context}\n</aide-instructions>`;
     recordPreparedContext(state, "command", sessionId, [instruction]);
 
@@ -490,6 +488,7 @@ async function handleSessionCreated(
 
   if (state.memories) {
     session.memories = state.memories;
+    session.welcomeSources = state.memories.sources;
     session.welcome = buildWelcomeContext(session.startup, session.memories);
   }
 
@@ -571,24 +570,23 @@ async function handleUserPrompt(
   sessionId: string,
   textContent: string,
   partId?: string,
-): Promise<void> {
-  if (!sessionId || sessionId === "unknown") return;
+  command = false,
+): Promise<string> {
+  if (!sessionId || sessionId === "unknown") return "";
   const session = sessionState(state, sessionId);
   if (partId) {
     const seen = session.processedPrompts;
-    if (seen.has(partId)) return;
+    if (seen.has(partId)) return "";
     seen.add(partId);
     if (seen.size > 1000) seen.delete(seen.values().next().value!);
   }
 
   const prompt = textContent;
-  session.skillsContext = undefined;
-  if (!prompt) return;
 
   // Emit a user-prompt observe event so the convergence detector can find
   // corrective markers near edit sequences. Gated behind AIDE_REFLECT,
   // mirroring src/hooks/skill-injector.ts for cross-harness parity.
-  if (state.binary && reflectEnabled(state.cwd)) {
+  if (!command && prompt && state.binary && reflectEnabled(state.cwd)) {
     try {
       recordObserveEvent(state.binary, state.cwd, {
         kind: "hook",
@@ -603,16 +601,27 @@ async function handleUserPrompt(
     }
   }
 
-  const skills = discoverSkills(state.cwd, state.pluginRoot ?? undefined);
-  const matched = matchSkills(prompt, skills, 3, "opencode");
-
-  if (matched.length > 0) {
-    session.skillsContext = formatSkillsContext(matched);
-    await state.host.log(
-      "info",
-      `Matched ${matched.length} skills: ${matched.map((s) => s.name).join(", ")}`,
-    );
+  const additions: string[] = [];
+  const add = (reason: string, text: string) => {
+    additions.push(text);
+    recordPreparedContext(state, "prompt", sessionId, [text], partId, reason);
+  };
+  const update = refreshWelcomeContext(state, session);
+  if (update) add("guidance-update", update);
+  const mode = swarmTransition(state, session);
+  if (mode) add("swarm-transition", mode);
+  if (!command && prompt) {
+    const skills = discoverSkills(state.cwd, state.pluginRoot ?? undefined);
+    const { matched, delivery, text } = planSkillInjection(prompt, skills, "opencode");
+    if (matched.length) {
+      add(delivery.reason, text);
+      await state.host.log(
+        "info",
+        "Matched " + matched.length + " skills: " + matched.map(s => s.name).join(", "),
+      );
+    }
   }
+  return additions.join("\n\n");
 }
 
 // =============================================================================
@@ -654,7 +663,10 @@ function createToolBeforeHandler(
     const advisory = dependencyAdvisory(input.tool, tool.args, state.toolCwd, input.sessionID, state.binary);
     if (advisory) {
       const session = sessionState(state, input.sessionID);
-      (session.dependencyAdvisories ??= []).push(advisory);
+      // V1 can omit the after hook for failed tools.
+      const pending = session.dependencyAdvisories ??= new Map<string, string>();
+      pending.set(input.callID, advisory);
+      if (pending.size > 256) pending.delete(pending.keys().next().value!);
     }
 
     // Track tool use
@@ -791,6 +803,9 @@ function createToolAfterHandler(state: AideState): (
       debug(SOURCE, `Tool observe recording failed (non-fatal): ${err}`);
     }
 
+    const session = sessionState(state, input.sessionID);
+    const advisory = session.dependencyAdvisories?.get(input.callID);
+    session.dependencyAdvisories?.delete(input.callID);
     // Existing mutations apply only to the rendered-string contract. Never
     // invent an output property on a protocol result or count that as a change.
     if (failed || typeof _output.output !== "string") return;
@@ -826,6 +841,24 @@ function createToolAfterHandler(state: AideState): (
       debug(SOURCE, `Context pruning failed (non-fatal): ${err}`);
     }
 
+    const append = (reason: string, text: string) => {
+      const addition = "\n\n" + text;
+      _output.output += addition;
+      recordPreparedContext(state, "tool", input.sessionID, [addition], input.turnId, reason, input.callID);
+    };
+    if (advisory) append("dependency-advisory", advisory);
+    const mode = swarmTransition(state, session);
+    if (mode) append("swarm-transition", mode);
+    if (!session.pruningExplained && state.pruningTrackers.hasPruned(input.sessionID)) {
+      session.pruningExplained = true;
+      append("pruning", `<aide-context-pruning>
+Tool outputs may contain these tags from aide's context optimization:
+- [aide:dedup] — This output is identical to a previous call. Refer to the earlier result.
+- [aide:supersede] — A prior Read of this file is now stale after a Write/Edit.
+- [aide:purge] — Large error output was trimmed; use its retained-original path to recover details.
+</aide-context-pruning>`);
+    }
+
     // Comment checker: detect excessive comments in Write/Edit output
     try {
       const filePath = getCheckableFilePath(tool.name, toolArgs);
@@ -839,7 +872,7 @@ function createToolAfterHandler(state: AideState): (
               SOURCE,
               `Comment checker: ${result.suspiciousCount} suspicious comments in ${filePath}`,
             );
-            _output.output += "\n\n" + result.warning;
+            append("comment-warning", result.warning);
           }
         }
       }
@@ -946,7 +979,11 @@ function createCompactionHandler(
       }
     }
 
-    if (session) refreshWelcomeContext(state, session, true);
+    if (session) {
+      refreshWelcomeContext(state, session, true);
+      session.swarm = false;
+      session.pruningExplained = false;
+    }
 
     if (session?.welcome) {
       output.context.push(session.welcome);
@@ -956,14 +993,14 @@ function createCompactionHandler(
 }
 
 // =============================================================================
-// System prompt transform (memory + skill injection)
+// The welcome snapshot is fixed until compaction. Send live guidance on the next prompt.
 // =============================================================================
 
 function refreshWelcomeContext(
   state: AideState,
   session: OpenCodeSessionState,
   force = false,
-): void {
+): string | undefined {
   const previousHash = session.memories?.loomContextHash;
   if (!state.binary || !session.startup || (!force && !previousHash)) return;
 
@@ -977,8 +1014,24 @@ function refreshWelcomeContext(
   if (!context) return;
 
   for (const diagnostic of context.personalContextDiagnostics ?? []) debug(SOURCE, diagnostic);
+  const prior = session.memories;
   session.memories = context;
-  session.welcome = buildWelcomeContext(session.startup, context);
+  if (force) {
+    session.welcome = buildWelcomeContext(session.startup, context);
+    session.welcomeSources = context.sources;
+    return;
+  }
+  const updates: string[] = [];
+  if (JSON.stringify(prior?.personalContext) !== JSON.stringify(context.personalContext)) {
+    updates.push("Replace previous Loom guidance and references with the following:",
+      context.personalContext?.length ? formatLoomGuidance(context.personalContext) : "(none)");
+  }
+  const decisions = (value?: MemoryInjection) =>
+    [...(value?.static.overridingDecisions ?? []), ...(value?.static.decisions ?? [])];
+  if (JSON.stringify(decisions(prior)) !== JSON.stringify(decisions(context))) {
+    updates.push("Replace previous project decisions with the following:", decisions(context).join("\n") || "(none)");
+  }
+  return updates.join("\n");
 }
 
 // Count the exact strings this adapter adds. These observations can recur on
@@ -989,6 +1042,8 @@ function recordPreparedContext(
   sessionId: string | undefined,
   contents: string[],
   turnId?: string,
+  reason: string = source,
+  callId?: string,
 ): void {
   if (!state.binary) return;
   const session = sessionId ? state.sessions.get(sessionId) : undefined;
@@ -1001,20 +1056,21 @@ function recordPreparedContext(
     state.cwd,
     (contents.length ? contents : [""]).map((content) => {
       const sources = source !== "command" && content === session?.welcome
-        ? (session?.memories?.sources ?? [])
+        ? (session?.welcomeSources ?? [])
         : [];
       const provenance = sources.map(loomProvenance).filter((item) => item !== undefined);
       return injectionBatchEvent({
-        delivery: { channel: source === "command" ? "prompt" : source, reason: source },
+        delivery: { channel: source === "command" ? "prompt" : source, reason },
         source: `opencode-${source}`,
         subtype: "context",
         sessionId,
         content,
         contentBoundary: "appended_text",
-        redactPreview: sources.some(loomPreviewPrivate),
+        redactPreview: reason === "guidance-update" || sources.some(loomPreviewPrivate),
         attrs: {
           host: "opencode",
           ...prefix,
+          ...(callId ? { invocation_id: callId } : {}),
           ...(turnId ? { turn_id: turnId } : {}),
           ...(provenance.length ? { loom_provenance: JSON.stringify(provenance) } : {}),
         },
@@ -1023,42 +1079,11 @@ function recordPreparedContext(
   );
 }
 
-function createSystemTransformHandler(
-  state: AideState,
-): (
-  input: { sessionID?: string; turnId?: string },
-  output: { system: string[] },
-) => Promise<void> {
-  return async (_input, output) => {
-    const previousLength = output.system.length;
-    const session = _input.sessionID ? state.sessions.get(_input.sessionID) : undefined;
-    if (session?.dependencyAdvisories) {
-      output.system.push(...session.dependencyAdvisories);
-      session.dependencyAdvisories = undefined;
-    }
-    if (session) refreshWelcomeContext(state, session);
-    if (session?.welcome) output.system.push(session.welcome);
-
-    // Inject context pruning notes only after the first prune fires.
-    // Avoids adding ~280 bytes to every session that never triggers pruning.
-    if (state.pruningTrackers.hasPruned(_input.sessionID)) {
-      output.system.push(`<aide-context-pruning>
-Tool outputs may contain these tags from aide's context optimization:
-- [aide:dedup] — This output is identical to a previous call. Refer to the earlier result.
-- [aide:supersede] — A prior Read of this file is now stale after a Write/Edit.
-- [aide:purge] — Large error output was trimmed; use its retained-original path to recover details.
-</aide-context-pruning>`);
-    }
-
-    const rawMode = state.binary
-      ? getState(state.binary, state.cwd, "mode")
-      : null;
-    // A host builds fresh system instructions for each step of a turn.
-    if (session?.skillsContext) output.system.push(session.skillsContext);
-
-    // Inject messaging protocol only in swarm mode (saves ~450 bytes per turn otherwise)
-    if (rawMode === "swarm") {
-      output.system.push(`<aide-messaging>
+function swarmTransition(state: AideState, session: OpenCodeSessionState): string | undefined {
+  const active = !!state.binary && getState(state.binary, state.cwd, "mode") === "swarm";
+  if (active === !!session.swarm) return;
+  session.swarm = active;
+  return active ? `<aide-messaging>
 
 ## Agent Messaging
 
@@ -1076,8 +1101,20 @@ Use aide MCP tools to coordinate with other agents or sessions:
 - Send \`completion\` when done
 - Check messages periodically for requests from other agents
 
-</aide-messaging>`);
-    }
+</aide-messaging>` : "Swarm mode ended. Stop using the swarm messaging protocol.";
+}
+
+function createSystemTransformHandler(
+  state: AideState,
+): (
+  input: { sessionID?: string; turnId?: string },
+  output: { system: string[] },
+) => Promise<void> {
+  return async (_input, output) => {
+    const previousLength = output.system.length;
+    const session = _input.sessionID ? state.sessions.get(_input.sessionID) : undefined;
+    if (session?.welcome) output.system.push(session.welcome);
+
     recordPreparedContext(
       state,
       "system",

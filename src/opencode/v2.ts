@@ -123,9 +123,10 @@ export async function wireV2(
         debug(SOURCE, `hook session.prompt session=${e.sessionID.slice(0, 12)} len=${e.prompt?.text?.length ?? 0}`);
         meter.prompt(e.sessionID, e.messageID);
         await ensureStarted(e.sessionID);
-        if (e.metadata?.[SKILL_COMMAND] !== true) {
-          await engine.userPrompt(e.sessionID, e.prompt.text, e.messageID);
-        }
+        const addition = await engine.userPrompt(
+          e.sessionID, e.prompt.text, e.messageID, e.metadata?.[SKILL_COMMAND] === true,
+        );
+        if (addition) e.prompt.text += "\n\n" + addition;
       }),
     ),
   );
