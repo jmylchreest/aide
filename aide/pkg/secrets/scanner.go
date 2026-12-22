@@ -96,6 +96,41 @@ func (s *Scanner) Scan(ctx context.Context, data []byte) ([]Match, error) {
 	return distinctMatches(safeMatches(raw, data, s.groups)), ctx.Err()
 }
 
+// The assignment rule starts at "token" inside GitHub's id-token permission.
+// Keep the exception local to that key and the literal permission level.
+var idTokenPermission = regexp.MustCompile(`^id-token:[ \t]+write$`)
+
+func isIDTokenPermission(data []byte, m *titus.Match, complete bool) bool {
+	key, end := int(m.Location.Offset.Start)-len("id-"), int(m.Location.Offset.End)
+	if key < 0 || end <= key || end > len(data) {
+		return false
+	}
+	if key > 0 && !strings.ContainsRune(" \t\r\n`{,", rune(data[key-1])) {
+		return false
+	}
+	rawEnd := end
+	if data[end-1] == '`' && inlineCode(data[:key]) {
+		end--
+	} else if data[end-1] == ':' && end < len(data) && data[end] == ' ' {
+		// The C# publishing blueprint introduces a step after the permission.
+		end--
+	}
+	if !idTokenPermission.Match(data[key:end]) {
+		return false
+	}
+	// Only allow trailing text in the same sentence. A YAML scalar may
+	// contain spaces or continue on a more indented line.
+	if complete {
+		return true
+	}
+	line := bytes.TrimSpace(data[bytes.LastIndexByte(data[:key], '\n')+1 : key])
+	tail, _, _ := bytes.Cut(data[rawEnd:], []byte("\n"))
+	if len(line) == 0 || bytes.Equal(line, []byte("-")) || len(bytes.TrimSpace(tail)) == 0 {
+		return false
+	}
+	return !ambiguousEnd(data, key, rawEnd)
+}
+
 func safeMatches(raw []*titus.Match, data []byte, groups map[string]string) []Match {
 	hits := curlMatches(data)
 
@@ -113,6 +148,9 @@ func safeMatches(raw []*titus.Match, data []byte, groups map[string]string) []Ma
 		// contain part of a credential.
 		secret := matcher.SecretCapture(m, groups[m.RuleID])
 		start, end := credentialSpan(m, data, secret)
+		if m.RuleID == "aide.generic.assignment" && isIDTokenPermission(data, m, start >= 0) {
+			continue
+		}
 		capture := interval{start, end}
 		// For an unfamiliar layout mask the whole match, but use the rule's
 		// secret capture for repeated values. Never retain the bytes in Match.

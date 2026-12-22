@@ -5,6 +5,10 @@ the npm package used to launch MCP, the executable on disk, the running MCP
 process, and the primary process that owns the project's stores. Updating one
 does not replace the others automatically.
 
+## Moving from 0.4.0 to 0.4.1
+
+AIDE now recognises the GitHub Actions permission `id-token: write` in workflows and blueprint decisions. If a commit failed while exporting the GitHub Actions blueprint, update the CLI and retry the commit with the export hook enabled. Restart the project daemon to use the same scanner for `aide secrets audit`.
+
 ## Moving from 0.3.0 to 0.4.0
 
 ### Finish active claims before upgrading
