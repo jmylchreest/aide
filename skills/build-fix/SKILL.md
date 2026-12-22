@@ -24,13 +24,13 @@ Before starting, ensure you have:
 
 ### Step 1: Capture All Errors
 
-Run all checks and capture output:
+Run each check separately so its exit status is preserved. Avoid piping to `head`, which masks failures with exit status `0` and truncates diagnostics. If output is long, redirect it to a temporary log file and inspect the file after the command exits.
 
 ```bash
-# Run in sequence, capture all output
-npm run build 2>&1 | head -100
-npm run lint 2>&1 | head -100
-npx tsc --noEmit 2>&1 | head -100
+# Run each check separately and capture its exit status
+npm run build
+npm run lint
+npx tsc --noEmit
 ```
 
 **If commands fail to run:**

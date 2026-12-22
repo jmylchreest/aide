@@ -20,9 +20,11 @@ Run Semgrep to detect security vulnerabilities and code quality issues in the co
 
 ### 1. Run Semgrep scan
 
+Avoid piping `semgrep` directly to `head`, which truncates JSON output and masks the scanner's exit status with `0`. Write JSON to a file and inspect it after checking the exit status:
+
 ```bash
 # Auto-detect rules for the project's languages
-semgrep scan --config auto --json --quiet 2>/dev/null | head -c 50000
+semgrep scan --config auto --json --quiet --output semgrep-results.json
 ```
 
 If JSON output is too large, use text output:
