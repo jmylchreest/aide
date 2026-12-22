@@ -27,7 +27,7 @@ Survey describes WHAT the codebase IS — not code problems (use `findings` for 
 
 ## Available Tools
 
-### 1. Survey Stats (`mcp__plugin_aide_aide__survey_stats`)
+### 1. Survey Stats (`survey_stats`)
 
 **Start here.** Get an overview of what has been surveyed: total entries, breakdown by analyzer and kind, and per-analyzer freshness (the git commit each analyzer last ran at, and how many commits behind HEAD it is).
 
@@ -39,7 +39,7 @@ Is the codebase surveyed?
 
 If freshness shows an analyzer is commits behind HEAD, re-run survey_run before trusting its data.
 
-### 2. Survey Run (`mcp__plugin_aide_aide__survey_run`)
+### 2. Survey Run (`survey_run`)
 
 Run analyzers to populate survey data. Three analyzers available:
 
@@ -54,7 +54,7 @@ Survey this codebase
 → Returns: entry counts per analyzer, an added/removed diff vs the previous run, and the git commit the run is tagged with
 ```
 
-### 3. Survey List (`mcp__plugin_aide_aide__survey_list`)
+### 3. Survey List (`survey_list`)
 
 Browse entries filtered by analyzer, kind, or file path. No search query needed.
 
@@ -80,7 +80,7 @@ What files change most?
 → Returns: high-churn files ranked by commit count
 ```
 
-### 4. Survey Search (`mcp__plugin_aide_aide__survey_search`)
+### 4. Survey Search (`survey_search`)
 
 Full-text search across entry names, titles, and details. Use when looking for specific modules or technologies.
 
@@ -90,7 +90,7 @@ Find anything related to "auth"
 → Returns: modules, entrypoints, churn entries matching "auth"
 ```
 
-### 5. Call Graph (`mcp__plugin_aide_aide__survey_graph`)
+### 5. Call Graph (`survey_graph`)
 
 Build a call graph for a symbol showing callers, callees, or both. BFS traversal over the code index.
 

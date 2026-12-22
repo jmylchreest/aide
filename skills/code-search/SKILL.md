@@ -28,7 +28,7 @@ known relevant range.
 
 ## Available Tools
 
-### 1. Search Symbols (`mcp__plugin_aide_aide__code_search`)
+### 1. Search Symbols (`code_search`)
 
 Find functions, classes, methods, interfaces, and types by name or signature.
 
@@ -40,7 +40,7 @@ Search for: "getUserById"
 → Returns: function signatures, file locations, line numbers
 ```
 
-### 2. Find References (`mcp__plugin_aide_aide__code_references`)
+### 2. Find References (`code_references`)
 
 Find indexed candidates where a symbol is called or used, including type references.
 Use these to investigate callers and change impact, then verify current source.
@@ -53,7 +53,7 @@ Who calls "getUserById"?
 → Returns: indexed candidate call sites with file:line and context
 ```
 
-### 3. List File Symbols (`mcp__plugin_aide_aide__code_symbols`)
+### 3. List File Symbols (`code_symbols`)
 
 List parsed definitions in a specific file, with signatures and locations.
 Use this for the file's API surface; coverage depends on grammar support.
@@ -66,7 +66,7 @@ What functions are in src/auth.ts?
 → Returns: supported function, class, and type definitions in that file
 ```
 
-### 4. File Outline (`mcp__plugin_aide_aide__code_outline`)
+### 4. File Outline (`code_outline`)
 
 Get a collapsed structural outline of a file — signatures preserved, bodies replaced with `{ ... }`.
 Use an outline to navigate an unfamiliar large file when its structure will help select what to read.
@@ -82,7 +82,7 @@ Outline src/auth.ts
 → Returns: collapsed view with signatures, line ranges, bodies collapsed
 ```
 
-### 5. Read Symbol Source (`mcp__plugin_aide_aide__code_read_symbol`)
+### 5. Read Symbol Source (`code_read_symbol`)
 
 Read current bodies for known function, method, class, or type names. Batch up to
 10 names in `symbols` when several bodies are needed, rather than issuing a call
@@ -97,7 +97,7 @@ definition line. Ambiguous names return candidates instead of choosing one.
 Use a bounded Read for imports or surrounding context outside the selected symbols.
 Read directly when the file is small or most of its contents are needed.
 
-### 6. Check Index Status (`mcp__plugin_aide_aide__code_stats`)
+### 6. Check Index Status (`code_stats`)
 
 Inspect index counts when diagnosing missing results or unavailable indexing.
 This is not a required preflight before each query or source read, and counts do
@@ -111,7 +111,7 @@ Is the code indexed?
 → Returns: file count, symbol count, reference count
 ```
 
-### 7. Search Findings (`mcp__plugin_aide_aide__findings_search`)
+### 7. Search Findings (`findings_search`)
 
 Search static analysis findings (complexity hotspots, secrets, code clones, coupling issues).
 

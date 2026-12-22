@@ -12,6 +12,8 @@
  */
 
 import {
+  accessSync,
+  constants,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -474,15 +476,35 @@ export async function ensureAideBinary(cwd?: string): Promise<EnsureResult> {
     }
 
     const explicitPluginData = process.env.PLUGIN_DATA?.trim();
-    const rootBin = join(
-      pluginRoot,
-      "bin",
-      process.platform === "win32" ? "aide.exe" : "aide",
-    );
+    const ext = process.platform === "win32" ? ".exe" : "";
+    const rootBinDir = join(pluginRoot, "bin");
+    const rootBin = join(rootBinDir, `aide${ext}`);
+    const dataBinDir = explicitPluginData ? join(explicitPluginData, "bin") : "";
+    const dataBin = dataBinDir ? join(dataBinDir, `aide${ext}`) : "";
+    const isWritable = (dir: string): boolean => {
+      try {
+        accessSync(dir, constants.W_OK);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const isCurrent = (bin: string): boolean => {
+      if (!existsSync(bin)) return false;
+      const v = getBinaryVersion(bin);
+      if (!v) return false;
+      return (
+        pluginVersion === null ||
+        compareVersions(getBaseVersion(v), getBaseVersion(pluginVersion)) >= 0
+      );
+    };
     const destDir =
-      explicitPluginData && !existsSync(rootBin)
-        ? join(explicitPluginData, "bin")
-        : join(pluginRoot, "bin");
+      explicitPluginData &&
+      (!existsSync(rootBin) ||
+        isCurrent(dataBin) ||
+        (!isCurrent(rootBin) && !isWritable(rootBinDir)))
+        ? dataBinDir
+        : rootBinDir;
     const reason = !binaryPath
       ? "not found"
       : `outdated (v${binaryVersion} → v${pluginVersion})`;

@@ -15,10 +15,10 @@
  */
 
 import {
-  renderContextualDecision,
-  DECISION_APPLICABILITY_GUIDANCE,
-  type ContextualDecision,
-} from "../core/decision-context.js";
+  fetchSubagentMemories as fetchSharedSubagentMemories,
+  formatSubagentContext,
+  type SubagentMemories,
+} from "../core/subagent-context.js";
 import { execFileSync } from "child_process";
 import { basename } from "path";
 import { Logger } from "../lib/logger.js";
@@ -36,7 +36,6 @@ import {
   emitInjectionEvent,
   recordObserveEvent,
 } from "../core/read-tracking.js";
-import { DECISION_PRECEDENCE_OVERRIDE } from "../core/types.js";
 import { refreshHud, invalidateHudRenderCache } from "../lib/hud.js";
 import { ensureContextWindow } from "../core/context-window.js";
 import {
@@ -128,194 +127,38 @@ function getProjectName(cwd: string): string {
 function fetchSubagentMemories(
   cwd: string,
   sessionId?: string,
-): {
-  global: string[];
-  project: string[];
-  decisions: string[];
-  overridingDecisions: string[];
-} {
-  const result = {
-    global: [] as string[],
-    project: [] as string[],
-    decisions: [] as string[],
-    overridingDecisions: [] as string[],
+): SubagentMemories {
+  const empty: SubagentMemories = {
+    global: [],
+    project: [],
+    decisions: [],
+    overridingDecisions: [],
   };
 
   if (isFalsy(process.env.AIDE_MEMORY_INJECT)) {
-    return result;
+    return empty;
   }
 
   const binary = findAideBinary(cwd, sessionId);
   if (!binary) {
-    return result;
+    return empty;
   }
 
-  const projectName = getProjectName(cwd);
-
-  // Fetch global memories (scope:global)
-  try {
-    const globalOutput = execFileSync(
-      binary,
-      [
-        "memory",
-        "list",
-        "--category=global",
-        "--tags=scope:global",
-        "--format=json",
-      ],
-      { cwd, stdio: ["pipe", "pipe", "pipe"], timeout: 3000 },
-    )
-      .toString()
-      .trim();
-
-    if (globalOutput && globalOutput !== "[]") {
-      const memories = JSON.parse(globalOutput);
-      result.global = memories.map((m: { content: string }) => m.content);
-    }
-  } catch (err) {
-    log?.debug(
-      `fetchSubagentMemories: global memory fetch failed (optional): ${err}`,
-    );
-  }
-
-  // Fetch project memories (project:<name>)
-  try {
-    const projectOutput = execFileSync(
-      binary,
-      ["memory", "list", `--tags=project:${projectName}`, "--format=json"],
-      { cwd, stdio: ["pipe", "pipe", "pipe"], timeout: 3000 },
-    )
-      .toString()
-      .trim();
-
-    if (projectOutput && projectOutput !== "[]") {
-      const memories = JSON.parse(projectOutput);
-      result.project = memories.map((m: { content: string }) => m.content);
-    }
-  } catch (err) {
-    log?.debug(
-      `fetchSubagentMemories: project memory fetch failed (optional): ${err}`,
-    );
-  }
-
-  // Fetch project decisions
-  try {
-    const decisionsOutput = execFileSync(
-      binary,
-      ["decision", "list", "--format=json"],
-      { cwd, stdio: ["pipe", "pipe", "pipe"], timeout: 3000 },
-    )
-      .toString()
-      .trim();
-
-    if (decisionsOutput && decisionsOutput !== "[]") {
-      const decisions: Array<ContextualDecision & { precedence?: number }> =
-        JSON.parse(decisionsOutput);
-      // Same split as session init: a subagent must see guardrails ahead of
-      // the decisions they override, not interleaved with them.
-      const render = renderContextualDecision;
-      result.overridingDecisions = decisions
-        .filter((d) => (d.precedence ?? 0) >= DECISION_PRECEDENCE_OVERRIDE)
-        .map(render);
-      result.decisions = decisions
-        .filter((d) => (d.precedence ?? 0) < DECISION_PRECEDENCE_OVERRIDE)
-        .map(render);
-    }
-  } catch (err) {
-    log?.debug(
-      `fetchSubagentMemories: decision fetch failed (optional): ${err}`,
-    );
-  }
-
-  return result;
+  return fetchSharedSubagentMemories(binary, cwd, getProjectName(cwd), {
+    timeoutMs: 3000,
+    onError: (section, err) => {
+      log?.debug(
+        `fetchSubagentMemories: ${section} fetch failed (optional): ${err}`,
+      );
+    },
+  });
 }
 
 /**
  * Build context for subagent injection
  */
-function buildSubagentContext(memories: {
-  global: string[];
-  project: string[];
-  decisions: string[];
-  overridingDecisions: string[];
-}): string {
-  const lines: string[] = [];
-
-  lines.push("<aide-subagent-context>");
-  if (memories.decisions.length || memories.overridingDecisions.length) {
-    lines.push("", DECISION_APPLICABILITY_GUIDANCE);
-  }
-
-  if (memories.global.length > 0) {
-    lines.push("");
-    lines.push("## User Preferences");
-    lines.push("");
-    for (const mem of memories.global) {
-      lines.push(`- ${mem}`);
-    }
-  }
-
-  if (memories.project.length > 0) {
-    lines.push("");
-    lines.push("## Project Context");
-    lines.push("");
-    for (const mem of memories.project) {
-      lines.push(`- ${mem}`);
-    }
-  }
-
-  if (memories.overridingDecisions.length > 0) {
-    lines.push("");
-    lines.push("## Overriding Decisions");
-    lines.push("");
-    lines.push(
-      "Within their stated applicability, these decisions take precedence over ordinary decisions and general best practice:",
-    );
-    lines.push("");
-    for (const decision of memories.overridingDecisions) {
-      lines.push(`- ${decision}`);
-    }
-  }
-
-  if (memories.decisions.length > 0) {
-    lines.push("");
-    lines.push("## Project Decisions");
-    lines.push("");
-    for (const decision of memories.decisions) {
-      lines.push(`- ${decision}`);
-    }
-  }
-
-  // Always inject messaging protocol for agent coordination
-  lines.push("");
-  lines.push("## Agent Communication");
-  lines.push("");
-  lines.push("Use aide MCP messaging tools to coordinate with other agents:");
-  lines.push("");
-  lines.push("**Send messages** via `mcp__plugin_aide_aide__message_send`:");
-  lines.push("- `from`: Your agent ID (required)");
-  lines.push("- `to`: Target agent ID (omit to broadcast)");
-  lines.push("- `content`: Message text");
-  lines.push(
-    "- `type`: One of `status`, `request`, `response`, `blocker`, `completion`, `handoff`",
-  );
-  lines.push("");
-  lines.push("**Check messages** via `mcp__plugin_aide_aide__message_list`:");
-  lines.push("- `agent_id`: Your agent ID");
-  lines.push("");
-  lines.push("**Acknowledge** via `mcp__plugin_aide_aide__message_ack`:");
-  lines.push("- `message_id`: ID from message_list");
-  lines.push("- `agent_id`: Your agent ID");
-  lines.push("");
-  lines.push("**Protocol:**");
-  lines.push("- Send `status` message at each SDLC stage transition");
-  lines.push("- Send `blocker` when stuck and need help from another agent");
-  lines.push("- Send `completion` when your story/task is done");
-  lines.push("- Check messages at the start of each SDLC stage");
-
-  lines.push("");
-  lines.push("</aide-subagent-context>");
-  return lines.join("\n");
+function buildSubagentContext(memories: SubagentMemories): string {
+  return formatSubagentContext(memories, { includeMessaging: true });
 }
 
 /**

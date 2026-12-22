@@ -37,7 +37,7 @@ export function isFileGuidance(record: GuidanceRecord): record is FileGuidance {
 }
 
 /** Source and prompt handling are separate so every adapter can supply its own evidence. */
-function pendingGuidance(state: HarnessInstructions, records: GuidanceRecord[]): FileGuidance[] {
+export function pendingGuidance(state: HarnessInstructions, records: GuidanceRecord[]): FileGuidance[] {
   return records.filter(isFileGuidance).filter((record) =>
     state.claim(record.source_id, record.source_path, record.hash),
   );

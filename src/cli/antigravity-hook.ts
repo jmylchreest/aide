@@ -46,10 +46,10 @@ import {
   checkSmartReadHint,
 } from "../core/context-guard.js";
 import {
-  DECISION_APPLICABILITY_GUIDANCE,
-  renderContextualDecision,
-  type ContextualDecision,
-} from "../core/decision-context.js";
+  fetchSubagentMemories,
+  formatSubagentContext,
+  hasSubagentMemories,
+} from "../core/subagent-context.js";
 import { dependencyAdvisory } from "../core/dependency-advisory.js";
 import { HarnessInstructions } from "../core/harness-instructions.js";
 import { updateHookContextWindow } from "../core/hook-context.js";
@@ -92,11 +92,8 @@ import { evaluateToolUse } from "../core/tool-enforcement.js";
 import { recordToolEvent } from "../core/tool-observe.js";
 import { trackToolUse, updateToolStats } from "../core/tool-tracking.js";
 import { catchUpTranscriptUsage } from "../core/transcript-usage.js";
-import {
-  DECISION_PRECEDENCE_OVERRIDE,
-  type MemoryInjection,
-  type ToolUseInfo,
-} from "../core/types.js";
+import { pendingGuidance } from "../hooks/claude-instructions.js";
+import type { ToolUseInfo } from "../core/types.js";
 import { checkWriteGuard } from "../core/write-guard.js";
 import { getAnchoredRoot, setSessionContext } from "../lib/anchor.js";
 import { hookCommandTimeout, startHookBudget } from "../lib/hook-budget.js";
@@ -588,127 +585,18 @@ function buildSubagentPrimingContext(
   cwd: string,
 ): string | null {
   if (isFalsy(process.env.AIDE_MEMORY_INJECT)) return null;
-  const projectName = getProjectName(cwd);
-  let globalMems: string[] = [];
-  let projectMems: string[] = [];
-  let overridingDecisions: string[] = [];
-  let ordinaryDecisions: string[] = [];
-
-  try {
-    const out = execFileSync(
-      binary,
-      [
-        "memory",
-        "list",
-        "--category=global",
-        "--tags=scope:global",
-        "--format=json",
-      ],
-      { cwd, stdio: ["pipe", "pipe", "pipe"], timeout: hookCommandTimeout(2500) },
-    )
-      .toString()
-      .trim();
-    if (out && out !== "[]") {
-      globalMems = (JSON.parse(out) as Array<{ content: string }>).map(
-        (m) => m.content,
-      );
-    }
-  } catch {
-    // optional
-  }
-
-  try {
-    const out = execFileSync(
-      binary,
-      ["memory", "list", `--tags=project:${projectName}`, "--format=json"],
-      { cwd, stdio: ["pipe", "pipe", "pipe"], timeout: hookCommandTimeout(2500) },
-    )
-      .toString()
-      .trim();
-    if (out && out !== "[]") {
-      projectMems = (JSON.parse(out) as Array<{ content: string }>).map(
-        (m) => m.content,
-      );
-    }
-  } catch {
-    // optional
-  }
-
-  try {
-    const out = execFileSync(binary, ["decision", "list", "--format=json"], {
-      cwd,
-      stdio: ["pipe", "pipe", "pipe"],
-      timeout: hookCommandTimeout(2500),
-    })
-      .toString()
-      .trim();
-    if (out && out !== "[]") {
-      const decisions: Array<ContextualDecision & { precedence?: number }> =
-        JSON.parse(out);
-      overridingDecisions = decisions
-        .filter((d) => (d.precedence ?? 0) >= DECISION_PRECEDENCE_OVERRIDE)
-        .map(renderContextualDecision);
-      ordinaryDecisions = decisions
-        .filter((d) => (d.precedence ?? 0) < DECISION_PRECEDENCE_OVERRIDE)
-        .map(renderContextualDecision);
-    }
-  } catch {
-    // optional
-  }
-
-  if (
-    globalMems.length === 0 &&
-    projectMems.length === 0 &&
-    overridingDecisions.length === 0 &&
-    ordinaryDecisions.length === 0
-  ) {
+  const memories = fetchSubagentMemories(binary, cwd, getProjectName(cwd), {
+    timeoutMs: hookCommandTimeout(2500),
+  });
+  if (!hasSubagentMemories(memories)) {
     return null;
   }
-
-  const lines: string[] = ["<aide-subagent-context>"];
-  if (overridingDecisions.length || ordinaryDecisions.length) {
-    lines.push("", DECISION_APPLICABILITY_GUIDANCE);
-  }
-  if (globalMems.length > 0) {
-    lines.push("", "## User Preferences", "");
-    for (const m of globalMems) lines.push(`- ${m}`);
-  }
-  if (projectMems.length > 0) {
-    lines.push("", "## Project Context", "");
-    for (const m of projectMems) lines.push(`- ${m}`);
-  }
-  if (overridingDecisions.length > 0) {
-    lines.push(
-      "",
-      "## Overriding Decisions",
-      "",
-      "Within their stated applicability, these decisions take precedence over ordinary decisions and general best practice:",
-      "",
-    );
-    for (const d of overridingDecisions) lines.push(`- ${d}`);
-  }
-  if (ordinaryDecisions.length > 0) {
-    lines.push("", "## Project Decisions", "");
-    for (const d of ordinaryDecisions) lines.push(`- ${d}`);
-  }
-  lines.push("", "</aide-subagent-context>");
-  return lines.join("\n");
+  return formatSubagentContext(memories, { includeMessaging: false });
 }
 
 // =============================================================================
 // Loom personal context refresh helper (PreInvocation turn start)
 // =============================================================================
-
-type GuidanceRecord = NonNullable<MemoryInjection["personalContext"]>[number];
-type FileGuidance = GuidanceRecord & { source_path: string; hash: string };
-
-function isFileGuidance(record: GuidanceRecord): record is FileGuidance {
-  return (
-    (record.kind === "guidance" || record.kind === "reference") &&
-    Boolean(record.source_path) &&
-    Boolean(record.hash)
-  );
-}
 
 function refreshLoomContext(
   binary: string,
@@ -734,9 +622,7 @@ function refreshLoomContext(
       state.contextHash(),
       [],
     );
-    const records = (context?.personalContext ?? [])
-      .filter(isFileGuidance)
-      .filter((r) => state.claim(r.source_id, r.source_path, r.hash));
+    const records = pendingGuidance(state, context?.personalContext ?? []);
     if (context?.loomContextHash) state.saveContextHash(context.loomContextHash);
     if (records.length === 0) return null;
 

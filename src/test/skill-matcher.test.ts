@@ -245,10 +245,19 @@ describe("bundled testing skills", () => {
     ["verify the implementation", "verify"],
     ["implement the feature", "implement"],
     ["design the feature", "design"],
+    ["desgin the feature", "design"],
     ["parallel agents", "swarm"],
   ])("routes %s to %s", (prompt, skill) => {
     for (const platform of ["claude-code", "opencode"] as const) {
       expect(matchSkills(prompt, bundled, 1, platform)[0]?.name).toBe(skill);
     }
+  });
+
+  it("does not fuzzy-match short single-word triggers like slow against show", () => {
+    const matches = matchSkills("show me aide_instance_info", bundled, 5);
+    expect(matches.map((m) => m.name)).not.toContain("perf");
+    expect(
+      matchSkills("this endpoint is slow", bundled, 5).map((m) => m.name),
+    ).toContain("perf");
   });
 });

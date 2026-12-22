@@ -41,8 +41,8 @@ Use search tools to understand existing patterns:
 
 - Use `Grep` for similar patterns, interfaces, types
 - Use `Glob` for relevant files
-- Use `mcp__plugin_aide_aide__decision_list` to review all decisions
-- Use `mcp__plugin_aide_aide__decision_get` with the relevant topic to check specific decisions
+- Use `decision_list` to review all decisions
+- Use `decision_get` with the relevant topic to check specific decisions
 
 ### Step 3: Define Interfaces
 

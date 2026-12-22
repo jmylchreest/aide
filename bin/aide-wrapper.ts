@@ -34,11 +34,13 @@
 
 import { execFileSync, spawnSync } from "child_process";
 import {
+  accessSync,
+  appendFileSync,
+  constants,
   existsSync,
   mkdirSync,
   readFileSync,
   realpathSync,
-  appendFileSync,
 } from "fs";
 import { createRequire } from "module";
 import { dirname, join, resolve, sep } from "path";
@@ -65,12 +67,12 @@ const PLUGIN_ROOT = SELF_ROOT;
 const EXPLICIT_PLUGIN_DATA = process.env.PLUGIN_DATA?.trim() || "";
 const PLUGIN_DATA = EXPLICIT_PLUGIN_DATA || join(PLUGIN_ROOT, ".aide");
 
-const ROOT_BINARY = join(PLUGIN_ROOT, "bin", `aide${EXT}`);
-const BIN_DIR =
-  EXPLICIT_PLUGIN_DATA && !existsSync(ROOT_BINARY)
-    ? join(EXPLICIT_PLUGIN_DATA, "bin")
-    : join(PLUGIN_ROOT, "bin");
-const BINARY = join(BIN_DIR, `aide${EXT}`);
+const ROOT_BIN_DIR = join(PLUGIN_ROOT, "bin");
+const ROOT_BINARY = join(ROOT_BIN_DIR, `aide${EXT}`);
+const DATA_BIN_DIR = EXPLICIT_PLUGIN_DATA
+  ? join(EXPLICIT_PLUGIN_DATA, "bin")
+  : "";
+const DATA_BINARY = DATA_BIN_DIR ? join(DATA_BIN_DIR, `aide${EXT}`) : "";
 
 // Per-arch npm package holding the bundled binary for this host.
 const ARCH_PKG: Record<string, string> = {
@@ -200,6 +202,43 @@ function getPluginVersion(): string | null {
   }
   return null;
 }
+
+function isDirWritable(dir: string): boolean {
+  try {
+    accessSync(dir, constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isBinaryCurrent(binary: string, requiredVersion: string | null): boolean {
+  if (!existsSync(binary)) return false;
+  const version = getBinaryVersion(binary);
+  if (!version) return false;
+  if (!requiredVersion) return true;
+  const baseVersion = version.includes("-dev.") ? version.split("-")[0] : version;
+  return versionGte(baseVersion, requiredVersion);
+}
+
+/**
+ * Choose which bin directory holds (or receives) the aide executable.
+ * When PLUGIN_DATA is explicitly set:
+ * - Prefer PLUGIN_ROOT/bin/aide if it already satisfies the plugin version.
+ * - Otherwise prefer PLUGIN_DATA/bin if PLUGIN_ROOT/bin is missing the binary,
+ *   read-only, or if PLUGIN_DATA/bin/aide is already current.
+ */
+function selectBinDir(): string {
+  if (!EXPLICIT_PLUGIN_DATA) return ROOT_BIN_DIR;
+  if (!existsSync(ROOT_BINARY)) return DATA_BIN_DIR;
+  const pluginVersion = getPluginVersion();
+  if (isBinaryCurrent(ROOT_BINARY, pluginVersion)) return ROOT_BIN_DIR;
+  if (isBinaryCurrent(DATA_BINARY, pluginVersion)) return DATA_BIN_DIR;
+  return isDirWritable(ROOT_BIN_DIR) ? ROOT_BIN_DIR : DATA_BIN_DIR;
+}
+
+const BIN_DIR = selectBinDir();
+const BINARY = join(BIN_DIR, `aide${EXT}`);
 
 /**
  * Check if the binary exists and is executable

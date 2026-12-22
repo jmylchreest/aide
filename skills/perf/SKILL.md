@@ -66,13 +66,13 @@ go tool pprof -http=:8080 cpu.prof
 
 ```
 # Navigate unfamiliar large suspect files when their structure is needed
-mcp__plugin_aide_aide__code_outline file="path/to/hotspot.ts"
+code_outline file="path/to/hotspot.ts"
 
 # Find functions/classes in suspect area by name
-mcp__plugin_aide_aide__code_search query="processData" kind="function"
+code_search query="processData" kind="function"
 
 # Find all callers of a hot function
-mcp__plugin_aide_aide__code_references symbol="processData"
+code_references symbol="processData"
 
 # Search for expensive patterns in code bodies (Grep is better here)
 Grep for ".forEach(", ".map(", ".filter("    # Loop/iteration patterns
@@ -236,11 +236,11 @@ SELECT * FROM posts WHERE user_id IN (?, ?, ?);
 
 ## MCP Tools
 
-- `mcp__plugin_aide_aide__code_outline` - Navigate unfamiliar large files when their structure is needed
-- `mcp__plugin_aide_aide__code_search` - Find function/class/type definitions by name
-- `mcp__plugin_aide_aide__code_symbols` - List all symbol definitions in a file
-- `mcp__plugin_aide_aide__code_references` - Find all callers of a hot function (exact name match)
-- `mcp__plugin_aide_aide__memory_search` - Check past performance decisions
+- `code_outline` - Navigate unfamiliar large files when their structure is needed
+- `code_search` - Find function/class/type definitions by name
+- `code_symbols` - List all symbol definitions in a file
+- `code_references` - Find all callers of a hot function (exact name match)
+- `memory_search` - Check past performance decisions
 - **Grep** - Find code patterns in bodies: loops, queries, call chains, string literals
 
 ## Profiling Commands Reference

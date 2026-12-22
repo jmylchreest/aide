@@ -24,16 +24,16 @@ Search stored memories and decisions to answer questions about past learnings, a
 
 | Tool | Purpose |
 |------|---------|
-| `mcp__plugin_aide_aide__memory_search` | Full-text search (fuzzy, prefix, substring matching) |
-| `mcp__plugin_aide_aide__memory_list` | List memories, optionally filtered by category |
+| `memory_search` | Full-text search (fuzzy, prefix, substring matching) |
+| `memory_list` | List memories, optionally filtered by category |
 
 ### Get Decisions
 
 | Tool | Purpose |
 |------|---------|
-| `mcp__plugin_aide_aide__decision_get` | Get specific decision by topic |
-| `mcp__plugin_aide_aide__decision_list` | List all decisions |
-| `mcp__plugin_aide_aide__decision_history` | Get all versions of a decision |
+| `decision_get` | Get specific decision by topic |
+| `decision_list` | List all decisions |
+| `decision_history` | Get all versions of a decision |
 
 ## Personal preferences
 
@@ -47,8 +47,8 @@ For a user-specific fact, preference or observation, use `aide memory --layer=pe
 
 1. **Parse the question** - Extract key terms
 2. **Search both sources:**
-   - Use `mcp__plugin_aide_aide__memory_search` with relevant keywords
-   - Use `mcp__plugin_aide_aide__decision_get` with the topic, or `mcp__plugin_aide_aide__decision_list`
+   - Use `memory_search` with relevant keywords
+   - Use `decision_get` with the topic, or `decision_list`
 3. **Analyze timestamps** - Prefer most recent (ULIDs are time-ordered)
 4. **Answer** - Combine relevant context from both sources
 
@@ -57,11 +57,11 @@ For a user-specific fact, preference or observation, use `aide memory --layer=pe
 When the user asks about previous context:
 
 1. **For architectural/design questions** (testing, auth, database, etc.):
-   - Use `mcp__plugin_aide_aide__decision_get` with topic (e.g., "testing")
-   - If unsure of topic name, use `mcp__plugin_aide_aide__decision_list`
+   - Use `decision_get` with topic (e.g., "testing")
+   - If unsure of topic name, use `decision_list`
 
 2. **For learnings/patterns/gotchas:**
-   - Use `mcp__plugin_aide_aide__memory_search` with query (e.g., "ESM imports")
+   - Use `memory_search` with query (e.g., "ESM imports")
 
 3. **When answering:**
    - Cite the source (memory or decision)
@@ -71,15 +71,15 @@ When the user asks about previous context:
 ## Examples
 
 **User:** "What testing framework did we decide on?"
-→ Use `mcp__plugin_aide_aide__decision_get` with topic="testing"
+→ Use `decision_get` with topic="testing"
 → Answer with the decision and rationale
 
 **User:** "What was the issue with ESM imports?"
-→ Use `mcp__plugin_aide_aide__memory_search` with query="ESM imports"
+→ Use `memory_search` with query="ESM imports"
 → Answer with the learning
 
 **User:** "What approach did we take for auth?"
-→ Use both `mcp__plugin_aide_aide__decision_get` (topic="auth") and `mcp__plugin_aide_aide__memory_search` (query="auth")
+→ Use both `decision_get` (topic="auth") and `memory_search` (query="auth")
 → Combine both sources in answer
 
 ## Failure Handling
@@ -87,7 +87,7 @@ When the user asks about previous context:
 If no results found:
 
 1. **Try alternative terms** - search with synonyms or related keywords
-2. **Broaden the search** - use `mcp__plugin_aide_aide__memory_list` to browse all memories
+2. **Broaden the search** - use `memory_list` to browse all memories
 3. **Report clearly**: "No memories or decisions found for '<topic>'. This may not have been recorded previously."
 
 ## Notes

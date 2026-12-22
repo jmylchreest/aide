@@ -12,32 +12,28 @@
  */
 
 import {
-  cpSync,
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import whichSync from "which";
+import {
+  commandIsRunnable,
+  isPackageRunnerShim,
+  isTable,
+  removeSyncedSkills,
+  syncSkillsDir,
+  type SkillsSyncResult,
+} from "./skills-sync.js";
 
 const MCP_SERVER_NAME = "aide";
 const HOOK_BUNDLE_NAME = "aide";
 const AIDE_PLUGIN_BIN_NAME = "aide-plugin";
-const SKILLS_MANIFEST = ".aide-skills.json";
-
-function isTable(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function isPackageRunnerShim(path: string): boolean {
-  return /[\\/]node_modules[\\/]\.bin[\\/]/i.test(path);
-}
 
 export function isAideAntigravityHookCommand(command?: string): boolean {
   if (!command) return false;
@@ -46,18 +42,6 @@ export function isAideAntigravityHookCommand(command?: string): boolean {
     /index\.ts["']?\s+hook/.test(command) ||
     command.includes("preflight.mjs")
   );
-}
-
-function commandIsRunnable(command: string, args: string[] = []): boolean {
-  if (!command) return false;
-  if (!whichSync.sync(command, { nothrow: true })) return false;
-  if (["bun", "bunx", "node"].includes(command)) {
-    const script = args.find((a) => !a.startsWith("-"));
-    if (script && (script.startsWith("/") || /^[A-Za-z]:[\\/]/.test(script))) {
-      return existsSync(script);
-    }
-  }
-  return true;
 }
 
 function isHookCommandRunnable(command: string): boolean {
@@ -335,121 +319,21 @@ function collectBundleCommands(bundle?: AntigravityNamedHookBundle): string[] {
 // Skills Sync
 // =============================================================================
 
-export interface AntigravitySkillsResult {
-  installed: string[];
-  updated: string[];
-  removed: string[];
-  skipped: string[];
-}
-
-function getBundledSkillsDir(): string | null {
-  const thisDir = dirname(fileURLToPath(import.meta.url));
-  const dir = join(resolve(thisDir, "..", ".."), "skills");
-  return existsSync(dir) ? dir : null;
-}
-
-function readSkillsManifest(skillsDir: string): string[] {
-  try {
-    const parsed = JSON.parse(
-      readFileSync(join(skillsDir, SKILLS_MANIFEST), "utf-8"),
-    ) as { skills?: string[] };
-    return parsed.skills ?? [];
-  } catch {
-    return [];
-  }
-}
-
-function dirsEqual(src: string, dest: string): boolean {
-  const srcEntries = readdirSync(src, { withFileTypes: true });
-  const destEntries = readdirSync(dest, { withFileTypes: true });
-  if (srcEntries.length !== destEntries.length) return false;
-  const destNames = new Set(destEntries.map((e) => e.name));
-  for (const entry of srcEntries) {
-    if (!destNames.has(entry.name)) return false;
-    const s = join(src, entry.name);
-    const d = join(dest, entry.name);
-    if (entry.isDirectory()) {
-      if (!statSync(d).isDirectory() || !dirsEqual(s, d)) return false;
-    } else {
-      if (!statSync(d).isFile()) return false;
-      if (readFileSync(s, "utf-8") !== readFileSync(d, "utf-8")) return false;
-    }
-  }
-  return true;
-}
+export type AntigravitySkillsResult = SkillsSyncResult;
 
 export function installAntigravitySkills(
   scope: "user" | "project",
   paths: { source?: string; destination?: string; cwd?: string } = {},
 ): AntigravitySkillsResult {
-  const result: AntigravitySkillsResult = {
-    installed: [],
-    updated: [],
-    removed: [],
-    skipped: [],
-  };
-  const src = paths.source ?? getBundledSkillsDir();
-  if (!src) return result;
-
   const dest = paths.destination ?? getAntigravitySkillsDir(scope, paths.cwd);
-  mkdirSync(dest, { recursive: true });
-  const owned = new Set(readSkillsManifest(dest));
-  const synced: string[] = [];
-
-  for (const entry of readdirSync(src, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const from = join(src, entry.name);
-    if (!existsSync(join(from, "SKILL.md"))) continue;
-    const to = join(dest, entry.name);
-
-    const exists = existsSync(to);
-    if (exists && !owned.has(entry.name)) {
-      result.skipped.push(entry.name);
-      continue;
-    }
-    if (exists && dirsEqual(from, to)) {
-      synced.push(entry.name);
-      continue;
-    }
-    rmSync(to, { recursive: true, force: true });
-    cpSync(from, to, { recursive: true });
-    (exists ? result.updated : result.installed).push(entry.name);
-    synced.push(entry.name);
-  }
-
-  for (const name of owned) {
-    if (!synced.includes(name)) {
-      const p = join(dest, name);
-      if (existsSync(p)) {
-        rmSync(p, { recursive: true, force: true });
-        result.removed.push(name);
-      }
-    }
-  }
-
-  writeFileSync(
-    join(dest, SKILLS_MANIFEST),
-    JSON.stringify({ skills: synced }, null, 2) + "\n",
-  );
-  return result;
+  return syncSkillsDir(dest, paths.source);
 }
 
 export function uninstallAntigravitySkills(
   scope: "user" | "project",
   cwd = process.cwd(),
 ): string[] {
-  const dest = getAntigravitySkillsDir(scope, cwd);
-  if (!existsSync(dest)) return [];
-  const removed: string[] = [];
-  for (const name of readSkillsManifest(dest)) {
-    const p = join(dest, name);
-    if (existsSync(p)) {
-      rmSync(p, { recursive: true, force: true });
-      removed.push(name);
-    }
-  }
-  rmSync(join(dest, SKILLS_MANIFEST), { force: true });
-  return removed;
+  return removeSyncedSkills(getAntigravitySkillsDir(scope, cwd));
 }
 
 // =============================================================================
