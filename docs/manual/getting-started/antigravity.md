@@ -19,7 +19,7 @@ agy plugin list
 Antigravity reads AIDE's `.antigravity-plugin/plugin.json` manifest along with the root `mcp_config.json`, `hooks.json`, and `skills/` directory as one unit:
 
 - **MCP server**\
-  Launches `bin/aide-wrapper.ts mcp` via Bun. Wrapper logs and any fallback binary downloads are written under Antigravity's persistent `PLUGIN_DATA` directory (`~/.gemini/config/plugin_data/aide/`) rather than modifying the read-only plugin install folder. All 29 read-only AIDE MCP tools advertise `readOnlyHint: true` (and `destructiveHint: false`), allowing Antigravity's Auto mode to run searches, outlines, symbol reads, and memory/decision queries without confirmation prompts.
+  Launches `bin/aide-wrapper.ts mcp` via Bun. Wrapper logs and any fallback binary downloads are written under Antigravity's persistent `PLUGIN_DATA` directory (product-specific: `~/.gemini/antigravity-cli/plugin_data/aide/` for the CLI, `~/.gemini/antigravity/plugin_data/aide/` for the App) rather than modifying the read-only plugin install folder. All 29 read-only AIDE MCP tools advertise `readOnlyHint: true` (and `destructiveHint: false`), allowing Antigravity's Auto mode to run searches, outlines, symbol reads, and memory/decision queries without confirmation prompts.
 - **Lifecycle hooks**\
   Registered directly from the plugin's `hooks.json` across `SessionStart`, `PreInvocation`, `PostInvocation`, `PreToolUse`, `PostToolUse`, and `Stop`.
 - **Skills**\

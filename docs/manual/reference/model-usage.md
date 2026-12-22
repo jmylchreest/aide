@@ -44,7 +44,7 @@ Codex can record the requested effort in turn context or configuration updates. 
 
 ## Late transcript writes
 
-Claude and Codex also retry explicit main transcript paths at SessionStart and UserPromptSubmit; Claude supports a genuine SessionEnd boundary too. Claude child completions register their supplied paths for later catch-up. No files are discovered by scanning transcript directories. OpenCode continues to collect step events without transcript polling.
+Claude, Codex and Google Antigravity also retry explicit main transcript paths at SessionStart and UserPromptSubmit (or `PreInvocation` at `invocationNum === 0` in Antigravity); Claude supports a genuine SessionEnd boundary too. Claude child completions register their supplied paths for later catch-up. No files are discovered by scanning transcript directories. OpenCode continues to collect step events without transcript polling.
 
 Child registrations use immutable keys in a project-local host/session namespace. Atomic initialization allows at most 32 pending registrations per namespace, including concurrent completions. A new CLI command and RPC reject unsupported older installations before writing; rebuild the binary/daemon and reload the plugin to enable registration.
 
@@ -91,7 +91,7 @@ Time selection uses the earliest retained source-record timestamp when supplied,
 
 ## Exercise it
 
-After rebuilding/restarting aide and loading the updated plugin, complete a short normal turn in the host. Claude/Codex require a Stop hook carrying the supported transcript path; OpenCode requires an observed step-finish event. Inspect the full session ID with `token stats --details --session=<id>`. Repeat the inspection: reading the report must not increase usage. Subsequent turns add their own records while repeated source records remain deduplicated.
+After rebuilding/restarting aide and loading the updated plugin, complete a short normal turn in the host. Claude, Codex and Google Antigravity require a Stop hook carrying the supported transcript path; OpenCode requires an observed step-finish event. Inspect the full session ID with `token stats --details --session=<id>`. Repeat the inspection: reading the report must not increase usage. Subsequent turns add their own records while repeated source records remain deduplicated.
 
 Use `bunx vitest run --dir src/test model-usage transcript-usage usage-catchup` for the synthetic adapter checks. The wider test suites verify store deduplication/conflicts, session/date selection, transport and rendering. These checks require no provider calls and establish accounting behavior, not an improvement in task quality or a causal token reduction.
 

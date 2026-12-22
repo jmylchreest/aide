@@ -18,11 +18,11 @@ The harness or an external orchestrator starts the workers. AIDE lets them share
 
 ## Persistence (Autopilot Mode)
 
-When the harness tries to stop, AIDE can ask the agent to finish outstanding tasks. Claude Code and Codex receive the request through a stop hook. OpenCode receives it when the session goes idle. See [Autopilot](../modes/autopilot.md) for the release conditions.
+When the harness tries to stop, AIDE can ask the agent to finish outstanding tasks. Claude Code, Codex and Google Antigravity receive the request through a stop hook (Antigravity uses `decision: "continue"`). OpenCode receives it when the session goes idle. See [Autopilot](../modes/autopilot.md) for the release conditions.
 
 ## Subagent Lifecycle
 
-Claude Code supplies start and stop events. The Codex integration initialises child context on `SubagentStart` and handles cleanup through `Stop`. OpenCode tracks sessions through its plugin. See [Hooks](hooks.md) for the event mappings.
+Claude Code supplies start and stop events. The Codex integration initialises child context on `SubagentStart` and handles cleanup through `Stop`. Google Antigravity exposes no subagent lifecycle hooks, so AIDE primes spawned subagents by prepending context on `invoke_subagent` in `PreToolUse`. OpenCode tracks sessions through its plugin. See [Hooks](hooks.md) for the event mappings.
 
 ## Status Line / HUD
 
