@@ -200,7 +200,9 @@ function findBinary(cwd?: string, anchorRoot?: string | null): string | null {
     if (existsSync(p)) return p;
   }
   const pluginRoot =
-    process.env.AIDE_PLUGIN_ROOT || process.env.CLAUDE_PLUGIN_ROOT;
+    process.env.AIDE_PLUGIN_ROOT ||
+    process.env.CLAUDE_PLUGIN_ROOT ||
+    process.env.PLUGIN_ROOT;
   let resolvedRoot = pluginRoot;
   if (resolvedRoot) {
     try {
@@ -209,6 +211,11 @@ function findBinary(cwd?: string, anchorRoot?: string | null): string | null {
       /* symlink may not resolve */
     }
     const p = join(resolvedRoot, "bin", "aide");
+    if (existsSync(p)) return p;
+  }
+  const pluginData = process.env.PLUGIN_DATA?.trim();
+  if (pluginData) {
+    const p = join(pluginData, "bin", "aide");
     if (existsSync(p)) return p;
   }
   if (cwd) {
@@ -277,7 +284,11 @@ function main(): void {
     // counters and broadcast "Session ended" every turn. Genuine session
     // ends only — including the lifecycle record below.
     // (AIDE_PLATFORM=codex is set by the `aide-plugin hook` dispatcher.)
-    if (eventName === "Stop" || process.env.AIDE_PLATFORM === "codex") {
+    if (
+      eventName === "Stop" ||
+      process.env.AIDE_PLATFORM === "codex" ||
+      process.env.AIDE_PLATFORM === "antigravity"
+    ) {
       log(
         cwd,
         `per-turn event (event=${eventName || "?"} platform=${process.env.AIDE_PLATFORM || "?"}), skipping session teardown`,

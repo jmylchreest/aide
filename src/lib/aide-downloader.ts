@@ -218,9 +218,11 @@ export function getDownloadUrls(
  * Get the plugin root directory (where package.json lives)
  */
 export function getPluginRoot(): string | null {
-  // Check AIDE_PLUGIN_ROOT or CLAUDE_PLUGIN_ROOT env var
+  // Check AIDE_PLUGIN_ROOT, CLAUDE_PLUGIN_ROOT, or Antigravity PLUGIN_ROOT env var
   const envRoot =
-    process.env.AIDE_PLUGIN_ROOT || process.env.CLAUDE_PLUGIN_ROOT;
+    process.env.AIDE_PLUGIN_ROOT ||
+    process.env.CLAUDE_PLUGIN_ROOT ||
+    process.env.PLUGIN_ROOT;
   if (envRoot && existsSync(join(envRoot, "package.json"))) {
     return envRoot;
   }
@@ -471,7 +473,16 @@ export async function ensureAideBinary(cwd?: string): Promise<EnsureResult> {
       };
     }
 
-    const destDir = join(pluginRoot, "bin");
+    const explicitPluginData = process.env.PLUGIN_DATA?.trim();
+    const rootBin = join(
+      pluginRoot,
+      "bin",
+      process.platform === "win32" ? "aide.exe" : "aide",
+    );
+    const destDir =
+      explicitPluginData && !existsSync(rootBin)
+        ? join(explicitPluginData, "bin")
+        : join(pluginRoot, "bin");
     const reason = !binaryPath
       ? "not found"
       : `outdated (v${binaryVersion} → v${pluginVersion})`;

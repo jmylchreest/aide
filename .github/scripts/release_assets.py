@@ -59,6 +59,7 @@ def check_manifests(version, root=Path(".")):
         "package.json",
         ".claude-plugin/plugin.json",
         ".codex-plugin/plugin.json",
+        ".antigravity-plugin/plugin.json",
         "packages/opencode-plugin/package.json",
         *(f"packages/aide-binary-{target}/package.json" for target in TARGETS),
     ]

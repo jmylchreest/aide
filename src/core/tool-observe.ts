@@ -76,6 +76,21 @@ const TOOL_ALIASES: Record<string, string> = {
   write_stdin: "Bash",
   fetch: "WebFetch",
   search_web: "WebSearch",
+  // Google Antigravity native tool names
+  view_file: "Read",
+  view_file_outline: "Read",
+  view_code_item: "Read",
+  write_file: "Write",
+  write_to_file: "Write",
+  edit_file: "Edit",
+  replace_file_content: "Edit",
+  multi_replace_file_content: "Edit",
+  run_command: "Bash",
+  grep_search: "Grep",
+  find_by_name: "Glob",
+  read_url_content: "WebFetch",
+  invoke_subagent: "Task",
+  update_steps: "TodoWrite",
 };
 
 /**

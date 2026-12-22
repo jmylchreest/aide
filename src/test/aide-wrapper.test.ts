@@ -96,4 +96,41 @@ describe.skipIf(process.platform === "win32")("MCP wrapper startup", () => {
     expect(result.stdout).toBe(realpathSync(root));
     expect(result.stderr).toContain("installer progress");
   });
+
+  it("writes wrapper logs to PLUGIN_DATA and downloads into PLUGIN_DATA/bin when set", () => {
+    const pluginData = join(dir, "plugin-data");
+    const downloader = join(root, "src/lib");
+    mkdirSync(downloader, { recursive: true });
+    writeFileSync(
+      join(downloader, "aide-downloader.ts"),
+      `
+      import { mkdirSync, writeFileSync } from "fs";
+      import { join } from "path";
+      const args = process.argv.slice(2);
+      const destDir = args[args.indexOf("--dest") + 1];
+      mkdirSync(destDir, { recursive: true });
+      writeFileSync(
+        join(destDir, "aide"),
+        "#!/bin/sh\\nif [ \\"$1\\" = version ]; then echo 'aide version 0.2.1'; else printf '%s' \\"$PLUGIN_DATA\\"; fi\\n",
+        { mode: 0o755 },
+      );
+    `,
+    );
+    const result = spawnSync("bun", [join(root, "bin/aide-wrapper.ts"), "mcp"], {
+      cwd: dir,
+      env: {
+        ...process.env,
+        PLUGIN_DATA: pluginData,
+      },
+      encoding: "utf8",
+      timeout: 10000,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe(pluginData);
+    const logContent = spawnSync("cat", [join(pluginData, "_logs/wrapper.log")], {
+      encoding: "utf8",
+    });
+    expect(logContent.status).toBe(0);
+    expect(logContent.stdout).toContain(`PLUGIN_DATA=${pluginData}`);
+  });
 });

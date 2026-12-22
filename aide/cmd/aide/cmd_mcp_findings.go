@@ -65,7 +65,8 @@ func (s *MCPServer) registerFindingsTools() {
 	}, s.handleFindingsResolve)
 
 	addCheckoutTool(s, &mcp.Tool{
-		Name: "findings_search",
+		Name:        "findings_search",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `Search static analysis and review findings by keyword using full-text search.
 
 Searches finding titles and details — use when you need to find findings
@@ -84,7 +85,8 @@ Use findings_report to record review evidence alongside scanner results.`,
 	}, s.handleFindingsSearch)
 
 	addCheckoutTool(s, &mcp.Tool{
-		Name: "findings_list",
+		Name:        "findings_list",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `List static analysis and review findings with optional filters.
 
 Returns findings filtered by analyzer, severity, file path, or category.
@@ -101,7 +103,8 @@ Does not require a search query — use this to browse or get all findings for a
 	}, s.handleFindingsList)
 
 	addCheckoutTool(s, &mcp.Tool{
-		Name: "findings_stats",
+		Name:        "findings_stats",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `Get a health overview of the codebase from static analysis.
 
 Returns total finding count with breakdowns by analyzer and severity.

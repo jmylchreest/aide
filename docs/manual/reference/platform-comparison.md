@@ -4,13 +4,13 @@ Your agent can use the same project memory, decisions, code index and static ana
 
 ## Feature Matrix
 
-| Feature | Claude Code | Codex CLI | OpenCode |
-| --- | --- | --- | --- |
-| Skill guidance | Prompt hook | Prompt hook and native skill mentions | System instructions and slash commands |
-| Autopilot | Stop hook | Stop hook | Continuation on idle |
-| Subagent tracking | Start and stop hooks | Start hook, with cleanup at turn end | Session events |
-| Context compaction | Pre-compaction hook | Before and after compaction | Plugin events |
-| Installation | [Plugin marketplace](../getting-started/claude-code.md) | [Plugin and hooks](../getting-started/codex.md) | [Plugin package](../getting-started/opencode.md) |
+| Feature | Claude Code | Google Antigravity | Codex CLI | OpenCode |
+| --- | --- | --- | --- | --- |
+| Skill guidance | Prompt hook | `PreInvocation` hook and native plugin skills | Prompt hook and native skill mentions | System instructions and slash commands |
+| Autopilot | Stop hook | Stop hook (`decision: "continue"`) | Stop hook | Continuation on idle |
+| Subagent tracking | Start and stop hooks | `PreToolUse` `invoke_subagent` prompt priming | Start hook, with cleanup at turn end | Session events |
+| Context compaction | Pre-compaction hook | Continuous partials + `PreInvocation` `initialNumSteps` reset | Before and after compaction | Plugin events |
+| Installation | [Plugin marketplace](../getting-started/claude-code.md) | [Native plugin or CLI installer](../getting-started/antigravity.md) | [Plugin and hooks](../getting-started/codex.md) | [Plugin package](../getting-started/opencode.md) |
 
 ## Swarm Mode
 
@@ -26,4 +26,4 @@ Claude Code supplies start and stop events. The Codex integration initialises ch
 
 ## Status Line / HUD
 
-Use `aide status` to inspect the current project from a terminal. In Claude Code you can also configure the [status line](../features/statusline.md).
+Use `aide status` to inspect the current project from a terminal. In Claude Code and Google Antigravity CLI (`agy`) you can also configure the [status line](../features/statusline.md).

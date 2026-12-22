@@ -79,6 +79,7 @@ class ReleaseAssetsTests(unittest.TestCase):
             Path(".claude-plugin/plugin.json"),
             Path(".claude-plugin/marketplace.json"),
             Path(".codex-plugin/plugin.json"),
+            Path(".antigravity-plugin/plugin.json"),
             Path("packages/opencode-plugin/package.json"),
             *Path("packages").glob("aide-binary-*/package.json"),
         ]

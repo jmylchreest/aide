@@ -62,9 +62,15 @@ try {
 const SELF_ROOT = resolve(scriptDir, "..");
 
 const PLUGIN_ROOT = SELF_ROOT;
+const EXPLICIT_PLUGIN_DATA = process.env.PLUGIN_DATA?.trim() || "";
+const PLUGIN_DATA = EXPLICIT_PLUGIN_DATA || join(PLUGIN_ROOT, ".aide");
 
-const BINARY = join(PLUGIN_ROOT, "bin", `aide${EXT}`);
-const BIN_DIR = join(PLUGIN_ROOT, "bin");
+const ROOT_BINARY = join(PLUGIN_ROOT, "bin", `aide${EXT}`);
+const BIN_DIR =
+  EXPLICIT_PLUGIN_DATA && !existsSync(ROOT_BINARY)
+    ? join(EXPLICIT_PLUGIN_DATA, "bin")
+    : join(PLUGIN_ROOT, "bin");
+const BINARY = join(BIN_DIR, `aide${EXT}`);
 
 // Per-arch npm package holding the bundled binary for this host.
 const ARCH_PKG: Record<string, string> = {
@@ -120,8 +126,8 @@ function resolveBundledBinary(): string | null {
   return null;
 }
 
-// Setup logging
-const LOG_DIR = join(PLUGIN_ROOT, ".aide", "_logs");
+// Setup logging — always write under PLUGIN_DATA (defaults to <plugin-root>/.aide)
+const LOG_DIR = join(PLUGIN_DATA, "_logs");
 const LOG_FILE = join(LOG_DIR, "wrapper.log");
 try {
   mkdirSync(LOG_DIR, { recursive: true });
@@ -178,7 +184,12 @@ function getBinaryVersion(binary: string): string | null {
 
 /** Read the version of the package supplying this wrapper. */
 function getPluginVersion(): string | null {
-  for (const relPath of [".claude-plugin/plugin.json", "package.json"]) {
+  for (const relPath of [
+    ".claude-plugin/plugin.json",
+    ".antigravity-plugin/plugin.json",
+    ".codex-plugin/plugin.json",
+    "package.json",
+  ]) {
     try {
       const content = readFileSync(join(SELF_ROOT, relPath), "utf-8");
       const match = content.match(/"version"\s*:\s*"(\d+\.\d+\.\d+)/);
@@ -305,6 +316,7 @@ log(
   `Starting wrapper (pid=${process.pid}, args=${process.argv.slice(2).join(" ")})`,
 );
 log(`PLUGIN_ROOT=${PLUGIN_ROOT}`);
+log(`PLUGIN_DATA=${PLUGIN_DATA}`);
 log(`SELF_ROOT=${SELF_ROOT}`);
 log(`BINARY=${BINARY}`);
 
@@ -395,7 +407,7 @@ log(`Executing: ${execBinary} ${process.argv.slice(2).join(" ")}`);
 // Args are passed as an argv array, never through a shell.
 const result = spawnSync(execBinary, process.argv.slice(2), {
   stdio: "inherit",
-  env: { ...process.env, AIDE_PLUGIN_ROOT: PLUGIN_ROOT },
+  env: { ...process.env, AIDE_PLUGIN_ROOT: PLUGIN_ROOT, PLUGIN_DATA },
 });
 
 // Forward the exit code

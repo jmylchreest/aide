@@ -74,14 +74,16 @@ Returns the created task with its generated ID.`,
 	}, s.handleTaskCreate)
 
 	mcp.AddTool(s.server, &mcp.Tool{
-		Name: "task_get",
+		Name:        "task_get",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `Get a task by its ID.
 
 Returns full task details including status, claimed_by, result, and timestamps.`,
 	}, s.handleTaskGet)
 
 	mcp.AddTool(s.server, &mcp.Tool{
-		Name: "task_list",
+		Name:        "task_list",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `List tasks, optionally filtered by status.
 
 **Task statuses:**

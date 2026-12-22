@@ -13,7 +13,9 @@
 // not be restored yet, and the guard must not crash on the very thing it checks.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join, delimiter } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join, delimiter, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 async function findBun() {
   try {
@@ -34,10 +36,28 @@ const bun = await findBun();
 if (!bun) {
   process.stderr.write(
     "\n⚠ aide: 'bun' was not found on your PATH.\n" +
-      "  aide's Claude Code hooks run on the Bun runtime.\n" +
-      "  Install it from https://bun.sh, then restart Claude Code.\n\n",
+      "  aide's lifecycle hooks run on the Bun runtime.\n" +
+      "  Install it from https://bun.sh, then restart your assistant.\n\n",
   );
   process.exit(0);
+}
+
+// On a fresh git/marketplace plugin install, node_modules/ may not exist yet
+// when SessionStart runs before the MCP wrapper finishes bootstrapping.
+const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+let depsReady = false;
+try {
+  createRequire(import.meta.url).resolve("which");
+  depsReady = true;
+} catch {
+  depsReady = false;
+}
+if (!depsReady && existsSync(join(pluginRoot, "package.json")) && !existsSync(join(pluginRoot, "node_modules"))) {
+  spawnSync(bun, ["install", "--frozen-lockfile"], {
+    cwd: pluginRoot,
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 60000,
+  });
 }
 
 const res = spawnSync(bun, [hook, ...rest], { stdio: "inherit" });

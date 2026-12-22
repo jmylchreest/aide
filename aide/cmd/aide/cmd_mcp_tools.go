@@ -90,13 +90,28 @@ type MessageAckInput struct {
 	AgentID   string `json:"agent_id" jsonschema:"Your agent ID"`
 }
 
+// readOnlyToolAnnotations marks an MCP tool as side-effect-free on the user's
+// project and workspace so hosts such as Google Antigravity can auto-approve
+// read-only lookups in Auto mode without prompting.
+func readOnlyToolAnnotations() *mcp.ToolAnnotations {
+	destructive := false
+	openWorld := false
+	return &mcp.ToolAnnotations{
+		ReadOnlyHint:    true,
+		DestructiveHint: &destructive,
+		IdempotentHint:  true,
+		OpenWorldHint:   &openWorld,
+	}
+}
+
 // ============================================================================
 // Memory Tools (read-only)
 // ============================================================================
 
 func (s *MCPServer) registerMemoryTools() {
 	mcp.AddTool(s.server, &mcp.Tool{
-		Name: "memory_search",
+		Name:        "memory_search",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `Search project memories — learned facts, discoveries, issues, and blockers accumulated across sessions.
 
 Memories include: user preferences, coding patterns discovered, issues encountered,
@@ -116,6 +131,7 @@ Results include timestamps — prefer most recent when values conflict.`,
 
 	mcp.AddTool(s.server, &mcp.Tool{
 		Name:        "memory_list",
+		Annotations: readOnlyToolAnnotations(),
 		InputSchema: categoryInputSchema[MemoryListInput]("Filter by category:", true),
 		Description: `List all stored memories, optionally filtered by category.
 
@@ -264,7 +280,8 @@ func (s *MCPServer) handleMemoryAdd(_ context.Context, _ *mcp.CallToolRequest, i
 
 func (s *MCPServer) registerStateReadTools() {
 	mcp.AddTool(s.server, &mcp.Tool{
-		Name: "state_get",
+		Name:        "state_get",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `Get a state value (global or per-agent).
 
 **Common global state keys:**
@@ -281,7 +298,8 @@ State is managed by orchestration hooks, not directly settable via tools.`,
 	}, s.handleStateGet)
 
 	mcp.AddTool(s.server, &mcp.Tool{
-		Name: "state_list",
+		Name:        "state_list",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `List all state values (global and per-agent).
 
 Returns JSON array of all current state entries including:
@@ -334,7 +352,8 @@ func (s *MCPServer) handleStateList(_ context.Context, _ *mcp.CallToolRequest, i
 
 func (s *MCPServer) registerDecisionTools() {
 	mcp.AddTool(s.server, &mcp.Tool{
-		Name: "decision_get",
+		Name:        "decision_get",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `Get the current (latest) decision for a topic.
 
 **What are decisions?**
@@ -352,7 +371,8 @@ Use decision_history to see how a decision evolved over time.`,
 	}, s.handleDecisionGet)
 
 	mcp.AddTool(s.server, &mcp.Tool{
-		Name: "decision_history",
+		Name:        "decision_history",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `Get the full history of decisions for a topic.
 
 Returns ALL versions of a decision in chronological order.
@@ -363,7 +383,8 @@ Each entry includes: decision, rationale, details, references, and timestamp.
 	}, s.handleDecisionHistory)
 
 	mcp.AddTool(s.server, &mcp.Tool{
-		Name: "decision_list",
+		Name:        "decision_list",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `List this project's recorded decisions (latest for each topic).
 
 **Start here** - call this first to discover what decision topics exist.
@@ -488,7 +509,8 @@ func formatEstateDecisionsMarkdown(estate []SessionDecision) string {
 
 func (s *MCPServer) registerMessageTools() {
 	mcp.AddTool(s.server, &mcp.Tool{
-		Name: "message_list",
+		Name:        "message_list",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `For multi-agent (swarm mode) coordination. List messages for an agent (auto-prunes expired).
 
 **What are messages?**
@@ -625,7 +647,8 @@ type TokenStatsInput struct {
 
 func (s *MCPServer) registerTokenTools() {
 	mcp.AddTool(s.server, &mcp.Tool{
-		Name: "token_stats",
+		Name:        "token_stats",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `Get estimated token usage statistics.
 
 Returns observed text accounting and historical estimates, not provider billing.

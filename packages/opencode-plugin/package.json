@@ -1,7 +1,7 @@
 {
   "name": "@jmylchreest/aide-plugin",
   "version": "0.4.1",
-  "description": "aide plugin for OpenCode and Codex CLI — multi-agent orchestration, memory, skills, and persistence",
+  "description": "aide plugin for OpenCode, Codex CLI, and Google Antigravity — multi-agent orchestration, memory, skills, and persistence",
   "type": "module",
   "main": "./src/opencode/index.ts",
   "exports": {
@@ -33,6 +33,7 @@
     "aide",
     "opencode",
     "codex",
+    "antigravity",
     "ai",
     "agents",
     "orchestration",

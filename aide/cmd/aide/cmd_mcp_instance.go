@@ -63,7 +63,8 @@ type DaemonInfo struct {
 
 func (s *MCPServer) registerInstanceInfoTools() {
 	addCheckoutTool(s, &mcp.Tool{
-		Name: "instance_info",
+		Name:        "instance_info",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `Get identity and configuration of this aide instance.
 
 Returns the shared project root, caller checkout root and stable checkout ID,

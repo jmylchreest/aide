@@ -35,7 +35,8 @@ const BINARY_NAME = IS_WINDOWS ? "aide.exe" : "aide";
  */
 export function findAideBinary(opts: FindBinaryOptions = {}): string | null {
   const { cwd, additionalPaths = [] } = opts;
-  let { pluginRoot } = opts;
+  let { pluginRoot, pluginData } = opts;
+  pluginData ??= process.env.PLUGIN_DATA?.trim() || undefined;
 
   // Resolve symlinks on pluginRoot
   if (pluginRoot) {
@@ -63,6 +64,15 @@ export function findAideBinary(opts: FindBinaryOptions = {}): string | null {
     if (bundled) {
       ensureBinInPath(dirname(bundled));
       return bundled;
+    }
+  }
+
+  // 2b. Plugin persistent data bin/ (Antigravity PLUGIN_DATA when PLUGIN_ROOT is read-only)
+  if (pluginData) {
+    const dataBinary = join(pluginData, "bin", BINARY_NAME);
+    if (existsSync(dataBinary)) {
+      ensureBinInPath(dirname(dataBinary));
+      return dataBinary;
     }
   }
 

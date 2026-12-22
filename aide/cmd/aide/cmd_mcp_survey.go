@@ -60,7 +60,8 @@ func (s *MCPServer) registerSurveyTools() {
 	mcpLog.Printf("survey tools: registered")
 
 	addCheckoutTool(s, &mcp.Tool{
-		Name: "survey_search",
+		Name:        "survey_search",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `Search codebase survey entries by keyword using full-text search.
 
 Searches entry names, titles, and details — use when you need to find
@@ -83,7 +84,8 @@ Use survey_stats first to see what has been analyzed.`,
 	}, s.handleSurveySearch)
 
 	addCheckoutTool(s, &mcp.Tool{
-		Name: "survey_list",
+		Name:        "survey_list",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `List codebase survey entries with optional filters.
 
 Returns structural information about the codebase filtered by analyzer,
@@ -105,7 +107,8 @@ for code health issues).
 	}, s.handleSurveyList)
 
 	addCheckoutTool(s, &mcp.Tool{
-		Name: "survey_stats",
+		Name:        "survey_stats",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `Get an overview of what has been surveyed in the codebase.
 
 Returns total entry count with breakdowns by analyzer and kind.
@@ -147,7 +150,8 @@ includes an added/removed diff against the previous run.
 	}, s.handleSurveyRun)
 
 	addCheckoutTool(s, &mcp.Tool{
-		Name: "survey_graph",
+		Name:        "survey_graph",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `Build a call graph for a symbol showing callers and callees.
 
 Performs BFS traversal over the code index starting from the named symbol.
