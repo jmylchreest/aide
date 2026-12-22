@@ -1,5 +1,23 @@
 # Release publication recovery
 
+## When the final npm check times out
+
+The GitHub release is already public at this point. If npm accepted the upload,
+check both registry values before retrying. Set the version to the release under review.
+
+```sh
+version=0.4.0
+npm view "@jmylchreest/aide-plugin@$version" version --prefer-online
+npm view @jmylchreest/aide-plugin dist-tags.latest --prefer-online
+```
+
+Once both values match, rerun the failed **Publish to npm** job. It skips
+versions already on the registry. If the version is visible but the channel
+still differs, inspect the dist-tags and check for a newer release. Treat
+an explicit publish failure separately and review the npm error first.
+
+## When build artifacts have expired
+
 Use the current `release.yml` workflow to finish npm publication for an existing
 stable GitHub release when the original CI artifacts have expired:
 

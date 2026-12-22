@@ -957,7 +957,13 @@ jobs:
           set -euo pipefail
           tgz=$(ls ./artifacts/npm-package/jmylchreest-aide-plugin-*.tgz)
           version=$(tar -xzOf "$tgz" package/package.json | jq -r .version)
-          if npm view "@jmylchreest/aide-plugin@$version" version --prefer-online >/dev/null 2>&1; then
+          # A failed lookup of the established package is not evidence of a missing version.
+          if ! versions=$(npm view @jmylchreest/aide-plugin versions --json --prefer-online) ||
+             ! jq -e 'type == "array" and length > 0 and all(.[]; type == "string")' <<<"$versions" >/dev/null; then
+            echo "::error::Could not check existing npm versions. Retry when the registry is reachable."
+            exit 1
+          fi
+          if jq -e --arg v "$version" 'index($v) != null' <<<"$versions" >/dev/null; then
             echo "Skipping @jmylchreest/aide-plugin@$version (already published)"
             exit 0
           fi
@@ -967,21 +973,37 @@ jobs:
           fi
 
       - name: Verify main package and latest channel
-        timeout-minutes: 10
+        timeout-minutes: 15
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
+          package=@jmylchreest/aide-plugin
+          flags=(--prefer-online --fetch-retries=0 --fetch-timeout=5000 --loglevel=silent)
+          published=unavailable
+          latest=unavailable
           for attempt in $(seq 1 40); do
-            published=$(npm view "@jmylchreest/aide-plugin@$RELEASE_VERSION" version --prefer-online 2>/dev/null || true)
-            latest=$(npm view @jmylchreest/aide-plugin dist-tags.latest --prefer-online 2>/dev/null || true)
-            if [ "$published" = "$RELEASE_VERSION" ] && [ "$latest" = "$RELEASE_VERSION" ]; then
-              echo "Verified @jmylchreest/aide-plugin@$RELEASE_VERSION and all six binary packages"
-              exit 0
+            # Require both reads in this poll. Keep the last observations for diagnostics.
+            visible=false
+            if value=$(npm view "$package@$RELEASE_VERSION" version "${flags[@]}") && [ -n "$value" ]; then
+              published=$value
+              if [ "$published" = "$RELEASE_VERSION" ]; then visible=true; fi
             fi
-            sleep 10
+            if value=$(npm view "$package" dist-tags.latest "${flags[@]}") && [ -n "$value" ]; then
+              latest=$value
+              if [ "$visible" = true ] && [ "$latest" = "$RELEASE_VERSION" ]; then
+                echo "Verified $package@$RELEASE_VERSION and all six binary packages"
+                exit 0
+              fi
+            fi
+            if [ "$attempt" -lt 40 ]; then sleep 10; fi
           done
-          echo "::error::npm does not serve this version through latest. Withholding the GitHub release; check publishing permissions and dist-tags before retrying."
+          echo "::error::GitHub release v$RELEASE_VERSION is public. npm visibility timed out for $package@$RELEASE_VERSION (last observed version=$published, latest=$latest)."
+          echo "The upload succeeded or already existed. Both reads must match in one poll. Registry processing, a stale channel or a lookup failure may delay verification."
+          echo "Check both values before retrying:"
+          echo "npm view $package@$RELEASE_VERSION version --prefer-online"
+          echo "npm view $package dist-tags.latest --prefer-online"
+          echo "Once both report $RELEASE_VERSION, rerun the failed job. It checks existing versions before publishing."
           exit 1
 
   # Create snapshot release (on main branch, not tag)
