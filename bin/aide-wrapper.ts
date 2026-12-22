@@ -34,13 +34,15 @@
 
 import { execFileSync, spawnSync } from "child_process";
 import {
-  accessSync,
   appendFileSync,
+  closeSync,
   constants,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   realpathSync,
+  unlinkSync,
 } from "fs";
 import { createRequire } from "module";
 import { dirname, join, resolve, sep } from "path";
@@ -204,8 +206,18 @@ function getPluginVersion(): string | null {
 }
 
 function isDirWritable(dir: string): boolean {
+  const probe = join(
+    dir,
+    `.aide-write-probe-${process.pid}-${Date.now()}`,
+  );
   try {
-    accessSync(dir, constants.W_OK);
+    const fd = openSync(
+      probe,
+      constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY,
+      0o600,
+    );
+    closeSync(fd);
+    unlinkSync(probe);
     return true;
   } catch {
     return false;

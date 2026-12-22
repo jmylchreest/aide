@@ -12,16 +12,18 @@
  */
 
 import {
-  accessSync,
+  closeSync,
   constants,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
   realpathSync,
   createWriteStream,
   mkdtempSync,
   rmSync,
+  unlinkSync,
 } from "fs";
 import { join, dirname } from "path";
 import { execFileSync } from "child_process";
@@ -482,8 +484,18 @@ export async function ensureAideBinary(cwd?: string): Promise<EnsureResult> {
     const dataBinDir = explicitPluginData ? join(explicitPluginData, "bin") : "";
     const dataBin = dataBinDir ? join(dataBinDir, `aide${ext}`) : "";
     const isWritable = (dir: string): boolean => {
+      const probe = join(
+        dir,
+        `.aide-write-probe-${process.pid}-${Date.now()}`,
+      );
       try {
-        accessSync(dir, constants.W_OK);
+        const fd = openSync(
+          probe,
+          constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY,
+          0o600,
+        );
+        closeSync(fd);
+        unlinkSync(probe);
         return true;
       } catch {
         return false;
