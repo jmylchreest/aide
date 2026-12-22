@@ -7,7 +7,7 @@ import { statSync } from "node:fs";
 import { collectTranscriptUsage, recordModelUsage } from "./model-usage.js";
 import type { ObserveBatchEvent } from "./read-tracking.js";
 
-type Host = "claude-code" | "codex";
+type Host = "claude-code" | "codex" | "antigravity";
 const MAX_PATHS = 32;
 const MAX_SCAN_PATHS = 4;
 const MAX_EVENTS = 256;
@@ -303,7 +303,10 @@ export function catchUpTranscriptUsage(
     result.elapsedMs = deps.now() - started;
     return result;
   };
-  if (!validSession(session) || (host !== "claude-code" && host !== "codex"))
+  if (
+    !validSession(session) ||
+    (host !== "claude-code" && host !== "codex" && host !== "antigravity")
+  )
     return finish();
   const agent = usageTranscriptNamespace(host, session);
   const registrations: Registration[] = [];

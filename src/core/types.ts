@@ -277,7 +277,12 @@ export const MAX_PERSISTENCE_ITERATIONS = 20;
  * Identifies which host platform aide is running in.
  * Used for platform-specific behavior like binary discovery or context injection.
  */
-export type AidePlatform = "claude-code" | "opencode" | "codex" | "unknown";
+export type AidePlatform =
+  | "claude-code"
+  | "opencode"
+  | "codex"
+  | "antigravity"
+  | "unknown";
 
 /**
  * Options for finding the aide binary.
@@ -286,8 +291,10 @@ export type AidePlatform = "claude-code" | "opencode" | "codex" | "unknown";
 export interface FindBinaryOptions {
   /** Current working directory */
   cwd?: string;
-  /** Plugin root directory (AIDE_PLUGIN_ROOT or CLAUDE_PLUGIN_ROOT) */
+  /** Plugin root directory (AIDE_PLUGIN_ROOT, CLAUDE_PLUGIN_ROOT, or PLUGIN_ROOT) */
   pluginRoot?: string;
+  /** Persistent writable plugin data directory (PLUGIN_DATA) */
+  pluginData?: string;
   /** Additional paths to search before PATH fallback */
   additionalPaths?: string[];
 }

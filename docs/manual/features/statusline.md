@@ -24,6 +24,8 @@ touched. (Developers running from a checkout can point at
 If you already use another statusline (ccusage, ccstatusline, a powerline),
 keep it. AIDE doesn't need the slot and won't fight for it.
 
+Google Antigravity CLI (`agy`) exposes a compatible `statusLine` command slot in `~/.gemini/antigravity-cli/settings.json` (passing `conversationId`, `modelName`, and `context_window.used_percentage` on stdin) that can run the same `scripts/aide-hud.ts` script on an opt-in basis.
+
 ## What it shows
 
 The line is composed at render time from three sources: Claude Code's own

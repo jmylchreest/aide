@@ -3,7 +3,7 @@
 [![HOL Trust Score](https://img.shields.io/endpoint?url=https%3A%2F%2Fhol.org%2Fapi%2Fregistry%2Fbadges%2Fplugin%3Fslug%3Djmylchreest%252Faide%26metric%3Dtrust%26label%3Dhol%2520trust)](https://hol.org/registry/plugins/jmylchreest%2Faide)
 [![HOL Security Score](https://img.shields.io/endpoint?url=https%3A%2F%2Fhol.org%2Fapi%2Fregistry%2Fbadges%2Fplugin%3Fslug%3Djmylchreest%252Faide%26metric%3Dsecurity%26label%3Dhol%2520security)](https://hol.org/registry/plugins/jmylchreest%2Faide)
 
-Persistent memory, code intelligence, and multi-agent orchestration for AI coding assistants. Works with **Claude Code**, **OpenCode**, and **Codex CLI**.
+Persistent memory, code intelligence, and multi-agent orchestration for AI coding assistants. Works with **Claude Code**, **Google Antigravity**, **OpenCode**, and **Codex CLI**.
 
 **Prerequisite:** [Bun](https://bun.sh/) — the only runtime dependency. The Go binary downloads automatically.
 
@@ -15,6 +15,14 @@ Persistent memory, code intelligence, and multi-agent orchestration for AI codin
 claude plugin marketplace add jmylchreest/aide
 claude plugin install aide@aide
 ```
+
+**Google Antigravity:**
+
+```bash
+agy plugin install https://github.com/jmylchreest/aide
+```
+
+(Or standalone without a plugin: `bunx @jmylchreest/aide-plugin@latest install --platform antigravity`. See [Google Antigravity setup](docs/manual/getting-started/antigravity.md), including personal settings if you prefer disabling Antigravity's built-in Knowledge.)
 
 **OpenCode:**
 
@@ -46,7 +54,7 @@ Install pins the exact version in `opencode.json`; re-run it with `@latest` to u
 | **Code Index**      | Fast symbol search, call graphs, and references via tree-sitter                  |
 | **Static Analysis** | Detects complexity, coupling, secrets, and code duplication                      |
 | **Survey**          | Maps codebase structure: modules, entry points, tech stack, churn hotspots       |
-| **Skills**          | 29 built-in workflows triggered by natural language                              |
+| **Skills**          | 30 built-in workflows triggered by natural language                              |
 | **Swarm**           | Parallel agents with full SDLC pipelines (design, test, implement, verify, docs) |
 | **MCP tools**       | Search, record and inspect project context from your assistant                   |
 
@@ -127,6 +135,7 @@ Skills are markdown workflows triggered by keywords. Type naturally — trigger 
 | **patterns**         | `check code health`                     | Surface code quality issues via static analysis        |
 | **assess-findings**  | `assess findings`                       | Triage: read code, accept noise, keep real issues      |
 | **code-search**      | `find all auth functions`               | Search symbols, find call sites                        |
+| **memory**           | `what do you remember?`                 | Review and manage stored memories and decisions        |
 | **memorise**         | `remember I prefer vitest`              | Stores info for future sessions                        |
 | **recall**           | `do you remember the testing decision?` | Searches memories and decisions                        |
 | **forget**           | `forget the old auth decision`          | Soft-delete or hard-delete memories                    |

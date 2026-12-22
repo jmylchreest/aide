@@ -78,7 +78,8 @@ func (s *MCPServer) registerCodeTools() {
 	mcpLog.Printf("code tools: registered (store may initialize lazily)")
 
 	addCheckoutTool(s, &mcp.Tool{
-		Name: "code_search",
+		Name:        "code_search",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `Search indexed code symbol DEFINITIONS (functions, methods, classes, interfaces, types).
 
 Use this to locate implementation candidates by name or signature during debugging,
@@ -113,7 +114,8 @@ If indexing appears unavailable or stale, inspect code_stats or run 'aide code i
 	}, s.handleCodeSearch)
 
 	addCheckoutTool(s, &mcp.Tool{
-		Name: "code_symbols",
+		Name:        "code_symbols",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `List parsed symbol definitions in a specific file.
 
 Returns supported symbols (functions, methods, classes, interfaces, types)
@@ -126,7 +128,8 @@ If the index is missing or stale, the file is parsed on demand; coverage depends
 	}, s.handleCodeSymbols)
 
 	addCheckoutTool(s, &mcp.Tool{
-		Name: "code_stats",
+		Name:        "code_stats",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `Get code index statistics.
 
 Returns the number of indexed files, symbols, and references.
@@ -138,7 +141,8 @@ indexing is needed; counts alone do not establish freshness or complete coverage
 	}, s.handleCodeStats)
 
 	addCheckoutTool(s, &mcp.Tool{
-		Name: "code_references",
+		Name:        "code_references",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `Find indexed reference candidates (call sites and type uses) by symbol name.
 
 **What are references?**
@@ -166,7 +170,8 @@ code_stats or run 'aide code index'.`,
 	}, s.handleCodeReferences)
 
 	addCheckoutTool(s, &mcp.Tool{
-		Name: "code_outline",
+		Name:        "code_outline",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `Get a collapsed outline of a file with bodies replaced by { ... }.
 
 Returns the file structure with signatures preserved and function/method/class bodies
@@ -192,7 +197,8 @@ By default, comments are stripped. Set keep_comments=true to preserve them.
 	}, s.handleCodeOutline)
 
 	addCheckoutTool(s, &mcp.Tool{
-		Name: "code_top_references",
+		Name:        "code_top_references",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `Rank symbols by indexed reference count.
 
 Returns symbols sorted by reference count (descending). Each result includes
@@ -209,7 +215,8 @@ inspect code_stats or run 'aide code index'.`,
 	}, s.handleCodeTopReferences)
 
 	addCheckoutTool(s, &mcp.Tool{
-		Name: "code_read_symbol",
+		Name:        "code_read_symbol",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `Read the full source code of a symbol by name — without reading the entire file.
 
 Returns the complete source (signature + body) for a function, method, class, or type,
@@ -246,7 +253,8 @@ Without file, uses the code index to locate candidate files, then reads current 
 	}, s.handleCodeReadSymbol)
 
 	addCheckoutTool(s, &mcp.Tool{
-		Name: "code_read_check",
+		Name:        "code_read_check",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `Check if a file is indexed and whether its current mtime matches the index.
 
 Returns freshness status so you can decide whether to re-read a file or use

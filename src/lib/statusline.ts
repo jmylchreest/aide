@@ -80,10 +80,16 @@ export function parsePayload(raw: unknown): StatuslinePayload {
   const ctx = p.context ?? p.context_usage ?? p.context_window ?? null;
   if (ctx && typeof ctx === "object") {
     contextPercent =
-      num(ctx.used_percent) ?? num(ctx.percentage) ?? num(ctx.percent);
+      num(ctx.used_percent) ??
+      num(ctx.used_percentage) ??
+      num(ctx.percentage) ??
+      num(ctx.percent);
     if (contextPercent === null) {
       const used = num(ctx.used_tokens) ?? num(ctx.tokens_used);
-      const max = num(ctx.max_tokens) ?? num(ctx.token_limit);
+      const max =
+        num(ctx.max_tokens) ??
+        num(ctx.token_limit) ??
+        num(ctx.context_window_size);
       if (used !== null && max) contextPercent = (used / max) * 100;
     }
   } else {
@@ -91,19 +97,31 @@ export function parsePayload(raw: unknown): StatuslinePayload {
   }
 
   return {
-    sessionId: typeof p.session_id === "string" ? p.session_id : undefined,
+    sessionId:
+      typeof p.session_id === "string"
+        ? p.session_id
+        : typeof p.conversationId === "string"
+          ? p.conversationId
+          : undefined,
     cwd:
       typeof p.workspace?.current_dir === "string"
         ? p.workspace.current_dir
         : typeof p.cwd === "string"
           ? p.cwd
-          : undefined,
+          : Array.isArray(p.workspacePaths) &&
+              typeof p.workspacePaths[0] === "string"
+            ? p.workspacePaths[0]
+            : undefined,
     modelName:
       typeof p.model?.display_name === "string"
         ? p.model.display_name
         : typeof p.model?.id === "string"
           ? p.model.id
-          : undefined,
+          : typeof p.model === "string"
+            ? p.model
+            : typeof p.modelName === "string"
+              ? p.modelName
+              : undefined,
     contextPercent,
     costUSD: num(p.cost?.total_cost_usd),
   };

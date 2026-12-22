@@ -6,7 +6,7 @@ sites:
     home_seo:
       title: AIDE · Code navigation, design checks and memory for coding agents
       type: WebSite
-    description: Help your coding agent trace calls, check changes against design decisions and remember project context in Claude Code, Codex CLI and OpenCode.
+    description: Help your coding agent trace calls, check changes against design decisions and remember project context in Claude Code, Google Antigravity, Codex CLI and OpenCode.
     base_url: "{env:SITE_URL:-https://jmylchreest.github.io/aide}"
     theme: console
     search: {mode: lexical, fuzzy: true}

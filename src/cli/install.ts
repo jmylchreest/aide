@@ -26,6 +26,10 @@ import {
   writeConfig,
 } from "./config.js";
 import { installCodex, isCodexConfigured } from "./codex-config.js";
+import {
+  installAntigravity,
+  isAntigravityConfigured,
+} from "./antigravity-config.js";
 import { execFileSync } from "child_process";
 import { existsSync, statSync } from "fs";
 import { dirname, join, resolve } from "path";
@@ -45,7 +49,7 @@ export interface InstallFlags {
   project?: boolean;
   noMcp?: boolean;
   pluginPath?: string;
-  platform?: "opencode" | "codex";
+  platform?: "opencode" | "codex" | "antigravity";
 }
 
 export type BinaryStatus =
@@ -305,9 +309,97 @@ async function installForCodex(flags: InstallFlags): Promise<void> {
   }
 }
 
+async function installForAntigravity(flags: InstallFlags): Promise<void> {
+  const scope = flags.project ? "project" : "user";
+  console.log(`Installing aide for Google Antigravity (${scope})...\n`);
+
+  const before = isAntigravityConfigured(scope);
+  const result = installAntigravity(scope, { noMcp: flags.noMcp });
+
+  if (result.pluginManaged) {
+    console.log(
+      "  = Antigravity plugin detected — MCP server, hooks, and skills are plugin-managed",
+    );
+    if (before.mcp && result.mcpWritten) {
+      console.log("  - Removed redundant aide MCP server from mcp_config.json");
+    }
+    if (before.hooks && result.hooksWritten) {
+      console.log("  - Removed redundant aide hooks from hooks.json");
+    }
+    if (result.skills.removed.length) {
+      console.log(
+        `  - Removed ${result.skills.removed.length} loose skill copies (plugin provides skills)`,
+      );
+    }
+    const status = await checkBinaryStatus();
+    console.log("");
+    printBinaryStatus(status);
+    return;
+  }
+
+  if (scope === "project") {
+    const userStatus = isAntigravityConfigured("user");
+    if (!userStatus.mcp && !userStatus.plugin && !flags.noMcp) {
+      console.log(
+        "  ! Antigravity loads MCP servers globally or via plugins; run `aide-plugin install --platform antigravity` (without --project) or `agy plugin install` to register the aide MCP server.",
+      );
+    }
+  } else if (flags.noMcp) {
+    console.log("  - Skipped MCP server registration (--no-mcp)");
+  } else if (result.mcpRepaired || (!before.mcp && result.mcpWritten)) {
+    console.log(
+      result.mcpRepaired
+        ? "  + Repaired stale aide MCP server command in mcp_config.json"
+        : "  + Added aide MCP server to ~/.gemini/config/mcp_config.json",
+    );
+  } else if (before.mcp) {
+    console.log("  = MCP server already registered in mcp_config.json");
+  }
+
+  if (result.hooksWritten) {
+    console.log(
+      result.hooksRepaired
+        ? "  + Regenerated stale aide hook commands in hooks.json"
+        : "  + Generated hooks.json with aide hooks",
+    );
+  } else if (before.hooks) {
+    console.log("  = Hooks already registered in hooks.json");
+  }
+
+  const skills = result.skills;
+  const skillChanges =
+    skills.installed.length + skills.updated.length + skills.removed.length;
+  if (skillChanges > 0) {
+    const parts: string[] = [];
+    if (skills.installed.length) parts.push(`${skills.installed.length} installed`);
+    if (skills.updated.length) parts.push(`${skills.updated.length} updated`);
+    if (skills.removed.length) parts.push(`${skills.removed.length} removed`);
+    console.log(`  + Skills synced: ${parts.join(", ")}`);
+  } else {
+    console.log("  = Skills up to date");
+  }
+  if (skills.skipped.length) {
+    console.log(
+      `  ! Skipped existing non-aide skills: ${skills.skipped.join(", ")}`,
+    );
+  }
+
+  const status = await checkBinaryStatus();
+  console.log("");
+  printBinaryStatus(status);
+
+  if (!result.mcpWritten && !result.hooksWritten && skillChanges === 0) {
+    return;
+  }
+
+  console.log("\nInstallation complete. Start Antigravity to use aide.");
+}
+
 export async function install(flags: InstallFlags): Promise<void> {
   if (flags.platform === "codex") {
     await installForCodex(flags);
+  } else if (flags.platform === "antigravity") {
+    await installForAntigravity(flags);
   } else {
     await installOpenCode(flags);
   }

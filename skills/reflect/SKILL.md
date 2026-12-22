@@ -162,7 +162,7 @@ convergence intent is skipped:
 ### 5. List proposals and summarise for the user
 
 ```
-mcp__plugin_aide_aide__instinct_proposals_list { "status": "open" }
+instinct_proposals_list { "status": "open" }
 ```
 
 Summarise each new proposal's `summary` field for the user. Don't act on
@@ -181,7 +181,7 @@ Mechanical matching can't catch that. You can. Process:
 
 1. Extract the key subject from the proposal (e.g. "rustdoc", a file path,
    a command name).
-2. `mcp__plugin_aide_aide__memory_search { "query": "<subject>" }`
+2. `memory_search { "query": "<subject>" }`
 3. Read each result. Judge — **you are the judge**:
    - Does the new instinct's guidance *contradict* this memory's guidance?
    - Does it *replace* it with a better recommendation?
@@ -195,7 +195,7 @@ Mechanical matching can't catch that. You can. Process:
 
 For each proposal:
 
-1. **Read the evidence snapshot** via `mcp__plugin_aide_aide__instinct_inspect`.
+1. **Read the evidence snapshot** via `instinct_inspect`.
 2. **Synthesise the underlying lesson**. What was the agent (you, or a past
    you) actually trying to achieve? Why did the pattern repeat / converge?
    What's the canonical alternative for this codebase?
@@ -265,7 +265,7 @@ stay in the bucket for audit but are filtered out of default queries.
 ## Inspecting evidence
 
 ```
-mcp__plugin_aide_aide__instinct_inspect { "id": "<ulid>" }
+instinct_inspect { "id": "<ulid>" }
 ```
 
 The `evidence.snapshot` array contains the observe events that triggered the

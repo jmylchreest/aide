@@ -59,16 +59,16 @@ Use MCP tools to find definitions and patterns:
 
 ```
 # Find type definitions
-mcp__plugin_aide_aide__code_search query="InterfaceName" kind="interface"
+code_search query="InterfaceName" kind="interface"
 
 # Find function signatures
-mcp__plugin_aide_aide__code_search query="functionName" kind="function"
+code_search query="functionName" kind="function"
 
 # Get symbols in a file
-mcp__plugin_aide_aide__code_symbols file="path/to/file.ts"
+code_symbols file="path/to/file.ts"
 
 # Check project conventions
-mcp__plugin_aide_aide__decision_get topic="coding-style"
+decision_get topic="coding-style"
 ```
 
 ### Step 4: Apply Fixes Systematically
@@ -131,9 +131,9 @@ npm test
 
 ## MCP Tools
 
-- `mcp__plugin_aide_aide__code_search` - Find type definitions, function signatures
-- `mcp__plugin_aide_aide__code_symbols` - List all symbols in a file
-- `mcp__plugin_aide_aide__decision_get` - Check project coding decisions
+- `code_search` - Find type definitions, function signatures
+- `code_symbols` - List all symbols in a file
+- `decision_get` - Check project coding decisions
 
 ## Output Format
 

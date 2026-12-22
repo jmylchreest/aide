@@ -177,17 +177,17 @@ acknowledges a risk and requires the user's agreement.
 
 Use these tools during review:
 
-- `mcp__plugin_aide_aide__code_outline` - Navigate unfamiliar large files with signatures and line ranges when needed
-- `mcp__plugin_aide_aide__code_search` - Find symbols related to changes (e.g., `code_search query="getUserById"`)
-- `mcp__plugin_aide_aide__code_symbols` - List all symbols in a file being reviewed
-- `mcp__plugin_aide_aide__code_references` - Find all callers/usages of a modified symbol
-- `mcp__plugin_aide_aide__decision_list` - **Load first.** The authoritative list of recorded
+- `code_outline` - Navigate unfamiliar large files with signatures and line ranges when needed
+- `code_search` - Find symbols related to changes (e.g., `code_search query="getUserById"`)
+- `code_symbols` - List all symbols in a file being reviewed
+- `code_references` - Find all callers/usages of a modified symbol
+- `decision_list` - **Load first.** The authoritative list of recorded
   decisions — current, and including Details and References
-- `mcp__plugin_aide_aide__decision_get` - Full text of one decision by topic, including rationale
-- `mcp__plugin_aide_aide__memory_search` - Check for related past learnings, gotchas, or issues
-- `mcp__plugin_aide_aide__findings_search` - Search static analysis findings (complexity, secrets, clones) related to changed code
-- `mcp__plugin_aide_aide__findings_list` - List findings filtered by file, severity, or analyzer
-- `mcp__plugin_aide_aide__findings_stats` - Overview of finding counts by analyzer and severity
+- `decision_get` - Full text of one decision by topic, including rationale
+- `memory_search` - Check for related past learnings, gotchas, or issues
+- `findings_search` - Search static analysis findings (complexity, secrets, clones) related to changed code
+- `findings_list` - List findings filtered by file, severity, or analyzer
+- `findings_stats` - Overview of finding counts by analyzer and severity
 
 ## Output Format
 

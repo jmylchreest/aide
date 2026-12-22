@@ -20,7 +20,9 @@ async function main(): Promise<void> {
       !["SessionStart", "UserPromptSubmit", "SessionEnd"].includes(
         data.hook_event_name,
       ) ||
-      (host !== "claude-code" && host !== "codex") ||
+      (host !== "claude-code" &&
+        host !== "codex" &&
+        host !== "antigravity") ||
       typeof data.session_id !== "string" ||
       typeof data.cwd !== "string"
     )

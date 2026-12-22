@@ -25,6 +25,19 @@ interface TranscriptData {
   toolsUsed: Set<string>;
 }
 
+function unwrapStringArg(val: unknown): string | undefined {
+  if (typeof val !== "string" || !val) return undefined;
+  if (val.startsWith('"') && val.endsWith('"')) {
+    try {
+      const parsed: unknown = JSON.parse(val);
+      if (typeof parsed === "string") return parsed;
+    } catch {
+      // keep raw string
+    }
+  }
+  return val;
+}
+
 /**
  * Parse raw JSONL transcript lines into structured data.
  */
@@ -32,9 +45,33 @@ function parseTranscript(lines: string[]): TranscriptData {
   const filesModified = new Set<string>();
   const toolsUsed = new Set<string>();
   const pendingWrites = new Map<string, string>();
+  const agyWriteTools = new Set([
+    "write_file",
+    "write_to_file",
+    "edit_file",
+    "replace_file_content",
+    "multi_replace_file_content",
+  ]);
   for (const line of lines) {
     try {
       const entry = JSON.parse(line);
+      if (
+        entry?.type === "PLANNER_RESPONSE" &&
+        Array.isArray(entry.tool_calls)
+      ) {
+        for (const tc of entry.tool_calls) {
+          if (tc && typeof tc.name === "string" && tc.name) {
+            toolsUsed.add(tc.name);
+            if (entry.status === "DONE" && agyWriteTools.has(tc.name)) {
+              const path = unwrapStringArg(
+                tc.args?.Path ?? tc.args?.TargetFile ?? tc.args?.file_path,
+              );
+              if (path) filesModified.add(path);
+            }
+          }
+        }
+        continue;
+      }
       const content = entry.message?.content ?? entry.content;
       const blocks: TranscriptBlock[] = Array.isArray(content)
         ? content

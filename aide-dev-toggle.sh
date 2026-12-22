@@ -79,6 +79,14 @@ cx_run() {
     bun "$REPO_ROOT/scripts/codex-dev-toggle.ts" "$1" "$REPO_ROOT"
 }
 
+ag_run() {
+    if ! command -v bun >/dev/null 2>&1; then
+        err "Bun is required for Antigravity dev toggle support (run bun install in the repo)"
+        return 1
+    fi
+    bun "$REPO_ROOT/scripts/antigravity-dev-toggle.ts" "$1" "$REPO_ROOT"
+}
+
 web_validate() {
     if [[ -f "$WEB_DEV_PATH" ]]; then
         local selected
@@ -544,6 +552,11 @@ show_status() {
     echo -e "  ${BOLD}Codex${NC}"
     cx_run status
 
+    # --- Antigravity ---
+    echo ""
+    echo -e "  ${BOLD}Antigravity${NC}"
+    ag_run status
+
     echo ""
     echo -e "  ${BOLD}Dashboard${NC}"
     if [[ -f "$WEB_DEV_PATH" ]]; then
@@ -601,15 +614,16 @@ case "$ACTION" in
         oc_mode=$(oc_detect_mode "$OC_GLOBAL_CONFIG")
         cc_mode=$(cc_detect_mode)
         cx_mode=$(cx_run mode)
+        ag_mode=$(ag_run mode)
         web_mode="prod"
         [[ -f "$WEB_DEV_PATH" ]] && web_mode="dev"
 
         # Normalise: treat not-installed/unknown as "ignore" for consensus
         current=""
-        for mode in "$oc_mode" "$cc_mode" "$cx_mode" "$web_mode"; do
+        for mode in "$oc_mode" "$cc_mode" "$cx_mode" "$ag_mode" "$web_mode"; do
             [[ "$mode" == "unknown" || "$mode" == "not-installed" ]] && continue
             if [[ "$mode" == "mixed" || ( -n "$current" && "$mode" != "$current" ) ]]; then
-                err "Modes disagree: OpenCode=$oc_mode Claude Code=$cc_mode Codex=$cx_mode Dashboard=$web_mode"
+                err "Modes disagree: OpenCode=$oc_mode Claude Code=$cc_mode Codex=$cx_mode Antigravity=$ag_mode Dashboard=$web_mode"
                 err "Use an explicit target to resolve: $0 dev  OR  $0 prod"
                 show_status
                 exit 1
@@ -628,8 +642,9 @@ case "$ACTION" in
         ;;
 esac
 
-# Validate Codex config and snapshot ownership before changing other platforms.
+# Validate Codex and Antigravity config and snapshot ownership before changing other platforms.
 cx_run mode >/dev/null
+ag_run mode >/dev/null
 oc_run validate "$OC_GLOBAL_CONFIG" "$OC_PROJECT_CONFIG"
 web_validate
 
@@ -664,6 +679,11 @@ cc_patch_mcp "$TARGET"
 echo ""
 echo -e "${BOLD}Codex${NC}"
 cx_run "$TARGET"
+
+# --- Antigravity ---
+echo ""
+echo -e "${BOLD}Antigravity${NC}"
+ag_run "$TARGET"
 
 echo ""
 echo -e "${BOLD}Dashboard${NC}"

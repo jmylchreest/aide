@@ -34,11 +34,15 @@
 
 import { execFileSync, spawnSync } from "child_process";
 import {
+  appendFileSync,
+  closeSync,
+  constants,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   realpathSync,
-  appendFileSync,
+  unlinkSync,
 } from "fs";
 import { createRequire } from "module";
 import { dirname, join, resolve, sep } from "path";
@@ -62,9 +66,15 @@ try {
 const SELF_ROOT = resolve(scriptDir, "..");
 
 const PLUGIN_ROOT = SELF_ROOT;
+const EXPLICIT_PLUGIN_DATA = process.env.PLUGIN_DATA?.trim() || "";
+const PLUGIN_DATA = EXPLICIT_PLUGIN_DATA || join(PLUGIN_ROOT, ".aide");
 
-const BINARY = join(PLUGIN_ROOT, "bin", `aide${EXT}`);
-const BIN_DIR = join(PLUGIN_ROOT, "bin");
+const ROOT_BIN_DIR = join(PLUGIN_ROOT, "bin");
+const ROOT_BINARY = join(ROOT_BIN_DIR, `aide${EXT}`);
+const DATA_BIN_DIR = EXPLICIT_PLUGIN_DATA
+  ? join(EXPLICIT_PLUGIN_DATA, "bin")
+  : "";
+const DATA_BINARY = DATA_BIN_DIR ? join(DATA_BIN_DIR, `aide${EXT}`) : "";
 
 // Per-arch npm package holding the bundled binary for this host.
 const ARCH_PKG: Record<string, string> = {
@@ -120,8 +130,8 @@ function resolveBundledBinary(): string | null {
   return null;
 }
 
-// Setup logging
-const LOG_DIR = join(PLUGIN_ROOT, ".aide", "_logs");
+// Setup logging — always write under PLUGIN_DATA (defaults to <plugin-root>/.aide)
+const LOG_DIR = join(PLUGIN_DATA, "_logs");
 const LOG_FILE = join(LOG_DIR, "wrapper.log");
 try {
   mkdirSync(LOG_DIR, { recursive: true });
@@ -178,7 +188,12 @@ function getBinaryVersion(binary: string): string | null {
 
 /** Read the version of the package supplying this wrapper. */
 function getPluginVersion(): string | null {
-  for (const relPath of [".claude-plugin/plugin.json", "package.json"]) {
+  for (const relPath of [
+    ".claude-plugin/plugin.json",
+    ".antigravity-plugin/plugin.json",
+    ".codex-plugin/plugin.json",
+    "package.json",
+  ]) {
     try {
       const content = readFileSync(join(SELF_ROOT, relPath), "utf-8");
       const match = content.match(/"version"\s*:\s*"(\d+\.\d+\.\d+)/);
@@ -189,6 +204,53 @@ function getPluginVersion(): string | null {
   }
   return null;
 }
+
+function isDirWritable(dir: string): boolean {
+  const probe = join(
+    dir,
+    `.aide-write-probe-${process.pid}-${Date.now()}`,
+  );
+  try {
+    const fd = openSync(
+      probe,
+      constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY,
+      0o600,
+    );
+    closeSync(fd);
+    unlinkSync(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isBinaryCurrent(binary: string, requiredVersion: string | null): boolean {
+  if (!existsSync(binary)) return false;
+  const version = getBinaryVersion(binary);
+  if (!version) return false;
+  if (!requiredVersion) return true;
+  const baseVersion = version.includes("-dev.") ? version.split("-")[0] : version;
+  return versionGte(baseVersion, requiredVersion);
+}
+
+/**
+ * Choose which bin directory holds (or receives) the aide executable.
+ * When PLUGIN_DATA is explicitly set:
+ * - Prefer PLUGIN_ROOT/bin/aide if it already satisfies the plugin version.
+ * - Otherwise prefer PLUGIN_DATA/bin if PLUGIN_ROOT/bin is missing the binary,
+ *   read-only, or if PLUGIN_DATA/bin/aide is already current.
+ */
+function selectBinDir(): string {
+  if (!EXPLICIT_PLUGIN_DATA) return ROOT_BIN_DIR;
+  if (!existsSync(ROOT_BINARY)) return DATA_BIN_DIR;
+  const pluginVersion = getPluginVersion();
+  if (isBinaryCurrent(ROOT_BINARY, pluginVersion)) return ROOT_BIN_DIR;
+  if (isBinaryCurrent(DATA_BINARY, pluginVersion)) return DATA_BIN_DIR;
+  return isDirWritable(ROOT_BIN_DIR) ? ROOT_BIN_DIR : DATA_BIN_DIR;
+}
+
+const BIN_DIR = selectBinDir();
+const BINARY = join(BIN_DIR, `aide${EXT}`);
 
 /**
  * Check if the binary exists and is executable
@@ -305,6 +367,7 @@ log(
   `Starting wrapper (pid=${process.pid}, args=${process.argv.slice(2).join(" ")})`,
 );
 log(`PLUGIN_ROOT=${PLUGIN_ROOT}`);
+log(`PLUGIN_DATA=${PLUGIN_DATA}`);
 log(`SELF_ROOT=${SELF_ROOT}`);
 log(`BINARY=${BINARY}`);
 
@@ -395,7 +458,7 @@ log(`Executing: ${execBinary} ${process.argv.slice(2).join(" ")}`);
 // Args are passed as an argv array, never through a shell.
 const result = spawnSync(execBinary, process.argv.slice(2), {
   stdio: "inherit",
-  env: { ...process.env, AIDE_PLUGIN_ROOT: PLUGIN_ROOT },
+  env: { ...process.env, AIDE_PLUGIN_ROOT: PLUGIN_ROOT, PLUGIN_DATA },
 });
 
 // Forward the exit code

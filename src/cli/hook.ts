@@ -1,12 +1,9 @@
 /**
- * Hook dispatcher for Codex CLI.
+ * Hook dispatcher for Codex CLI and Google Antigravity.
  *
- * Codex hooks.json calls `aide-plugin hook <name>` which dispatches to
- * the appropriate hook script in src/hooks/. Input is normalized from
- * stdin and passed through to the hook script.
- *
- * This avoids duplicating hook scripts — the same scripts work for both
- * Claude Code (via plugin.json) and Codex CLI (via hooks.json).
+ * Codex hooks.json calls `aide-plugin hook <name>` and Antigravity hooks.json
+ * calls `aide-plugin hook --platform antigravity <name>`. Input is normalized
+ * from stdin and passed through to the shared hook logic.
  */
 
 import { execFileSync } from "child_process";
@@ -15,6 +12,10 @@ import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 import { readStdin, normalizeHookInput } from "../lib/hook-utils.js";
 import { startHookBudget } from "../lib/hook-budget.js";
+import {
+  ANTIGRAVITY_COMPOSITE_HOOKS,
+  dispatchAntigravityHook,
+} from "./antigravity-hook.js";
 
 /** Maps hook CLI names to their script files in src/hooks/. */
 const HOOK_MAP: Record<string, string> = {
@@ -40,16 +41,30 @@ const HOOK_MAP: Record<string, string> = {
 };
 
 export function listHooks(): string[] {
-  return Object.keys(HOOK_MAP);
+  return [
+    ...new Set([...Object.keys(HOOK_MAP), ...ANTIGRAVITY_COMPOSITE_HOOKS]),
+  ];
 }
 
 /**
  * Dispatch a hook by name.
  *
  * Reads stdin, normalizes field names for cross-platform compatibility,
- * then spawns the hook script with the normalized input.
+ * then spawns the hook script (or runs the Antigravity adapter when
+ * platform === "antigravity").
  */
-export async function dispatchHook(hookName: string): Promise<void> {
+export async function dispatchHook(
+  hookName: string,
+  platform: "codex" | "antigravity" = process.env.AIDE_PLATFORM ===
+  "antigravity"
+    ? "antigravity"
+    : "codex",
+): Promise<void> {
+  if (platform === "antigravity") {
+    await dispatchAntigravityHook(hookName, HOOK_MAP);
+    return;
+  }
+
   const deadline = startHookBudget(hookName);
   const scriptFile = HOOK_MAP[hookName];
   if (!scriptFile) {

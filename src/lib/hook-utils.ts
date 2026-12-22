@@ -144,7 +144,8 @@ export function normalizeHookInput(raw: string): string {
  * - OpenCode uses a separate code path (src/opencode/hooks.ts), so hooks
  *   in src/hooks/ are only invoked by Claude Code or Codex.
  */
-export function detectPlatform(): "claude-code" | "codex" {
+export function detectPlatform(): "claude-code" | "codex" | "antigravity" {
+  if (process.env.AIDE_PLATFORM === "antigravity") return "antigravity";
   if (process.env.AIDE_PLATFORM === "codex") return "codex";
   return "claude-code";
 }
@@ -248,7 +249,11 @@ export function codeWatchEnabled(cwd: string): boolean {
 // its own validation. Not aide-downloader.getPluginRoot, which validates and
 // falls back to the script location.
 function pluginRootFromEnv(): string | undefined {
-  return process.env.AIDE_PLUGIN_ROOT || process.env.CLAUDE_PLUGIN_ROOT;
+  return (
+    process.env.AIDE_PLUGIN_ROOT ||
+    process.env.CLAUDE_PLUGIN_ROOT ||
+    process.env.PLUGIN_ROOT
+  );
 }
 
 /**
