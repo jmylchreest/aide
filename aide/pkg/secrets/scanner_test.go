@@ -42,6 +42,32 @@ func TestGuard(t *testing.T) {
 	}
 }
 
+func TestGitHubActionsIDTokenPermission(t *testing.T) {
+	for _, details := range []string{
+		"permissions:\n  id-token: write\n  contents: read",
+		"Release jobs: contents: write, id-token: write (OIDC for Sigstore/cloud auth), packages: write. Use OIDC with id-token: write for AWS/GCP/Azure auth instead of stored access keys.",
+		"Grant `id-token: write` only to the publishing job.",
+		"Use a job with `permissions: id-token: write` and no API token.",
+		"Publish with job permissions: id-token: write: run NuGet/login@v1.",
+	} {
+		if err := Check(struct{ Details string }{details}); err != nil {
+			t.Errorf("%q: %v", details, err)
+		}
+	}
+	for _, input := range []string{
+		"token: write", "client-id-token: write", "id-token=write",
+		"id-token: write-secret", "id-token: write\n  continued-secret",
+		"Use id-token: write\n  continued-secret", "- id-token: write secret",
+		"id-token: write:secret", "id-token: write&secret",
+		"id-token: write, token: blue-otter-42",
+	} {
+		var rejected *RejectionError
+		if err := Check(input); !errors.As(err, &rejected) {
+			t.Errorf("expected rejection for %q, got %v", input, err)
+		}
+	}
+}
+
 func TestReferences(t *testing.T) {
 	for _, s := range []string{
 		"password=$DB_PASSWORD",
