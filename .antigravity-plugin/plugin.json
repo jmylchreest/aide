@@ -1,7 +1,7 @@
 {
   "name": "aide",
   "displayName": "AIDE",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "AI Development Environment - persistent memory, code intelligence, and multi-agent orchestration",
   "author": {
     "name": "John Mylchreest"
