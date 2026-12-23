@@ -22,14 +22,18 @@ const m = vi.hoisted(() => ({
   observe: vi.fn(),
   setSession: vi.fn(),
 }));
-vi.mock("../lib/hook-utils.js", () => ({
-  readStdin: m.readStdin,
-  emitHookResult: m.emit,
-  installHookSafetyNet: vi.fn(),
-  detectPlatform: () => "claude-code",
-  isTruthy: (value: string | undefined) =>
-    !!value && ["1", "true", "on", "yes"].includes(value.trim().toLowerCase()),
-}));
+vi.mock("../lib/hook-utils.js", async () => {
+  const actual = await vi.importActual<typeof import("../lib/hook-utils.js")>(
+    "../lib/hook-utils.js",
+  );
+  return {
+    readStdin: m.readStdin,
+    emitHookResult: m.emit,
+    installHookSafetyNet: vi.fn(),
+    detectPlatform: () => "claude-code",
+    isTruthy: actual.isTruthy,
+  };
+});
 vi.mock("../lib/logger.js", () => ({
   debug: vi.fn(),
   setDebugCwd: vi.fn(),

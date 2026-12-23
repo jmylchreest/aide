@@ -2,7 +2,7 @@ vi.mock("../core/dependency-advisory.js", () => ({ prepareDependencyAdvisory: vi
 import { prepareDependencyAdvisory } from "../core/dependency-advisory.js";
 vi.mock("../lib/background-observability.js", () => ({ enqueueObservation: vi.fn(() => true) }));
 import { enqueueObservation } from "../lib/background-observability.js";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("child_process", () => ({ execFileSync: vi.fn(() => "") }));
 vi.mock("../core/mcp-sync.js", () => ({ syncMcpServers: vi.fn() }));
 import { syncMcpServers } from "../core/mcp-sync.js";
@@ -153,6 +153,10 @@ it("falls back to the next prompt when V1 omits the after hook", async () => {
 });
 
 describe("OpenCode MCP sync gating", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("skips MCP sync by default and when explicitly disabled", async () => {
     vi.clearAllMocks();
     vi.stubEnv("AIDE_MCP_SYNC", "");
@@ -165,7 +169,6 @@ describe("OpenCode MCP sync gating", () => {
       await createHooks("/tmp", "/tmp", {} as OpenCodeClient);
       expect(syncMcpServers).not.toHaveBeenCalled();
     }
-    vi.unstubAllEnvs();
   });
 
   it.each(["1", "true", "on", "yes"])(
@@ -175,7 +178,6 @@ describe("OpenCode MCP sync gating", () => {
       vi.stubEnv("AIDE_MCP_SYNC", value);
       await createHooks("/tmp", "/tmp", {} as OpenCodeClient);
       expect(syncMcpServers).toHaveBeenCalledWith("opencode", "/tmp");
-      vi.unstubAllEnvs();
     },
   );
 });
