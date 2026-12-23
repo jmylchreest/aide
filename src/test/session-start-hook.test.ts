@@ -27,7 +27,8 @@ vi.mock("../lib/hook-utils.js", () => ({
   emitHookResult: m.emit,
   installHookSafetyNet: vi.fn(),
   detectPlatform: () => "claude-code",
-  isFalsy: (value: string | undefined) => value === "0",
+  isTruthy: (value: string | undefined) =>
+    !!value && ["1", "true", "on", "yes"].includes(value.trim().toLowerCase()),
 }));
 vi.mock("../lib/logger.js", () => ({
   debug: vi.fn(),
@@ -279,6 +280,41 @@ it("continues without binary-backed phases when the binary is unavailable", asyn
     info: [],
   });
 });
+
+it("skips MCP sync by default and when explicitly disabled", async () => {
+  vi.unstubAllEnvs();
+  await start();
+  expect(m.mcp).not.toHaveBeenCalled();
+  expect(phases).not.toContain("mcp");
+  expect(m.emit).toHaveBeenCalledWith(
+    expect.objectContaining({
+      continue: true,
+      hookSpecificOutput: {
+        hookEventName: "SessionStart",
+        additionalContext: "Welcome\n\nCheckpoint",
+      },
+    }),
+  );
+
+  for (const value of ["0", "false", "off", "no"]) {
+    vi.resetModules();
+    vi.clearAllMocks();
+    phases = [];
+    vi.stubEnv("AIDE_MCP_SYNC", value);
+    await start();
+    expect(m.mcp).not.toHaveBeenCalled();
+    expect(phases).not.toContain("mcp");
+  }
+});
+
+it.each(["1", "true", "on", "yes"])(
+  "runs MCP sync when AIDE_MCP_SYNC=%s",
+  async (value) => {
+    vi.stubEnv("AIDE_MCP_SYNC", value);
+    await start();
+    expect(m.mcp).toHaveBeenCalledWith("claude-code", "/project");
+  },
+);
 
 it.each(["", "not json"])(
   "continues without bootstrapping for invalid input %j",

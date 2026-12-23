@@ -29,7 +29,7 @@ import { updateHookContextWindow } from "../core/hook-context.js";
 import {
   readStdin,
   detectPlatform,
-  isFalsy,
+  isTruthy,
   emitHookResult,
   installHookSafetyNet,
 } from "../lib/hook-utils.js";
@@ -387,11 +387,8 @@ function prepareSessionFiles(ctx: StartupContext) {
 function syncSessionMcp(ctx: StartupContext) {
   const { cwd, log, hookStart } = ctx;
   // Sync MCP server configs across assistants (FS only, fast).
-  // Opt-out via AIDE_MCP_SYNC=0 (defaults to enabled).
-  if (isFalsy(process.env.AIDE_MCP_SYNC)) {
-    debugLog("mcpSync disabled via AIDE_MCP_SYNC");
-    log.info("MCP sync disabled (AIDE_MCP_SYNC falsy)");
-  } else {
+  // Opt-in via AIDE_MCP_SYNC=1 (defaults to disabled).
+  if (isTruthy(process.env.AIDE_MCP_SYNC)) {
     debugLog("mcpSync starting...");
     log.start("mcpSync");
     try {
@@ -417,6 +414,9 @@ function syncSessionMcp(ctx: StartupContext) {
       log.end("mcpSync", { success: false, error: String(err) });
     }
     debugLog(`mcpSync complete (${Date.now() - hookStart}ms)`);
+  } else {
+    debugLog("mcpSync disabled (opt-in via AIDE_MCP_SYNC=1)");
+    log.info("MCP sync disabled (set AIDE_MCP_SYNC=1 to enable)");
   }
 }
 

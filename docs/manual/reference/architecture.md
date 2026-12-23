@@ -75,7 +75,7 @@ At session start, AIDE reads server definitions from its own configuration and t
 
 A journal (`.aide/config/mcp-sync.journal.json`) tracks intentional deletions so removed servers aren't re-imported on the next sync.
 
-MCP sync is enabled by default and can be opted out by setting `AIDE_MCP_SYNC=0` in the environment before launching the assistant. Any other value (including unset) leaves sync enabled. When disabled, the session-start hook skips the sync step entirely; existing assistant config files are left untouched.
+MCP sync is disabled by default so starting a session does not read or rewrite other assistants' MCP configuration files or sync journals. Set `AIDE_MCP_SYNC=1` (or `true`, `on`, `yes`) in the environment before launching the assistant to opt in. Unset values and falsy values such as `AIDE_MCP_SYNC=0` leave sync disabled. When disabled, both the session-start hook and the OpenCode engine skip the sync step entirely; existing server definitions, canonical configuration and sync journals are left untouched. AIDE's own MCP registration and tool access work independently of sync.
 
 ## The aide Binary
 

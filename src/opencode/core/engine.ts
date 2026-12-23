@@ -86,7 +86,7 @@ import {
   setSessionContext,
   writeSessionAnchor,
 } from "../../lib/anchor.js";
-import { isFalsy, reflectEnabled } from "../../lib/hook-utils.js";
+import { isTruthy, reflectEnabled } from "../../lib/hook-utils.js";
 import { saveStateSnapshot } from "../../core/pre-compact-logic.js";
 import {
   gatherPartials,
@@ -362,15 +362,15 @@ function initializeAide(state: AideState): void {
     ensureDirectories(state.cwd);
 
     // Sync MCP server configs across assistants (FS only, fast).
-    // Opt-out via AIDE_MCP_SYNC=0 (defaults to enabled).
-    if (isFalsy(process.env.AIDE_MCP_SYNC)) {
-      debug(SOURCE, "MCP sync disabled (AIDE_MCP_SYNC falsy)");
-    } else {
+    // Opt-in via AIDE_MCP_SYNC=1 (defaults to disabled).
+    if (isTruthy(process.env.AIDE_MCP_SYNC)) {
       try {
         syncMcpServers("opencode", state.cwd);
       } catch (err) {
         debug(SOURCE, `MCP sync failed (non-fatal): ${err}`);
       }
+    } else {
+      debug(SOURCE, "MCP sync disabled (set AIDE_MCP_SYNC=1 to enable)");
     }
 
     state.binary = findAideBinary({
