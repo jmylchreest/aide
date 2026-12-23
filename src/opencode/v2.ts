@@ -258,22 +258,26 @@ export async function wireV2(
   );
 
   // Expose aide skills to V2's native skill tool (V1 did this via skills.paths).
+  // Prefix IDs with "aide-" so plugin skills do not occupy generic flat IDs
+  // (for example "review") or get silently shadowed by user skills of the same
+  // short name. Hyphens match OpenCode's ^[a-z0-9]+(-[a-z0-9]+)*$ rule.
   await register("skill.transform", () =>
     ctx.skill.transform((ed) => inLocation(() => {
       let added = 0;
       for (const cmd of commands) {
-        if (ed.get(cmd.skill)) continue; // user/project skill of the same name wins
+        const id = cmd.skill.startsWith("aide-") ? cmd.skill : `aide-${cmd.skill}`;
+        if (ed.get(id)) continue; // explicit user/project override of the same namespaced ID wins
         try {
           ed.add({
-            id: cmd.skill,
-            name: cmd.skill,
+            id,
+            name: id,
             description: cmd.description,
             path: cmd.path,
             content: cmd.content,
           });
           added++;
         } catch (err) {
-          debug(SOURCE, `skill add ${cmd.skill} failed: ${err}`);
+          debug(SOURCE, `skill add ${id} failed: ${err}`);
         }
       }
       debug(SOURCE, `registered ${added} aide skills with native skill tool`);
