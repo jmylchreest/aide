@@ -15,7 +15,7 @@ AIDE reads optional settings from `~/.aide/config/aide.json` and the project’s
 | `AIDE_INDEX_WORKERS=N`           | Parallel parser workers for code indexing (default: NumCPU, capped at 32) |
 | `AIDE_MEMORY_INJECT=0`           | Disable memory injection                         |
 | `AIDE_CASCADE_DISABLED=1`        | Disable all cross-project decision layers in session context: the ancestor cascade and the peer subscription layer (session-start fetch and session-end publish included) |
-| `AIDE_MCP_SYNC=0`                | Disable cross-assistant MCP server sync (default: enabled) |
+| `AIDE_MCP_SYNC=1`                | Enable cross-assistant MCP server sync (default: disabled; accepts `1`/`true`/`on`/`yes`; `0`/`false`/`off`/`no` keeps it off) |
 | `AIDE_MEMORY_SCORING_DISABLED=1` | Disable memory scoring (use chronological order) |
 | `AIDE_MEMORY_DECAY_DISABLED=1`   | Disable recency decay in memory scoring          |
 | `AIDE_SHARE_AUTO_IMPORT=1`       | Import shared records per policy at session start   |
@@ -36,7 +36,7 @@ var to where it actually needs to live:
 | `AIDE_DEBUG`           | hooks + CLI          | shell that launches the harness                     |
 | `AIDE_FORCE_INIT`      | CLI                  | shell at CLI invocation time                        |
 | `AIDE_INDEX_NON_VCS`   | daemon               | MCP env block                                       |
-| `AIDE_MCP_SYNC`        | session-start hook   | shell that launches the harness                     |
+| `AIDE_MCP_SYNC`        | session-start hook and OpenCode engine | shell that launches the harness |
 | `AIDE_MEMORY_INJECT`   | hooks                | shell that launches the harness                     |
 | `AIDE_MEMORY_SCORING_DISABLED` | daemon       | MCP env block                                       |
 | `AIDE_MEMORY_DECAY_DISABLED`   | CLI scoring and session startup | CLI environment or the shell that launches the harness. See [Disable recency decay](../features/memory-scoring.md#disable-recency-decay). |

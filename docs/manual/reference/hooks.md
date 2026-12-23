@@ -35,7 +35,7 @@ Fires once at the beginning of every conversation. Responsible for:
 4. **Setting initial state**\
    Mode, session ID, agent tracking
 5. **MCP sync**\
-   Synchronize server configurations across assistants (opt-out with `AIDE_MCP_SYNC=0`)
+   Synchronize server configurations across assistants (opt-in with `AIDE_MCP_SYNC=1`; disabled by default)
 
 ### UserPromptSubmit
 

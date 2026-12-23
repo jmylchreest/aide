@@ -5,6 +5,12 @@ the npm package used to launch MCP, the executable on disk, the running MCP
 process, and the primary process that owns the project's stores. Updating one
 does not replace the others automatically.
 
+## Cross-assistant MCP sync is now opt-in
+
+Starting an AIDE session no longer runs cross-assistant MCP sync by default in either the session-start hook or the OpenCode engine. AIDE's own MCP server registration and tools continue to work without it.
+
+Previously synced server entries in assistant configuration files, `~/.aide/config/mcp.json`, `.aide/config/mcp.json` and `mcp-sync.journal.json` files are left untouched on upgrade. Remove any entries you no longer want directly in the assistant configuration files. To re-enable automatic sync, set `AIDE_MCP_SYNC=1` in the shell that launches your assistant.
+
 ## Moving from 0.4.1 to 0.4.2
 
 AIDE 0.4.2 adds native Google Antigravity plugin, hook adapter, and MCP integration, annotates read-only MCP tools with `ReadOnlyHint: true`, switches bundled skills and subagent context to bare canonical MCP tool names, removes remaining `| head` pipes from `build-fix` and `semgrep` skills, and prevents short single-word skill triggers such as `slow` from fuzzy-matching unrelated words such as `show`.
