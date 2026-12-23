@@ -57,7 +57,7 @@ aide/
 | ---------------------- | --------------------------- | ------------------------------------------------ |
 | `session-start.ts`     | SessionStart                | Initialize state, inject memories                |
 | `skill-injector.ts`    | UserPromptSubmit            | Fuzzy-match skills, inject content               |
-| `tool-tracker.ts`      | PreToolUse                  | Track current tool per agent for HUD display     |
+| `tool-tracker.ts`      | PreToolUse                  | Track current tool per agent                     |
 | `pre-tool-enforcer.ts` | PreToolUse                  | Enforce tool access rules, inject mode reminders |
 | `hud-updater.ts`       | PostToolUse                 | Update status line                               |
 | `session-summary.ts`   | Stop                        | Capture session summary (files, tools, commits)  |

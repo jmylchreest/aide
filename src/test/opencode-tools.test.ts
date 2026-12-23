@@ -12,7 +12,6 @@ vi.mock("../core/session-init.js", async (original) => ({
   ensureDirectories: vi.fn(),
   loadConfig: () => ({}),
   cleanupStaleStateFiles: vi.fn(),
-  resetHudState: vi.fn(),
   runSessionInit: () => null,
   getProjectName: () => "test",
 }));

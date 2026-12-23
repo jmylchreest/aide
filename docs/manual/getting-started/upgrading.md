@@ -5,6 +5,14 @@ the npm package used to launch MCP, the executable on disk, the running MCP
 process, and the primary process that owns the project's stores. Updating one
 does not replace the others automatically.
 
+## AIDE HUD and statusline retired
+
+The AIDE HUD renderer, wrapper script (`scripts/aide-hud.ts`), and `hud` configuration block have been retired. Session startup no longer installs or refreshes `~/.claude/bin/aide-hud.ts` or `~/.claude/bin/aide-hud.path`, and automatically removes those files when they carry an AIDE-managed marker. User-written files at `~/.claude/bin/aide-hud.ts` without an AIDE marker are left untouched.
+
+Session state, tool statistics, usage accounting, and partial memory capture continue to work independently of the HUD. Use `aide status` or the web dashboard to inspect live project state.
+
+If you previously configured AIDE's status line, remove the `statusLine` entry pointing to `aide-hud.ts` from `~/.claude/settings.json` (Claude Code) or `~/.gemini/antigravity-cli/settings.json` (Antigravity CLI) so the assistant does not invoke a deleted script. Custom `statusLine` commands pointing at other scripts are not touched and continue to work.
+
 ## Cross-assistant MCP sync is now opt-in
 
 Starting an AIDE session no longer runs cross-assistant MCP sync by default in either the session-start hook or the OpenCode engine. AIDE's own MCP server registration and tools continue to work without it.

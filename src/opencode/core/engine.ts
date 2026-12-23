@@ -37,7 +37,6 @@ import {
   loadConfig,
   initializeSession,
   cleanupStaleStateFiles,
-  resetHudState,
   runSessionInit,
   readSessionContext,
   buildWelcomeContext,
@@ -385,7 +384,6 @@ function initializeAide(state: AideState): void {
     }
 
     cleanupStaleStateFiles(state.cwd);
-    resetHudState(state.cwd);
 
     if (state.binary) {
       state.memories = runSessionInit(

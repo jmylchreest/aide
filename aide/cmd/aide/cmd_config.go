@@ -265,10 +265,6 @@ func printResolvedConfig(cfg *config.Config) {
 	fmt.Println("\nmaintenance")
 	fmt.Printf("  compact_on_exit %v\n", cfg.Maintenance.CompactOnExit)
 
-	fmt.Println("\nhud")
-	fmt.Printf("  format          %s\n", emptyDash(cfg.Hud.Format))
-	fmt.Printf("  segments        %s\n", fmtList(cfg.Hud.Segments))
-
 	fmt.Println("\nsubscriptions")
 	if len(cfg.Subscriptions) == 0 {
 		fmt.Println("  (none)")

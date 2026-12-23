@@ -36,7 +36,6 @@ import {
   emitInjectionEvent,
   recordObserveEvent,
 } from "../core/read-tracking.js";
-import { refreshHud, invalidateHudRenderCache } from "../lib/hud.js";
 import { ensureContextWindow } from "../core/context-window.js";
 import {
   collectTranscriptUsage,
@@ -233,12 +232,6 @@ async function processSubagentStart(
   setAgentState(cwd, agent_id, "namespace", `swarm:${session_id}`);
   log?.end("registerAgent");
 
-  // Refresh HUD to show the new running agent
-  log?.start("refreshHud");
-  refreshHud(cwd, session_id);
-  invalidateHudRenderCache(session_id);
-  log?.end("refreshHud");
-
   // Fetch memories for subagent context injection
   log?.start("fetchMemories");
   const memories = fetchSubagentMemories(cwd, session_id);
@@ -309,12 +302,6 @@ async function processSubagentStop(data: SubagentStopInput): Promise<void> {
   setAgentState(cwd, agent_id, "status", "completed");
   setAgentState(cwd, agent_id, "endedAt", new Date().toISOString());
   log?.end("updateAgentStatus");
-
-  // Refresh HUD to remove the completed agent
-  log?.start("refreshHud");
-  refreshHud(cwd, session_id);
-  invalidateHudRenderCache(session_id);
-  log?.end("refreshHud");
 
   // Emit session observe event so SubagentStop is traceable in the dashboard
   if (binary) {

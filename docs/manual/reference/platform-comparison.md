@@ -24,6 +24,6 @@ When the harness tries to stop, AIDE can ask the agent to finish outstanding tas
 
 Claude Code supplies start and stop events. The Codex integration initialises child context on `SubagentStart` and handles cleanup through `Stop`. Google Antigravity exposes no subagent lifecycle hooks, so AIDE primes spawned subagents by prepending context on `invoke_subagent` in `PreToolUse`. OpenCode tracks sessions through its plugin. See [Hooks](hooks.md) for the event mappings.
 
-## Status Line / HUD
+## Status
 
-Use `aide status` to inspect the current project from a terminal. In Claude Code and Google Antigravity CLI (`agy`) you can also configure the [status line](../features/statusline.md).
+Use `aide status` or the web dashboard to inspect the current project from a terminal or browser. The terminal status line (HUD) has been retired.

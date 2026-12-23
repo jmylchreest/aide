@@ -14,7 +14,7 @@ For event payloads, handler mappings, and guidance on adding or upgrading an ada
 | `SessionEnd`       | Session closes cleanly    | Cleanup session state, record metrics                 |
 | `UserPromptSubmit` | User sends a message      | Match and inject skills (fuzzy trigger matching)      |
 | `PreToolUse`       | Before tool execution     | Track tools, enforce agent roles, write guard         |
-| `PostToolUse`      | After tool execution      | Update HUD, check for AI comment bloat                |
+| `PostToolUse`      | After tool execution      | Update tool stats, capture partial memories, check AI comment bloat |
 | `SubagentStart`    | Agent spawned             | Track active agents, inject memories                  |
 | `SubagentStop`     | Agent finished            | Agent cleanup, update tracking                        |
 | `Stop`             | Agent tries to end a turn | Check for unfinished work and request another turn if needed |
@@ -60,8 +60,8 @@ Fires before every tool execution. Handles:
 
 Fires after every tool execution. Handles:
 
-- **HUD update**\
-  Refreshes the status line where supported
+- **Tool stats and partial memories**\
+  Updates session/agent tool counts and stores partial memories for checkpoints and summaries
 - **Comment checker**\
   Detects excessive AI-generated comments in code output
 
@@ -125,7 +125,7 @@ Hooks ship directly inside AIDE's native Antigravity plugin (`hooks.json` at the
 - `SessionStart` initializes `.aide/`, syncs `~/.gemini/config/mcp_config.json`, runs bounded transcript usage catch-up, and emits welcome memories and decisions via `injectSteps`.
 - `PreInvocation` matches skills and refreshes Loom context on `invocationNum === 0` (`lastUserInput`), and detects mid-session compaction when `initialNumSteps` drops so the context-window epoch resets and the resume checkpoint is re-injected.
 - `PreToolUse` normalizes Antigravity's PascalCase tool arguments (`read_file`, `write_file`, `edit_file`, `run_command`, `grep_search`, `find_by_name`, `invoke_subagent`), enforces role denials (`decision: "deny"`), primes child subagents on `invoke_subagent` via argument `overwrite`, and queues non-blocking advisories (`write-guard`, `context-guard`, `search-enrichment`, `dependency-advisory`).
-- `PostToolUse` records both successful and failed tool invocations (Antigravity passes top-level `error` on failure), updates HUD/partial-memory state, and queues `comment-checker` warnings. Raw tool output is omitted from `PostToolUse` stdin, so `context-pruning` is inactive.
+- `PostToolUse` records both successful and failed tool invocations (Antigravity passes top-level `error` on failure), updates tool stats and partial-memory state, and queues `comment-checker` warnings. Raw tool output is omitted from `PostToolUse` stdin, so `context-pruning` is inactive.
 - `PostInvocation` drains queued `PreToolUse` and `PostToolUse` advisories immediately after each tool batch via `injectSteps`.
 - `Stop` handles Autopilot continuation (`decision: "continue"`, guarded by `continuationActive`), scans `PLANNER_RESPONSE` token usage from `transcript.jsonl`, stores session summaries, cleans transient state, and runs `aide reflect`. Antigravity exposes no separate process-exit `SessionEnd` event.
 

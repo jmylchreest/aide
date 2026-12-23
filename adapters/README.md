@@ -8,8 +8,8 @@ These provide first-class aide support with hooks, memory, skills, and persisten
 
 | Platform               | Package                                                                    | Features                                                                                   |
 | ---------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| **Claude Code**        | Built-in (plugin)                                                          | All features: hooks, skills, memory, HUD, persistence, swarm                               |
-| **Google Antigravity** | Native plugin (`agy plugin install`) or `@jmylchreest/aide-plugin --platform antigravity` | Bundled MCP + hooks + skills, persistence, compaction reset, subagent priming, opt-in HUD  |
+| **Claude Code**        | Built-in (plugin)                                                          | All features: hooks, skills, memory, persistence, swarm                                    |
+| **Google Antigravity** | Native plugin (`agy plugin install`) or `@jmylchreest/aide-plugin --platform antigravity` | Bundled MCP + hooks + skills, persistence, compaction reset, subagent priming              |
 | **OpenCode**           | `@jmylchreest/aide-plugin`                                                 | Hooks, skills, memory, MCP tools. See [opencode/](opencode/)                               |
 | **Codex CLI**          | Codex plugin + `@jmylchreest/aide-plugin --platform codex`                 | Hooks, skills, memory, MCP tools (no SubagentStart/Stop, no PreCompact)                    |
 
@@ -27,7 +27,6 @@ These provide first-class aide support with hooks, memory, skills, and persisten
 | Write guard             |     PreToolUse     | PreToolUse → queue  | tool.execute.before |     PreToolUse        |
 | Todo continuation       |     Stop hook      |      Stop hook      |    session.idle     |     Stop hook         |
 | Subagent orchestration  | SubagentStart/Stop | `invoke_subagent` overwrite |   Multi-instance    |    Not available      |
-| HUD status line         |    Terminal HUD    | Opt-in CLI `statusLine` |   File-based only   |   File-based only     |
 | Session end cleanup     |    SessionEnd      | Folded into Stop hook |  session.deleted    | Folded into Stop hook |
 | Pre-compaction snapshot |    PreCompact      | Partials + `initialNumSteps` reset | session.compacting  |    Not available      |
 | aide MCP tools          |       Direct       | Plugin / MCP config |     MCP config      |     MCP config        |

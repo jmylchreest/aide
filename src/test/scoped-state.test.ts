@@ -169,8 +169,7 @@ describe("session-scoped state", () => {
     expect(store["agent:oc-sess:toolCalls"]).toBe("1");
   });
 
-  it("ignores retired Eco state in hooks and the HUD without hiding other keys", async () => {
-    const { getSessionState, getAgentStates } = await import("../lib/hud.js");
+  it("ignores retired Eco state in hooks without hiding other keys", async () => {
     const { buildReminder } = await import("../core/tool-enforcement.js");
     setState(binary, tmp, "mode", "eco");
     setState(binary, tmp, "mode", "eco", "worker");
@@ -178,43 +177,7 @@ describe("session-scoped state", () => {
     expect(getState(binary, tmp, "mode")).toBeNull();
     expect(getState(binary, tmp, "label")).toBe("eco");
     expect(buildReminder("eco")).toBeNull();
-    expect(getSessionState(tmp).activeMode).toBeNull();
-    expect(getAgentStates(tmp).find((a) => a.agentId === "worker")?.mode).toBeNull();
     setState(binary, tmp, "mode", "swarm");
-    expect(getSessionState(tmp, "worker").activeMode).toBe("swarm");
-  });
-
-  it("hud getSessionState reads scoped counters with global fallback via --json", async () => {
-    const { getSessionState } = await import("../lib/hud.js");
-    setState(binary, tmp, "mode", "autopilot"); // global (by design)
-    setState(binary, tmp, "toolCalls", "42", "s1");
-    setState(binary, tmp, "startedAt", "2026-07-20T10:00:00Z", "s1");
-    setState(binary, tmp, "toolCalls", "7", "s2");
-
-    const s1 = getSessionState(tmp, "s1");
-    expect(s1.activeMode).toBe("autopilot");
-    expect(s1.toolCalls).toBe(42);
-    expect(s1.startedAt).toBe("2026-07-20T10:00:00Z");
-
-    const s2 = getSessionState(tmp, "s2");
-    expect(s2.toolCalls).toBe(7);
-    expect(s2.startedAt).toBeNull();
-  });
-
-  it("hud getAgentStates parses --json rows and keeps sessions distinguishable", async () => {
-    const { getAgentStates } = await import("../lib/hud.js");
-    // A real subagent (has session linkage) and a session pseudo-row.
-    setState(binary, tmp, "status", "running", "agent-1");
-    setState(binary, tmp, "session", "s1", "agent-1");
-    setState(binary, tmp, "toolCalls", "3", "s1");
-
-    const agents = getAgentStates(tmp);
-    const real = agents.find((a) => a.agentId === "agent-1");
-    const pseudo = agents.find((a) => a.agentId === "s1");
-    expect(real?.status).toBe("running");
-    expect(real?.session).toBe("s1");
-    // The session's own row exists but has no session linkage, so
-    // refreshHud's `a.session === sessionId` filter excludes it.
-    expect(pseudo?.session).toBeNull();
+    expect(getState(binary, tmp, "mode")).toBe("swarm");
   });
 });

@@ -5,7 +5,7 @@
  * Initializes aide state and configuration on session start.
  * - Creates .aide directories if needed
  * - Loads config files
- * - Initializes HUD state
+ * - Removes legacy AIDE-managed HUD wrapper files if present
  * - Runs `aide session init` (single binary call for state reset, cleanup, memory fetch)
  *
  * Debug logging: Set AIDE_DEBUG=1 to enable startup tracing
@@ -15,11 +15,7 @@
 import {
   existsSync,
   readFileSync,
-  writeFileSync,
-  mkdirSync,
-  copyFileSync,
-  chmodSync,
-  realpathSync,
+  unlinkSync,
 } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
@@ -36,10 +32,8 @@ import {
 import {
   findAideBinary,
   ensureAideBinary,
-  getPluginRoot,
 } from "../lib/aide-downloader.js";
 import { findProjectRoot } from "../lib/project-root.js";
-import { shouldInstallWrapper, hudPointerFile } from "../lib/hud.js";
 import {
   resolveAnchorViaBinary,
   setSessionContext,
@@ -59,7 +53,6 @@ import {
   loadGlobalConfig as coreLoadGlobalConfig,
   initializeSession as coreInitializeSession,
   cleanupStaleStateFiles as coreCleanupStaleStateFiles,
-  resetHudState as coreResetHudState,
   getProjectName,
   runSessionInit as coreRunSessionInit,
   buildWelcomeContext as coreBuildWelcomeContext,
@@ -138,116 +131,46 @@ async function checkAideBinary(
   return result;
 }
 
-/**
- * Reset HUD state file for clean session start — delegates to core
- */
-function resetHudState(cwd: string, log: Logger): void {
-  log.start("resetHudState");
-  try {
-    coreResetHudState(cwd);
-    log.end("resetHudState", { success: true });
-  } catch (err) {
-    log.warn("Failed to reset HUD state", err);
-    log.end("resetHudState", { success: false, error: String(err) });
-  }
-}
+const LEGACY_WRAPPER_VERSION_RE = /aide-wrapper-version:\s*(\d+)/;
+const LEGACY_WRAPPER_MANAGED_RE = /aide-hud-wrapper\.ts - Installed to/;
 
 /**
- * Point the installed HUD wrapper at this plugin root.
- *
- * The statusline runs as a user-settings command, so it inherits no
- * CLAUDE_PLUGIN_ROOT and cannot locate the plugin itself — its old
- * fallback, scanning the marketplace cache, never matched a local-path
- * or dev install. We know the root here, so we write it down.
+ * Remove legacy AIDE-managed HUD wrapper and pointer files from ~/.claude/bin.
+ * User-owned files at aide-hud.ts without an AIDE marker are left untouched.
  */
-function writeHudPointer(
-  claudeBinDir: string,
-  pluginRoot: string,
-  log: Logger,
-): void {
-  const pointer = hudPointerFile(claudeBinDir);
-  try {
-    const resolved = realpathSync(pluginRoot);
-    if (readFileSync(pointer, "utf-8").trim() === resolved) return;
-    writeFileSync(pointer, `${resolved}\n`);
-    log.info(`Pointed HUD wrapper at ${resolved}`);
-  } catch {
-    // Absent or unreadable -> write it; a failure here only costs the
-    // statusline its fast path, so never fail the session over it.
-    try {
-      if (!existsSync(claudeBinDir))
-        mkdirSync(claudeBinDir, { recursive: true });
-      writeFileSync(pointer, `${realpathSync(pluginRoot)}\n`);
-      log.info(`Pointed HUD wrapper at ${pluginRoot}`);
-    } catch (err) {
-      log.warn("Failed to write HUD pointer", err);
-    }
-  }
-}
-
-/**
- * Install the HUD wrapper script to ~/.claude/bin/
- *
- * This installs a thin wrapper that delegates to the real HUD script in the plugin.
- * The wrapper allows plugin updates to take effect without reinstalling.
- */
-function installHudWrapper(log: Logger): void {
-  log.start("installHudWrapper");
-
+function removeLegacyHudFiles(log: Logger): void {
+  log.start("removeLegacyHudFiles");
   const claudeBinDir = join(homedir(), ".claude", "bin");
-  const wrapperDest = join(claudeBinDir, "aide-hud.ts");
+  const pointerPath = join(claudeBinDir, "aide-hud.path");
+  const wrapperPath = join(claudeBinDir, "aide-hud.ts");
 
-  // Find our wrapper source
-  const pluginRoot = getPluginRoot();
-  if (!pluginRoot) {
-    log.warn("Could not determine plugin root, skipping HUD wrapper install");
-    log.end("installHudWrapper", { skipped: true, reason: "no-plugin-root" });
-    return;
-  }
-
-  // Record the root before any early return below: the pointer has to track
-  // the current install every session, while the wrapper itself is only
-  // rewritten on a version bump — and an already-installed wrapper still
-  // needs pointing even from a package that ships no wrapper source.
-  writeHudPointer(claudeBinDir, pluginRoot, log);
-
-  const wrapperSrc = join(pluginRoot, "scripts", "aide-hud-wrapper.ts");
-  if (!existsSync(wrapperSrc)) {
-    log.warn(`HUD wrapper source not found: ${wrapperSrc}`);
-    log.end("installHudWrapper", { skipped: true, reason: "no-source" });
-    return;
+  try {
+    if (existsSync(pointerPath)) {
+      unlinkSync(pointerPath);
+      log.info(`Removed legacy HUD pointer ${pointerPath}`);
+    }
+  } catch (err) {
+    log.warn("Failed to remove legacy HUD pointer", err);
   }
 
   try {
-    const srcContent = readFileSync(wrapperSrc, "utf-8");
-    let destContent: string | null = null;
-    try {
-      destContent = readFileSync(wrapperDest, "utf-8");
-    } catch {
-      /* absent -> install */
+    if (existsSync(wrapperPath)) {
+      const content = readFileSync(wrapperPath, "utf-8");
+      if (
+        LEGACY_WRAPPER_VERSION_RE.test(content) ||
+        LEGACY_WRAPPER_MANAGED_RE.test(content)
+      ) {
+        unlinkSync(wrapperPath);
+        log.info(`Removed legacy AIDE-managed HUD wrapper ${wrapperPath}`);
+      } else {
+        log.debug("Leaving unrecognized file at aide-hud.ts untouched");
+      }
     }
-    if (!shouldInstallWrapper(srcContent, destContent)) {
-      log.debug("HUD wrapper up to date (or user-owned)");
-      log.end("installHudWrapper", { skipped: true, reason: "current" });
-      return;
-    }
-
-    if (!existsSync(claudeBinDir)) {
-      mkdirSync(claudeBinDir, { recursive: true });
-    }
-    copyFileSync(wrapperSrc, wrapperDest);
-    try {
-      chmodSync(wrapperDest, 0o755);
-    } catch {
-      /* no-op on Windows */
-    }
-
-    log.info(`Installed HUD wrapper to ${wrapperDest}`);
-    log.end("installHudWrapper", { success: true, path: wrapperDest });
   } catch (err) {
-    log.warn("Failed to install HUD wrapper", err);
-    log.end("installHudWrapper", { success: false, error: String(err) });
+    log.warn("Failed to remove legacy HUD wrapper", err);
   }
+
+  log.end("removeLegacyHudFiles", { success: true });
 }
 
 /**
@@ -378,10 +301,10 @@ function prepareSessionFiles(ctx: StartupContext) {
   ensureDirectories(cwd, log);
   debugLog(`ensureDirectories complete (${Date.now() - hookStart}ms)`);
 
-  // Install HUD wrapper script if not present (FS only, fast)
-  debugLog("installHudWrapper starting...");
-  installHudWrapper(log);
-  debugLog(`installHudWrapper complete (${Date.now() - hookStart}ms)`);
+  // Clean up legacy AIDE-managed HUD wrapper files if present (FS only, fast)
+  debugLog("removeLegacyHudFiles starting...");
+  removeLegacyHudFiles(log);
+  debugLog(`removeLegacyHudFiles complete (${Date.now() - hookStart}ms)`);
 }
 
 function syncSessionMcp(ctx: StartupContext) {
@@ -468,11 +391,6 @@ function persistSessionAnchor(
 
 function initializeSessionContext(ctx: StartupContext) {
   const { cwd, sessionId, data, log, hookStart } = ctx;
-  // Reset HUD state for clean session start (FS only, fast)
-  debugLog("resetHudState starting...");
-  resetHudState(cwd, log);
-  debugLog(`resetHudState complete (${Date.now() - hookStart}ms)`);
-
   // Load config (FS only, fast)
   debugLog("loadConfig starting...");
   const config = loadConfig(cwd, log);

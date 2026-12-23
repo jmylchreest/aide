@@ -30,29 +30,6 @@ The dashboard includes:
 - **Environment**\
   active `AIDE_*` environment variables
 
-## Status Line (Claude Code)
-
-AIDE can display session info in Claude Code's status line, showing mode, duration, task counts, and token usage.
-
-Add to `.claude/settings.json`:
-
-```json
-{
-  "statusLine": {
-    "type": "command",
-    "command": "bun ~/.claude/bin/aide-hud.ts"
-  }
-}
-```
-
-Example output:
-
-```
-[aide(0.0.40)] mode:idle | 12m | tasks:done(6) wip(0) todo(0) | 5h:115K ~<1m
-```
-
-Shows: version, current mode, session duration, task status, 5-hour token usage, and estimated time to rate limit.
-
 ## AIDE Dashboard
 
 Run `aide dashboard` from your project directory. AIDE downloads the dashboard if needed and opens it in your browser. The equivalent command with both defaults shown is `aide dashboard --port 8080 --open`. Change the port if 8080 is busy, or use `--open=false` to skip opening a browser.
