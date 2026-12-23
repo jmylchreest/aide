@@ -39,7 +39,7 @@ Findings must be generated first by running analyzers via the CLI:
 
 ## Available Tools
 
-### 1. Search Findings (`mcp__plugin_aide_aide__findings_search`)
+### 1. Search Findings (`findings_search`)
 
 Full-text search across all findings. Supports Bleve query syntax for advanced searches.
 
@@ -59,7 +59,7 @@ Search for: "high complexity"
 -> Returns: functions with high cyclomatic complexity, with file:line
 ```
 
-### 2. List Findings (`mcp__plugin_aide_aide__findings_list`)
+### 2. List Findings (`findings_list`)
 
 List findings with filters. Use when you want to browse rather than search.
 
@@ -79,7 +79,7 @@ List all critical findings
 -> Returns: all critical-severity findings across all analyzers
 ```
 
-### 3. Findings Statistics (`mcp__plugin_aide_aide__findings_stats`)
+### 3. Findings Statistics (`findings_stats`)
 
 Get aggregate counts by analyzer and severity. Use as a starting point to understand overall
 code health before drilling into specifics.

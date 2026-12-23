@@ -53,13 +53,13 @@ Use tools to find code related to the error:
 
 ```
 # Search for function mentioned in stack trace
-mcp__plugin_aide_aide__code_search query="functionName" kind="function"
+code_search query="functionName" kind="function"
 
 # Navigate an unfamiliar large suspect file when its structure is needed
-mcp__plugin_aide_aide__code_outline file="path/to/file.ts"
+code_outline file="path/to/file.ts"
 
 # Get symbols in suspect file
-mcp__plugin_aide_aide__code_symbols file="path/to/file.ts"
+code_symbols file="path/to/file.ts"
 
 # Search for error message text in code
 Grep for "error message text"
@@ -168,11 +168,11 @@ npm test
 
 ## MCP Tools
 
-- `mcp__plugin_aide_aide__code_outline` - Navigate unfamiliar large files when their structure is needed
-- `mcp__plugin_aide_aide__code_search` - Find functions, classes, types involved in the bug
-- `mcp__plugin_aide_aide__code_symbols` - List all symbols in a file
-- `mcp__plugin_aide_aide__code_references` - Find all callers of a function
-- `mcp__plugin_aide_aide__memory_search` - Check for related past issues
+- `code_outline` - Navigate unfamiliar large files when their structure is needed
+- `code_search` - Find functions, classes, types involved in the bug
+- `code_symbols` - List all symbols in a file
+- `code_references` - Find all callers of a function
+- `memory_search` - Check for related past issues
 
 ## Output Format
 

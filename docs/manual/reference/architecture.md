@@ -12,8 +12,10 @@ AIDE’s shared core handles project context, tool checks and task tracking. An 
   +----------------+            +----------------+
   | Command hooks  |            | Plugin API     |
   | Claude / Codex |            | OpenCode       |
-  | (src/hooks/)   |            | (src/opencode/)|
-  +----------------+            +----------------+
+  | Antigravity    |            | (src/opencode/)|
+  | (src/hooks/,   |            +----------------+
+  |  src/cli/)     |
+  +----------------+
           |                              |
   +--------------------------------------------------+
   |  Shared Core (src/core/)                         |
@@ -71,7 +73,7 @@ The command hook adapter (`src/hooks/`) receives events such as `PreToolUse` and
 
 ## Cross-Assistant MCP Sync
 
-At session start, AIDE reads server definitions from its own configuration and the supported harness configurations. It merges the definitions and writes them to the active harness. Project files include `.mcp.json`, `.codex/config.toml`, `opencode.json` and AIDE’s `.aide/config/mcp.json`.
+At session start, AIDE reads server definitions from its own configuration and the supported harness configurations. It merges the definitions and writes them to the active harness. Supported files include `~/.claude.json` and `.mcp.json`, `~/.gemini/config/mcp_config.json`, `.codex/config.toml`, `opencode.json` and AIDE’s `.aide/config/mcp.json`.
 
 A journal (`.aide/config/mcp-sync.journal.json`) tracks intentional deletions so removed servers aren't re-imported on the next sync.
 

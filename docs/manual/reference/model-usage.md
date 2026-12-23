@@ -35,6 +35,7 @@ Tool results show measured text bytes where available. The inspector estimates o
 | --- | --- | --- | --- |
 | Codex | `token_usage_record` rows from explicit Stop and later lifecycle-hook transcript paths | Per-response input, cache read/write, output, reasoning and reported total, when supplied | Versioned adapter for an observed runtime record shape; unsupported runtimes remain unavailable. Cumulative `thread_token_usage` and `token_count` snapshots are never summed. |
 | Claude Code | Assistant usage from explicit parent Stop and child SubagentStop transcript paths, with bounded later catch-up | Uncached input and cache read/write; combined input only when all components are present | Assistant output can be a response-start placeholder, so output is omitted. Transcripts can lag the latest turn. |
+| Google Antigravity | Completed `PLANNER_RESPONSE` rows from explicit `Stop`, `SessionStart`, and `PreInvocation` `transcriptPath` JSONL files | Uncached input (`input_tokens`), cache read (`cache_read_tokens`), optional cache write, and separately labelled reported output (`output_tokens`) | Combined `input_tokens` is recorded only when cache write is also explicitly reported. `PLANNER_RESPONSE` does not split reasoning tokens from `output_tokens`, so output is recorded as `reported_output_tokens`. |
 | OpenCode | OpenCode v2 step completion and session usage updates, or legacy `message.part.updated` events containing `step-finish` | Input/cache components, reasoning and separately labelled reported output | Message-level usage can omit earlier steps. Output/reasoning overlap varies by host version, so combined output stays unknown. |
 
 Transcript collection reads only the explicitly supplied regular file, at most the latest 4 MiB and 1,000 usage records per Stop. Partial lines are not imported. Later Stops can retry delayed records or failed writes. Claude child collection also reads the explicit SubagentStop path; an internal compaction child may report a path the host never creates. There is no transcript-directory discovery or historical backfill. A long turn, unsupported source or unseen subagent can leave gaps. The collector extracts counter and identity metadata; it does not persist prompts, responses, tool arguments or reasoning text. Collection is bounded but adds local file parsing and one batch write when records exist; it does not call a model.
@@ -43,7 +44,7 @@ Codex can record the requested effort in turn context or configuration updates. 
 
 ## Late transcript writes
 
-Claude and Codex also retry explicit main transcript paths at SessionStart and UserPromptSubmit; Claude supports a genuine SessionEnd boundary too. Claude child completions register their supplied paths for later catch-up. No files are discovered by scanning transcript directories. OpenCode continues to collect step events without transcript polling.
+Claude, Codex and Google Antigravity also retry explicit main transcript paths at SessionStart and UserPromptSubmit (or `PreInvocation` at `invocationNum === 0` in Antigravity); Claude supports a genuine SessionEnd boundary too. Claude child completions register their supplied paths for later catch-up. No files are discovered by scanning transcript directories. OpenCode continues to collect step events without transcript polling.
 
 Child registrations use immutable keys in a project-local host/session namespace. Atomic initialization allows at most 32 pending registrations per namespace, including concurrent completions. A new CLI command and RPC reject unsupported older installations before writing; rebuild the binary/daemon and reload the plugin to enable registration.
 
@@ -90,7 +91,7 @@ Time selection uses the earliest retained source-record timestamp when supplied,
 
 ## Exercise it
 
-After rebuilding/restarting aide and loading the updated plugin, complete a short normal turn in the host. Claude/Codex require a Stop hook carrying the supported transcript path; OpenCode requires an observed step-finish event. Inspect the full session ID with `token stats --details --session=<id>`. Repeat the inspection: reading the report must not increase usage. Subsequent turns add their own records while repeated source records remain deduplicated.
+After rebuilding/restarting aide and loading the updated plugin, complete a short normal turn in the host. Claude, Codex and Google Antigravity require a Stop hook carrying the supported transcript path; OpenCode requires an observed step-finish event. Inspect the full session ID with `token stats --details --session=<id>`. Repeat the inspection: reading the report must not increase usage. Subsequent turns add their own records while repeated source records remain deduplicated.
 
 Use `bunx vitest run --dir src/test model-usage transcript-usage usage-catchup` for the synthetic adapter checks. The wider test suites verify store deduplication/conflicts, session/date selection, transport and rendering. These checks require no provider calls and establish accounting behavior, not an improvement in task quality or a causal token reduction.
 

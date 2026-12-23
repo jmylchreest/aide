@@ -78,8 +78,8 @@ Read CHANGELOG.md  # if exists
 Understand what was built:
 
 - Read the new code files
-- Use `mcp__plugin_aide_aide__decision_get` with the feature topic to check design decisions
-- Use `mcp__plugin_aide_aide__decision_list` to see all decisions
+- Use `decision_get` with the feature topic to check design decisions
+- Use `decision_list` to see all decisions
 
 ### Step 4: Update Documentation
 

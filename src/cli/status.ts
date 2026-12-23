@@ -19,10 +19,16 @@ import {
   getCodexConfigTomlPath,
   getCodexHooksJsonPath,
 } from "./codex-config.js";
+import {
+  getAntigravityHooksJsonPath,
+  getAntigravityMcpConfigPath,
+  getInstalledAntigravityPluginDir,
+  isAntigravityConfigured,
+} from "./antigravity-config.js";
 import { getRunningPluginVersion } from "../lib/plugin-version.js";
 
 export interface StatusFlags {
-  platform?: "opencode" | "codex";
+  platform?: "opencode" | "codex" | "antigravity";
 }
 
 /**
@@ -133,9 +139,42 @@ function showCodexStatus(): void {
   console.log(`  hooks: ${projectStatus.hooks ? "registered" : "not found"}`);
 }
 
+function showAntigravityStatus(): void {
+  console.log("aide plugin status (Google Antigravity)\n");
+
+  const userPlugin = getInstalledAntigravityPluginDir("user");
+  const projectPlugin = getInstalledAntigravityPluginDir("project");
+  const userStatus = isAntigravityConfigured("user");
+  const projectStatus = isAntigravityConfigured("project");
+
+  console.log(`User MCP:     ${getAntigravityMcpConfigPath()}`);
+  console.log(`User hooks:   ${getAntigravityHooksJsonPath("user")}`);
+  if (userPlugin) {
+    console.log(`  plugin: installed (${userPlugin})`);
+  }
+  console.log(
+    `  mcp:    ${userPlugin ? (userStatus.mcp ? "plugin-managed (duplicate in mcp_config.json)" : "plugin-managed") : userStatus.mcp ? "registered" : "not found"}`,
+  );
+  console.log(
+    `  hooks:  ${userPlugin ? (userStatus.hooks ? "plugin-managed (duplicate in hooks.json)" : "plugin-managed") : userStatus.hooks ? "registered" : "not found"}`,
+  );
+
+  console.log();
+
+  console.log(`Project hooks: ${getAntigravityHooksJsonPath("project")}`);
+  if (projectPlugin) {
+    console.log(`  plugin: installed (${projectPlugin})`);
+  }
+  console.log(
+    `  hooks:  ${projectPlugin ? "plugin-managed" : projectStatus.hooks ? "registered" : "not found"}`,
+  );
+}
+
 export async function status(flags?: StatusFlags): Promise<void> {
   if (flags?.platform === "codex") {
     showCodexStatus();
+  } else if (flags?.platform === "antigravity") {
+    showAntigravityStatus();
   } else {
     showOpenCodeStatus();
   }

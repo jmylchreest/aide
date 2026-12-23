@@ -7,6 +7,7 @@ Install AIDE for your harness, start a fresh session in your project and **work 
 Choose the application you use to run your coding agent.
 
 - [Claude Code](./claude-code.md) · Install from the plugin marketplace.
+- [Google Antigravity](./antigravity.md) · Install the native plugin or configure hooks, MCP, and skills.
 - [Codex CLI](./codex.md) · Install the plugin and register the hooks.
 - [OpenCode](./opencode.md) · Install the plugin with the package installer.
 
@@ -19,6 +20,13 @@ Keep your project instructions in `AGENTS.md` or `CLAUDE.md`. You can leave exis
 ### Claude Code
 
 Run `/memory` and switch **Auto memory** off. To apply the change to just one project, set `"autoMemoryEnabled": false` in that project’s `.claude/settings.local.json`. See [Claude Code’s memory settings](https://code.claude.com/docs/en/memory#enable-or-disable-auto-memory).
+
+### Google Antigravity
+
+Disabling native memory is a personal configuration choice. AIDE never modifies your Antigravity memory or Knowledge settings automatically:
+
+- **Antigravity IDE:** Open **Settings** (`Cmd+,` / `Ctrl+,`), go to **Agent Settings** (or **History**), and turn **Knowledge** off so background Knowledge Items are not generated or injected alongside AIDE’s memories and decisions. Existing items under `~/.gemini/antigravity/knowledge/` remain intact.
+- **Antigravity CLI (`agy`) & Antigravity App:** Conversations do not mine cross-chat memories in the background. Keep standing repository rules in `AGENTS.md` or `GEMINI.md` as usual, and use AIDE’s `memory`, `memorise`, `recall`, `forget`, and `decide` skills for cross-session memory and decisions.
 
 ### Codex CLI
 

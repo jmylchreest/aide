@@ -11,6 +11,12 @@ Starting an AIDE session no longer runs cross-assistant MCP sync by default in e
 
 Previously synced server entries in assistant configuration files, `~/.aide/config/mcp.json`, `.aide/config/mcp.json` and `mcp-sync.journal.json` files are left untouched on upgrade. Remove any entries you no longer want directly in the assistant configuration files. To re-enable automatic sync, set `AIDE_MCP_SYNC=1` in the shell that launches your assistant.
 
+## Moving from 0.4.1 to 0.4.2
+
+AIDE 0.4.2 adds native Google Antigravity plugin, hook adapter, and MCP integration, annotates read-only MCP tools with `ReadOnlyHint: true`, switches bundled skills and subagent context to bare canonical MCP tool names, removes remaining `| head` pipes from `build-fix` and `semgrep` skills, and prevents short single-word skill triggers such as `slow` from fuzzy-matching unrelated words such as `show`.
+
+Update the plugin and CLI binary together, then restart your assistant and any running project daemon. Antigravity users can follow the [Antigravity setup guide](antigravity.md).
+
 ## Moving from 0.4.0 to 0.4.1
 
 AIDE now recognises the GitHub Actions permission `id-token: write` in workflows and blueprint decisions. If a commit failed while exporting the GitHub Actions blueprint, update the CLI and retry the commit with the export hook enabled. Restart the project daemon to use the same scanner for `aide secrets audit`.

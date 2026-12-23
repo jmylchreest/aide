@@ -6,30 +6,31 @@ aide supports multiple AI coding tools at different integration levels.
 
 These provide first-class aide support with hooks, memory, skills, and persistence:
 
-| Platform        | Package                                       | Features                                                     |
-| --------------- | --------------------------------------------- | ------------------------------------------------------------ |
-| **Claude Code** | Built-in (plugin)                             | All features: hooks, skills, memory, HUD, persistence, swarm |
-| **OpenCode**    | `@jmylchreest/aide-plugin`                    | Hooks, skills, memory, MCP tools. See [opencode/](opencode/) |
-| **Codex CLI**   | Codex plugin + `@jmylchreest/aide-plugin --platform codex` | Hooks, skills, memory, MCP tools (no SubagentStart/Stop, no PreCompact) |
+| Platform               | Package                                                                    | Features                                                                                   |
+| ---------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| **Claude Code**        | Built-in (plugin)                                                          | All features: hooks, skills, memory, HUD, persistence, swarm                               |
+| **Google Antigravity** | Native plugin (`agy plugin install`) or `@jmylchreest/aide-plugin --platform antigravity` | Bundled MCP + hooks + skills, persistence, compaction reset, subagent priming, opt-in HUD  |
+| **OpenCode**           | `@jmylchreest/aide-plugin`                                                 | Hooks, skills, memory, MCP tools. See [opencode/](opencode/)                               |
+| **Codex CLI**          | Codex plugin + `@jmylchreest/aide-plugin --platform codex`                 | Hooks, skills, memory, MCP tools (no SubagentStart/Stop, no PreCompact)                    |
 
 ## Feature Comparison
 
-| Feature                 |    Claude Code     |      OpenCode       |       Codex CLI       |
-| ----------------------- | :----------------: | :-----------------: | :-------------------: |
-| Dynamic skill injection |       Hooks        |       Plugin        |     UserPromptSubmit  |
-| Memory injection        |    SessionStart    |  system.transform   |     SessionStart      |
-| Tool tracking           |     PreToolUse     |   tool.execute.\*   |     PreToolUse        |
-| Session summaries       |     Stop hook      |     State-based     |     Stop hook         |
-| Read-only enforcement   |     PreToolUse     |   permission.ask    |     PreToolUse        |
-| Persistence (autopilot) | Stop hook (block)  |    session.idle     |   Stop hook (block)   |
-| Comment checker         |    PostToolUse     | tool.execute.after  |     PostToolUse       |
-| Write guard             |     PreToolUse     | tool.execute.before |     PreToolUse        |
-| Todo continuation       |     Stop hook      |    session.idle     |     Stop hook         |
-| Subagent orchestration  | SubagentStart/Stop |   Multi-instance    |    Not available      |
-| HUD status line         |    Terminal HUD    |   File-based only   |   File-based only     |
-| Session end cleanup     |    SessionEnd      |  session.deleted    | Folded into Stop hook |
-| Pre-compaction snapshot |    PreCompact      | session.compacting  |    Not available      |
-| aide MCP tools (34)     |       Direct       |     MCP config      |     MCP config        |
+| Feature                 |    Claude Code     | Google Antigravity  |      OpenCode       |       Codex CLI       |
+| ----------------------- | :----------------: | :-----------------: | :-----------------: | :-------------------: |
+| Dynamic skill injection |       Hooks        |   `PreInvocation`   |       Plugin        |     UserPromptSubmit  |
+| Memory injection        |    SessionStart    |    SessionStart     |  system.transform   |     SessionStart      |
+| Tool tracking           |     PreToolUse     |     PreToolUse      |   tool.execute.\*   |     PreToolUse        |
+| Session summaries       |     Stop hook      |      Stop hook      |     State-based     |     Stop hook         |
+| Read-only enforcement   |     PreToolUse     |     PreToolUse      |   permission.ask    |     PreToolUse        |
+| Persistence (autopilot) | Stop hook (block)  | Stop hook (continue)|    session.idle     |   Stop hook (block)   |
+| Comment checker         |    PostToolUse     | PostToolUse → queue | tool.execute.after  |     PostToolUse       |
+| Write guard             |     PreToolUse     | PreToolUse → queue  | tool.execute.before |     PreToolUse        |
+| Todo continuation       |     Stop hook      |      Stop hook      |    session.idle     |     Stop hook         |
+| Subagent orchestration  | SubagentStart/Stop | `invoke_subagent` overwrite |   Multi-instance    |    Not available      |
+| HUD status line         |    Terminal HUD    | Opt-in CLI `statusLine` |   File-based only   |   File-based only     |
+| Session end cleanup     |    SessionEnd      | Folded into Stop hook |  session.deleted    | Folded into Stop hook |
+| Pre-compaction snapshot |    PreCompact      | Partials + `initialNumSteps` reset | session.compacting  |    Not available      |
+| aide MCP tools          |       Direct       | Plugin / MCP config |     MCP config      |     MCP config        |
 
 ## Full Integration Setup
 
@@ -39,6 +40,22 @@ These provide first-class aide support with hooks, memory, skills, and persisten
 claude plugin marketplace add jmylchreest/aide
 claude plugin install aide@aide
 ```
+
+### Google Antigravity
+
+Recommended: install the native Antigravity plugin (bundles MCP server, lifecycle hooks, and skills):
+
+```bash
+agy plugin install https://github.com/jmylchreest/aide
+```
+
+Standalone fallback (manages `~/.gemini/config/mcp_config.json`, `hooks.json`, and `skills/`, or `.agents/` with `--project`):
+
+```bash
+bunx @jmylchreest/aide-plugin install --platform antigravity
+```
+
+Disabling Antigravity's built-in IDE Knowledge indexing so AIDE is your sole memory system is a personal configuration choice (AIDE never alters Antigravity memory settings automatically). See [docs/manual/getting-started/antigravity.md](../docs/manual/getting-started/antigravity.md) for setup details and lifecycle coverage.
 
 ### OpenCode
 

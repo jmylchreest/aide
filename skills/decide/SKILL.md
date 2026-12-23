@@ -303,5 +303,5 @@ Project decisions stored via `./.aide/bin/aide decision set` are:
 Decisions can be superseded:
 1. Run `/aide:decide` again for the same topic
 2. New decision replaces old (history preserved)
-3. Use `mcp__plugin_aide_aide__decision_history` to see evolution
+3. Use `decision_history` to see evolution
 ```

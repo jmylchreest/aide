@@ -80,6 +80,12 @@ export function fuzzyMatchTrigger(
   const promptWords = promptLower.split(/\s+/);
 
   if (triggerWords.length === 1) {
+    // Short single-word triggers (e.g. "slow", "bug", "fix") collide with
+    // unrelated common words at edit distance 1 (e.g. "show" vs "slow").
+    // Exact substring matches are already handled before fuzzy matching.
+    if (trigger.length <= 4) {
+      return false;
+    }
     for (const word of promptWords) {
       const dist = levenshtein(word, trigger);
       const allowedDist = Math.min(maxDistance, Math.floor(trigger.length / 3));

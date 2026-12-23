@@ -33,7 +33,8 @@ func (s *MCPServer) registerInstinctTools() {
 	mcpLog.Printf("instinct tools: registered (read-only)")
 
 	mcp.AddTool(s.server, &mcp.Tool{
-		Name: "instinct_proposals_list",
+		Name:        "instinct_proposals_list",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `List instinct proposals — patterns the reflect detectors think might
 be worth promoting to durable memories. Proposals are NOT memories yet —
 they sit in a holding bucket awaiting explicit user approval.
@@ -65,7 +66,8 @@ the full workflow.`,
 	}, s.handleInstinctProposalsList)
 
 	mcp.AddTool(s.server, &mcp.Tool{
-		Name: "instinct_inspect",
+		Name:        "instinct_inspect",
+		Annotations: readOnlyToolAnnotations(),
 		Description: `Return the full proposal record including the snapshotted observe
 events that triggered it. Use to audit why a proposal exists — what edits,
 prompts, or commands the detector saw — before deciding whether to accept

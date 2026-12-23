@@ -1,0 +1,16 @@
+{
+  "name": "aide",
+  "displayName": "AIDE",
+  "version": "0.4.2",
+  "description": "AI Development Environment - persistent memory, code intelligence, and multi-agent orchestration",
+  "author": {
+    "name": "John Mylchreest"
+  },
+  "homepage": "https://github.com/jmylchreest/aide",
+  "repository": "https://github.com/jmylchreest/aide",
+  "suggestedPrompts": [
+    "Survey this codebase and summarize its modules and entry points",
+    "Search the project's architectural decisions and recent memories",
+    "Assess static analysis findings and prioritize what needs attention"
+  ]
+}

@@ -12,14 +12,18 @@
  */
 
 import {
+  closeSync,
+  constants,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
   realpathSync,
   createWriteStream,
   mkdtempSync,
   rmSync,
+  unlinkSync,
 } from "fs";
 import { join, dirname } from "path";
 import { execFileSync } from "child_process";
@@ -218,9 +222,11 @@ export function getDownloadUrls(
  * Get the plugin root directory (where package.json lives)
  */
 export function getPluginRoot(): string | null {
-  // Check AIDE_PLUGIN_ROOT or CLAUDE_PLUGIN_ROOT env var
+  // Check AIDE_PLUGIN_ROOT, CLAUDE_PLUGIN_ROOT, or Antigravity PLUGIN_ROOT env var
   const envRoot =
-    process.env.AIDE_PLUGIN_ROOT || process.env.CLAUDE_PLUGIN_ROOT;
+    process.env.AIDE_PLUGIN_ROOT ||
+    process.env.CLAUDE_PLUGIN_ROOT ||
+    process.env.PLUGIN_ROOT;
   if (envRoot && existsSync(join(envRoot, "package.json"))) {
     return envRoot;
   }
@@ -471,7 +477,46 @@ export async function ensureAideBinary(cwd?: string): Promise<EnsureResult> {
       };
     }
 
-    const destDir = join(pluginRoot, "bin");
+    const explicitPluginData = process.env.PLUGIN_DATA?.trim();
+    const ext = process.platform === "win32" ? ".exe" : "";
+    const rootBinDir = join(pluginRoot, "bin");
+    const rootBin = join(rootBinDir, `aide${ext}`);
+    const dataBinDir = explicitPluginData ? join(explicitPluginData, "bin") : "";
+    const dataBin = dataBinDir ? join(dataBinDir, `aide${ext}`) : "";
+    const isWritable = (dir: string): boolean => {
+      const probe = join(
+        dir,
+        `.aide-write-probe-${process.pid}-${Date.now()}`,
+      );
+      try {
+        const fd = openSync(
+          probe,
+          constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY,
+          0o600,
+        );
+        closeSync(fd);
+        unlinkSync(probe);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const isCurrent = (bin: string): boolean => {
+      if (!existsSync(bin)) return false;
+      const v = getBinaryVersion(bin);
+      if (!v) return false;
+      return (
+        pluginVersion === null ||
+        compareVersions(getBaseVersion(v), getBaseVersion(pluginVersion)) >= 0
+      );
+    };
+    const destDir =
+      explicitPluginData &&
+      (!existsSync(rootBin) ||
+        isCurrent(dataBin) ||
+        (!isCurrent(rootBin) && !isWritable(rootBinDir)))
+        ? dataBinDir
+        : rootBinDir;
     const reason = !binaryPath
       ? "not found"
       : `outdated (v${binaryVersion} → v${pluginVersion})`;

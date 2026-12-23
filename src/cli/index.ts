@@ -1,13 +1,13 @@
 #!/usr/bin/env bun
 /**
- * aide CLI — install/uninstall the aide plugin for OpenCode and Codex CLI.
+ * aide CLI — install/uninstall the aide plugin for OpenCode, Codex CLI, and Google Antigravity.
  *
  * Usage:
- *   aide-plugin install [--platform codex|opencode]   # Install for detected platform
- *   aide-plugin uninstall [--platform codex|opencode]  # Remove from platform config
- *   aide-plugin status [--platform codex|opencode]     # Show installation status
- *   aide-plugin mcp                                    # Start MCP server
- *   aide-plugin hook <name>                            # Dispatch hook (Codex CLI)
+ *   aide-plugin install [--platform codex|opencode|antigravity]   # Install for detected platform
+ *   aide-plugin uninstall [--platform codex|opencode|antigravity] # Remove from platform config
+ *   aide-plugin status [--platform codex|opencode|antigravity]    # Show installation status
+ *   aide-plugin mcp                                               # Start MCP server
+ *   aide-plugin hook [--platform codex|antigravity] <name>        # Dispatch hook
  */
 
 import { parseArgs } from "node:util";
@@ -35,20 +35,35 @@ function parseConfigFlags() {
   const platform =
     values.platform?.[0] ??
     positionals[0] ??
-    (process.env.CODEX_HOME || process.env.CODEX_SANDBOX_TYPE
-      ? "codex"
-      : "opencode");
-  if (platform !== "opencode" && platform !== "codex") {
-    throw new Error('Use "opencode" or "codex" as the platform.');
+    (process.env.ANTIGRAVITY_CLI || process.env.ANTIGRAVITY_LS_ADDRESS
+      ? "antigravity"
+      : process.env.CODEX_HOME || process.env.CODEX_SANDBOX_TYPE
+        ? "codex"
+        : "opencode");
+  if (
+    platform !== "opencode" &&
+    platform !== "codex" &&
+    platform !== "antigravity"
+  ) {
+    throw new Error(
+      'Use "opencode", "codex", or "antigravity" as the platform.',
+    );
   }
   const pluginPath = values["plugin-path"];
   const noMcp = values["no-mcp"];
   if (
-    (pluginPath !== undefined || noMcp) &&
+    pluginPath !== undefined &&
     (command !== "install" || platform !== "opencode")
   ) {
+    throw new Error("--plugin-path is only supported by install opencode.");
+  }
+  if (
+    noMcp &&
+    (command !== "install" ||
+      (platform !== "opencode" && platform !== "antigravity"))
+  ) {
     throw new Error(
-      "--plugin-path and --no-mcp are only supported by install opencode.",
+      "--no-mcp is only supported by install opencode or antigravity.",
     );
   }
   if (pluginPath !== undefined && !pluginPath.trim()) {
@@ -58,21 +73,22 @@ function parseConfigFlags() {
 }
 
 function printUsage(): void {
-  console.log(`aide - AI Development Environment plugin for OpenCode and Codex CLI
+  console.log(`aide - AI Development Environment plugin for OpenCode, Codex CLI, and Google Antigravity
 
 Usage:
   aide-plugin install     Install aide plugin (auto-detects platform)
   aide-plugin uninstall   Remove aide plugin from platform config
   aide-plugin status      Show current installation status
   aide-plugin mcp         Start MCP server (delegates to aide-wrapper)
-  aide-plugin hook <name> Dispatch a hook by name (used by Codex hooks.json)
+  aide-plugin hook <name> Dispatch a hook by name (Codex / Antigravity hooks.json)
   aide-plugin --help      Show this help message
 
 Options:
-  --platform codex|opencode   Target platform (also accepted positionally,
-                              e.g. \`install codex\`; auto-detected if omitted)
+  --platform codex|opencode|antigravity
+                              Target platform (also accepted positionally,
+                              e.g. \`install antigravity\`; auto-detected if omitted)
   --project                   Apply to project-level config instead of global
-  --no-mcp                    Skip MCP registration (OpenCode install)
+  --no-mcp                    Skip MCP registration (OpenCode / Antigravity install)
   --plugin-path <directory>   Use a local Aide build (OpenCode install)
 
 Available hooks:
@@ -81,6 +97,7 @@ Available hooks:
 Examples:
   bunx @jmylchreest/aide-plugin install
   aide-plugin install --platform codex
+  aide-plugin install --platform antigravity
   aide-plugin install --project
   aide-plugin hook session-start`);
 }
@@ -108,14 +125,27 @@ async function main(): Promise<void> {
       await (await import("./mcp.js")).mcp(args.slice(1));
       break;
     case "hook": {
-      const hookName = args[1];
+      const parsedHook = parseArgs({
+        args: args.slice(1),
+        allowPositionals: true,
+        options: {
+          platform: { type: "string" },
+        },
+      });
+      const hookName = parsedHook.positionals[0];
       if (!hookName) {
         console.error(
           `Missing hook name.\nAvailable hooks: ${listHooks().join(", ")}`,
         );
         process.exit(1);
       }
-      await dispatchHook(hookName);
+      const hookPlatform =
+        parsedHook.values.platform ??
+        (process.env.AIDE_PLATFORM === "antigravity" ? "antigravity" : "codex");
+      if (hookPlatform !== "codex" && hookPlatform !== "antigravity") {
+        throw new Error('Hook platform must be "codex" or "antigravity".');
+      }
+      await dispatchHook(hookName, hookPlatform);
       break;
     }
     case "--help":

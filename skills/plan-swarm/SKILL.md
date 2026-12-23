@@ -26,8 +26,8 @@ plan swarm --fast         → Skip interview, state assumptions, decompose direc
 
 Explore the codebase and existing context before asking questions.
 
-1. **Read existing decisions** via `mcp__plugin_aide_aide__decision_list` and `mcp__plugin_aide_aide__decision_get`
-2. **Search memories** via `mcp__plugin_aide_aide__memory_search` for relevant past context
+1. **Read existing decisions** via `decision_list` and `decision_get`
+2. **Search memories** via `memory_search` for relevant past context
 3. **Explore the codebase** — read key files, understand architecture, identify boundaries
 4. **Identify the scope** — what is the user asking for? What are the natural boundaries?
 

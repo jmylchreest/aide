@@ -1,0 +1,56 @@
+{
+  "aide": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node \"./bin/preflight.mjs\" \"./src/cli/index.ts\" hook --platform antigravity session-start",
+        "timeout": 60
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "bun \"./src/cli/index.ts\" hook --platform antigravity pre-invocation",
+        "timeout": 10
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "bun \"./src/cli/index.ts\" hook --platform antigravity post-invocation",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun \"./src/cli/index.ts\" hook --platform antigravity pre-tool",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun \"./src/cli/index.ts\" hook --platform antigravity post-tool",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "bun \"./src/cli/index.ts\" hook --platform antigravity stop",
+        "timeout": 15
+      }
+    ]
+  }
+}

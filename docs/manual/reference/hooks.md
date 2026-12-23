@@ -118,6 +118,17 @@ This prevents read-only agents from accidentally modifying the codebase.
 
 The Claude plugin manifest registers command hooks. Claude Code delivers event payloads as JSON on stdin to AIDE’s hook scripts.
 
+### Google Antigravity
+
+Hooks ship directly inside AIDE's native Antigravity plugin (`hooks.json` at the plugin root) or are written to `~/.gemini/config/hooks.json` (and `.agents/hooks.json` with `--project`) by `aide-plugin install --platform antigravity`. Because Antigravity executes hooks synchronously and validates stdout against strict per-event `protojson` schemas, AIDE dispatches one batched in-process command per lifecycle event (`aide-plugin hook --platform antigravity <event>`):
+
+- `SessionStart` initializes `.aide/`, syncs `~/.gemini/config/mcp_config.json`, runs bounded transcript usage catch-up, and emits welcome memories and decisions via `injectSteps`.
+- `PreInvocation` matches skills and refreshes Loom context on `invocationNum === 0` (`lastUserInput`), and detects mid-session compaction when `initialNumSteps` drops so the context-window epoch resets and the resume checkpoint is re-injected.
+- `PreToolUse` normalizes Antigravity's PascalCase tool arguments (`read_file`, `write_file`, `edit_file`, `run_command`, `grep_search`, `find_by_name`, `invoke_subagent`), enforces role denials (`decision: "deny"`), primes child subagents on `invoke_subagent` via argument `overwrite`, and queues non-blocking advisories (`write-guard`, `context-guard`, `search-enrichment`, `dependency-advisory`).
+- `PostToolUse` records both successful and failed tool invocations (Antigravity passes top-level `error` on failure), updates HUD/partial-memory state, and queues `comment-checker` warnings. Raw tool output is omitted from `PostToolUse` stdin, so `context-pruning` is inactive.
+- `PostInvocation` drains queued `PreToolUse` and `PostToolUse` advisories immediately after each tool batch via `injectSteps`.
+- `Stop` handles Autopilot continuation (`decision: "continue"`, guarded by `continuationActive`), scans `PLANNER_RESPONSE` token usage from `transcript.jsonl`, stores session summaries, cleans transient state, and runs `aide reflect`. Antigravity exposes no separate process-exit `SessionEnd` event.
+
 ### OpenCode
 
 Hooks are implemented through the plugin system. OpenCode's session events are mapped to the same core hook functions, with some differences:

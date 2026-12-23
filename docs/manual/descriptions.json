@@ -2,6 +2,7 @@
   "": "Learn how AIDE helps coding agents follow design decisions, find relevant code and remember project context between sessions.",
   "getting-started": "Install AIDE for your coding assistant, open a project and start working. See how to save project decisions and check the first changes your agent makes.",
   "getting-started/claude-code": "Install AIDE in Claude Code, check the plugin and learn how hooks bring project context into a coding session.",
+  "getting-started/antigravity": "Install AIDE in Google Antigravity via the native plugin or CLI installer, configure personal memory preferences and review lifecycle hook coverage.",
   "getting-started/codex": "Set up AIDE for Codex CLI and check that Codex can access your project’s decisions, memories and code index.",
   "getting-started/opencode": "Install the AIDE plugin for OpenCode and give your agent access to project memory, design decisions and code search.",
   "getting-started/configuration": "Configure AIDE for your project. Find the settings that control how agents load context, use tools and work with your repository.",

@@ -35,7 +35,7 @@ import { configRecord, getGlobalConfigPath, nativeMcpServers } from "../lib/open
 // =============================================================================
 
 /** Platform identifier for the current assistant. */
-export type McpPlatform = "claude-code" | "opencode" | "codex";
+export type McpPlatform = "claude-code" | "opencode" | "codex" | "antigravity";
 
 /**
  * Discover MCP server names managed by installed Claude Code plugins.
@@ -97,6 +97,38 @@ function getPluginManagedServers(): Set<string> {
     }
   }
 
+  return names;
+}
+
+function getAntigravityPluginManagedServers(cwd: string): Set<string> {
+  const names = new Set<string>();
+  const pluginRoots = [
+    join(homedir(), ".gemini", "config", "plugins"),
+    join(cwd, ".agents", "plugins"),
+    join(cwd, ".agent", "plugins"),
+  ];
+  for (const baseDir of pluginRoots) {
+    if (!existsSync(baseDir)) continue;
+    try {
+      for (const entry of readdirSync(baseDir, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+        const mcpJson = join(baseDir, entry.name, "mcp_config.json");
+        if (!existsSync(mcpJson)) continue;
+        try {
+          const parsed = JSON.parse(readFileSync(mcpJson, "utf-8"));
+          if (parsed?.mcpServers && typeof parsed.mcpServers === "object") {
+            for (const serverName of Object.keys(parsed.mcpServers)) {
+              names.add(serverName);
+            }
+          }
+        } catch {
+          // Skip unparseable plugin mcp_config.json
+        }
+      }
+    } catch {
+      // Directory read error — skip
+    }
+  }
   return names;
 }
 
@@ -215,6 +247,11 @@ function getAssistantReadPaths(
       ? [join(getCodexGlobalConfigDir(), "config.toml")]
       : [join(cwd, ".codex", "config.toml")];
   }
+  if (platform === "antigravity") {
+    return scope === "user"
+      ? [join(homedir(), ".gemini", "config", "mcp_config.json")]
+      : [];
+  }
   return [];
 }
 
@@ -237,6 +274,11 @@ function getAssistantWritePaths(
     return scope === "user"
       ? [join(getCodexGlobalConfigDir(), "config.toml")]
       : [join(cwd, ".codex", "config.toml")];
+  }
+  if (platform === "antigravity") {
+    return scope === "user"
+      ? [join(homedir(), ".gemini", "config", "mcp_config.json")]
+      : [];
   }
   return [];
 }
@@ -438,6 +480,54 @@ function readCodexConfig(path: string): Record<string, CanonicalMcpServer> | und
   }
 }
 
+function readAntigravityConfig(
+  path: string,
+): Record<string, CanonicalMcpServer> | undefined {
+  if (!existsSync(path)) return {};
+
+  try {
+    const raw = configRecord(JSON.parse(readFileSync(path, "utf-8")));
+    if (!raw) return undefined;
+    const mcpServers =
+      raw.mcpServers === undefined ? {} : configRecord(raw.mcpServers);
+    if (!mcpServers) return undefined;
+    const servers: Record<string, CanonicalMcpServer> = {};
+
+    for (const [name, value] of Object.entries(mcpServers)) {
+      const def = configRecord(value);
+      if (!def) return undefined;
+      const url =
+        typeof def.url === "string"
+          ? def.url
+          : typeof def.serverUrl === "string"
+            ? def.serverUrl
+            : undefined;
+      const isRemote = Boolean(url);
+      servers[name] = {
+        name,
+        type: isRemote ? "remote" : "local",
+        transport: isRemote ? "http" : undefined,
+        command: typeof def.command === "string" ? def.command : undefined,
+        args:
+          Array.isArray(def.args) &&
+          def.args.every((a) => typeof a === "string")
+            ? (def.args as string[])
+            : undefined,
+        url,
+        env: configRecord(def.env) as Record<string, string> | undefined,
+        headers: configRecord(def.headers) as
+          | Record<string, string>
+          | undefined,
+        enabled: def.disabled !== true,
+      };
+    }
+
+    return servers;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Read MCP servers from a specific assistant's config file.
  */
@@ -448,6 +538,7 @@ function readAssistantConfig(
   if (platform === "claude-code") return readClaudeConfig(path);
   if (platform === "opencode") return readOpenCodeConfig(path);
   if (platform === "codex") return readCodexConfig(path);
+  if (platform === "antigravity") return readAntigravityConfig(path);
   return {};
 }
 
@@ -672,6 +763,74 @@ function writeCodexConfig(
   return true;
 }
 
+function writeAntigravityConfig(
+  path: string,
+  servers: Record<string, CanonicalMcpServer>,
+): boolean {
+  const dir = dirname(path);
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true });
+  }
+
+  let existing: Record<string, unknown> = {};
+  if (existsSync(path)) {
+    try {
+      const parsed = configRecord(JSON.parse(readFileSync(path, "utf-8")));
+      if (!parsed) return false;
+      existing = parsed;
+    } catch {
+      return false;
+    }
+  }
+
+  const prevServers = configRecord(existing.mcpServers) ?? {};
+  const mcpServers: Record<string, Record<string, unknown>> = {};
+  for (const [name, server] of Object.entries(servers)) {
+    // Antigravity supports Stdio and Streamable HTTP only, not legacy SSE.
+    if (server.type === "remote" && server.transport === "sse") continue;
+
+    const prevEntry = configRecord(prevServers[name]) ?? {};
+    const entry: Record<string, unknown> = { ...prevEntry };
+
+    if (server.type === "remote") {
+      delete entry.command;
+      delete entry.args;
+      delete entry.serverUrl;
+      if (server.url) entry.url = server.url;
+      if (server.headers && Object.keys(server.headers).length > 0) {
+        entry.headers = server.headers;
+      } else {
+        delete entry.headers;
+      }
+    } else {
+      delete entry.url;
+      delete entry.serverUrl;
+      delete entry.headers;
+      if (server.command) entry.command = server.command;
+      if (server.args && server.args.length > 0) {
+        entry.args = server.args;
+      } else {
+        delete entry.args;
+      }
+    }
+
+    if (server.env && Object.keys(server.env).length > 0) {
+      entry.env = server.env;
+    } else {
+      delete entry.env;
+    }
+
+    if (server.enabled === false) entry.disabled = true;
+    else delete entry.disabled;
+
+    mcpServers[name] = entry;
+  }
+
+  existing.mcpServers = mcpServers;
+  writeFileSync(path, JSON.stringify(existing, null, 2) + "\n");
+  return true;
+}
+
 /**
  * Write canonical servers to the current assistant's config file.
  */
@@ -684,6 +843,7 @@ function writeAssistantConfig(
   if (platform === "opencode") return writeOpenCodeConfig(path, servers, previousCanonical);
   if (platform === "claude-code") writeClaudeConfig(path, servers);
   else if (platform === "codex") return writeCodexConfig(path, servers);
+  else if (platform === "antigravity") return writeAntigravityConfig(path, servers);
   return true;
 }
 
@@ -830,7 +990,12 @@ function codexScopesOverlap(cwd: string): boolean {
  * Gather all MCP config source files for a given scope.
  */
 function gatherSources(scope: McpScope, cwd: string): McpSource[] | undefined {
-  const platforms: McpPlatform[] = ["claude-code", "opencode", "codex"];
+  const platforms: McpPlatform[] = [
+    "claude-code",
+    "opencode",
+    "codex",
+    "antigravity",
+  ];
   const sources: McpSource[] = [];
 
   const aidePath =
@@ -1075,8 +1240,11 @@ function syncScope(
   // CLAUDE_PLUGIN_ROOT). The aide canonical config keeps them so they
   // can still sync to non-plugin assistants like OpenCode.
   let assistantServers = finalServers;
-  if (platform === "claude-code") {
-    const pluginManaged = getPluginManagedServers();
+  if (platform === "claude-code" || platform === "antigravity") {
+    const pluginManaged =
+      platform === "antigravity"
+        ? getAntigravityPluginManagedServers(cwd)
+        : getPluginManagedServers();
     if (pluginManaged.size > 0) {
       assistantServers = { ...finalServers };
       for (const name of pluginManaged) {

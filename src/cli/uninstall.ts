@@ -12,10 +12,14 @@ import {
   writeConfig,
 } from "./config.js";
 import { uninstallCodex, isCodexPluginManaged } from "./codex-config.js";
+import {
+  uninstallAntigravity,
+  isAntigravityPluginManaged,
+} from "./antigravity-config.js";
 
 export interface UninstallFlags {
   project?: boolean;
-  platform?: "opencode" | "codex";
+  platform?: "opencode" | "codex" | "antigravity";
 }
 
 async function uninstallOpenCode(flags: UninstallFlags): Promise<void> {
@@ -76,9 +80,45 @@ async function uninstallFromCodex(flags: UninstallFlags): Promise<void> {
   console.log("Remove it with: codex plugin remove aide@aide");
 }
 
+async function uninstallFromAntigravity(flags: UninstallFlags): Promise<void> {
+  const scope = flags.project ? "project" : "user";
+  console.log(`Uninstalling aide from Google Antigravity (${scope})...\n`);
+
+  const result = uninstallAntigravity(scope);
+  if (result.mcpRemoved) {
+    console.log("  - Removed aide MCP server from mcp_config.json");
+  }
+  if (result.hooksRemoved) {
+    console.log("  - Removed aide hooks from hooks.json");
+  }
+  if (result.skillsRemoved.length) {
+    console.log(`  - Removed ${result.skillsRemoved.length} aide skills`);
+  }
+
+  if (
+    !result.mcpRemoved &&
+    !result.hooksRemoved &&
+    !result.skillsRemoved.length
+  ) {
+    console.log("aide standalone config is not registered for Google Antigravity.");
+    console.log("\nNothing to do.");
+  } else {
+    console.log("\nUninstallation complete.");
+  }
+
+  if (isAntigravityPluginManaged()) {
+    console.log(
+      "\nNote: the native aide Antigravity plugin is still installed (MCP + hooks + skills).",
+    );
+    console.log("Remove it with: agy plugin uninstall aide");
+  }
+}
+
 export async function uninstall(flags: UninstallFlags): Promise<void> {
   if (flags.platform === "codex") {
     await uninstallFromCodex(flags);
+  } else if (flags.platform === "antigravity") {
+    await uninstallFromAntigravity(flags);
   } else {
     await uninstallOpenCode(flags);
   }

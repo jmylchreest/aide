@@ -1,6 +1,6 @@
 # Built-in Skills
 
-AIDE ships with 29 built-in skills covering the full development lifecycle. Each skill is a markdown file that injects structured instructions when triggered.
+AIDE ships with 30 built-in skills covering the full development lifecycle. Each skill is a markdown file that injects structured instructions when triggered.
 
 ## Planning & Design
 
@@ -163,6 +163,15 @@ Performance profiling and optimization workflow.
 | **Use when** | Diagnosing and fixing performance issues                                 |
 
 ## Knowledge Management
+
+### memory
+
+Reviews, summarizes, searches, updates, or retires stored project memories, architectural decisions, and personal Loom preferences.
+
+|              |                                                                                                                   |
+| ------------ | ----------------------------------------------------------------------------------------------------------------- |
+| **Triggers** | `review memories`, `manage memories`, `show memories`, `list memories`, `what do you remember`, `memory status`   |
+| **Use when** | Reviewing what AIDE remembers across sessions or managing stored memories and decisions from a single entry point |
 
 ### reflect
 

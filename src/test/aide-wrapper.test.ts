@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawnSync } from "child_process";
 import {
+  chmodSync,
   copyFileSync,
   mkdirSync,
   mkdtempSync,
@@ -39,6 +40,11 @@ describe.skipIf(process.platform === "win32")("MCP wrapper startup", () => {
   });
 
   afterEach(() => {
+    try {
+      chmodSync(join(root, "bin"), 0o755);
+    } catch {
+      // ignore if directory was not created
+    }
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -95,5 +101,77 @@ describe.skipIf(process.platform === "win32")("MCP wrapper startup", () => {
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe(realpathSync(root));
     expect(result.stderr).toContain("installer progress");
+  });
+
+  it("writes wrapper logs to PLUGIN_DATA and downloads into PLUGIN_DATA/bin when set", () => {
+    const pluginData = join(dir, "plugin-data");
+    const downloader = join(root, "src/lib");
+    mkdirSync(downloader, { recursive: true });
+    writeFileSync(
+      join(downloader, "aide-downloader.ts"),
+      `
+      import { mkdirSync, writeFileSync } from "fs";
+      import { join } from "path";
+      const args = process.argv.slice(2);
+      const destDir = args[args.indexOf("--dest") + 1];
+      mkdirSync(destDir, { recursive: true });
+      writeFileSync(
+        join(destDir, "aide"),
+        "#!/bin/sh\\nif [ \\"$1\\" = version ]; then echo 'aide version 0.2.1'; else printf '%s' \\"$PLUGIN_DATA\\"; fi\\n",
+        { mode: 0o755 },
+      );
+    `,
+    );
+    const result = spawnSync("bun", [join(root, "bin/aide-wrapper.ts"), "mcp"], {
+      cwd: dir,
+      env: {
+        ...process.env,
+        PLUGIN_DATA: pluginData,
+      },
+      encoding: "utf8",
+      timeout: 10000,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe(pluginData);
+    const logContent = spawnSync("cat", [join(pluginData, "_logs/wrapper.log")], {
+      encoding: "utf8",
+    });
+    expect(logContent.status).toBe(0);
+    expect(logContent.stdout).toContain(`PLUGIN_DATA=${pluginData}`);
+  });
+
+  it("falls back to PLUGIN_DATA/bin when PLUGIN_ROOT/bin/aide is stale and read-only", () => {
+    const pluginData = join(dir, "plugin-data-ro");
+    const rootBinDir = join(root, "bin");
+    binary(join(rootBinDir, "aide"), "0.1.18");
+    const downloader = join(root, "src/lib");
+    mkdirSync(downloader, { recursive: true });
+    writeFileSync(
+      join(downloader, "aide-downloader.ts"),
+      `
+      import { mkdirSync, writeFileSync } from "fs";
+      import { join } from "path";
+      const args = process.argv.slice(2);
+      const destDir = args[args.indexOf("--dest") + 1];
+      mkdirSync(destDir, { recursive: true });
+      writeFileSync(
+        join(destDir, "aide"),
+        "#!/bin/sh\\nif [ \\"$1\\" = version ]; then echo 'aide version 0.2.1'; else printf '%s' \\"$PLUGIN_DATA\\"; fi\\n",
+        { mode: 0o755 },
+      );
+    `,
+    );
+    chmodSync(rootBinDir, 0o555);
+    const result = spawnSync("bun", [join(root, "bin/aide-wrapper.ts"), "mcp"], {
+      cwd: dir,
+      env: {
+        ...process.env,
+        PLUGIN_DATA: pluginData,
+      },
+      encoding: "utf8",
+      timeout: 10000,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe(pluginData);
   });
 });

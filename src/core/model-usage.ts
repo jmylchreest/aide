@@ -13,7 +13,7 @@ import { hookCommandTimeout } from "../lib/hook-budget.js";
 import { debug } from "../lib/logger.js";
 import type { ObserveBatchEvent } from "./read-tracking.js";
 
-type Host = "claude-code" | "codex" | "opencode";
+type Host = "claude-code" | "codex" | "opencode" | "antigravity";
 type RecordValue = Record<string, unknown>;
 function object(value: unknown): RecordValue | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -267,6 +267,49 @@ export function openCodeUsageEvent(
   return result;
 }
 
+export function antigravityUsageEvent(
+  rowValue: unknown,
+  session: string,
+): ObserveBatchEvent | null {
+  const row = object(rowValue);
+  if (
+    !id(session) ||
+    row?.type !== "PLANNER_RESPONSE" ||
+    row.source !== "MODEL" ||
+    row.status !== "DONE" ||
+    !count(row.step_index)
+  )
+    return null;
+  const hasAnyCounter = [
+    "input_tokens",
+    "cache_read_tokens",
+    "cache_write_tokens",
+    "output_tokens",
+  ].some((k) => row[k] !== undefined);
+  if (!hasAnyCounter) return null;
+
+  const timeSuffix = sourceTime(row.created_at) ? `:${row.created_at}` : "";
+  const usageId = `step:${row.step_index}${timeSuffix}`;
+  const result = event(
+    "antigravity",
+    "antigravity.planner_response.v1",
+    session,
+    usageId,
+    row.created_at,
+  );
+  const attrs = result.attrs!;
+  if (id(row.model)) attrs.model = row.model;
+  counter(attrs, "uncached_input_tokens", row.input_tokens);
+  counter(attrs, "cache_read_input_tokens", row.cache_read_tokens);
+  if (row.cache_write_tokens !== undefined) {
+    counter(attrs, "cache_write_input_tokens", row.cache_write_tokens);
+  }
+  summedInput(attrs);
+  // Antigravity PLANNER_RESPONSE reports output_tokens without splitting reasoning_tokens.
+  counter(attrs, "reported_output_tokens", row.output_tokens);
+  return result;
+}
+
 export interface UsageCollection {
   events: ObserveBatchEvent[];
   status: "partial" | "unavailable";
@@ -280,7 +323,7 @@ export interface UsageCollection {
  */
 export function collectTranscriptUsage(
   path: string,
-  host: "claude-code" | "codex",
+  host: "claude-code" | "codex" | "antigravity",
   session: string,
   limits: { maxBytes?: number; maxEvents?: number } = {},
 ): UsageCollection {
@@ -323,8 +366,12 @@ export function collectTranscriptUsage(
     text = end < 0 ? "" : text.slice(0, end);
     const lines = text.split("\n");
     result.status = "partial";
-    const readEvent = host === "codex" ? codexReader(session) :
-      (row: unknown) => claudeUsageEvent(row, session);
+    const readEvent =
+      host === "codex"
+        ? codexReader(session)
+        : host === "antigravity"
+          ? (row: unknown) => antigravityUsageEvent(row, session)
+          : (row: unknown) => claudeUsageEvent(row, session);
     let total = 0;
     for (let i = 0; i < lines.length; i++) {
       if (!lines[i].trim()) continue;
