@@ -703,6 +703,49 @@ describe("OpenCode v2 specifics", () => {
     await d.stop("ses_other");
     expect(jobs("session-summary")).toEqual([]);
   });
+
+  it("registers V2 skills with hyphenated aide- IDs without colliding with flat user skills", async () => {
+    const registerWithExisting = async (existingIds: string[]) => {
+      const added: Array<{ id: string; name: string }> = [];
+      const existing = new Set(existingIds);
+      const ctx = {
+        location: { directory: "/tmp" },
+        session: {
+          hook: async () => ({ dispose: async () => {} }),
+          prompt: async () => {},
+          get: async () => ({}),
+        },
+        tool: {
+          hook: async () => ({ dispose: async () => {} }),
+          transform: async () => ({ dispose: async () => {} }),
+        },
+        command: { transform: async () => ({ dispose: async () => {} }) },
+        skill: {
+          transform: async (fn: any) => {
+            fn({
+              list: () => [],
+              get: (id: string) => (existing.has(id) ? { id, name: id, path: "", content: "" } : undefined),
+              add: (skill: { id: string; name: string }) => added.push({ id: skill.id, name: skill.name }),
+            });
+            return { dispose: async () => {} };
+          },
+        },
+        event: {
+          subscribe: async function* () {
+            /* empty */
+          },
+        },
+      };
+      const engine = await createEngine({ cwd: "/tmp", worktree: "/tmp", host: createV2Host(ctx as any) });
+      await wireV2(ctx as any, engine);
+      return added;
+    };
+
+    expect(await registerWithExisting(["magic"])).toEqual([
+      { id: "aide-magic", name: "aide-magic" },
+    ]);
+    expect(await registerWithExisting(["aide-magic"])).toEqual([]);
+  });
 });
 
 describe("OpenCode v1 specifics", () => {

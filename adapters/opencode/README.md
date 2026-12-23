@@ -169,6 +169,12 @@ Claude Code exposes OAuth-based API usage statistics (5-hour and weekly limits).
 
 **Workaround**: None. Usage tracking is omitted from the OpenCode integration.
 
+### 5. Skill ID Namespacing (V1 vs V2)
+
+OpenCode places skills in a flat global ID space and enforces `^[a-z0-9]+(-[a-z0-9]+)*$` on skill names. On OpenCode V2, AIDE registers its skills with hyphenated `aide-<skill>` IDs (such as `aide-review`) via `skill.transform` so generic names like `review` do not collide with or get silently shadowed by user or third-party skills. An explicit user override with the same `aide-<skill>` ID still wins.
+
+On OpenCode V1, AIDE falls back to `skills.paths`, which loads `SKILL.md` directly from disk using the directory name as the ID. If you use V1 alongside third-party skills that share generic names (such as `review` or `test`), later-registered sources replace earlier ones. Use the `aide:<skill>` slash commands to invoke AIDE's copy explicitly.
+
 ### 6. Skill Injection Timing on V1
 
 **Impact**: Low — potential for duplicate processing.
