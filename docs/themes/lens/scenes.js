@@ -24,14 +24,6 @@ const calls = [
     target: 14,
     hit: "getPluginRoot()",
   },
-  {
-    file: "session-start.ts",
-    line: 201,
-    source:
-      '\n/**\n * Install the HUD wrapper script to ~/.claude/bin/\n *\n * This installs a thin wrapper that delegates to the real HUD script in the plugin.\n * The wrapper allows plugin updates to take effect without reinstalling.\n */\nfunction installHudWrapper(log: Logger): void {\n  log.start("installHudWrapper");\n\n  const claudeBinDir = join(homedir(), ".claude", "bin");\n  const wrapperDest = join(claudeBinDir, "aide-hud.ts");\n\n  // Find our wrapper source\n  const pluginRoot = getPluginRoot();\n  if (!pluginRoot) {\n    log.warn("Could not determine plugin root, skipping HUD wrapper install");\n    log.end("installHudWrapper", { skipped: true, reason: "no-plugin-root" });\n    return;\n  }\n\n  // Record the root before any early return below: the pointer has to track\n  // the current install every session, while the wrapper itself is only\n  // rewritten on a version bump — and an already-installed wrapper still\n  // needs pointing even from a package that ships no wrapper source.\n  writeHudPointer(claudeBinDir, pluginRoot, log);\n\n  const wrapperSrc = join(pluginRoot, "scripts", "aide-hud-wrapper.ts");\n  if (!existsSync(wrapperSrc)) {\n    log.warn(`HUD wrapper source not found: ${wrapperSrc}`);\n    log.end("installHudWrapper", { skipped: true, reason: "no-source" });\n    return;\n  }\n\n  try {\n    const srcContent = readFileSync(wrapperSrc, "utf-8");\n    let destContent: string | null = null;\n    try {\n      destContent = readFileSync(wrapperDest, "utf-8");\n    } catch {',
-    target: 14,
-    hit: "getPluginRoot()",
-  },
 ];
 const scenes = {
   index: calls[0],
