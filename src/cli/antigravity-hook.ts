@@ -105,13 +105,6 @@ import {
   readStdin,
   reflectEnabled,
 } from "../lib/hook-utils.js";
-import {
-  formatHud,
-  getAgentStates,
-  getSessionState,
-  loadHudConfig,
-  writeHudOutput,
-} from "../lib/hud.js";
 import { debug, setDebugCwd } from "../lib/logger.js";
 import { findProjectRoot } from "../lib/project-root.js";
 
@@ -1183,7 +1176,7 @@ function handlePostToolUse(
     }
   }
 
-  // 2. HUD state update + partial memory capture for checkpoints/summaries
+  // 2. Tool stats update + partial memory capture for checkpoints/summaries
   if (binary && toolName) {
     try {
       updateToolStats(binary, cwd, toolName, sessionId, sessionId);
@@ -1195,14 +1188,8 @@ function handlePostToolUse(
         description: toolInput.description as string | undefined,
         success: !normalized.is_error,
       });
-      const config = loadHudConfig(cwd, sessionId);
-      const state = getSessionState(cwd, sessionId);
-      const agents = sessionId
-        ? getAgentStates(cwd).filter((a) => a.session === sessionId)
-        : [];
-      writeHudOutput(cwd, formatHud(config, state, agents, cwd), sessionId);
     } catch (err) {
-      debug(SOURCE, `hud-updater failed: ${err}`);
+      debug(SOURCE, `tool stats update failed: ${err}`);
     }
   }
 

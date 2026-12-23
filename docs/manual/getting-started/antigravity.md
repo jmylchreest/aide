@@ -55,22 +55,6 @@ AIDE does **not** automatically alter your personal Antigravity settings or disa
 - **Standalone Antigravity IDE:** Open **Settings** (`Cmd+,` on macOS / `Ctrl+,` on Linux and Windows), navigate to **Agent Settings** (or **History**), and switch **Knowledge** off. Turning Knowledge off stops background generation and injection of Knowledge Items while leaving existing files under `~/.gemini/antigravity/knowledge/` intact.
 - **Antigravity CLI (`agy`) & Antigravity App:** Conversations are stateless across separate chat threads by default unless persisted into rules (`AGENTS.md` / `GEMINI.md` via `/learn`) or managed through memory skills. Keep your standing repository instructions in `AGENTS.md` or `GEMINI.md` as usual; AIDE's `memory`, `memorise`, `recall`, `forget`, and `decide` skills handle cross-session learnings, personal Loom preferences, and architectural decisions.
 
-## Optional CLI Status Line (`statusLine`)
-
-Antigravity CLI supports a custom command status bar in `~/.gemini/antigravity-cli/settings.json`. AIDE never claims this slot automatically. If you want AIDE's live session bar (mode, context window utilization, active tool, tool count, estate) in `agy`, add `statusLine` to `~/.gemini/antigravity-cli/settings.json`:
-
-```json
-{
-  "statusLine": {
-    "type": "command",
-    "command": "bun ~/.claude/bin/aide-hud.ts",
-    "enabled": true
-  }
-}
-```
-
-(Or point `command` directly at `<aide-checkout>/scripts/aide-hud.ts` when running from source.) See [Statusline](../features/statusline.md) for segment customization.
-
 ## Check Status & Uninstall
 
 ```bash
@@ -111,7 +95,7 @@ Rather than duplicating per-hook Bun startups on Antigravity's synchronous hook 
 | **Per-prompt skill matching & Loom personal context refresh** | **Full (`PreInvocation` at `invocationNum === 0`)** | Matches `lastUserInput` against skill triggers with context-window deduplication, refreshes Loom guidance, and runs transcript usage catch-up. |
 | **Pre-tool role enforcement & hard policy blocks** | **Full (`PreToolUse`)** | Returns strict `{"decision": "deny", "reason": "..."}` when an agent role policy forbids a write/exec tool. |
 | **Pre- & post-tool soft advisories** (`write-guard`, `context-guard`, `search-enrichment`, `dependency-advisory`, `comment-checker`) | **Bridged (`PreToolUse`/`PostToolUse` queue → `PostInvocation`)** | Antigravity's `PreToolUse` and `PostToolUse` schemas do not carry `injectSteps`. Advisories are queued per conversation and flushed via `injectSteps` on `PostInvocation` right as the tool batch completes (with `PreInvocation` as fallback). |
-| **Tool call observation, partial memories, HUD & output pruning** | **Partial (`PostToolUse`)** | `PostToolUse` fires on both success and failure (carrying `error`), capturing tool counts, write byte sizes, failures, and partial memories. Because Antigravity omits raw `tool_response` text from `PostToolUse` stdin, shell/search output byte counts and `context-pruning` output rewrites are not active. |
+| **Tool call observation, partial memories & output pruning** | **Partial (`PostToolUse`)** | `PostToolUse` fires on both success and failure (carrying `error`), capturing tool counts, write byte sizes, failures, and partial memories. Because Antigravity omits raw `tool_response` text from `PostToolUse` stdin, shell/search output byte counts and `context-pruning` output rewrites are not active. |
 | **Subagent priming & lifecycle tracking** | **Partial (`PreToolUse` `overwrite` on `invoke_subagent`)** | Antigravity exposes no `SubagentStart`/`SubagentStop` hook events. AIDE intercepts `invoke_subagent` in `PreToolUse` and prepends `<aide-subagent-context>` (project decisions and memories) via argument `overwrite`. Child actor IDs and parent linkage are not supplied in hook stdin, so mid-flight `agent-signals` halt/pause and separate child transcript queues are unavailable. |
 | **Compaction preservation & context-window reset** | **Bridged (`PostToolUse` partials + `Stop` + `PreInvocation` `initialNumSteps`)** | Antigravity exposes no `PreCompact`/`PostCompact` events. Partial memories are persisted continuously on `PostToolUse` and summarized on per-turn `Stop`. On `PreInvocation`, a drop in `initialNumSteps` detects mid-session compaction, advances the context-window epoch, and re-injects the resume checkpoint. |
 | **Autopilot continuation, reflection, usage accounting & session end** | **Full turn-end (`Stop`); no process-exit `SessionEnd`** | `Stop` drives Autopilot continuation (`{"decision": "continue", "reason": "..."}` guarded by `continuationActive`), records `PLANNER_RESPONSE` token usage from `transcript.jsonl`, stores session summaries, and runs `aide reflect`. Like other harnesses without a dedicated exit event, stale session state is cleaned on the next `SessionStart`. |

@@ -52,10 +52,6 @@ vi.mock("../core/read-tracking.js", () => ({
   emitInjectionEvent: vi.fn(),
   recordFileRead: vi.fn(),
 }));
-vi.mock("../lib/hud.js", () => ({
-  refreshHud: vi.fn(),
-  invalidateHudRenderCache: vi.fn(),
-}));
 vi.mock("../lib/logger.js", () => ({
   debug: vi.fn(),
   Logger: class {

@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 
 const m = vi.hoisted(() => ({
+  home: "",
   readStdin: vi.fn(),
   emit: vi.fn(),
   root: vi.fn(),
@@ -12,7 +16,6 @@ const m = vi.hoisted(() => ({
   context: vi.fn(),
   resolveAnchor: vi.fn(),
   writeAnchor: vi.fn(),
-  resetHud: vi.fn(),
   config: vi.fn(),
   cleanup: vi.fn(),
   initialize: vi.fn(),
@@ -22,6 +25,13 @@ const m = vi.hoisted(() => ({
   observe: vi.fn(),
   setSession: vi.fn(),
 }));
+vi.mock("os", async () => {
+  const actual = await vi.importActual<typeof import("os")>("os");
+  return {
+    ...actual,
+    homedir: () => m.home || actual.homedir(),
+  };
+});
 vi.mock("../lib/hook-utils.js", async () => {
   const actual = await vi.importActual<typeof import("../lib/hook-utils.js")>(
     "../lib/hook-utils.js",
@@ -74,7 +84,6 @@ vi.mock("../core/session-init.js", () => ({
   loadGlobalConfig: m.globalConfig,
   initializeSession: m.initialize,
   cleanupStaleStateFiles: m.cleanup,
-  resetHudState: m.resetHud,
   getProjectName: () => "project",
   runSessionInit: m.sessionInit,
   buildWelcomeContext: m.welcome,
@@ -97,6 +106,7 @@ let phases: string[];
 beforeEach(() => {
   vi.resetModules();
   vi.resetAllMocks();
+  m.home = mkdtempSync(join(tmpdir(), "aide-session-start-home-"));
   vi.stubEnv("AIDE_MCP_SYNC", "1");
   vi.spyOn(process.stderr, "write").mockImplementation(() => true);
   phases = [];
@@ -136,7 +146,6 @@ beforeEach(() => {
     }),
   );
   m.writeAnchor.mockImplementation(phase("anchor-write"));
-  m.resetHud.mockImplementation(phase("hud-reset"));
   m.config.mockImplementation(phase("config", {}));
   m.cleanup.mockImplementation(phase("cleanup", { scanned: 0, deleted: 0 }));
   m.initialize.mockImplementation(phase("state", { sessionId: "session" }));
@@ -166,6 +175,10 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+  if (m.home) {
+    rmSync(m.home, { recursive: true, force: true });
+    m.home = "";
+  }
 });
 
 async function start() {
@@ -194,7 +207,6 @@ it("preserves startup phase order and batches lifecycle and injection observatio
     "context-window",
     "anchor-resolve",
     "anchor-write",
-    "hud-reset",
     "config",
     "cleanup",
     "state",
@@ -319,6 +331,43 @@ it.each(["1", "true", "on", "yes"])(
     expect(m.mcp).toHaveBeenCalledWith("claude-code", "/project");
   },
 );
+
+it("creates no HUD files on a fresh install", async () => {
+  await start();
+  const binDir = join(m.home, ".claude", "bin");
+  expect(existsSync(join(binDir, "aide-hud.ts"))).toBe(false);
+  expect(existsSync(join(binDir, "aide-hud.path"))).toBe(false);
+});
+
+it.each([
+  ["versioned wrapper", "// aide-wrapper-version: 3\nconsole.log('old');\n"],
+  ["legacy wrapper", "/**\n * aide-hud-wrapper.ts - Installed to ~/.claude/bin/aide-hud.ts\n */\n"],
+])("removes AIDE-managed %s and pointer file", async (_label, content) => {
+  const binDir = join(m.home, ".claude", "bin");
+  mkdirSync(binDir, { recursive: true });
+  writeFileSync(join(binDir, "aide-hud.ts"), content);
+  writeFileSync(join(binDir, "aide-hud.path"), "/old/plugin/root\n");
+  await start();
+  expect(existsSync(join(binDir, "aide-hud.ts"))).toBe(false);
+  expect(existsSync(join(binDir, "aide-hud.path"))).toBe(false);
+});
+
+it("preserves user-owned aide-hud.ts and custom statusLine settings", async () => {
+  const claudeDir = join(m.home, ".claude");
+  const binDir = join(claudeDir, "bin");
+  mkdirSync(binDir, { recursive: true });
+  const customWrapper = "#!/usr/bin/env bun\nconsole.log('my custom hud');\n";
+  const settingsJson = JSON.stringify({ statusLine: { type: "command", command: "my-statusline" } }, null, 2);
+  writeFileSync(join(binDir, "aide-hud.ts"), customWrapper);
+  writeFileSync(join(binDir, "aide-hud.path"), "/old/plugin/root\n");
+  writeFileSync(join(claudeDir, "settings.json"), settingsJson);
+
+  await start();
+
+  expect(existsSync(join(binDir, "aide-hud.path"))).toBe(false);
+  expect(readFileSync(join(binDir, "aide-hud.ts"), "utf-8")).toBe(customWrapper);
+  expect(readFileSync(join(claudeDir, "settings.json"), "utf-8")).toBe(settingsJson);
+});
 
 it.each(["", "not json"])(
   "continues without bootstrapping for invalid input %j",

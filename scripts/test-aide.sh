@@ -351,97 +351,6 @@ test_memory_system() {
 }
 
 # ============================================================================
-# TEST: HUD/Statusbar Updates
-# ============================================================================
-test_hud_updates() {
-    section "HUD/Statusbar Updates"
-
-    local hook="$PROJECT_ROOT/dist/hooks/hud-updater.js"
-    local hud_script="$PROJECT_ROOT/bin/aide-hud.sh"
-
-    if [[ ! -f "$hook" ]]; then
-        skip "hud-updater.js not built"
-        return
-    fi
-
-    # Reset session state
-    cat > "$TEST_DIR/.aide/state/session.json" << EOF
-{
-  "sessionId": "hud-test",
-  "startedAt": "$(date -Iseconds)",
-  "cwd": "$TEST_DIR",
-  "activeMode": null,
-  "agentCount": 0,
-  "taskCount": 0,
-  "toolCalls": 0
-}
-EOF
-
-    # Test HUD update on tool use
-    timer_start "hud-update"
-    echo '{"event":"PostToolUse","sessionId":"hud-test","cwd":"'"$TEST_DIR"'","toolName":"Read","toolResult":{"success":true}}' | node "$hook" 2>/dev/null
-    timer_end "hud-update"
-
-    # Check session state was updated
-    local tool_calls=$(grep -o '"toolCalls"[[:space:]]*:[[:space:]]*[0-9]*' "$TEST_DIR/.aide/state/session.json" | grep -o '[0-9]*$')
-    if [[ "$tool_calls" == "1" ]]; then
-        pass "tool call tracked in session state"
-    else
-        fail "tool call not tracked" "Expected 1, got: $tool_calls"
-    fi
-
-    # Check HUD file was created
-    if [[ -f "$TEST_DIR/.aide/state/hud.txt" ]]; then
-        pass "HUD file created"
-        if [[ "$DEBUG" != "0" ]]; then
-            echo "  ${BLUE}HUD content: $(cat "$TEST_DIR/.aide/state/hud.txt")${NC}"
-        fi
-    else
-        fail "HUD file not created"
-    fi
-
-    # Test bash script fallback
-    timer_start "hud-script"
-    cd "$TEST_DIR"
-    local hud_output=$(bash "$hud_script" 2>/dev/null)
-    cd - > /dev/null
-    timer_end "hud-script"
-
-    if echo "$hud_output" | grep -q "\[aide\]"; then
-        pass "HUD script produces output"
-        if [[ "$DEBUG" != "0" ]]; then
-            echo "  ${BLUE}Script output: $hud_output${NC}"
-        fi
-    else
-        fail "HUD script produced no output"
-    fi
-
-    # Test agent count tracking
-    timer_start "hud-agents"
-    echo '{"event":"PostToolUse","sessionId":"hud-test","cwd":"'"$TEST_DIR"'","toolName":"Task","toolResult":{"success":true}}' | node "$hook" 2>/dev/null
-    timer_end "hud-agents"
-
-    local agent_count=$(grep -o '"agentCount"[[:space:]]*:[[:space:]]*[0-9]*' "$TEST_DIR/.aide/state/session.json" | grep -o '[0-9]*$')
-    if [[ "$agent_count" == "1" ]]; then
-        pass "agent spawn tracked"
-    else
-        fail "agent spawn not tracked" "Expected 1, got: $agent_count"
-    fi
-
-    # Test task count tracking
-    timer_start "hud-tasks"
-    echo '{"event":"PostToolUse","sessionId":"hud-test","cwd":"'"$TEST_DIR"'","toolName":"TaskCreate","toolResult":{"success":true}}' | node "$hook" 2>/dev/null
-    timer_end "hud-tasks"
-
-    local task_count=$(grep -o '"taskCount"[[:space:]]*:[[:space:]]*[0-9]*' "$TEST_DIR/.aide/state/session.json" | grep -o '[0-9]*$')
-    if [[ "$task_count" == "1" ]]; then
-        pass "task creation tracked"
-    else
-        fail "task creation not tracked" "Expected 1, got: $task_count"
-    fi
-}
-
-# ============================================================================
 # TEST: Config Hot-Reload
 # ============================================================================
 test_config_reload() {
@@ -582,7 +491,6 @@ main() {
         all)
             test_keyword_detection
             test_memory_system
-            test_hud_updates
             test_config_reload
             test_vitest_hooks
             test_go_memory
@@ -592,9 +500,6 @@ main() {
             ;;
         memory)
             test_memory_system
-            ;;
-        hud)
-            test_hud_updates
             ;;
         config)
             test_config_reload

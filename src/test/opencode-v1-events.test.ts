@@ -7,7 +7,6 @@ vi.mock("../core/session-init.js", async (original) => ({
   ensureDirectories: vi.fn(),
   loadConfig: () => ({}),
   cleanupStaleStateFiles: vi.fn(),
-  resetHudState: vi.fn(),
   runSessionInit: () => ({ static: { decisions: [], project: [], global: [] }, dynamic: { sessions: [] } }),
   initializeSession: (sessionId: string) => ({ sessionId, cwd: "/tmp", startedAt: "t" }),
   buildWelcomeContext: () => "<aide-welcome>WELCOME</aide-welcome>",

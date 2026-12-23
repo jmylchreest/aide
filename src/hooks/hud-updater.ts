@@ -1,11 +1,9 @@
 #!/usr/bin/env node
 /**
- * HUD Updater Hook (PostToolUse)
+ * Post-tool tracker hook (PostToolUse)
  *
- * Updates the terminal status line with current aide state.
- * Shows: mode, active agents, context usage
- *
- * Output is written to .aide/state/hud.txt for the terminal to display.
+ * Updates session/agent tool statistics and stores partial memories for
+ * checkpoints and summaries.
  */
 
 import { Logger, debug } from "../lib/logger.js";
@@ -21,14 +19,6 @@ const SOURCE = "hud-updater";
 import { updateToolStats } from "../core/tool-tracking.js";
 import { toolFailureText } from "../core/tool-observe.js";
 import { storePartialMemory } from "../core/partial-memory.js";
-import {
-  getAgentStates,
-  loadHudConfig,
-  getSessionState,
-  formatHud,
-  writeHudOutput,
-  invalidateHudRenderCache,
-} from "../lib/hud.js";
 
 interface HookInput {
   hook_event_name: string;
@@ -81,11 +71,6 @@ async function main(): Promise<void> {
       const binary = findAideBinary(cwd, data.session_id);
       if (binary) {
         updateToolStats(binary, cwd, toolName, sessionId, agentId);
-        // Subagent activity must reach the statusline on the next repaint,
-        // not after the render cache TTL.
-        if (agentId && agentId !== sessionId) {
-          invalidateHudRenderCache(sessionId);
-        }
 
         // Write a partial memory for significant tool uses
         storePartialMemory(binary, cwd, {
@@ -99,36 +84,6 @@ async function main(): Promise<void> {
       }
       log.end("updateSessionState");
     }
-
-    // Load config and get state
-    log.start("loadHudConfig");
-    const config = loadHudConfig(cwd, sessionId);
-    log.end("loadHudConfig");
-
-    log.start("getSessionState");
-    const state = getSessionState(cwd, sessionId);
-    log.end("getSessionState", state);
-
-    log.start("getAgentStates");
-    const allAgents = getAgentStates(cwd);
-    // Filter to ONLY show agents from the current session
-    const agents = sessionId
-      ? allAgents.filter((a) => a.session === sessionId)
-      : [];
-    log.end("getAgentStates", {
-      total: allAgents.length,
-      filtered: agents.length,
-    });
-
-    // Format and write HUD (includes per-agent lines)
-    log.start("formatHud");
-    const hudOutput = formatHud(config, state, agents, cwd);
-    log.end("formatHud");
-    log.debug(`HUD output: ${hudOutput}`);
-
-    log.start("writeHudOutput");
-    writeHudOutput(cwd, hudOutput, sessionId);
-    log.end("writeHudOutput");
 
     log.end("total");
     log.flush();

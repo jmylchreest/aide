@@ -1,6 +1,6 @@
 # Storage Layout
 
-AIDE data is stored in `.aide/` at the project root, with one exception: session anchor caches live outside the project (`$XDG_RUNTIME_DIR/aide/anchors/` on Linux, `~/.aide/anchors/` elsewhere) so hooks and the statusline can resolve a session's root without walking. Entries are removed when the session ends; a TTL sweep cleans up after crashed sessions. A `.aide/.gitignore` is automatically created on first session to separate machine-local data from shareable content.
+AIDE data is stored in `.aide/` at the project root, with one exception: session anchor caches live outside the project (`$XDG_RUNTIME_DIR/aide/anchors/` on Linux, `~/.aide/anchors/` elsewhere) so hooks can resolve a session's root without walking. Entries are removed when the session ends; a TTL sweep cleans up after crashed sessions. A `.aide/.gitignore` is automatically created on first session to separate machine-local data from shareable content.
 
 ## Database upgrades
 
@@ -35,7 +35,7 @@ When a daemon serves linked worktrees, it keeps generated analysis under `.aide/
 │   └── survey/
 │       ├── survey.db          # Codebase survey entries
 │       └── search.bleve/      # Survey search index
-├── state/                     # Runtime state (HUD, session info, anchor.json, worktrees)
+├── state/                     # Runtime state (session info, anchor.json, worktrees)
 ├── bin/                       # Downloaded aide binary
 ├── worktrees/                 # Git worktree directories (swarm mode)
 ├── _logs/                     # Debug logs (when AIDE_DEBUG=1)
@@ -62,7 +62,7 @@ These are binary databases, runtime state, and machine-specific files that shoul
 | Path                           | Purpose                                                     |
 | ------------------------------ | ----------------------------------------------------------- |
 | `memory/`                      | BBolt database + Bleve search index (binary, non-mergeable) |
-| `state/`                       | Runtime state (HUD output, session info, worktree tracking) |
+| `state/`                       | Runtime state (session info, worktree tracking)             |
 | `bin/`                         | Downloaded aide binary                                      |
 | `worktrees/`                   | Git worktree directories for swarm mode                     |
 | `cache/`                       | Subscription checkouts, git clones of peer context repos   |

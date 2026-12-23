@@ -40,7 +40,6 @@ import {
 } from "../core/model-usage.js";
 import { buildSessionSummary } from "../core/session-summary-logic.js";
 import { canonicalToolName } from "../core/tool-observe.js";
-import { parsePayload } from "../lib/statusline.js";
 
 describe("Antigravity native tool normalization", () => {
   it("normalizes read_file PascalCase args to Read with file_path/offset/limit", () => {
@@ -316,7 +315,7 @@ describe("Antigravity protojson stdin/stdout translation", () => {
   });
 });
 
-describe("Antigravity transcript usage, summary, and statusline", () => {
+describe("Antigravity transcript usage and summary", () => {
   it("parses PLANNER_RESPONSE token usage conservatively without fabricating cache_write", () => {
     const ev = antigravityUsageEvent(
       {
@@ -391,23 +390,6 @@ describe("Antigravity transcript usage, summary, and statusline", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
-
-  it("parses Antigravity statusLine payload fields", () => {
-    const parsed = parsePayload({
-      conversationId: "conv-hud-1",
-      cwd: "/home/user/repo",
-      modelName: "Gemini Carbon",
-      context_window: {
-        used_percentage: 42,
-        remaining_percentage: 58,
-        context_window_size: 1000000,
-      },
-    });
-    expect(parsed.sessionId).toBe("conv-hud-1");
-    expect(parsed.cwd).toBe("/home/user/repo");
-    expect(parsed.modelName).toBe("Gemini Carbon");
-    expect(parsed.contextPercent).toBe(42);
   });
 });
 

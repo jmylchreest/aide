@@ -320,21 +320,6 @@ export function cleanupStaleStateFiles(cwd: string): {
 }
 
 /**
- * Reset HUD state file for clean session start
- */
-export function resetHudState(cwd: string): void {
-  const { root } = anchoredRoot(cwd);
-  const hudPath = join(root, ".aide", "state", "hud.txt");
-  try {
-    if (existsSync(hudPath)) {
-      writeFileSync(hudPath, "mode:idle");
-    }
-  } catch {
-    // Non-fatal
-  }
-}
-
-/**
  * Run `aide session init` — single binary invocation that:
  * 1. Deletes global state keys
  * 2. Cleans up stale agent state

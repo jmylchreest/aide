@@ -14,7 +14,6 @@ vi.mock("../core/session-init.js", async (original) => {
     ensureDirectories: vi.fn(),
     loadConfig: () => ({}),
     cleanupStaleStateFiles: vi.fn(),
-    resetHudState: vi.fn(),
     runSessionInit: vi.fn(() => ({ static: { decisions: [], project: [], global: [] }, dynamic: { sessions: [] } })),
     readSessionContext: vi.fn(actual.readSessionContext),
     initializeSession: (sessionId: string) => ({ sessionId, cwd: "/tmp", startedAt: "t" }),
@@ -59,7 +58,7 @@ vi.mock("../core/memory-query.js", async (original) => ({
   listMemoriesJson: vi.fn(() => []),
 }));
 import { getState, incrementState } from "../core/aide-client.js";
-import { runSessionInit, readSessionContext, resetHudState } from "../core/session-init.js";
+import { runSessionInit, readSessionContext } from "../core/session-init.js";
 import { recordToolEvent } from "../core/tool-observe.js";
 import { createEngine } from "../opencode/core/engine.js";
 import dualPlugin, { AidePlugin } from "../opencode/index.js";
@@ -596,7 +595,6 @@ describe("OpenCode v2 specifics", () => {
       drivers.push(first);
       await first.start("ses_first", "hello");
       expect(runSessionInit).toHaveBeenCalledOnce();
-      expect(resetHudState).toHaveBeenCalledOnce();
 
       vi.mocked(getState).mockImplementation((_binary, _cwd, key) => key === "mode" ? "swarm" : null);
       const second = await v2Driver({ directory: secondDir, project: { directory: root } });
@@ -604,7 +602,6 @@ describe("OpenCode v2 specifics", () => {
       await second.start("ses_second", "hello");
       expect(readSessionContext).toHaveBeenCalledWith("aide", expect.stringContaining("aide-opencode-locations-"), "test", 2);
       expect(runSessionInit).toHaveBeenCalledOnce();
-      expect(resetHudState).toHaveBeenCalledOnce();
       expect(await first.toolAllowed("ses_first", "architect")).toBe(false);
       await expect(second.writeCall("ses_second", "location-only.ts")).rejects.toThrow("already exists");
       await expect(second.writeCall("ses_second", "root-only.ts")).resolves.toBeUndefined();
