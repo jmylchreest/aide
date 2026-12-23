@@ -123,8 +123,6 @@ echo "{\"session_id\":\"$SID\",\"cwd\":\"$SUB\",\"hook_event_name\":\"PostToolUs
   | (cd "$SUB" && run bun "$REPO/src/hooks/hud-updater.ts" >/dev/null 2>&1)
 scoped="$(A "$SUB" state list --json | python3 -c "import json,sys; print(sum(1 for r in json.load(sys.stdin) if r.get('agent')=='$SID'))")"
 check "session-scoped counters written ($scoped keys)" "[ \"$scoped\" -ge 3 ]"
-hud="$(echo "{\"session_id\":\"$SID\",\"cwd\":\"$SUB\"}" | run bun "$REPO/scripts/aide-hud.ts")"
-check "HUD resolves via anchor ($hud)" "echo \"$hud\" | grep -q 'aide(0.1.99'"
 echo "{\"session_id\":\"$SID\",\"cwd\":\"$SUB\",\"hook_event_name\":\"SessionEnd\",\"duration\":30000}" \
   | (cd "$SUB" && run bun "$REPO/src/hooks/session-end.ts" >/dev/null 2>&1)
 sleep 1

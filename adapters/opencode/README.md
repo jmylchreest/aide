@@ -161,15 +161,7 @@ Claude Code provides `transcript_path` in Stop hook data, allowing aide to parse
 
 The plugin builds summaries from tool completions recorded for the session. A session without usable evidence produces no summary.
 
-### 4. No HUD Display
-
-**Impact**: Low — cosmetic only.
-
-Claude Code's terminal supports a custom status line (HUD) showing mode, agents, and tool activity. OpenCode's TUI does not support external status line injection.
-
-**Workaround**: The plugin resets `.aide/state/hud.txt` on init, but does not update it during the session. The HUD updater is a Claude Code PostToolUse hook that is not triggered in OpenCode. External tools could monitor `.aide/state/` for other state files if needed.
-
-### 5. No Usage Tracking
+### 4. No Usage Tracking
 
 **Impact**: Low — informational only.
 
