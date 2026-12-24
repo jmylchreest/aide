@@ -220,12 +220,42 @@ func validateBlueprintImport(backend *Backend, bundle []*blueprint.Blueprint, fo
 	return nil
 }
 
-func importBlueprint(backend *Backend, bp *blueprint.Blueprint, force, dryRun bool) (blueprint.ImportResult, error) {
-	return importBlueprintWithOptions(backend, bp, blueprintImportOptions{
-		force:          force,
-		dryRun:         dryRun,
-		personalWriter: loom.Apply,
+func importPersonalBlueprintDecision(bp *blueprint.Blueprint, d blueprint.BlueprintDecision, provenance string, opts blueprintImportOptions, result *blueprint.ImportResult) error {
+	if opts.detect {
+		result.PersonalSkipped++
+		result.PersonalTopics = append(result.PersonalTopics, d.Topic)
+		return nil
+	}
+	if opts.dryRun {
+		result.PersonalImported++
+		result.PersonalTopics = append(result.PersonalTopics, d.Topic)
+		return nil
+	}
+	writer := opts.personalWriter
+	if writer == nil {
+		writer = loom.Apply
+	}
+	record := bp.DecisionRecord(d)
+	record.DecidedBy = provenance
+	record.CreatedAt = time.Now()
+	res, err := writer(personalcontext.ApplyInput{
+		StoreID:  opts.personalStoreID,
+		Markdown: string(contextshare.MarshalDecision(record)),
+		Import:   true,
 	})
+	if err != nil {
+		result.FailedTopics = append(result.FailedTopics, d.Topic)
+		return fmt.Errorf("import personal decision %s: %w", d.Topic, err)
+	}
+	if res.Status == "exists" {
+		result.Skipped++
+		result.SkippedTopics = append(result.SkippedTopics, d.Topic)
+		return nil
+	}
+	result.PersonalImported++
+	result.PersonalTopics = append(result.PersonalTopics, d.Topic)
+	result.SucceededTopics = append(result.SucceededTopics, d.Topic)
+	return nil
 }
 
 func importBlueprintWithOptions(backend *Backend, bp *blueprint.Blueprint, opts blueprintImportOptions) (blueprint.ImportResult, error) {
@@ -235,44 +265,11 @@ func importBlueprintWithOptions(backend *Backend, bp *blueprint.Blueprint, opts 
 	var errs []error
 
 	for _, d := range bp.Decisions {
-		layer := bp.EffectiveLayer(d)
-		switch layer {
+		switch bp.EffectiveLayer(d) {
 		case memory.DecisionScopePersonal:
-			if opts.detect {
-				result.PersonalSkipped++
-				result.PersonalTopics = append(result.PersonalTopics, d.Topic)
-				continue
+			if err := importPersonalBlueprintDecision(bp, d, provenance, opts, &result); err != nil {
+				errs = append(errs, err)
 			}
-			if opts.dryRun {
-				result.PersonalImported++
-				result.PersonalTopics = append(result.PersonalTopics, d.Topic)
-				continue
-			}
-			writer := opts.personalWriter
-			if writer == nil {
-				writer = loom.Apply
-			}
-			record := bp.DecisionRecord(d)
-			record.DecidedBy = provenance
-			record.CreatedAt = time.Now()
-			res, err := writer(personalcontext.ApplyInput{
-				StoreID:  opts.personalStoreID,
-				Markdown: string(contextshare.MarshalDecision(record)),
-				Import:   true,
-			})
-			if err != nil {
-				result.FailedTopics = append(result.FailedTopics, d.Topic)
-				errs = append(errs, fmt.Errorf("import personal decision %s: %w", d.Topic, err))
-				continue
-			}
-			if res.Status == "exists" {
-				result.Skipped++
-				result.SkippedTopics = append(result.SkippedTopics, d.Topic)
-				continue
-			}
-			result.PersonalImported++
-			result.PersonalTopics = append(result.PersonalTopics, d.Topic)
-			result.SucceededTopics = append(result.SucceededTopics, d.Topic)
 			continue
 
 		case memory.DecisionScopeTeam:
@@ -283,6 +280,8 @@ func importBlueprintWithOptions(backend *Backend, bp *blueprint.Blueprint, opts 
 				errs = append(errs, fmt.Errorf("team decision %s requires a team source; publish it through your team subscription instead of importing locally", d.Topic))
 			}
 			continue
+
+		case memory.DecisionScopeProject:
 		}
 
 		context := bp.EffectiveContext(d)
