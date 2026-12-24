@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -10,8 +11,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/jmylchreest/aide/aide/internal/loom"
+	"github.com/jmylchreest/aide/aide/pkg/contextshare"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
+	"github.com/jmylchreest/aide/aide/pkg/personalcontext"
 
 	"github.com/fatih/color"
 	"github.com/mattn/go-runewidth"
@@ -38,14 +43,26 @@ func cmdBlueprint(dbPath string, args []string) error {
 	})
 }
 
+type blueprintImportOptions struct {
+	force           bool
+	dryRun          bool
+	detect          bool
+	personalStoreID string
+	personalWriter  func(personalcontext.ApplyInput) (personalcontext.ApplyResponse, error)
+}
+
 func blueprintImport(dbPath string, args []string) error {
 	if len(args) == 0 && !hasFlag(args, "--detect") {
-		return fmt.Errorf("usage: aide blueprint import [--detect] [names...]")
+		return fmt.Errorf("usage: aide blueprint import [--detect] [--personal-store=ID] [names...]")
 	}
 
-	force := hasFlag(args, "--force")
-	dryRun := hasFlag(args, "--dry-run")
-	detect := hasFlag(args, "--detect")
+	opts := blueprintImportOptions{
+		force:           hasFlag(args, "--force"),
+		dryRun:          hasFlag(args, "--dry-run"),
+		detect:          hasFlag(args, "--detect"),
+		personalStoreID: parseFlag(args, "--personal-store="),
+		personalWriter:  loom.Apply,
+	}
 	registryFlag := parseFlag(args, "--registry=")
 
 	var registries []string
@@ -57,7 +74,7 @@ func blueprintImport(dbPath string, args []string) error {
 	localDir := blueprintOverrideDir(dbPath)
 
 	var names []string
-	if detect {
+	if opts.detect {
 		names = detectBlueprints(dbPath)
 		if len(names) == 0 {
 			fmt.Println("No blueprints detected for this project.")
@@ -127,24 +144,27 @@ func blueprintImport(dbPath string, args []string) error {
 	if err := blueprint.ValidateBundle(bundle); err != nil {
 		return err
 	}
-	if err := validateBlueprintImport(backend, bundle, force); err != nil {
+	if err := validateBlueprintImport(backend, bundle, opts.force); err != nil {
 		return err
 	}
+	var importErrs []error
 	for _, bp := range bundle {
-		result, err := importBlueprint(backend, bp, force, dryRun)
-		if err != nil {
-			return err
-		}
+		result, err := importBlueprintWithOptions(backend, bp, opts)
 		allResults = append(allResults, result)
+		if err != nil {
+			importErrs = append(importErrs, err)
+		}
 	}
-	printImportSummary(allResults, dryRun)
-	return nil
+	printImportSummary(allResults, opts.dryRun)
+	return errors.Join(importErrs...)
 }
 
 func validateBlueprintImport(backend *Backend, bundle []*blueprint.Blueprint, force bool) error {
-	// Check stored blueprint collisions before writing any part of the bundle.
 	for _, bp := range bundle {
 		for _, d := range bp.Decisions {
+			if bp.EffectiveLayer(d) != memory.DecisionScopeProject {
+				continue
+			}
 			existing, err := backend.GetDecision(d.Topic)
 			if err != nil && err != store.ErrNotFound {
 				return err
@@ -164,6 +184,9 @@ func validateBlueprintImport(backend *Backend, bundle []*blueprint.Blueprint, fo
 	}
 	for _, bp := range bundle {
 		for _, d := range bp.Decisions {
+			if bp.EffectiveLayer(d) != memory.DecisionScopeProject {
+				continue
+			}
 			existing, err := backend.GetDecision(d.Topic)
 			if err == store.ErrNotFound || force || (err == nil && blueprintOwns(existing, bp.Name)) {
 				contexts[d.Topic] = bp.EffectiveContext(d)
@@ -177,15 +200,76 @@ func validateBlueprintImport(backend *Backend, bundle []*blueprint.Blueprint, fo
 }
 
 func importBlueprint(backend *Backend, bp *blueprint.Blueprint, force, dryRun bool) (blueprint.ImportResult, error) {
+	return importBlueprintWithOptions(backend, bp, blueprintImportOptions{
+		force:          force,
+		dryRun:         dryRun,
+		personalWriter: loom.Apply,
+	})
+}
+
+func importBlueprintWithOptions(backend *Backend, bp *blueprint.Blueprint, opts blueprintImportOptions) (blueprint.ImportResult, error) {
 	result := blueprint.ImportResult{BlueprintName: bp.Name}
 	provenance := "blueprint:" + bp.Name + "@" + bp.Version
 	provenancePrefix := "blueprint:" + bp.Name + "@"
+	var errs []error
 
 	for _, d := range bp.Decisions {
+		layer := bp.EffectiveLayer(d)
+		switch layer {
+		case memory.DecisionScopePersonal:
+			if opts.detect {
+				result.PersonalSkipped++
+				result.PersonalTopics = append(result.PersonalTopics, d.Topic)
+				continue
+			}
+			if opts.dryRun {
+				result.PersonalImported++
+				result.PersonalTopics = append(result.PersonalTopics, d.Topic)
+				continue
+			}
+			writer := opts.personalWriter
+			if writer == nil {
+				writer = loom.Apply
+			}
+			record := bp.DecisionRecord(d)
+			record.DecidedBy = provenance
+			record.CreatedAt = time.Now()
+			res, err := writer(personalcontext.ApplyInput{
+				StoreID:  opts.personalStoreID,
+				Markdown: string(contextshare.MarshalDecision(record)),
+				Import:   true,
+			})
+			if err != nil {
+				result.FailedTopics = append(result.FailedTopics, d.Topic)
+				errs = append(errs, fmt.Errorf("import personal decision %s: %w", d.Topic, err))
+				continue
+			}
+			if res.Status == "exists" {
+				result.Skipped++
+				result.SkippedTopics = append(result.SkippedTopics, d.Topic)
+				continue
+			}
+			result.PersonalImported++
+			result.PersonalTopics = append(result.PersonalTopics, d.Topic)
+			result.SucceededTopics = append(result.SucceededTopics, d.Topic)
+			continue
+
+		case memory.DecisionScopeTeam:
+			result.TeamSkipped++
+			result.TeamTopics = append(result.TeamTopics, d.Topic)
+			if !opts.detect {
+				result.FailedTopics = append(result.FailedTopics, d.Topic)
+				errs = append(errs, fmt.Errorf("team decision %s requires a team source; publish it through your team subscription instead of importing locally", d.Topic))
+			}
+			continue
+		}
+
 		context := bp.EffectiveContext(d)
 		existing, err := backend.GetDecision(d.Topic)
 		if err != nil && err != store.ErrNotFound {
-			return result, fmt.Errorf("check existing decision %s: %w", d.Topic, err)
+			result.FailedTopics = append(result.FailedTopics, d.Topic)
+			errs = append(errs, fmt.Errorf("check existing decision %s: %w", d.Topic, err))
+			continue
 		}
 
 		if err == nil && existing != nil && blueprint.SameContent(existing, bp.DecisionRecord(d)) {
@@ -193,10 +277,7 @@ func importBlueprint(backend *Backend, bp *blueprint.Blueprint, force, dryRun bo
 			result.SkippedTopics = append(result.SkippedTopics, d.Topic)
 			continue
 		}
-		if err == nil && existing != nil && !force {
-			// Check if this decision was imported from the same blueprint.
-			// Legacy provenance: "blueprint:go" (no version).
-			// Current provenance: "blueprint:go@1.0.0".
+		if err == nil && existing != nil && !opts.force {
 			legacyProvenance := "blueprint:" + bp.Name
 			fromThisBlueprint := strings.HasPrefix(existing.DecidedBy, provenancePrefix) ||
 				existing.DecidedBy == legacyProvenance
@@ -218,16 +299,21 @@ func importBlueprint(backend *Backend, bp *blueprint.Blueprint, force, dryRun bo
 
 				comparison, err := compareVersions(bp.Version, existingVer)
 				if err != nil {
-					return result, fmt.Errorf("compare blueprint versions: %w", err)
+					result.FailedTopics = append(result.FailedTopics, d.Topic)
+					errs = append(errs, fmt.Errorf("compare blueprint versions: %w", err))
+					continue
 				}
 				if comparison > 0 && contentChanged {
 					// Newer blueprint version with changed content — supersede.
-					if !dryRun {
+					if !opts.dryRun {
 						precedence := bp.EffectivePrecedence(d)
 						_, err = backend.SetDecision(d.Topic, d.Decision, d.Rationale, d.Details, provenance, d.References, &precedence, &context)
 						if err != nil {
-							return result, fmt.Errorf("update decision %s: %w", d.Topic, err)
+							result.FailedTopics = append(result.FailedTopics, d.Topic)
+							errs = append(errs, fmt.Errorf("update decision %s: %w", d.Topic, err))
+							continue
 						}
+						result.SucceededTopics = append(result.SucceededTopics, d.Topic)
 					}
 					result.Updated++
 					continue
@@ -239,7 +325,7 @@ func importBlueprint(backend *Backend, bp *blueprint.Blueprint, force, dryRun bo
 			continue
 		}
 
-		if dryRun {
+		if opts.dryRun {
 			result.Imported++
 			continue
 		}
@@ -247,31 +333,53 @@ func importBlueprint(backend *Backend, bp *blueprint.Blueprint, force, dryRun bo
 		precedence := bp.EffectivePrecedence(d)
 		_, err = backend.SetDecision(d.Topic, d.Decision, d.Rationale, d.Details, provenance, d.References, &precedence, &context)
 		if err != nil {
-			return result, fmt.Errorf("set decision %s: %w", d.Topic, err)
+			result.FailedTopics = append(result.FailedTopics, d.Topic)
+			errs = append(errs, fmt.Errorf("set decision %s: %w", d.Topic, err))
+			continue
 		}
 		result.Imported++
+		result.SucceededTopics = append(result.SucceededTopics, d.Topic)
 	}
 
-	return result, nil
+	return result, errors.Join(errs...)
 }
 
 func printImportSummary(results []blueprint.ImportResult, dryRun bool) {
 	totalImported := 0
 	totalUpdated := 0
 	totalSkipped := 0
+	totalPersonalImported := 0
+	totalPersonalSkipped := 0
+	totalTeamSkipped := 0
+	var succeeded []string
+	var failed []string
 
 	w := newTabWriter()
 	for _, r := range results {
 		totalImported += r.Imported
 		totalUpdated += r.Updated
 		totalSkipped += r.Skipped
+		totalPersonalImported += r.PersonalImported
+		totalPersonalSkipped += r.PersonalSkipped
+		totalTeamSkipped += r.TeamSkipped
+		succeeded = append(succeeded, r.SucceededTopics...)
+		failed = append(failed, r.FailedTopics...)
 
-		if r.Imported == 0 && r.Updated == 0 && r.Skipped == 0 {
+		if r.Imported == 0 && r.Updated == 0 && r.Skipped == 0 && r.PersonalImported == 0 && r.PersonalSkipped == 0 && r.TeamSkipped == 0 {
 			continue
 		}
 		status := fmt.Sprintf("%d new", r.Imported)
 		if r.Updated > 0 {
 			status += fmt.Sprintf(", %d updated", r.Updated)
+		}
+		if r.PersonalImported > 0 {
+			status += fmt.Sprintf(", %d personal", r.PersonalImported)
+		}
+		if r.PersonalSkipped > 0 {
+			status += fmt.Sprintf(", %d personal skipped", r.PersonalSkipped)
+		}
+		if r.TeamSkipped > 0 {
+			status += fmt.Sprintf(", %d team skipped", r.TeamSkipped)
 		}
 		if r.Skipped > 0 {
 			status += fmt.Sprintf(", %d skipped", r.Skipped)
@@ -283,11 +391,29 @@ func printImportSummary(results []blueprint.ImportResult, dryRun bool) {
 	fmt.Println()
 	if dryRun {
 		fmt.Printf("%d would be imported, %d would be updated (dry run)\n", totalImported, totalUpdated)
+		if totalPersonalImported > 0 {
+			fmt.Printf("%d personal would be imported (dry run)\n", totalPersonalImported)
+		}
 	} else {
 		fmt.Printf("%d imported, %d updated\n", totalImported, totalUpdated)
+		if totalPersonalImported > 0 {
+			fmt.Printf("%d personal imported\n", totalPersonalImported)
+		}
+	}
+	if totalPersonalSkipped > 0 {
+		fmt.Printf("%d personal skipped during auto-detect\n", totalPersonalSkipped)
+	}
+	if totalTeamSkipped > 0 {
+		fmt.Printf("%d team skipped (requires a team source)\n", totalTeamSkipped)
 	}
 	if totalSkipped > 0 {
 		fmt.Printf("%d skipped (already set)\n", totalSkipped)
+	}
+	if len(failed) > 0 {
+		if len(succeeded) > 0 {
+			fmt.Printf("Succeeded before failure: %s\n", strings.Join(succeeded, ", "))
+		}
+		fmt.Printf("Failed: %s\n", strings.Join(failed, ", "))
 	}
 }
 

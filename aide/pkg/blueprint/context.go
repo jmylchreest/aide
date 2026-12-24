@@ -21,15 +21,25 @@ func SameContent(a, b *memory.Decision) bool {
 // ValidateBundle checks the complete import before any records are written.
 func ValidateBundle(bps []*Blueprint) error {
 	seen := map[string]*memory.Decision{}
+	layers := map[string]memory.DecisionScope{}
 	owners := map[string]string{}
 	contexts := map[string]memory.DecisionContext{}
 	for _, bp := range bps {
 		for _, d := range bp.Decisions {
 			record := bp.DecisionRecord(d)
-			if previous, ok := seen[d.Topic]; ok && !SameContent(previous, record) {
-				return fmt.Errorf("conflicting topic %q in blueprints %s and %s; use distinct topics and explicit supersedes", d.Topic, owners[d.Topic], bp.Name)
+			layer := bp.EffectiveLayer(d)
+			if previous, ok := seen[d.Topic]; ok {
+				if layers[d.Topic] != layer {
+					return fmt.Errorf("conflicting layer for topic %q in blueprints %s (%s) and %s (%s)", d.Topic, owners[d.Topic], layers[d.Topic], bp.Name, layer)
+				}
+				if !SameContent(previous, record) {
+					return fmt.Errorf("conflicting topic %q in blueprints %s and %s; use distinct topics and explicit supersedes", d.Topic, owners[d.Topic], bp.Name)
+				}
 			}
-			seen[d.Topic], owners[d.Topic], contexts[d.Topic] = record, bp.Name, record.DecisionContext
+			seen[d.Topic], layers[d.Topic], owners[d.Topic] = record, layer, bp.Name
+			if layer == memory.DecisionScopeProject {
+				contexts[d.Topic] = record.DecisionContext
+			}
 		}
 	}
 	return memory.ValidateSupersession(contexts)

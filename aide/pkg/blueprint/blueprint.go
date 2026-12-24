@@ -32,8 +32,11 @@ type Blueprint struct {
 	// DefaultPrecedence applies to every decision in this blueprint that does
 	// not set its own, so a guardrail bundle declares its weight once rather
 	// than repeating it on each decision.
-	DefaultPrecedence int                 `json:"default_precedence,omitempty"`
-	Decisions         []BlueprintDecision `json:"decisions"`
+	DefaultPrecedence int `json:"default_precedence,omitempty"`
+	// DefaultLayer sets the destination store layer for decisions in this
+	// blueprint that do not specify one. Empty defaults to project.
+	DefaultLayer memory.DecisionScope `json:"default_layer,omitempty"`
+	Decisions    []BlueprintDecision  `json:"decisions"`
 }
 
 // BlueprintDecision is a single decision within a blueprint.
@@ -47,6 +50,9 @@ type BlueprintDecision struct {
 	// Precedence overrides the blueprint's DefaultPrecedence for this decision.
 	// Nil means "inherit the blueprint default".
 	Precedence *int `json:"precedence,omitempty"`
+	// Layer overrides the blueprint's DefaultLayer for this decision.
+	// Empty means "inherit the blueprint default" (project when unset).
+	Layer memory.DecisionScope `json:"layer,omitempty"`
 }
 
 // EffectivePrecedence resolves a decision's weight against the blueprint default.
@@ -57,19 +63,55 @@ func (bp *Blueprint) EffectivePrecedence(d BlueprintDecision) int {
 	return bp.DefaultPrecedence
 }
 
+// EffectiveLayer resolves a decision's destination layer against the blueprint
+// default. An unset layer defaults to the project store so existing blueprints
+// remain project-scoped.
+func (bp *Blueprint) EffectiveLayer(d BlueprintDecision) memory.DecisionScope {
+	if d.Layer != "" {
+		return d.Layer
+	}
+	if bp.DefaultLayer != "" {
+		return bp.DefaultLayer
+	}
+	return memory.DecisionScopeProject
+}
+
+// validateLayer accepts only known decision scope layers (or empty for inherit).
+func validateLayer(layer memory.DecisionScope) error {
+	switch layer {
+	case "", memory.DecisionScopeProject, memory.DecisionScopePersonal, memory.DecisionScopeTeam:
+		return nil
+	default:
+		return fmt.Errorf("unknown layer %q (expected %q, %q, or %q)", layer, memory.DecisionScopeProject, memory.DecisionScopePersonal, memory.DecisionScopeTeam)
+	}
+}
+
 // ImportResult summarises the outcome of importing a blueprint.
 type ImportResult struct {
-	BlueprintName string
-	Imported      int
-	Updated       int
-	Skipped       int
-	SkippedTopics []string
+	BlueprintName      string
+	Imported           int
+	Updated            int
+	Skipped            int
+	SkippedTopics      []string
+	PersonalImported   int
+	PersonalSkipped    int
+	PersonalTopics     []string
+	TeamSkipped        int
+	TeamTopics         []string
+	FailedTopics       []string
+	SucceededTopics    []string
 }
 
 // Validate checks that a blueprint has all required fields and no duplicate topics.
 func (bp *Blueprint) Validate() error {
-	if bp.SchemaVersion != 1 && bp.SchemaVersion != 2 {
-		return fmt.Errorf("unsupported schema_version: %d (expected 1 or 2)", bp.SchemaVersion)
+	if bp.SchemaVersion != 1 && bp.SchemaVersion != 2 && bp.SchemaVersion != 3 {
+		return fmt.Errorf("unsupported schema_version: %d (expected 1, 2, or 3)", bp.SchemaVersion)
+	}
+	if bp.SchemaVersion < 3 && bp.DefaultLayer != "" {
+		return fmt.Errorf("layer routing requires schema 3")
+	}
+	if err := validateLayer(bp.DefaultLayer); err != nil {
+		return fmt.Errorf("default_layer: %w", err)
 	}
 	if bp.Name == "" {
 		return fmt.Errorf("missing required field: name")
@@ -97,6 +139,12 @@ func (bp *Blueprint) Validate() error {
 		}
 		if seen[d.Topic] {
 			return fmt.Errorf("duplicate topic: %s", d.Topic)
+		}
+		if bp.SchemaVersion < 3 && d.Layer != "" {
+			return fmt.Errorf("decision %s: layer routing requires schema 3", d.Topic)
+		}
+		if err := validateLayer(d.Layer); err != nil {
+			return fmt.Errorf("decision %s: %w", d.Topic, err)
 		}
 		context := bp.EffectiveContext(d)
 		if bp.SchemaVersion == 2 && context.Applicability.IsBlank() {
