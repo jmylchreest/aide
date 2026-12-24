@@ -169,3 +169,22 @@ func TestBlueprintImportRejectsExplicitTeamLayer(t *testing.T) {
 		t.Fatalf("unexpected result: %+v", res)
 	}
 }
+
+func TestParseBlueprintPersonalStoreFlag(t *testing.T) {
+	if got, err := parseBlueprintPersonalStoreFlag([]string{"go"}); err != nil || got != "" {
+		t.Fatalf("got (%q, %v), want (\"\", nil)", got, err)
+	}
+	if got, err := parseBlueprintPersonalStoreFlag([]string{"--personal-store=work", "go"}); err != nil || got != "work" {
+		t.Fatalf("got (%q, %v), want (\"work\", nil)", got, err)
+	}
+	for _, args := range [][]string{
+		{"--personal-store"},
+		{"--personal-store="},
+		{"--personal-store=   "},
+		{"--personal-store=a", "--personal-store=b"},
+	} {
+		if _, err := parseBlueprintPersonalStoreFlag(args); err == nil {
+			t.Errorf("expected error for args %v", args)
+		}
+	}
+}

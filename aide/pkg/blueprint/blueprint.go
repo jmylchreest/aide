@@ -88,18 +88,18 @@ func validateLayer(layer memory.DecisionScope) error {
 
 // ImportResult summarises the outcome of importing a blueprint.
 type ImportResult struct {
-	BlueprintName      string
-	Imported           int
-	Updated            int
-	Skipped            int
-	SkippedTopics      []string
-	PersonalImported   int
-	PersonalSkipped    int
-	PersonalTopics     []string
-	TeamSkipped        int
-	TeamTopics         []string
-	FailedTopics       []string
-	SucceededTopics    []string
+	BlueprintName    string
+	Imported         int
+	Updated          int
+	Skipped          int
+	SkippedTopics    []string
+	PersonalImported int
+	PersonalSkipped  int
+	PersonalTopics   []string
+	TeamSkipped      int
+	TeamTopics       []string
+	FailedTopics     []string
+	SucceededTopics  []string
 }
 
 // Validate checks that a blueprint has all required fields and no duplicate topics.

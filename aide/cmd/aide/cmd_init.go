@@ -51,16 +51,37 @@ type blueprintImportOptions struct {
 	personalWriter  func(personalcontext.ApplyInput) (personalcontext.ApplyResponse, error)
 }
 
+func parseBlueprintPersonalStoreFlag(args []string) (string, error) {
+	storeID := ""
+	for _, arg := range args {
+		if arg == "--personal-store" {
+			return "", errors.New("supply one nonempty --personal-store=ID")
+		}
+		if value, ok := strings.CutPrefix(arg, "--personal-store="); ok {
+			if storeID != "" || strings.TrimSpace(value) == "" {
+				return "", errors.New("supply one nonempty --personal-store=ID")
+			}
+			storeID = value
+		}
+	}
+	return storeID, nil
+}
+
 func blueprintImport(dbPath string, args []string) error {
 	if len(args) == 0 && !hasFlag(args, "--detect") {
 		return fmt.Errorf("usage: aide blueprint import [--detect] [--personal-store=ID] [names...]")
+	}
+
+	personalStoreID, err := parseBlueprintPersonalStoreFlag(args)
+	if err != nil {
+		return err
 	}
 
 	opts := blueprintImportOptions{
 		force:           hasFlag(args, "--force"),
 		dryRun:          hasFlag(args, "--dry-run"),
 		detect:          hasFlag(args, "--detect"),
-		personalStoreID: parseFlag(args, "--personal-store="),
+		personalStoreID: personalStoreID,
 		personalWriter:  loom.Apply,
 	}
 	registryFlag := parseFlag(args, "--registry=")
