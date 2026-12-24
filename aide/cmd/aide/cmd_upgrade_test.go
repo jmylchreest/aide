@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/jmylchreest/aide/aide/internal/version"
 )
 
 func TestInstallUpgradeBinary(t *testing.T) {
@@ -93,6 +95,24 @@ func TestGetBinaryName(t *testing.T) {
 	// Should contain the OS and arch
 	if len(name) < 10 {
 		t.Errorf("getBinaryName too short: %q", name)
+	}
+}
+
+func TestCompareVersionsRejectsShortDisplayString(t *testing.T) {
+	origVersion, origCommit := version.Version, version.Commit
+	t.Cleanup(func() {
+		version.Version = origVersion
+		version.Commit = origCommit
+	})
+	version.Version = "0.4.2"
+	version.Commit = "cdbede4f12345678"
+
+	if _, err := compareVersions(version.Short(), "v0.4.2"); err == nil {
+		t.Fatalf("expected version.Short() (%q) to fail semver validation", version.Short())
+	}
+	got, err := compareVersions(version.Version, "v0.4.2")
+	if err != nil || got != 0 {
+		t.Fatalf("compareVersions(%q, %q) = (%d, %v), want (0, nil)", version.Version, "v0.4.2", got, err)
 	}
 }
 

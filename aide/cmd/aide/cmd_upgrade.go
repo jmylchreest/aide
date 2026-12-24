@@ -103,10 +103,10 @@ func cmdUpgrade(args []string) error {
 	latestVersion := release.TagName
 	fmt.Printf("Latest version:  %s\n", latestVersion)
 
-	// Compare versions
+	// Compare using bare semver; version.Short() appends " (<commit>)" for display.
 	needsUpdate := forceDownload
 	if !forceDownload {
-		comparison, err := compareVersions(currentVersion, latestVersion)
+		comparison, err := compareVersions(version.Version, latestVersion)
 		if err != nil {
 			return fmt.Errorf("compare upgrade versions (use --force to install explicitly): %w", err)
 		}
