@@ -280,13 +280,15 @@ jobs:
             goarch: arm64
             runner: lab-ubuntu-24.04
             zig_target: aarch64-linux-gnu
-          # macOS - native builds on macOS runner (arm64 clang supports both arches)
+          # macOS - cross-compiled with zig
           - goos: darwin
             goarch: amd64
-            runner: macos-latest
+            runner: lab-ubuntu-24.04
+            zig_target: x86_64-macos
           - goos: darwin
             goarch: arm64
-            runner: macos-latest
+            runner: lab-ubuntu-24.04
+            zig_target: aarch64-macos
           # Windows
           - goos: windows
             goarch: amd64
@@ -382,10 +384,12 @@ jobs:
             zig_target: aarch64-linux-gnu
           - goos: darwin
             goarch: amd64
-            runner: macos-latest
+            runner: lab-ubuntu-24.04
+            zig_target: x86_64-macos
           - goos: darwin
             goarch: arm64
-            runner: macos-latest
+            runner: lab-ubuntu-24.04
+            zig_target: aarch64-macos
           - goos: windows
             goarch: amd64
             runner: lab-ubuntu-24.04
@@ -480,12 +484,14 @@ jobs:
             zig_target: aarch64-linux-gnu
           - os_name: darwin
             arch: amd64
-            runner: macos-latest
+            runner: lab-ubuntu-24.04
             ext: .dylib
+            zig_target: x86_64-macos
           - os_name: darwin
             arch: arm64
-            runner: macos-latest
+            runner: lab-ubuntu-24.04
             ext: .dylib
+            zig_target: aarch64-macos
           - os_name: windows
             arch: amd64
             runner: lab-ubuntu-24.04
@@ -504,16 +510,6 @@ jobs:
       - name: Install Zig
         if: matrix.zig_target
         uses: ./.github/actions/install-zig
-
-      - name: Ensure Xcode CLT (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          # Ensure clang is available; sudo xcode-select --switch may be needed
-          # on newer macOS runner images where CLT path isn't set.
-          if ! command -v clang &>/dev/null; then
-            sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer
-          fi
-          clang --version
 
       - name: Determine grammar version
         id: gversion

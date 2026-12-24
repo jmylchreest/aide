@@ -13,6 +13,9 @@ link=(-shared)
 if [[ -n ${ZIG_TARGET:-} ]]; then
   cc=(zig cc -target "$ZIG_TARGET")
   cxx=(zig c++ -target "$ZIG_TARGET")
+  if [[ $OS_NAME == darwin ]]; then
+    link=(-dynamiclib)
+  fi
 elif [[ $OS_NAME == darwin ]]; then
   target=$ARCH
   [[ $target != amd64 ]] || target=x86_64
