@@ -660,12 +660,11 @@ func (s *CodeStore) SearchReferences(opts code.ReferenceSearchOptions) ([]*code.
 				break
 			}
 			refID := k[len(prefix):]
-			refData := refBucket.Get(refID)
-			if refData == nil {
-				continue
-			}
 			var ref code.Reference
-			if err := decodeReference(string(refID), refData, &ref); err != nil {
+			if err := decodeReference(string(refID), refBucket.Get(refID), &ref); err != nil {
+				if s.compactRefs {
+					return fmt.Errorf("read compact store reference %q: %w", refID, err)
+				}
 				continue
 			}
 			if opts.Kind != "" && ref.Kind != opts.Kind {
@@ -699,12 +698,11 @@ func (s *CodeStore) GetFileReferences(filePath string) ([]*code.Reference, error
 		c := byFile.Cursor()
 		for k, _ := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, _ = c.Next() {
 			refID := k[len(prefix):]
-			data := refBucket.Get(refID)
-			if data == nil {
-				continue
-			}
 			var ref code.Reference
-			if err := decodeReference(string(refID), data, &ref); err != nil {
+			if err := decodeReference(string(refID), refBucket.Get(refID), &ref); err != nil {
+				if s.compactRefs {
+					return fmt.Errorf("read compact store reference %q: %w", refID, err)
+				}
 				continue
 			}
 			refs = append(refs, &ref)
@@ -1195,6 +1193,9 @@ func (s *CodeStore) ListAllReferences(limit int) ([]*code.Reference, error) {
 		for k, v := c.First(); k != nil && (unlimited || count < limit); k, v = c.Next() {
 			var ref code.Reference
 			if err := decodeReference(string(k), v, &ref); err != nil {
+				if s.compactRefs {
+					return fmt.Errorf("read compact store reference %q: %w", k, err)
+				}
 				continue
 			}
 			refs = append(refs, &ref)

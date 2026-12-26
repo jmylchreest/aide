@@ -128,3 +128,38 @@ func BenchmarkReferenceCodec(b *testing.B) {
 		})
 	}
 }
+
+func TestCompactReferenceScanRejectsDamage(t *testing.T) {
+	s, err := checkoutCode(t.TempDir(), true).Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, id := range []string{"a", "b"} {
+		if err := s.AddReference(&code.Reference{ID: id, FilePath: "a.go", SymbolName: "call"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, missing := range []bool{false, true} {
+		if err := s.db.Update(func(tx *bolt.Tx) error {
+			bucket := tx.Bucket(BucketReferences)
+			if missing {
+				return bucket.Delete([]byte("b"))
+			}
+			return bucket.Put([]byte("b"), []byte{compactReference})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		reject := func(rows []*code.Reference, err error) {
+			t.Helper()
+			if rows != nil || err == nil {
+				t.Fatalf("partial result %v, error %v", rows, err)
+			}
+		}
+		reject(s.GetFileReferences("a.go"))
+		reject(s.SearchReferences(code.ReferenceSearchOptions{SymbolName: "call"}))
+		if !missing {
+			reject(s.ListAllReferences(-1))
+		}
+	}
+}
