@@ -1,9 +1,10 @@
 package store
 
 import (
+	"testing"
+
 	"github.com/jmylchreest/aide/aide/pkg/code"
 	bolt "go.etcd.io/bbolt"
-	"testing"
 )
 
 func TestModuleReferencesMixedGenerations(t *testing.T) {
