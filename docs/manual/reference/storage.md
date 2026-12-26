@@ -132,14 +132,59 @@ AIDE uses [BBolt](https://github.com/etcd-io/bbolt), an embedded key-value store
 
 Separate Bleve indexes exist for memories, code symbols, and findings.
 
+### Try compact code references
+
+The default stays in `checkouts/<id>/code/` with JSON references in Bolt
+and Bleve for symbol search. No setting change or rebuild is required.
+The optional compact format uses a separate `code-compact-v1/` directory
+with its own `index.db` and `search.bleve`. It changes only code storage.
+It needs free space for a second code database and search index. It does
+not convert or shrink the original files.
+
+Use a build that includes this option. Start at the checkout root. Stop
+the AIDE MCP server or daemon for this project first. A remote client uses
+the running owner's configuration, regardless of the client's environment.
+Keep other writers stopped during comparison.
+
+1. Record the original counts and a few representative searches.
+2. Build the experimental pair with a temporary environment override.
+   Use the same source revision, grammar packs and ignore rules. The
+   following POSIX shell commands leave the project setting untouched.
+
+```sh
+aide code stats
+AIDE_CODE_EXPERIMENTAL_COMPACT_REFS=1 aide code index --force
+AIDE_CODE_EXPERIMENTAL_COMPACT_REFS=1 aide code reconcile
+AIDE_CODE_EXPERIMENTAL_COMPACT_REFS=1 aide code stats
+```
+
+3. Check for errors and compare file, symbol and reference counts.
+   Repeat `aide code search`, `aide code symbols` and `aide code refs`
+   with and without the override. Compare paths, names, kinds and source
+   positions. IDs and creation times can change on a rebuild. If a build
+   fails, leave the option disabled. Repeat the isolated build and
+   verification before enabling it.
+4. To select the checked pair, run
+   `aide config set code.experimental_compact_refs true` and restart the
+   owner. Remove any conflicting environment override. Each checkout has
+   its own copy. Prepare other checkouts before switching a shared owner.
+
+To roll back, stop the owner, remove environment overrides, and run
+`aide config set code.experimental_compact_refs false`. Run
+`aide code index` and `aide code reconcile` to pick up edits made while
+the original store was inactive. Restart the owner. The two stores do
+not dual-write. Run `aide survey run` if the underlying source or analysis
+has changed. Neither switching nor rollback requires clearing memory,
+decisions, findings or the other code directory.
+
 ### Rebuilding Indexes
 
 If search results seem stale:
 
 ```bash
 aide memory reindex     # Rebuild memory search index
-aide code clear         # Clear and rebuild code index
-aide findings clear     # Clear and re-run findings
+aide code index --force # Re-extract code for the selected checkout
+aide code reconcile     # Remove stale code entries
 ```
 
 ### Compaction

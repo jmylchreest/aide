@@ -59,6 +59,7 @@ func (s *CodeStore) SetFileChangeHandler(fn func(string)) {
 
 // CodeStore provides symbol storage and search.
 type CodeStore struct {
+	compactRefs  bool
 	onFileChange func(string)
 	writeMu      sync.RWMutex
 	indexMu      sync.Mutex
@@ -78,6 +79,12 @@ type CodeSearchResult struct {
 // dbPath: path to BBolt database (e.g., .aide/code/index.db)
 // searchPath: path to Bleve index (e.g., .aide/code/search.bleve)
 func NewCodeStore(dbPath, searchPath string) (*CodeStore, error) {
+	return CodeLocation{Index: dbPath, Search: searchPath}.Open()
+}
+
+// Open uses the record format and both paths selected together for this checkout.
+func (loc CodeLocation) Open() (*CodeStore, error) {
+	dbPath, searchPath := loc.Index, loc.Search
 	// Ensure directories exist
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 		return nil, fmt.Errorf("failed to create db directory: %w", err)
@@ -106,7 +113,7 @@ func NewCodeStore(dbPath, searchPath string) (*CodeStore, error) {
 		return nil, fmt.Errorf("failed to initialize buckets: %w", err)
 	}
 
-	if err := RunCodeMigrations(db); err != nil {
+	if err := loc.migrate(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("code schema migration failed: %w", err)
 	}
@@ -119,9 +126,10 @@ func NewCodeStore(dbPath, searchPath string) (*CodeStore, error) {
 	}
 
 	cs := &CodeStore{
-		db:         db,
-		search:     index,
-		searchPath: searchPath,
+		compactRefs: loc.compact,
+		db:          db,
+		search:      index,
+		searchPath:  searchPath,
 	}
 
 	if err := cs.ensureCodeSearchMapping(searchPath); err != nil {
@@ -582,7 +590,13 @@ func (s *CodeStore) addReferenceTx(tx *bolt.Tx, ref *code.Reference) error {
 	}
 
 	b := tx.Bucket(BucketReferences)
-	data, err := encodeReference(ref)
+	var data []byte
+	var err error
+	if s.compactRefs {
+		data, err = encodeReference(ref)
+	} else {
+		data, err = json.Marshal(ref)
+	}
 	if err != nil {
 		return err
 	}

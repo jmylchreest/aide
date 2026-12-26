@@ -29,7 +29,7 @@ func CheckoutSeed(dbPath, root string) (func(string, string, string) (code.FileB
 		if !entry.IsDir() || entry.Name() == c.ID {
 			continue
 		}
-		path := filepath.Join(filepath.Dir(dbPath), "checkouts", entry.Name(), "code", "index.db")
+		path := CheckoutCode(filepath.Join(filepath.Dir(dbPath), "checkouts", entry.Name())).Index
 		if _, err := os.Stat(path); err != nil {
 			continue
 		}

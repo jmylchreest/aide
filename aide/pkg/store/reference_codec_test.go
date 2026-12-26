@@ -2,7 +2,6 @@ package store
 
 import (
 	"encoding/json"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -39,7 +38,7 @@ func TestCompactReferenceRoundTrip(t *testing.T) {
 func TestMixedReferenceStore(t *testing.T) {
 	root := t.TempDir()
 	open := func() *CodeStore {
-		s, err := NewCodeStore(filepath.Join(root, "index.db"), filepath.Join(root, "search.bleve"))
+		s, err := checkoutCode(root, true).Open()
 		if err != nil {
 			t.Fatal(err)
 		}

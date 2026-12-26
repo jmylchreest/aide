@@ -210,7 +210,7 @@ func (s *Server) openCheckout(c checkout.Info) (checkoutOwner, error) {
 		return checkoutOwner{}, err
 	}
 	dir := store.CheckoutDir(s.dbPath, c)
-	cs, err := store.NewCodeStore(filepath.Join(dir, "code", "index.db"), filepath.Join(dir, "code", "search.bleve"))
+	cs, err := store.CheckoutCode(dir).Open()
 	if err != nil {
 		return checkoutOwner{}, err
 	}

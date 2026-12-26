@@ -20,7 +20,7 @@ var SchemaVersion uint64 = 2
 
 // CodeSchemaVersion is the current schema version for the code store.
 // Increment this when adding new migrations to the codeMigrations slice.
-var CodeSchemaVersion uint64 = 4
+var CodeSchemaVersion uint64 = 3
 
 // FindingsSchemaVersion is the current schema version for the findings store.
 // Increment this when adding new migrations to the findingsMigrations slice.
@@ -48,8 +48,6 @@ var codeMigrations = []migration{
 	{version: 1, description: "baseline code schema stamp", migrate: func(tx *bolt.Tx) error { return nil }},
 	{version: 2, description: "backfill BucketSymbolsByFile / BucketReferencesByFile and convert BucketRefIndex to composite keys", migrate: migrateCodeV2},
 	{version: 3, description: "clear stored file mtimes so the grammar packs' new import queries are re-extracted", migrate: migrateCodeV3},
-	// Existing JSON remains readable. The stamp stops older readers from silently skipping new rows.
-	{version: 4, description: "enable compact reference values on subsequent writes", migrate: func(*bolt.Tx) error { return nil }},
 }
 
 // migrateCodeV3 zeroes the recorded ModTime on every indexed file so the next
