@@ -2,10 +2,11 @@ package store
 
 import (
 	"errors"
-	"github.com/jmylchreest/aide/aide/pkg/code"
-	bolt "go.etcd.io/bbolt"
 	"testing"
 	"time"
+
+	"github.com/jmylchreest/aide/aide/pkg/code"
+	bolt "go.etcd.io/bbolt"
 )
 
 func TestTransactionalCodeCounts(t *testing.T) {
