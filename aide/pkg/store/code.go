@@ -582,7 +582,7 @@ func (s *CodeStore) addReferenceTx(tx *bolt.Tx, ref *code.Reference) error {
 	}
 
 	b := tx.Bucket(BucketReferences)
-	data, err := json.Marshal(ref)
+	data, err := encodeReference(ref)
 	if err != nil {
 		return err
 	}
@@ -616,7 +616,7 @@ func (s *CodeStore) GetReference(id string) (*code.Reference, error) {
 		if data == nil {
 			return ErrNotFound
 		}
-		return json.Unmarshal(data, &ref)
+		return decodeReference(id, data, &ref)
 	})
 	if err != nil {
 		return nil, err
@@ -651,7 +651,7 @@ func (s *CodeStore) SearchReferences(opts code.ReferenceSearchOptions) ([]*code.
 				continue
 			}
 			var ref code.Reference
-			if err := json.Unmarshal(refData, &ref); err != nil {
+			if err := decodeReference(string(refID), refData, &ref); err != nil {
 				continue
 			}
 			if opts.Kind != "" && ref.Kind != opts.Kind {
@@ -690,7 +690,7 @@ func (s *CodeStore) GetFileReferences(filePath string) ([]*code.Reference, error
 				continue
 			}
 			var ref code.Reference
-			if err := json.Unmarshal(data, &ref); err != nil {
+			if err := decodeReference(string(refID), data, &ref); err != nil {
 				continue
 			}
 			refs = append(refs, &ref)
@@ -1180,7 +1180,7 @@ func (s *CodeStore) ListAllReferences(limit int) ([]*code.Reference, error) {
 		count := 0
 		for k, v := c.First(); k != nil && (unlimited || count < limit); k, v = c.Next() {
 			var ref code.Reference
-			if err := json.Unmarshal(v, &ref); err != nil {
+			if err := decodeReference(string(k), v, &ref); err != nil {
 				continue
 			}
 			refs = append(refs, &ref)

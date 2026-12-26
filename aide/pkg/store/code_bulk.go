@@ -178,7 +178,7 @@ func (s *CodeStore) SeedFile(path, hash, parser string) (code.FileBatch, error) 
 				return ErrNotFound
 			}
 			var ref code.Reference
-			if err := json.Unmarshal(data, &ref); err != nil {
+			if err := decodeReference(id, data, &ref); err != nil {
 				return err
 			}
 			if ref.FilePath != path {
