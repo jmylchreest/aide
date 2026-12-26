@@ -1,6 +1,6 @@
 # AIDE website
 
-Use Bun, Git, tar and Colophon v0.0.49 in a full checkout with tags. From this directory, run `bun run build` to generate the GitHub Pages artifact in `.site/public/`. The production build also creates redirects for old Docusaurus bookmarks.
+Use Bun, Git, tar and the latest stable Colophon release in a full checkout with tags. From this directory, run `bun run build` to generate the GitHub Pages artifact in `.site/public/`. The production build also creates redirects for old Docusaurus bookmarks.
 
 ## How the build works
 
