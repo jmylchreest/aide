@@ -39,6 +39,10 @@ func localBolt(st Store) *BoltStore {
 }
 
 func (s *BoltStore) saveDisposition(c checkout.Info, f *findings.Finding) error {
+	return s.db.Update(func(tx *bolt.Tx) error { return saveDispositionTx(tx, c, f) })
+}
+
+func saveDispositionTx(tx *bolt.Tx, c checkout.Info, f *findings.Finding) error {
 	data, err := json.Marshal(struct {
 		Checkout   checkout.Info     `json:"checkout"`
 		Finding    *findings.Finding `json:"finding"`
@@ -47,17 +51,15 @@ func (s *BoltStore) saveDisposition(c checkout.Info, f *findings.Finding) error 
 	if err != nil {
 		return err
 	}
-	return s.db.Update(func(tx *bolt.Tx) error {
-		b, err := tx.CreateBucketIfNotExists(bucketFindingDispositions)
-		if err != nil {
-			return err
-		}
-		key := dispositionKey(c.ID, f)
-		if b.Get(key) != nil {
-			return nil
-		}
-		return b.Put(key, data)
-	})
+	b, err := tx.CreateBucketIfNotExists(bucketFindingDispositions)
+	if err != nil {
+		return err
+	}
+	key := dispositionKey(c.ID, f)
+	if b.Get(key) != nil {
+		return nil
+	}
+	return b.Put(key, data)
 }
 
 func (s *FindingsStoreImpl) applyDispositions(ff []*findings.Finding) error {
@@ -111,7 +113,7 @@ func NewCheckoutFindingsStore(dir string, st Store, c checkout.Info) (*FindingsS
 	return fs, nil
 }
 
-// ArchiveLegacyFindings preserves every accepted legacy record before those
+// ArchiveLegacyFindings preserves every legacy record before those
 // generated stores are retired. Its origin is unknown: do not infer applicability.
 func ArchiveLegacyFindings(dbPath string, st Store) error {
 	return archiveFindingsFile(filepath.Join(filepath.Dir(dbPath), "findings", "findings.db"), st, checkout.Info{ID: "legacy", Root: ProjectRootFromDB(dbPath)})
@@ -137,15 +139,63 @@ func archiveFindingsFile(path string, st Store, c checkout.Info) error {
 		if b == nil {
 			return nil
 		}
-		return b.ForEach(func(_, v []byte) error {
-			var f findings.Finding
-			if err := json.Unmarshal(v, &f); err != nil {
+		return shared.db.Update(func(dst *bolt.Tx) error {
+			archive, err := dst.CreateBucketIfNotExists(bucketFindingArchive)
+			if err != nil {
 				return err
 			}
-			if !f.Accepted {
-				return nil
+			return b.ForEach(func(k, v []byte) error {
+				var f *findings.Finding
+				if err := json.Unmarshal(v, &f); err != nil {
+					return err
+				}
+				if f == nil {
+					return fmt.Errorf("null finding %q", k)
+				}
+				// Preserve the source JSON, including any fields this binary does not know.
+				row, err := json.Marshal(ArchivedFinding{Checkout: c, Finding: json.RawMessage(v)})
+				if err != nil {
+					return err
+				}
+				key := sha256.Sum256(row)
+				if archive.Get(key[:]) == nil {
+					if err := archive.Put(key[:], row); err != nil {
+						return err
+					}
+				}
+				if !f.Accepted {
+					return nil
+				}
+				return saveDispositionTx(dst, c, f)
+			})
+		})
+	})
+}
+
+// Keep retired evidence separate from live results and acceptance decisions.
+// A content key makes retries idempotent while preserving distinct revisions.
+var bucketFindingArchive = []byte("finding_archive")
+
+// ArchivedFinding captures a retired finding with its original checkout.
+type ArchivedFinding struct {
+	Checkout checkout.Info   `json:"checkout"`
+	Finding  json.RawMessage `json:"finding"`
+}
+
+// VisitArchivedFindings streams historical evidence. The callback must not
+// start a write transaction on this database while the read snapshot is open.
+func (s *BoltStore) VisitArchivedFindings(visit func(ArchivedFinding) error) error {
+	return s.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketFindingArchive)
+		if b == nil {
+			return nil
+		}
+		return b.ForEach(func(_, v []byte) error {
+			var row ArchivedFinding
+			if err := json.Unmarshal(v, &row); err != nil {
+				return err
 			}
-			return shared.saveDisposition(c, &f)
+			return visit(row)
 		})
 	})
 }
