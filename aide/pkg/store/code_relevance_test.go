@@ -1,8 +1,9 @@
 package store
 
 import (
-	"github.com/jmylchreest/aide/aide/pkg/code"
 	"testing"
+
+	"github.com/jmylchreest/aide/aide/pkg/code"
 )
 
 func TestSymbolDefinitionAndCandidateFilters(t *testing.T) {
