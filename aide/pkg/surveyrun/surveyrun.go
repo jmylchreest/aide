@@ -197,6 +197,10 @@ type codeGrapher struct {
 // method name.
 func fileReferenceHits(cs store.CodeIndexStore, filePath string) ([]survey.ReferenceHit, error) {
 	refs, err := cs.GetFileReferences(filePath)
+	return referenceHits(refs, err)
+}
+
+func referenceHits(refs []*code.Reference, err error) ([]survey.ReferenceHit, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -359,7 +363,18 @@ func IndexedFileEntrypoints(cs store.CodeIndexStore, path string) ([]*survey.Ent
 	if err != nil {
 		return nil, err
 	}
-	hits, err := fileReferenceHits(cs, path)
+	var hits []survey.ReferenceHit
+	if local, ok := cs.(interface {
+		FileReferenceCandidates(string, []string) ([]*code.Reference, error)
+	}); ok {
+		names := make([]string, len(pack.Entrypoints.Refs))
+		for i, rule := range pack.Entrypoints.Refs {
+			names[i] = rule.Name
+		}
+		hits, err = referenceHits(local.FileReferenceCandidates(path, names))
+	} else {
+		hits, err = fileReferenceHits(cs, path)
+	}
 	if err != nil {
 		return nil, err
 	}

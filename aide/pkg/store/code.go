@@ -676,6 +676,28 @@ func (s *CodeStore) SearchReferences(opts code.ReferenceSearchOptions) ([]*code.
 // GetFileReferences returns all references in a given file. Range-scans
 // BucketReferencesByFile by the filePath prefix in O(per-file).
 func (s *CodeStore) GetFileReferences(filePath string) ([]*code.Reference, error) {
+	return s.FileReferenceCandidates(filePath, nil)
+}
+
+// FileReferenceCandidates filters by literal substrings before loading reference
+// bodies. Nil requests all rows. An empty non-nil list requests none. The caller
+// still applies its full rules, including reference kind and file exclusions.
+func (s *CodeStore) FileReferenceCandidates(filePath string, names []string) ([]*code.Reference, error) {
+	if names != nil && len(names) == 0 {
+		return nil, nil
+	}
+	matches := func(value []byte) bool {
+		if names == nil {
+			return true
+		}
+		name, _, _ := fileReferenceName(value)
+		for _, fragment := range names {
+			if strings.Contains(name, fragment) {
+				return true
+			}
+		}
+		return false
+	}
 	var refs []*code.Reference
 
 	err := s.db.View(func(tx *bolt.Tx) error {
@@ -683,7 +705,10 @@ func (s *CodeStore) GetFileReferences(filePath string) ([]*code.Reference, error
 		refBucket := tx.Bucket(BucketReferences)
 		prefix := fileKeyPrefix(filePath)
 		c := byFile.Cursor()
-		for k, _ := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, _ = c.Next() {
+		for k, v := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = c.Next() {
+			if !matches(v) {
+				continue
+			}
 			refID := k[len(prefix):]
 			data := refBucket.Get(refID)
 			if data == nil {
