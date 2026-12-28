@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -141,7 +143,7 @@ var testCommitTime = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // initTestRepo creates a temp git repo with an initial commit.
 // Returns the repo dir and the go-git Repository.
-func initTestRepo(t *testing.T) (string, *git.Repository) {
+func initTestRepo(t testing.TB) (string, *git.Repository) {
 	t.Helper()
 	dir := t.TempDir()
 
@@ -158,7 +160,7 @@ func initTestRepo(t *testing.T) (string, *git.Repository) {
 }
 
 // writeTestFile writes content to a file in the repo dir.
-func writeTestFile(t *testing.T, repoDir, name, content string) {
+func writeTestFile(t testing.TB, repoDir, name, content string) {
 	t.Helper()
 	path := filepath.Join(repoDir, name)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -170,7 +172,7 @@ func writeTestFile(t *testing.T, repoDir, name, content string) {
 }
 
 // commitAll stages all changes and commits with the given message.
-func commitAll(t *testing.T, repo *git.Repository, msg string) {
+func commitAll(t testing.TB, repo *git.Repository, msg string) {
 	t.Helper()
 	wt, err := repo.Worktree()
 	if err != nil {
@@ -487,5 +489,75 @@ func TestRunChurn_EntryMetadata(t *testing.T) {
 	}
 	if serverEntry.Name != "server.go" {
 		t.Errorf("Name = %q, want %q", serverEntry.Name, "server.go")
+	}
+}
+
+func TestStreamedChurnMatchesCommitStats(t *testing.T) {
+	dir, repo := initTestRepo(t)
+	writeTestFile(t, dir, "removed", "one\ntwo")
+	writeTestFile(t, dir, "binary", "abc\x00xyz")
+	writeTestFile(t, dir, "empty", "")
+	writeTestFile(t, dir, "nested/source", strings.Repeat("a", 32767)+"\nlast")
+	writeTestFile(t, dir, "changed", "old\n")
+	commitAll(t, repo, "initial")
+	if err := os.Rename(filepath.Join(dir, "nested/source"), filepath.Join(dir, "renamed")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "removed")); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, dir, "changed", "new\nsecond\n")
+	writeTestFile(t, dir, "added", "no newline")
+	commitAll(t, repo, "modify")
+	iter, err := repo.Log(&git.LogOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer iter.Close()
+	if err := iter.ForEach(func(c *object.Commit) error {
+		want, err := c.Stats()
+		if err != nil {
+			return err
+		}
+		got, err := commitFileStats(c)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %+v want %+v", c.Message, got, want)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func BenchmarkRootChurn(b *testing.B) {
+	dir, repo := initTestRepo(b)
+	for i := 0; i < 128; i++ {
+		writeTestFile(b, dir, fmt.Sprintf("source%d.c", i), fmt.Sprintf("// %d\n", i)+strings.Repeat("int counter;\n", 5000))
+	}
+	commitAll(b, repo, "import sources")
+	head, err := repo.Head()
+	if err != nil {
+		b.Fatal(err)
+	}
+	c, err := repo.CommitObject(head.Hash())
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		stats func(*object.Commit) (object.FileStats, error)
+	}{{"patch", (*object.Commit).Stats}, {"stream", commitFileStats}} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				stats, e := tc.stats(c)
+				if e != nil || len(stats) != 128 {
+					b.Fatal(len(stats), e)
+				}
+			}
+		})
 	}
 }
