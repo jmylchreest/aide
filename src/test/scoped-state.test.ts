@@ -1,8 +1,8 @@
 /**
  * Tests for session-scoped state: getScopedState reads, updateToolStats
- * scoping, and the HUD's JSON-based state parsing.
+ * scoping, and compatibility with older binaries.
  *
- * Uses a stub `aide` binary (bun script emulating `state get/set/delete/list`
+ * Uses a stub `aide` binary (bun script emulating `state get/set/increment/delete/list`
  * against a JSON file) so the TS logic is tested without the Go binary.
  * Mode is deliberately NOT session-scoped (global control-plane key — see
  * the note in core/aide-client.ts); these tests cover the counter keys.
@@ -26,7 +26,7 @@ import { getScopedState, getState, setState } from "../core/aide-client.js";
 import { updateToolStats } from "../core/tool-tracking.js";
 
 const STUB = `#!/usr/bin/env bun
-// Stub aide binary: emulates \`state get/set/delete/list\` against a JSON file.
+// Stub aide binary: emulates \`state get/set/increment/delete/list\` against a JSON file.
 const file = process.env.AIDE_STUB_STATE_FILE;
 const load = () => {
   try { return JSON.parse(require("fs").readFileSync(file, "utf-8")); }
@@ -42,12 +42,20 @@ const positional = rest.filter((a) => !a.startsWith("--"));
 const key = positional[0];
 const fullKey = agent ? \`agent:\${agent}:\${key}\` : key;
 const state = load();
-if (sub === "get") {
+if (sub === "complete-tool") {
+  console.error("unknown state subcommand: complete-tool");
+  process.exit(1);
+} else if (sub === "get") {
   if (fullKey in state) {
     console.log(agent ? \`[\${agent}] \${key} = \${state[fullKey]}\` : \`\${key} = \${state[fullKey]}\`);
   } else {
     console.log("No state found for key:", key);
   }
+} else if (sub === "increment") {
+  const value = String(Number(state[fullKey] ?? 0) + 1);
+  state[fullKey] = value;
+  save(state);
+  console.log(JSON.stringify({ value }));
 } else if (sub === "set") {
   state[fullKey] = positional[1] ?? "";
   save(state);
@@ -116,6 +124,17 @@ describe("session-scoped state", () => {
     expect(getScopedState(binary, tmp, "s1", "missing")).toBeNull();
   });
 
+  it.each([0, 1])("uses one command and never replays ambiguous writes (exit %i)", (code) => {
+    writeFileSync(binary, `#!/usr/bin/env bun
+require("fs").appendFileSync(process.env.AIDE_STUB_STATE_FILE, JSON.stringify(process.argv.slice(2)) + "\\n");
+process.exit(${code});
+`);
+    updateToolStats(binary, tmp, "Read", "s1", "worker");
+    expect(JSON.parse(readFileSync(stateFile, "utf8"))).toEqual([
+      "state", "complete-tool", "Read", "--session=s1", "--agent=worker",
+    ]);
+  });
+
   it("updateToolStats writes counters session-scoped, not globally", () => {
     updateToolStats(binary, tmp, "Bash", "s1");
     updateToolStats(binary, tmp, "Edit", "s1");
@@ -152,6 +171,7 @@ describe("session-scoped state", () => {
   it("updateToolStats records per-agent lastTool for real subagents", () => {
     updateToolStats(binary, tmp, "Bash", "s1", "sub-agent-9");
     const store = readStore();
+    expect(store["agent:sub-agent-9:toolCalls"]).toBe("1");
     expect(store["agent:sub-agent-9:lastTool"]).toBe("Bash");
     expect(store["agent:sub-agent-9:currentTool"]).toBe("");
   });

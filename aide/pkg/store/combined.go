@@ -378,6 +378,10 @@ func (c *CombinedStore) InitState(st *memory.State) (*memory.State, bool, error)
 	return c.bolt.InitState(st)
 }
 
+func (c *CombinedStore) CompleteTool(tool, session, agent string) ([]*memory.State, error) {
+	return c.bolt.CompleteTool(tool, session, agent)
+}
+
 func (c *CombinedStore) IncrementState(key, agent string) (*memory.State, error) {
 	return c.bolt.IncrementState(key, agent)
 }
