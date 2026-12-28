@@ -665,6 +665,26 @@ func (s *stateServiceImpl) Init(ctx context.Context, req *StateSetRequest) (*Sta
 	return &StateSetResponse{State: stateToProto(st), Created: created}, nil
 }
 
+func (s *stateServiceImpl) CompleteTool(_ context.Context, req *ToolCompletionRequest) (*StateListResponse, error) {
+	if req.GetTool() == "" {
+		return nil, status.Error(codes.InvalidArgument, "tool name is required")
+	}
+	store, ok := s.store.(memory.ToolCompleter)
+	if !ok {
+		return nil, status.Error(codes.Unimplemented, "tool completion is unavailable")
+	}
+	changes, err := store.CompleteTool(req.Tool, req.SessionId, req.AgentId)
+	if err != nil {
+		return nil, err
+	}
+	resp := &StateListResponse{}
+	for _, st := range changes {
+		s.publish(st, "set")
+		resp.States = append(resp.States, stateToProto(st))
+	}
+	return resp, nil
+}
+
 func (s *stateServiceImpl) Increment(ctx context.Context, req *StateGetRequest) (*StateSetResponse, error) {
 	if req == nil || req.Key == "" {
 		return nil, status.Error(codes.InvalidArgument, "state key is required")

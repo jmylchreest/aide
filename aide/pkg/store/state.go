@@ -17,31 +17,84 @@ func (s *BoltStore) IncrementState(key, agent string) (*memory.State, error) {
 	if key == "" {
 		return nil, fmt.Errorf("state key is required")
 	}
-	result := memory.State{Key: key, Agent: agent}
+	result := &memory.State{Key: key, Agent: agent}
 	err := s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(BucketState)
-		var count int64
-		if data := b.Get([]byte(key)); data != nil {
-			if err := json.Unmarshal(data, &result); err != nil {
-				return err
-			}
-			if result.Key != key || result.Agent != agent {
-				return fmt.Errorf("stored counter key or agent mismatch")
-			}
-			var err error
-			count, err = strconv.ParseInt(result.Value, 10, 64)
-			if err != nil || count < 0 || count == math.MaxInt64 {
-				return fmt.Errorf("state counter is invalid or exhausted")
-			}
-		}
-		result.Value = strconv.FormatInt(count+1, 10)
-		result.UpdatedAt = time.Now()
-		return putState(b, &result)
+		return incrementCounter(tx.Bucket(BucketState), result)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &result, nil
+	return result, nil
+}
+
+func incrementCounter(b *bolt.Bucket, result *memory.State) error {
+	key, agent, updated := result.Key, result.Agent, result.UpdatedAt
+	var count int64
+	if data := b.Get([]byte(key)); data != nil {
+		if err := json.Unmarshal(data, result); err != nil {
+			return err
+		}
+		if result.Key != key || result.Agent != agent {
+			return fmt.Errorf("stored counter key or agent mismatch")
+		}
+		var err error
+		count, err = strconv.ParseInt(result.Value, 10, 64)
+		if err != nil || count < 0 || count == math.MaxInt64 {
+			return fmt.Errorf("state counter is invalid or exhausted")
+		}
+	}
+	result.Value = strconv.FormatInt(count+1, 10)
+	result.UpdatedAt = updated
+	return putState(b, result)
+}
+
+// CompleteTool commits both scopes together. Return changes only after commit
+// so subscribers never see a partially updated session or a rolled-back count.
+func (s *BoltStore) CompleteTool(tool, session, agent string) ([]*memory.State, error) {
+	if tool == "" {
+		return nil, fmt.Errorf("tool name is required")
+	}
+	var changed []*memory.State
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(BucketState)
+		now := time.Now()
+		stamp := now.UTC().Format("2006-01-02T15:04:05.000Z")
+		state := func(scope, key, value string) *memory.State {
+			if scope != "" {
+				key = "agent:" + scope + ":" + key
+			}
+			return &memory.State{Key: key, Agent: scope, Value: value, UpdatedAt: now}
+		}
+		start := state(session, "startedAt", stamp)
+		if b.Get([]byte(start.Key)) == nil {
+			changed = append(changed, start)
+		}
+		changed = append(changed, state(session, "lastToolUse", stamp), state(session, "lastTool", tool))
+		counters := []*memory.State{state(session, "toolCalls", "")}
+		if agent != "" {
+			changed = append(changed, state(agent, "currentTool", ""))
+			if agent != session {
+				changed = append(changed, state(agent, "lastTool", tool))
+				counters = append(counters, state(agent, "toolCalls", ""))
+			}
+		}
+		for _, st := range changed {
+			if err := putState(b, st); err != nil {
+				return err
+			}
+		}
+		for _, st := range counters {
+			if err := incrementCounter(b, st); err != nil {
+				return err
+			}
+		}
+		changed = append(changed, counters...)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return changed, nil
 }
 
 // InitState creates state only when its key is absent. The lookup and insert

@@ -339,17 +339,12 @@ export function generateHooksJson(hookPrefix: string): CodexHooksJson {
             },
             {
               type: "command",
-              command: `${hookPrefix} hud-updater`,
+              command: `${hookPrefix} post-tool-tracker`,
               timeout: 3,
             },
             {
               type: "command",
               command: `${hookPrefix} comment-checker`,
-              timeout: 3,
-            },
-            {
-              type: "command",
-              command: `${hookPrefix} context-pruning`,
               timeout: 3,
             },
           ],
@@ -590,6 +585,10 @@ export function installCodex(scope: "user" | "project"): {
   for (const matchers of Object.values(existingHooks.hooks)) {
     for (const matcher of matchers) {
       for (const hook of matcher.hooks ?? []) {
+        if (hook.command === `${resolved.hookPrefix} hud-updater`) {
+          hook.command = hook.command.replace(/hud-updater$/, "post-tool-tracker");
+          hooksRepaired = true;
+        }
         const name = hook.command?.trim().split(/\s+/).at(-1) ?? "";
         if (!isAideHookCommand(hook.command) || !BACKGROUND_HOOKS.has(name)) continue;
         if (hook.async !== true || (hook.timeout ?? 0) < BACKGROUND_HOOK_TIMEOUT_SECONDS) {

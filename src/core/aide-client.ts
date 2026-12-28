@@ -212,6 +212,35 @@ export function getState(
   }
 }
 
+/** A timeout may follow a commit. Only explicit version skew permits legacy writes. */
+export function completeTool(
+  binary: string,
+  cwd: string,
+  tool: string,
+  session?: string,
+  agent?: string,
+): "recorded" | "unsupported" | "failed" {
+  const args = ["state", "complete-tool", tool];
+  if (session) args.push(`--session=${session}`);
+  if (agent) args.push(`--agent=${agent}`);
+  try {
+    execFileSync(binary, args, {
+      cwd,
+      stdio: "pipe",
+      timeout: hookCommandTimeout(5000),
+    });
+    return "recorded";
+  } catch (err) {
+    const stderr = String((err as { stderr?: unknown })?.stderr ?? "");
+    if (
+      stderr.includes("unknown state subcommand: complete-tool") ||
+      stderr.includes("code = Unimplemented")
+    ) return "unsupported";
+    debug(SOURCE, `Tool completion failed: ${err}`);
+    return "failed";
+  }
+}
+
 /** Increment a persisted counter in one store transaction, with no racy fallback. */
 export function incrementState(
   binary: string,

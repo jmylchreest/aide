@@ -26,6 +26,7 @@ func cmdState(dbPath string, args []string) error {
 		{name: "set", handler: func(a []string) error { return stateSet(backend, a) }},
 		{name: "init-bounded", handler: func(a []string) error { return stateInitBounded(backend, a) }},
 		{name: "init", handler: func(a []string) error { return stateInit(backend, a) }},
+		{name: "complete-tool", handler: func(a []string) error { return stateCompleteTool(backend, a) }},
 		{name: "increment", handler: func(a []string) error { return stateIncrement(backend, a) }},
 		{name: "get", handler: func(a []string) error { return stateGet(backend, a) }},
 		{name: "delete", handler: func(a []string) error { return stateDelete(backend, a) }},
@@ -45,6 +46,7 @@ Subcommands:
   set        Set a state key-value pair
   init       Create absent state atomically; return existing state otherwise
   init-bounded Create absent state within an atomic per-agent entry limit
+  complete-tool TOOL [--session=ID] [--agent=ID]  Record one completed tool call
   increment  Atomically increment a nonnegative counter (absent starts at 1)
   get        Get a state value by key
   delete     Delete a state key
@@ -154,6 +156,18 @@ func stateInit(b *Backend, args []string) error {
 	}
 	fmt.Printf("%s = %s\n", st.Key, st.Value)
 	return nil
+}
+
+func stateCompleteTool(b *Backend, args []string) error {
+	if len(args) == 0 || args[0] == "" {
+		return fmt.Errorf("usage: aide state complete-tool TOOL [--session=ID] [--agent=ID]")
+	}
+	store, ok := b.store.(memory.ToolCompleter)
+	if !ok {
+		return fmt.Errorf("tool completion is unavailable")
+	}
+	_, err := store.CompleteTool(args[0], parseFlag(args[1:], "--session="), parseFlag(args[1:], "--agent="))
+	return err
 }
 
 func stateIncrement(b *Backend, args []string) error {

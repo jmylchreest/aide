@@ -59,7 +59,7 @@ aide/
 | `skill-injector.ts`    | UserPromptSubmit            | Fuzzy-match skills, inject content               |
 | `tool-tracker.ts`      | PreToolUse                  | Track current tool per agent                     |
 | `pre-tool-enforcer.ts` | PreToolUse                  | Enforce tool access rules, inject mode reminders |
-| `hud-updater.ts`       | PostToolUse                 | Update status line                               |
+| `post-tool-tracker.ts` | PostToolUse                 | Update tool statistics and partial memories      |
 | `session-summary.ts`   | Stop                        | Capture session summary (files, tools, commits)  |
 | `subagent-tracker.ts`  | SubagentStart, SubagentStop | Track active agents, inject context              |
 | `persistence.ts`       | Stop                        | Prevent stop with incomplete tasks               |

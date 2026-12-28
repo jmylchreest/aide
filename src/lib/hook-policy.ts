@@ -2,7 +2,7 @@
 export const BACKGROUND_HOOKS = new Set([
   "tool-tracker",
   "tool-observe",
-  "hud-updater",
+  "post-tool-tracker",
   "usage-catchup",
   "session-summary",
   "reflect",

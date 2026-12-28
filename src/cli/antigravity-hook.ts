@@ -1322,15 +1322,6 @@ function handleStop(
   return {};
 }
 
-export const ANTIGRAVITY_COMPOSITE_HOOKS = [
-  "session-start",
-  "pre-invocation",
-  "post-invocation",
-  "pre-tool",
-  "post-tool",
-  "stop",
-] as const;
-
 /**
  * Execute an Antigravity hook (composite or individual) and return its
  * strict protojson result object.

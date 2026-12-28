@@ -9,6 +9,11 @@ type StateInitializer interface {
 	InitState(*State) (*State, bool, error)
 }
 
+// ToolCompleter applies one session and optional agent update in one transaction.
+type ToolCompleter interface {
+	CompleteTool(tool, session, agent string) ([]*State, error)
+}
+
 // StateIncrementer atomically increments a nonnegative decimal counter. Missing
 // state starts at one; malformed or overflowing counters must remain unchanged.
 // The key is canonical, including its agent prefix when agent is nonempty.
