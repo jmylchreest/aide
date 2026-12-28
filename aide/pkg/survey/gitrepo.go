@@ -3,7 +3,9 @@
 package survey
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"sort"
 
 	"github.com/go-git/go-git/v5"
@@ -193,9 +195,101 @@ func TopChurnFiles(stats map[string]*ChurnStat, topN int) []*ChurnStat {
 	return all
 }
 
-// commitFileStats gets the file-level diff stats for a single commit.
-// go-git's Commit.Stats() handles parent diffing internally for all cases,
-// including initial commits (no parents) and merge commits.
+// Match Commit.Stats first-parent and rename semantics, but never retain a
+// commit's entire patch. In particular a root commit can contain a full tree.
 func commitFileStats(c *object.Commit) (object.FileStats, error) {
-	return c.Stats()
+	to, err := c.Tree()
+	if err != nil {
+		return nil, err
+	}
+	from := &object.Tree{}
+	if c.NumParents() > 0 {
+		parent, err := c.Parent(0)
+		if err != nil {
+			return nil, err
+		}
+		from, err = parent.Tree()
+		if err != nil {
+			return nil, err
+		}
+	}
+	changes, err := from.Diff(to)
+	if err != nil {
+		return nil, err
+	}
+	var stats object.FileStats
+	var buf []byte
+	for _, ch := range changes {
+		if ch.From.Name != "" && ch.To.Name != "" {
+			patch, err := ch.Patch()
+			if err != nil {
+				return nil, err
+			}
+			stats = append(stats, patch.Stats()...)
+			continue
+		}
+		// A single-sided diff needs only a line count. Use go-git's binary
+		// classification, including its handling of submodules and empty blobs.
+		old, newFile, err := ch.Files()
+		if err != nil {
+			return nil, err
+		}
+		file, name := newFile, ch.To.Name
+		if old != nil {
+			file, name = old, ch.From.Name
+		}
+		if file == nil || file.Size == 0 {
+			continue
+		}
+		binary, err := file.IsBinary()
+		if err != nil {
+			return nil, err
+		}
+		if binary {
+			continue
+		}
+		if buf == nil {
+			buf = make([]byte, 32<<10)
+		}
+		n, err := countBlobLines(file, buf)
+		if err != nil {
+			return nil, err
+		}
+		stat := object.FileStat{Name: name, Addition: n}
+		if old != nil {
+			stat.Addition, stat.Deletion = 0, n
+		}
+		stats = append(stats, stat)
+	}
+	return stats, nil
+}
+
+func countBlobLines(file *object.File, buf []byte) (lines int, err error) {
+	r, err := file.Reader()
+	if err != nil {
+		return 0, err
+	}
+	defer func() {
+		if e := r.Close(); err == nil {
+			err = e
+		}
+	}()
+	last := byte('\n')
+	for {
+		n, e := r.Read(buf)
+		if n > 0 {
+			lines += bytes.Count(buf[:n], []byte{'\n'})
+			last = buf[n-1]
+		}
+		if e == io.EOF {
+			break
+		}
+		if e != nil {
+			return 0, e
+		}
+	}
+	if last != '\n' {
+		lines++
+	}
+	return lines, nil
 }
