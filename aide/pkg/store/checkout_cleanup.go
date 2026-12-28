@@ -84,7 +84,7 @@ func pruneCheckout(dir string, c checkout.Info, shared Store, now time.Time, clo
 		return false, nil
 	}
 	if err := archiveFindingsFile(filepath.Join(dir, "findings", "findings.db"), shared, c); err != nil {
-		return false, fmt.Errorf("preserve checkout %s acceptance: %w", c.ID, err)
+		return false, fmt.Errorf("preserve checkout %s findings: %w", c.ID, err)
 	}
 	if err := os.RemoveAll(dir); err != nil {
 		return false, err

@@ -4,9 +4,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jmylchreest/aide/aide/pkg/code"
 	"github.com/jmylchreest/aide/aide/pkg/store"
 	"github.com/jmylchreest/aide/aide/pkg/survey"
 )
@@ -101,5 +104,49 @@ func TestRunUnknownAnalyzer(t *testing.T) {
 	results := Run(t.TempDir(), []string{"nonsense"}, ss, nil)
 	if len(results) != 1 || results[0].Err == "" {
 		t.Errorf("unknown analyzer should produce an error result, got %+v", results)
+	}
+}
+
+type originalReferences struct{ store.CodeIndexStore }
+
+func TestEntrypointReferencePrefilter(t *testing.T) {
+	dir := t.TempDir()
+	cs, err := store.NewCodeStore(filepath.Join(dir, "code.db"), filepath.Join(dir, "search"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	refs := []*code.Reference{
+		{SymbolName: "unrelated", Kind: "call", Line: 7},
+		{SymbolName: "net.listen", Kind: "call", Line: 8},
+		{SymbolName: "bind", Kind: "import", Line: 9},
+		{SymbolName: "accept", Kind: "call", Line: 10},
+	}
+	if err = cs.IndexFileBatch("server.c", nil, refs, time.Now(), 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		names []string
+		n     int
+	}{{nil, 4}, {[]string{}, 0}, {[]string{"listen", "listen", "bind"}, 2}, {[]string{""}, 4}} {
+		got, err := cs.FileReferenceCandidates("server.c", tc.names)
+		if err != nil || len(got) != tc.n {
+			t.Fatalf("names %v got %d %v", tc.names, len(got), err)
+		}
+	}
+	want, err := IndexedFileEntrypoints(originalReferences{cs}, "server.c")
+	if err != nil || len(want) == 0 {
+		t.Fatalf("baseline %v %v", want, err)
+	}
+	got, err := IndexedFileEntrypoints(cs, "server.c")
+	if err != nil || len(got) != len(want) {
+		t.Fatalf("filtered %v %v", got, err)
+	}
+	for i, entry := range got {
+		entry.ID, want[i].ID = "", ""
+		entry.CreatedAt, want[i].CreatedAt = time.Time{}, time.Time{}
+		if !reflect.DeepEqual(entry, want[i]) {
+			t.Fatalf("entry %d %+v vs %+v", i, entry, want[i])
+		}
 	}
 }

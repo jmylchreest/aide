@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -36,7 +37,7 @@ var (
 	// of ForEach-scanning the full BucketSymbols.
 	BucketSymbolsByFile = []byte("symbols_by_file")
 	// BucketReferencesByFile is keyed by composeFileKey(filePath, refID) with
-	// the reference's SymbolName as the value, so ClearFileReferences can find
+	// the name and import flag as the value, so ClearFileReferences can find
 	// every per-file ref in O(per-file) and resolve its reverse-index entry
 	// without re-fetching the reference body.
 	BucketReferencesByFile = []byte("references_by_file")
@@ -218,6 +219,14 @@ func buildCodeIndexMapping() (mapping.IndexMapping, error) {
 	fileField.Analyzer = keyword.Name
 	symbolMapping.AddFieldMappingsAt("file", fileField)
 
+	definition := bleve.NewTextFieldMapping()
+	definition.Analyzer = keyword.Name
+	definition.Store = false
+	definition.IncludeInAll = false
+	definition.IncludeTermVectors = false
+	definition.DocValues = false
+	symbolMapping.AddFieldMappingsAt("definition", definition)
+
 	indexMapping.AddDocumentMapping("symbol", symbolMapping)
 	indexMapping.DefaultMapping = symbolMapping
 
@@ -249,7 +258,7 @@ func (s *CodeStore) ensureCodeSearchMapping(searchPath string) error {
 		meta := tx.Bucket(BucketCodeMeta)
 		dirty = meta.Get([]byte("search_dirty")) != nil
 		stored = string(meta.Get([]byte("search_mapping_hash")))
-		symbols = tx.Bucket(BucketSymbols).Stats().KeyN
+		symbols = int(tx.Bucket(BucketSymbols).Sequence())
 		return nil
 	}); err != nil {
 		return err
@@ -392,7 +401,7 @@ func nameRefKeyPrefix(symbolName string) []byte {
 // per-record AddSymbol and the bulk IndexFileBatch path so search indexing
 // stays consistent across both.
 func buildSymbolBleveDoc(sym *code.Symbol) map[string]interface{} {
-	return map[string]interface{}{
+	doc := map[string]interface{}{
 		"name":      sym.Name,
 		"name_edge": sym.Name,
 		"signature": sym.Signature,
@@ -401,6 +410,16 @@ func buildSymbolBleveDoc(sym *code.Symbol) map[string]interface{} {
 		"lang":      sym.Language,
 		"file":      sym.FilePath,
 	}
+	if hasDefinitionBody(sym) {
+		doc["definition"] = strings.ToLower(sym.Name)
+	}
+	return doc
+}
+
+// A body or a multiline type span distinguishes likely definitions from
+// single-line type mentions emitted by some grammars.
+func hasDefinitionBody(sym *code.Symbol) bool {
+	return sym.BodyStartLine > 0 || (sym.EndLine > sym.StartLine && (sym.Kind == code.KindClass || sym.Kind == code.KindType || sym.Kind == code.KindInterface))
 }
 
 // addSymbolTx writes a symbol to BucketSymbols and records its file-keyed
@@ -420,7 +439,7 @@ func (s *CodeStore) addSymbolTx(tx *bolt.Tx, sym *code.Symbol) error {
 	if err != nil {
 		return err
 	}
-	if err := b.Put([]byte(sym.ID), data); err != nil {
+	if err := putCounted(b, []byte(sym.ID), data); err != nil {
 		return err
 	}
 	// File-keyed secondary index: empty value, the key carries everything.
@@ -484,7 +503,7 @@ func (s *CodeStore) DeleteSymbol(id string) error {
 		if err := json.Unmarshal(data, &sym); err != nil {
 			return err
 		}
-		if err := b.Delete([]byte(id)); err != nil {
+		if err := deleteCounted(b, []byte(id)); err != nil {
 			return err
 		}
 		return tx.Bucket(BucketSymbolsByFile).Delete(composeFileKey(sym.FilePath, id))
@@ -529,12 +548,33 @@ func (s *CodeStore) SearchSymbols(query string, opts code.SearchOptions) ([]*Cod
 	docQuery := bleve.NewMatchQuery(query)
 	docQuery.SetField("doc")
 
-	// Combine with OR (any match)
-	q := bleve.NewDisjunctionQuery(prefixQuery, wildcardQuery, sigQuery, docQuery)
-
-	// Create search request
+	// Boost exact definitions before selecting candidates. The caller may
+	// wrap a literal in stars for substring search.
+	names := bleve.NewDisjunctionQuery(prefixQuery, wildcardQuery, sigQuery, docQuery)
+	if literal := strings.Trim(lowerQuery, "*"); literal != "" {
+		definition := bleve.NewTermQuery(literal)
+		definition.SetField("definition")
+		definition.SetBoost(8)
+		names.AddQuery(definition)
+	}
+	q := bleve.NewConjunctionQuery(names)
+	if opts.Kind != "" {
+		kind := bleve.NewTermQuery(opts.Kind)
+		kind.SetField("kind")
+		q.AddQuery(kind)
+	}
+	if opts.Language != "" {
+		lang := bleve.NewTermQuery(opts.Language)
+		lang.SetField("lang")
+		q.AddQuery(lang)
+	}
+	if opts.FilePath != "" {
+		file := bleve.NewRegexpQuery(".*" + regexp.QuoteMeta(opts.FilePath) + ".*")
+		file.SetField("file")
+		q.AddQuery(file)
+	}
 	searchReq := bleve.NewSearchRequest(q)
-	searchReq.Size = limit * 2 // Request more since we filter after
+	searchReq.Size = limit
 
 	// Execute search
 	searchResult, err := s.search.Search(searchReq)
@@ -574,7 +614,7 @@ func (s *CodeStore) SearchSymbols(query string, opts code.SearchOptions) ([]*Cod
 // an existing tx:
 //
 //   - BucketReferencesByFile (keyed by `<filePath>\x00<refID>`, value =
-//     symbolName) lets ClearFileReferences enumerate per-file refs and
+//     tagged symbol name) lets ClearFileReferences enumerate per-file refs and
 //     resolve their reverse-index entries in O(per-file) without touching
 //     the main reference bucket.
 //   - BucketRefIndex (keyed by `<symbolName>\x00<refID>`) is the reverse
@@ -600,10 +640,10 @@ func (s *CodeStore) addReferenceTx(tx *bolt.Tx, ref *code.Reference) error {
 	if err != nil {
 		return err
 	}
-	if err := b.Put([]byte(ref.ID), data); err != nil {
+	if err := putCounted(b, []byte(ref.ID), data); err != nil {
 		return err
 	}
-	if err := tx.Bucket(BucketReferencesByFile).Put(composeFileKey(ref.FilePath, ref.ID), []byte(ref.SymbolName)); err != nil {
+	if err := tx.Bucket(BucketReferencesByFile).Put(composeFileKey(ref.FilePath, ref.ID), encodeFileReference(ref)); err != nil {
 		return err
 	}
 	return tx.Bucket(BucketRefIndex).Put(composeNameRefKey(ref.SymbolName, ref.ID), nil)
@@ -689,6 +729,28 @@ func (s *CodeStore) SearchReferences(opts code.ReferenceSearchOptions) ([]*code.
 // GetFileReferences returns all references in a given file. Range-scans
 // BucketReferencesByFile by the filePath prefix in O(per-file).
 func (s *CodeStore) GetFileReferences(filePath string) ([]*code.Reference, error) {
+	return s.FileReferenceCandidates(filePath, nil)
+}
+
+// FileReferenceCandidates filters by literal substrings before loading reference
+// bodies. Nil requests all rows. An empty non-nil list requests none. The caller
+// still applies its full rules, including reference kind and file exclusions.
+func (s *CodeStore) FileReferenceCandidates(filePath string, names []string) ([]*code.Reference, error) {
+	if names != nil && len(names) == 0 {
+		return nil, nil
+	}
+	matches := func(value []byte) bool {
+		if names == nil {
+			return true
+		}
+		name, _, _ := fileReferenceName(value)
+		for _, fragment := range names {
+			if strings.Contains(name, fragment) {
+				return true
+			}
+		}
+		return false
+	}
 	var refs []*code.Reference
 
 	err := s.db.View(func(tx *bolt.Tx) error {
@@ -696,7 +758,10 @@ func (s *CodeStore) GetFileReferences(filePath string) ([]*code.Reference, error
 		refBucket := tx.Bucket(BucketReferences)
 		prefix := fileKeyPrefix(filePath)
 		c := byFile.Cursor()
-		for k, _ := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, _ = c.Next() {
+		for k, v := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = c.Next() {
+			if !matches(v) {
+				continue
+			}
 			refID := k[len(prefix):]
 			var ref code.Reference
 			if err := decodeReference(string(refID), refBucket.Get(refID), &ref); err != nil {
@@ -738,11 +803,12 @@ func (s *CodeStore) clearFileReferencesTx(tx *bolt.Tx, filePath string) error {
 		refID := string(k[len(prefix):])
 		refIDs = append(refIDs, refID)
 		byFileKeys = append(byFileKeys, append([]byte(nil), k...))
-		refIdxKeys = append(refIdxKeys, composeNameRefKey(string(v), refID))
+		name, _, _ := fileReferenceName(v)
+		refIdxKeys = append(refIdxKeys, composeNameRefKey(name, refID))
 	}
 
 	for i, refID := range refIDs {
-		if err := refBucket.Delete([]byte(refID)); err != nil {
+		if err := deleteCounted(refBucket, []byte(refID)); err != nil {
 			return err
 		}
 		if err := byFile.Delete(byFileKeys[i]); err != nil {
@@ -808,7 +874,7 @@ func (s *CodeStore) setFileInfoTx(tx *bolt.Tx, info *code.FileInfo) error {
 	if err != nil {
 		return err
 	}
-	return b.Put([]byte(info.Path), data)
+	return putCounted(b, []byte(info.Path), data)
 }
 
 // SetFileInfo stores file tracking info.
@@ -845,14 +911,14 @@ func (s *CodeStore) clearFileTx(tx *bolt.Tx, filePath string) ([]string, error) 
 
 	symBucket := tx.Bucket(BucketSymbols)
 	for i, id := range matchingIDs {
-		if err := symBucket.Delete([]byte(id)); err != nil {
+		if err := deleteCounted(symBucket, []byte(id)); err != nil {
 			return nil, err
 		}
 		if err := byFile.Delete(byFileKeys[i]); err != nil {
 			return nil, err
 		}
 	}
-	if err := tx.Bucket(BucketFileIndex).Delete([]byte(filePath)); err != nil {
+	if err := deleteCounted(tx.Bucket(BucketFileIndex), []byte(filePath)); err != nil {
 		return nil, err
 	}
 	return matchingIDs, nil
@@ -926,12 +992,12 @@ func (s *CodeStore) Clear() error {
 	// Clear BBolt buckets
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		for _, bucket := range [][]byte{BucketSymbols, BucketReferences, BucketFileIndex, BucketRefIndex, BucketSymbolsByFile, BucketReferencesByFile} {
-			b := tx.Bucket(bucket)
-			c := b.Cursor()
-			for k, _ := c.First(); k != nil; k, _ = c.Next() {
-				if err := b.Delete(k); err != nil {
-					return err
-				}
+			// Recreate each bucket atomically, resetting its sequence too.
+			if err := tx.DeleteBucket(bucket); err != nil {
+				return err
+			}
+			if _, err := tx.CreateBucket(bucket); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -988,15 +1054,15 @@ func (s *CodeStore) Stats() (*code.IndexStats, error) {
 	err := s.db.View(func(tx *bolt.Tx) error {
 		// Count symbols
 		b := tx.Bucket(BucketSymbols)
-		stats.Symbols = b.Stats().KeyN
+		stats.Symbols = int(b.Sequence())
 
 		// Count references
 		b = tx.Bucket(BucketReferences)
-		stats.References = b.Stats().KeyN
+		stats.References = int(b.Sequence())
 
 		// Count files
 		b = tx.Bucket(BucketFileIndex)
-		stats.Files = b.Stats().KeyN
+		stats.Files = int(b.Sequence())
 
 		return nil
 	})
@@ -1208,4 +1274,31 @@ func (s *CodeStore) ListAllReferences(limit int) ([]*code.Reference, error) {
 	}
 
 	return refs, nil
+}
+
+// The three primary code buckets reserve their Bolt sequence for cardinality.
+// Updates share the record transaction, including rollbacks and replacements.
+func putCounted(b *bolt.Bucket, key, value []byte) error {
+	fresh := b.Get(key) == nil
+	if err := b.Put(key, value); err != nil {
+		return err
+	}
+	if fresh {
+		_, err := b.NextSequence()
+		return err
+	}
+	return nil
+}
+
+func deleteCounted(b *bolt.Bucket, key []byte) error {
+	if b.Get(key) == nil {
+		return nil
+	}
+	if b.Sequence() == 0 {
+		return fmt.Errorf("code bucket count underflow")
+	}
+	if err := b.Delete(key); err != nil {
+		return err
+	}
+	return b.SetSequence(b.Sequence() - 1)
 }

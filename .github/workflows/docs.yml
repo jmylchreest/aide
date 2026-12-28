@@ -80,9 +80,9 @@ jobs:
 
       - name: Install Colophon
         if: steps.edition.outputs.published != 'true'
-        uses: jmylchreest/colophon@8b611a0cf5e12532627871504eb4cc9e334811df # v0.0.50
+        uses: jmylchreest/colophon@994f681b6ba39da8a4a610c0e855c4e262b6da08 # v0.0.53
         with:
-          version: v0.0.49
+          version: latest
 
       - name: Build and check all editions
         if: steps.edition.outputs.published != 'true'
