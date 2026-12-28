@@ -241,7 +241,7 @@ func (s *CodeStore) ensureCodeSearchMapping(searchPath string) error {
 		meta := tx.Bucket(BucketCodeMeta)
 		dirty = meta.Get([]byte("search_dirty")) != nil
 		stored = string(meta.Get([]byte("search_mapping_hash")))
-		symbols = tx.Bucket(BucketSymbols).Stats().KeyN
+		symbols = int(tx.Bucket(BucketSymbols).Sequence())
 		return nil
 	}); err != nil {
 		return err
@@ -412,7 +412,7 @@ func (s *CodeStore) addSymbolTx(tx *bolt.Tx, sym *code.Symbol) error {
 	if err != nil {
 		return err
 	}
-	if err := b.Put([]byte(sym.ID), data); err != nil {
+	if err := putCounted(b, []byte(sym.ID), data); err != nil {
 		return err
 	}
 	// File-keyed secondary index: empty value, the key carries everything.
@@ -476,7 +476,7 @@ func (s *CodeStore) DeleteSymbol(id string) error {
 		if err := json.Unmarshal(data, &sym); err != nil {
 			return err
 		}
-		if err := b.Delete([]byte(id)); err != nil {
+		if err := deleteCounted(b, []byte(id)); err != nil {
 			return err
 		}
 		return tx.Bucket(BucketSymbolsByFile).Delete(composeFileKey(sym.FilePath, id))
@@ -586,7 +586,7 @@ func (s *CodeStore) addReferenceTx(tx *bolt.Tx, ref *code.Reference) error {
 	if err != nil {
 		return err
 	}
-	if err := b.Put([]byte(ref.ID), data); err != nil {
+	if err := putCounted(b, []byte(ref.ID), data); err != nil {
 		return err
 	}
 	if err := tx.Bucket(BucketReferencesByFile).Put(composeFileKey(ref.FilePath, ref.ID), []byte(ref.SymbolName)); err != nil {
@@ -730,7 +730,7 @@ func (s *CodeStore) clearFileReferencesTx(tx *bolt.Tx, filePath string) error {
 	}
 
 	for i, refID := range refIDs {
-		if err := refBucket.Delete([]byte(refID)); err != nil {
+		if err := deleteCounted(refBucket, []byte(refID)); err != nil {
 			return err
 		}
 		if err := byFile.Delete(byFileKeys[i]); err != nil {
@@ -796,7 +796,7 @@ func (s *CodeStore) setFileInfoTx(tx *bolt.Tx, info *code.FileInfo) error {
 	if err != nil {
 		return err
 	}
-	return b.Put([]byte(info.Path), data)
+	return putCounted(b, []byte(info.Path), data)
 }
 
 // SetFileInfo stores file tracking info.
@@ -833,14 +833,14 @@ func (s *CodeStore) clearFileTx(tx *bolt.Tx, filePath string) ([]string, error) 
 
 	symBucket := tx.Bucket(BucketSymbols)
 	for i, id := range matchingIDs {
-		if err := symBucket.Delete([]byte(id)); err != nil {
+		if err := deleteCounted(symBucket, []byte(id)); err != nil {
 			return nil, err
 		}
 		if err := byFile.Delete(byFileKeys[i]); err != nil {
 			return nil, err
 		}
 	}
-	if err := tx.Bucket(BucketFileIndex).Delete([]byte(filePath)); err != nil {
+	if err := deleteCounted(tx.Bucket(BucketFileIndex), []byte(filePath)); err != nil {
 		return nil, err
 	}
 	return matchingIDs, nil
@@ -914,12 +914,12 @@ func (s *CodeStore) Clear() error {
 	// Clear BBolt buckets
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		for _, bucket := range [][]byte{BucketSymbols, BucketReferences, BucketFileIndex, BucketRefIndex, BucketSymbolsByFile, BucketReferencesByFile} {
-			b := tx.Bucket(bucket)
-			c := b.Cursor()
-			for k, _ := c.First(); k != nil; k, _ = c.Next() {
-				if err := b.Delete(k); err != nil {
-					return err
-				}
+			// Recreate each bucket atomically, resetting its sequence too.
+			if err := tx.DeleteBucket(bucket); err != nil {
+				return err
+			}
+			if _, err := tx.CreateBucket(bucket); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -976,15 +976,15 @@ func (s *CodeStore) Stats() (*code.IndexStats, error) {
 	err := s.db.View(func(tx *bolt.Tx) error {
 		// Count symbols
 		b := tx.Bucket(BucketSymbols)
-		stats.Symbols = b.Stats().KeyN
+		stats.Symbols = int(b.Sequence())
 
 		// Count references
 		b = tx.Bucket(BucketReferences)
-		stats.References = b.Stats().KeyN
+		stats.References = int(b.Sequence())
 
 		// Count files
 		b = tx.Bucket(BucketFileIndex)
-		stats.Files = b.Stats().KeyN
+		stats.Files = int(b.Sequence())
 
 		return nil
 	})
@@ -1193,4 +1193,31 @@ func (s *CodeStore) ListAllReferences(limit int) ([]*code.Reference, error) {
 	}
 
 	return refs, nil
+}
+
+// The three primary code buckets reserve their Bolt sequence for cardinality.
+// Updates share the record transaction, including rollbacks and replacements.
+func putCounted(b *bolt.Bucket, key, value []byte) error {
+	fresh := b.Get(key) == nil
+	if err := b.Put(key, value); err != nil {
+		return err
+	}
+	if fresh {
+		_, err := b.NextSequence()
+		return err
+	}
+	return nil
+}
+
+func deleteCounted(b *bolt.Bucket, key []byte) error {
+	if b.Get(key) == nil {
+		return nil
+	}
+	if b.Sequence() == 0 {
+		return fmt.Errorf("code bucket count underflow")
+	}
+	if err := b.Delete(key); err != nil {
+		return err
+	}
+	return b.SetSequence(b.Sequence() - 1)
 }

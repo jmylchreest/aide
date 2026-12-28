@@ -20,7 +20,7 @@ var SchemaVersion uint64 = 2
 
 // CodeSchemaVersion is the current schema version for the code store.
 // Increment this when adding new migrations to the codeMigrations slice.
-var CodeSchemaVersion uint64 = 3
+var CodeSchemaVersion uint64 = 4
 
 // FindingsSchemaVersion is the current schema version for the findings store.
 // Increment this when adding new migrations to the findingsMigrations slice.
@@ -48,6 +48,7 @@ var codeMigrations = []migration{
 	{version: 1, description: "baseline code schema stamp", migrate: func(tx *bolt.Tx) error { return nil }},
 	{version: 2, description: "backfill BucketSymbolsByFile / BucketReferencesByFile and convert BucketRefIndex to composite keys", migrate: migrateCodeV2},
 	{version: 3, description: "clear stored file mtimes so the grammar packs' new import queries are re-extracted", migrate: migrateCodeV3},
+	{version: 4, description: "initialize transactional code bucket counts", migrate: migrateCodeV4},
 }
 
 // migrateCodeV3 zeroes the recorded ModTime on every indexed file so the next
@@ -450,3 +451,20 @@ func MappingHash(m mapping.IndexMapping) string {
 // 	}
 // 	return nil
 // }},
+
+// migrateCodeV4 visits existing primary buckets once. Subsequent opens only
+// need the sequences in their headers to check search drift and report stats.
+func migrateCodeV4(tx *bolt.Tx) error {
+	for _, key := range [][]byte{BucketSymbols, BucketReferences, BucketFileIndex} {
+		if b := tx.Bucket(key); b != nil {
+			var count uint64
+			if err := b.ForEach(func(_, _ []byte) error { count++; return nil }); err != nil {
+				return err
+			}
+			if err := b.SetSequence(count); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
