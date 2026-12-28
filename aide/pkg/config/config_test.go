@@ -35,6 +35,7 @@ func TestEnvToKey(t *testing.T) {
 		{"AIDE_CODE_WATCH_DELAY", "code.watch_delay"},
 		{"AIDE_CODE_STORE_DISABLE", "code.store_disable"},
 		{"AIDE_CODE_STORE_SYNC", "code.store_sync"},
+		{"AIDE_CODE_EXPERIMENTAL_COMPACT_REFS", "code.experimental_compact_refs"},
 		{"AIDE_DIAGNOSTICS_AUTO_ARM", "diagnostics.auto_arm"},
 		{"AIDE_DIAGNOSTICS_ADDR", "diagnostics.addr"},
 		{"AIDE_GRAMMAR_URL", "grammar.url"},

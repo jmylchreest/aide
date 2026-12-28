@@ -353,14 +353,14 @@ func (s *MCPServer) initMCPCodeStore(dbPath string, cfg *mcpConfig, grpcServer *
 		mcpLog.Printf("checkout: %v", err)
 		return nil, nil
 	}
-	indexPath, searchPath := filepath.Join(dir, "code", "index.db"), filepath.Join(dir, "code", "search.bleve")
+	location := store.CheckoutCode(dir)
 	openCodeStore := func() (*store.CodeStore, error) {
 		codeStart := time.Now()
-		cs, err := store.NewCodeStore(indexPath, searchPath)
+		cs, err := location.Open()
 		if err != nil {
 			return nil, err
 		}
-		mcpLog.Printf("code index opened in %v: %s", time.Since(codeStart), indexPath)
+		mcpLog.Printf("code index opened in %v: %s", time.Since(codeStart), location.Index)
 		return cs, nil
 	}
 

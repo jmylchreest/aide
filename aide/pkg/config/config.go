@@ -208,6 +208,8 @@ type CodeConfig struct {
 	// StoreSync makes code-store opening synchronous (default false =
 	// lazy-init in the background). AIDE_CODE_STORE_SYNC=1.
 	StoreSync bool `koanf:"store_sync"`
+	// ExperimentalCompactRefs selects a separate checkout code database and search index.
+	ExperimentalCompactRefs bool `koanf:"experimental_compact_refs"`
 	// RespectGitignore layers the repository's own ignore rules (.gitignore
 	// files plus .git/info/exclude) into the aideignore matcher, between the
 	// built-in defaults and .aideignore. Without it the analysers scan paths

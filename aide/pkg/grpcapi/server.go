@@ -2747,15 +2747,15 @@ func getStoreSizes(dbPath string, checkouts ...*checkout.Info) []*StatusStore {
 	if len(checkouts) > 0 && checkouts[0] != nil {
 		baseDir = store.CheckoutDir(dbPath, *checkouts[0])
 	}
-	codeDir := filepath.Join(baseDir, "code")
+	codeLocation := store.CheckoutCode(baseDir)
 	findingsDir := filepath.Join(baseDir, "findings")
 	surveyDir := filepath.Join(baseDir, "survey")
 
 	entries := []struct{ name, path string }{
 		{"memory.db", dbPath},
 		{"memory.bleve", store.GetSearchPath(dbPath)},
-		{"code.db", filepath.Join(codeDir, "index.db")},
-		{"code.bleve", filepath.Join(codeDir, "search.bleve")},
+		{"code.db", codeLocation.Index},
+		{"code.bleve", codeLocation.Search},
 		{"findings.db", filepath.Join(findingsDir, "findings.db")},
 		{"findings.bleve", findingsSearchPath(findingsDir)},
 		{"survey.db", filepath.Join(surveyDir, "survey.db")},

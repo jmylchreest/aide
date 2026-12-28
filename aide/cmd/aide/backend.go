@@ -173,9 +173,9 @@ func (b *Backend) RetentionSweep() map[string]int {
 
 // openCodeStore opens the code store for direct access.
 func (b *Backend) openCodeStore() (store.CodeIndexStore, error) {
-	indexPath, searchPath, err := getCodeStorePaths(b.dbPath)
+	location, err := getCodeLocation(b.dbPath)
 	if err != nil {
 		return nil, err
 	}
-	return store.NewCodeStore(indexPath, searchPath)
+	return location.Open()
 }

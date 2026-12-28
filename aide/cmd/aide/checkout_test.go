@@ -55,11 +55,11 @@ func TestStaleLaunchCheckoutRejectsAncestor(t *testing.T) {
 
 func testCodeStorePaths(t *testing.T, dbPath string) (string, string) {
 	t.Helper()
-	a, b, err := getCodeStorePaths(dbPath)
+	location, err := getCodeLocation(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return a, b
+	return location.Index, location.Search
 }
 func testSurveyStorePath(t *testing.T, dbPath string) string {
 	t.Helper()

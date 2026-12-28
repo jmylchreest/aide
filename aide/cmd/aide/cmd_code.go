@@ -114,13 +114,12 @@ Examples:
   aide code clear                     # Clear all indexed data`)
 }
 
-// getCodeStorePaths returns the paths for code index database and search index.
-func getCodeStorePaths(dbPath string) (string, string, error) {
+func getCodeLocation(dbPath string) (store.CodeLocation, error) {
 	dir, err := analysisDir(dbPath, store.CheckoutRoot(dbPath))
 	if err != nil {
-		return "", "", err
+		return store.CodeLocation{}, err
 	}
-	return filepath.Join(dir, "code", "index.db"), filepath.Join(dir, "code", "search.bleve"), nil
+	return store.CheckoutCode(dir), nil
 }
 
 func cmdCodeIndex(dbPath string, args []string) error {
@@ -463,11 +462,11 @@ type Indexer struct {
 // NewIndexer creates a new indexer by opening a new code store.
 // Prefer NewIndexerFromStore when a code store is already open.
 func NewIndexer(dbPath string) (*Indexer, error) {
-	indexPath, searchPath, err := getCodeStorePaths(dbPath)
+	location, err := getCodeLocation(dbPath)
 	if err != nil {
 		return nil, err
 	}
-	codeStore, err := store.NewCodeStore(indexPath, searchPath)
+	codeStore, err := location.Open()
 	if err != nil {
 		return nil, err
 	}

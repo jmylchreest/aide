@@ -2,7 +2,7 @@ package store
 
 import (
 	"bytes"
-	"encoding/json"
+	"fmt"
 
 	"github.com/jmylchreest/aide/aide/pkg/code"
 	bolt "go.etcd.io/bbolt"
@@ -42,9 +42,13 @@ func (s *CodeStore) ModuleReferences(path string) ([]ModuleReference, error) {
 		for k, v := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = c.Next() {
 			name, imp, tagged := fileReferenceName(v)
 			if !tagged {
-				data := tx.Bucket(BucketReferences).Get(k[len(prefix):])
+				id := k[len(prefix):]
+				data := tx.Bucket(BucketReferences).Get(id)
 				var r code.Reference
-				if json.Unmarshal(data, &r) != nil {
+				if err := decodeReference(string(id), data, &r); err != nil {
+					if s.compactRefs {
+						return fmt.Errorf("read compact store reference %q: %w", id, err)
+					}
 					continue
 				}
 				name, imp = r.SymbolName, r.Kind == "import"
