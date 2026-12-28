@@ -286,7 +286,7 @@ func (a *modulesSource) ListSourceFiles() ([]survey.ModuleFile, error) {
 		// artifacts the index swept up) has nothing to cluster by — it can
 		// only inflate the singleton count and drag on the run.
 		if len(fi.SymbolIDs) == 0 {
-			refs, rerr := a.store.GetFileReferences(fi.Path)
+			refs, rerr := a.FileReferences(fi.Path)
 			if rerr != nil || len(refs) == 0 {
 				continue
 			}
@@ -297,6 +297,22 @@ func (a *modulesSource) ListSourceFiles() ([]survey.ModuleFile, error) {
 }
 
 func (a *modulesSource) FileReferences(filePath string) ([]survey.ReferenceHit, error) {
+	if local, ok := a.store.(interface {
+		ModuleReferences(string) ([]store.ModuleReference, error)
+	}); ok {
+		refs, err := local.ModuleReferences(filePath)
+		if err != nil {
+			return nil, err
+		}
+		hits := make([]survey.ReferenceHit, len(refs))
+		for i, ref := range refs {
+			hits[i].Symbol = ref.Name
+			if ref.Import {
+				hits[i].Kind = "import"
+			}
+		}
+		return hits, nil
+	}
 	return fileReferenceHits(a.store, filePath)
 }
 

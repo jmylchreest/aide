@@ -36,7 +36,7 @@ var (
 	// of ForEach-scanning the full BucketSymbols.
 	BucketSymbolsByFile = []byte("symbols_by_file")
 	// BucketReferencesByFile is keyed by composeFileKey(filePath, refID) with
-	// the reference's SymbolName as the value, so ClearFileReferences can find
+	// the name and import flag as the value, so ClearFileReferences can find
 	// every per-file ref in O(per-file) and resolve its reverse-index entry
 	// without re-fetching the reference body.
 	BucketReferencesByFile = []byte("references_by_file")
@@ -566,7 +566,7 @@ func (s *CodeStore) SearchSymbols(query string, opts code.SearchOptions) ([]*Cod
 // an existing tx:
 //
 //   - BucketReferencesByFile (keyed by `<filePath>\x00<refID>`, value =
-//     symbolName) lets ClearFileReferences enumerate per-file refs and
+//     tagged symbol name) lets ClearFileReferences enumerate per-file refs and
 //     resolve their reverse-index entries in O(per-file) without touching
 //     the main reference bucket.
 //   - BucketRefIndex (keyed by `<symbolName>\x00<refID>`) is the reverse
@@ -589,7 +589,7 @@ func (s *CodeStore) addReferenceTx(tx *bolt.Tx, ref *code.Reference) error {
 	if err := putCounted(b, []byte(ref.ID), data); err != nil {
 		return err
 	}
-	if err := tx.Bucket(BucketReferencesByFile).Put(composeFileKey(ref.FilePath, ref.ID), []byte(ref.SymbolName)); err != nil {
+	if err := tx.Bucket(BucketReferencesByFile).Put(composeFileKey(ref.FilePath, ref.ID), encodeFileReference(ref)); err != nil {
 		return err
 	}
 	return tx.Bucket(BucketRefIndex).Put(composeNameRefKey(ref.SymbolName, ref.ID), nil)
@@ -726,7 +726,8 @@ func (s *CodeStore) clearFileReferencesTx(tx *bolt.Tx, filePath string) error {
 		refID := string(k[len(prefix):])
 		refIDs = append(refIDs, refID)
 		byFileKeys = append(byFileKeys, append([]byte(nil), k...))
-		refIdxKeys = append(refIdxKeys, composeNameRefKey(string(v), refID))
+		name, _, _ := fileReferenceName(v)
+		refIdxKeys = append(refIdxKeys, composeNameRefKey(name, refID))
 	}
 
 	for i, refID := range refIDs {
