@@ -347,11 +347,6 @@ export function generateHooksJson(hookPrefix: string): CodexHooksJson {
               command: `${hookPrefix} comment-checker`,
               timeout: 3,
             },
-            {
-              type: "command",
-              command: `${hookPrefix} context-pruning`,
-              timeout: 3,
-            },
           ],
         },
       ],

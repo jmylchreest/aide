@@ -169,5 +169,3 @@ export function fetchTodosFromAide(binary: string, cwd: string): TodoItem[] {
     return [];
   }
 }
-
-debug(SOURCE, "Todo checker core loaded");

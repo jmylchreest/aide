@@ -102,6 +102,11 @@ export async function readStdin(): Promise<string> {
  * Returns the normalized JSON string (or the original if no changes needed).
  */
 export function normalizeHookInput(raw: string): string {
+  return prepareHookInput(raw).input;
+}
+
+/** Extract routing information during normalization, even for large tool results. */
+export function prepareHookInput(raw: string): { input: string; toolName?: string } {
   try {
     const data = JSON.parse(raw) as Record<string, unknown>;
 
@@ -130,9 +135,12 @@ export function normalizeHookInput(raw: string): string {
       }
     }
 
-    return changed ? JSON.stringify(data) : raw;
+    return {
+      input: changed ? JSON.stringify(data) : raw,
+      toolName: typeof data.tool_name === "string" ? data.tool_name : undefined,
+    };
   } catch {
-    return raw;
+    return { input: raw };
   }
 }
 
