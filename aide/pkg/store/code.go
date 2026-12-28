@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -210,6 +211,14 @@ func buildCodeIndexMapping() (mapping.IndexMapping, error) {
 	fileField.Analyzer = keyword.Name
 	symbolMapping.AddFieldMappingsAt("file", fileField)
 
+	definition := bleve.NewTextFieldMapping()
+	definition.Analyzer = keyword.Name
+	definition.Store = false
+	definition.IncludeInAll = false
+	definition.IncludeTermVectors = false
+	definition.DocValues = false
+	symbolMapping.AddFieldMappingsAt("definition", definition)
+
 	indexMapping.AddDocumentMapping("symbol", symbolMapping)
 	indexMapping.DefaultMapping = symbolMapping
 
@@ -384,7 +393,7 @@ func nameRefKeyPrefix(symbolName string) []byte {
 // per-record AddSymbol and the bulk IndexFileBatch path so search indexing
 // stays consistent across both.
 func buildSymbolBleveDoc(sym *code.Symbol) map[string]interface{} {
-	return map[string]interface{}{
+	doc := map[string]interface{}{
 		"name":      sym.Name,
 		"name_edge": sym.Name,
 		"signature": sym.Signature,
@@ -393,6 +402,16 @@ func buildSymbolBleveDoc(sym *code.Symbol) map[string]interface{} {
 		"lang":      sym.Language,
 		"file":      sym.FilePath,
 	}
+	if hasDefinitionBody(sym) {
+		doc["definition"] = strings.ToLower(sym.Name)
+	}
+	return doc
+}
+
+// A body or a multiline type span distinguishes likely definitions from
+// single-line type mentions emitted by some grammars.
+func hasDefinitionBody(sym *code.Symbol) bool {
+	return sym.BodyStartLine > 0 || (sym.EndLine > sym.StartLine && (sym.Kind == code.KindClass || sym.Kind == code.KindType || sym.Kind == code.KindInterface))
 }
 
 // addSymbolTx writes a symbol to BucketSymbols and records its file-keyed
@@ -521,12 +540,33 @@ func (s *CodeStore) SearchSymbols(query string, opts code.SearchOptions) ([]*Cod
 	docQuery := bleve.NewMatchQuery(query)
 	docQuery.SetField("doc")
 
-	// Combine with OR (any match)
-	q := bleve.NewDisjunctionQuery(prefixQuery, wildcardQuery, sigQuery, docQuery)
-
-	// Create search request
+	// Boost exact definitions before selecting candidates. The caller may
+	// wrap a literal in stars for substring search.
+	names := bleve.NewDisjunctionQuery(prefixQuery, wildcardQuery, sigQuery, docQuery)
+	if literal := strings.Trim(lowerQuery, "*"); literal != "" {
+		definition := bleve.NewTermQuery(literal)
+		definition.SetField("definition")
+		definition.SetBoost(8)
+		names.AddQuery(definition)
+	}
+	q := bleve.NewConjunctionQuery(names)
+	if opts.Kind != "" {
+		kind := bleve.NewTermQuery(opts.Kind)
+		kind.SetField("kind")
+		q.AddQuery(kind)
+	}
+	if opts.Language != "" {
+		lang := bleve.NewTermQuery(opts.Language)
+		lang.SetField("lang")
+		q.AddQuery(lang)
+	}
+	if opts.FilePath != "" {
+		file := bleve.NewRegexpQuery(".*" + regexp.QuoteMeta(opts.FilePath) + ".*")
+		file.SetField("file")
+		q.AddQuery(file)
+	}
 	searchReq := bleve.NewSearchRequest(q)
-	searchReq.Size = limit * 2 // Request more since we filter after
+	searchReq.Size = limit
 
 	// Execute search
 	searchResult, err := s.search.Search(searchReq)
