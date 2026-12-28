@@ -42,7 +42,7 @@ function install(home, profile, version) {
     );
   const manifest = JSON.parse(fs.readFileSync(path));
   const allowed = new Set(
-    "session-start usage-catchup subagent-tracker pre-compact post-compact skill-injector tool-tracker write-guard pre-tool-enforcer context-guard search-enrichment tool-observe hud-updater comment-checker context-pruning persistence session-summary agent-cleanup session-end".split(
+    "session-start usage-catchup subagent-tracker pre-compact post-compact skill-injector tool-tracker write-guard pre-tool-enforcer context-guard search-enrichment tool-observe post-tool-tracker hud-updater comment-checker context-pruning persistence session-summary agent-cleanup session-end".split(
       " ",
     ),
   );

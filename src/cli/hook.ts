@@ -35,7 +35,7 @@ const HOOK_MAP: Record<string, string> = {
   "pre-tool-enforcer": "pre-tool-enforcer.ts",
   "context-guard": "context-guard.ts",
   "search-enrichment": "search-enrichment.ts",
-  "hud-updater": "hud-updater.ts",
+  "post-tool-tracker": "post-tool-tracker.ts",
   "tool-observe": "tool-observe.ts",
   "comment-checker": "comment-checker.ts",
   "context-pruning": "context-pruning.ts",
@@ -92,6 +92,8 @@ export async function dispatchHook(
     return;
   }
 
+  // Existing Codex installations may still invoke the old command.
+  if (hookName === "hud-updater") hookName = "post-tool-tracker";
   const started = performance.now();
   try {
     await dispatchCodexHook(hookName);

@@ -2,7 +2,7 @@
 /**
  * Tool Tracker Hook (PreToolUse)
  *
- * Tracks the currently running tool per agent for HUD display.
+ * Tracks the currently running tool for swarm status.
  * Sets currentTool in aide-memory before tool execution.
  */
 
@@ -12,7 +12,7 @@ import {
   installHookSafetyNet,
   findAideBinary,
 } from "../lib/hook-utils.js";
-import { trackToolUse, formatToolDescription } from "../core/tool-tracking.js";
+import { trackToolUse } from "../core/tool-tracking.js";
 import { debug } from "../lib/logger.js";
 
 const SOURCE = "tool-tracker";

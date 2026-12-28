@@ -17,7 +17,7 @@ describe("Codex hook routing", () => {
       "tool-tracker",
       "pre-tool-enforcer",
       "tool-observe",
-      "hud-updater",
+      "post-tool-tracker",
     ]);
   });
 
@@ -56,7 +56,7 @@ describe("host hook execution policy", () => {
       for (const name of [
         "tool-tracker",
         "tool-observe",
-        "hud-updater",
+        "post-tool-tracker",
         "usage-catchup",
         "session-summary",
       ]) {

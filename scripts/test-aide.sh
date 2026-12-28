@@ -10,8 +10,7 @@
 #   keyword  - Keyword detection (autopilot, swarm)
 #   memory   - aide storage/retrieval
 #   swarm    - Swarm mode activation and worktree creation
-#   hud      - Statusbar/HUD updates
-#   config   - Config hot-reload detection
+#   config   - Hook configuration tests
 #   hooks    - Run vitest hook tests
 
 set -euo pipefail
@@ -108,14 +107,6 @@ setup() {
   "debug": false,
   "skills": { "autoDiscover": true, "cacheSeconds": 60 },
   "modes": { "autopilot": { "enabled": true }, "swarm": { "enabled": true, "maxAgents": 5 } }
-}
-EOF
-
-    cat > "$TEST_DIR/.aide/config/hud.json" << 'EOF'
-{
-  "enabled": true,
-  "elements": ["mode", "model", "duration", "tools", "agents", "tasks"],
-  "format": "minimal"
 }
 EOF
 
@@ -351,78 +342,16 @@ test_memory_system() {
 }
 
 # ============================================================================
-# TEST: Config Hot-Reload
+# TEST: Hook Configuration
 # ============================================================================
-test_config_reload() {
-    section "Config Hot-Reload Detection"
-
-    local hook="$PROJECT_ROOT/dist/hooks/hud-updater.js"
-    if [[ ! -f "$hook" ]]; then
-        skip "hud-updater.js not built"
-        return
-    fi
-
-    # Initial config
-    cat > "$TEST_DIR/.aide/config/hud.json" << 'EOF'
-{
-  "enabled": true,
-  "elements": ["mode", "model"],
-  "format": "minimal"
-}
-EOF
-
-    # Trigger hook to read initial config
-    timer_start "config-initial"
-    echo '{"event":"PostToolUse","sessionId":"test","cwd":"'"$TEST_DIR"'","toolName":"Read"}' | node "$hook" 2>/dev/null
-    timer_end "config-initial"
-
-    local hud1=$(cat "$TEST_DIR/.aide/state/hud.txt" 2>/dev/null || echo "")
-
-    # Modify config
-    cat > "$TEST_DIR/.aide/config/hud.json" << 'EOF'
-{
-  "enabled": true,
-  "elements": ["mode", "model", "duration", "tools"],
-  "format": "full"
-}
-EOF
-
-    # Trigger hook again - should pick up new config
-    timer_start "config-reload"
-    echo '{"event":"PostToolUse","sessionId":"test","cwd":"'"$TEST_DIR"'","toolName":"Read"}' | node "$hook" 2>/dev/null
-    timer_end "config-reload"
-
-    local hud2=$(cat "$TEST_DIR/.aide/state/hud.txt" 2>/dev/null || echo "")
-
-    if [[ "$hud1" != "$hud2" ]]; then
-        pass "config change detected on next hook execution"
-        if [[ "$DEBUG" != "0" ]]; then
-            echo "  ${BLUE}Before: $hud1${NC}"
-            echo "  ${BLUE}After:  $hud2${NC}"
-        fi
+test_hook_config() {
+    section "Hook Configuration"
+    if (cd "$PROJECT_ROOT" && npx vitest run src/test/hook-policy.test.ts src/test/codex-integration.test.ts); then
+        pass "hook configuration tests passed"
     else
-        fail "config change not reflected" "HUD output unchanged"
-    fi
-
-    # Test disabled HUD
-    cat > "$TEST_DIR/.aide/config/hud.json" << 'EOF'
-{
-  "enabled": false
-}
-EOF
-
-    timer_start "config-disabled"
-    echo '{"event":"PostToolUse","sessionId":"test","cwd":"'"$TEST_DIR"'","toolName":"Read"}' | node "$hook" 2>/dev/null
-    timer_end "config-disabled"
-
-    local hud3=$(cat "$TEST_DIR/.aide/state/hud.txt" 2>/dev/null || echo "")
-    if [[ -z "$hud3" ]]; then
-        pass "disabled HUD produces empty output"
-    else
-        fail "disabled HUD still produces output" "$hud3"
+        fail "hook configuration tests failed"
     fi
 }
-
 
 # ============================================================================
 # TEST: Run Vitest Hook Tests
@@ -491,7 +420,7 @@ main() {
         all)
             test_keyword_detection
             test_memory_system
-            test_config_reload
+            test_hook_config
             test_vitest_hooks
             test_go_memory
             ;;
@@ -502,7 +431,7 @@ main() {
             test_memory_system
             ;;
         config)
-            test_config_reload
+            test_hook_config
             ;;
         hooks)
             test_vitest_hooks
@@ -512,7 +441,7 @@ main() {
             ;;
         *)
             echo "Unknown test: $test_filter"
-            echo "Available: all, keyword, memory, hud, config, swarm, hooks, go"
+            echo "Available: all, keyword, memory, config, swarm, hooks, go"
             exit 1
             ;;
     esac

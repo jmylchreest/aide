@@ -417,6 +417,23 @@ describe("Codex config generator", () => {
     expect(status.hooks).toBe(true);
   });
 
+  it("migrates the legacy tracker in place without duplicating observations", async () => {
+    const { installCodex, getCodexHooksJsonPath } = await import("../cli/codex-config.js");
+    installCodex("user");
+    const path = getCodexHooksJsonPath("user");
+    const before = readJson(path);
+    const entries = before.hooks.PostToolUse[0].hooks;
+    const tracker = entries.find((h: { command: string }) => h.command.endsWith(" post-tool-tracker"));
+    tracker.timeout = 24;
+    entries.push({ type: "command", command: "echo aide-plugin hook hud-updater" });
+    const expected = JSON.stringify(before);
+    tracker.command = tracker.command.replace("post-tool-tracker", "hud-updater");
+    writeFileSync(path, JSON.stringify(before));
+    expect(installCodex("user").hooksWritten).toBe(true);
+    expect(readJson(path)).toEqual(JSON.parse(expected));
+    expect(installCodex("user").hooksWritten).toBe(false);
+  });
+
   it("upgrades existing observation hooks to async while preserving control hooks and user commands", async () => {
     const { installCodex, getCodexHooksJsonPath } = await import("../cli/codex-config.js");
     installCodex("user");
