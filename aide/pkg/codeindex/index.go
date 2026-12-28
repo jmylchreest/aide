@@ -170,11 +170,7 @@ func prepareFile(cs store.CodeIndexStore, parser *code.Parser, abs, rel string, 
 			return preparedFile{batch: &candidate, seeded: true}, nil
 		}
 	}
-	f.Symbols, err = parser.ParseContent(data, lang, rel)
-	if err != nil {
-		return preparedFile{}, err
-	}
-	f.References, err = parser.ParseContentReferences(data, lang, rel)
+	f.Symbols, f.References, err = parser.ParseForIndex(data, lang, rel)
 	if err != nil {
 		return preparedFile{}, err
 	}
