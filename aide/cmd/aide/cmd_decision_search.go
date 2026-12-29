@@ -239,9 +239,7 @@ func formatDecisionDetails(detail effectiveContext, topic string) string {
 		if e.Status != "included" {
 			continue
 		}
-		// Project rules already render supersession in projectDecisionText.
-		extraSupersedes := e.ScopeTier < 4 && len(e.Supersedes) > 0
-		if !extraSupersedes && e.CreatedAt == "" && e.DecidedBy == "" && e.Details == "" && len(e.References) == 0 {
+		if e.CreatedAt == "" && e.DecidedBy == "" && e.Details == "" && len(e.References) == 0 {
 			continue
 		}
 		fmt.Fprintf(&out, "\n## %s", e.SourceID)
@@ -252,9 +250,6 @@ func formatDecisionDetails(detail effectiveContext, topic string) string {
 			fmt.Fprintf(&out, " (%s)", e.CreatedAt)
 		}
 		out.WriteString("\n")
-		if extraSupersedes {
-			fmt.Fprintln(&out, supersedesText(e.Supersedes))
-		}
 		if e.Details != "" {
 			fmt.Fprintln(&out, e.Details)
 		}

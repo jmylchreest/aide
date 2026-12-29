@@ -117,6 +117,62 @@ func TestBriefSessionCLI(t *testing.T) {
 	check(false, "context", "--full")
 }
 
+func TestBriefPersonalSupersession(t *testing.T) {
+	db, root := newConfigProject(t)
+	t.Chdir(root)
+	t.Setenv("AIDE_CONTEXT_INJECTION_ENABLED", "true")
+	if err := os.MkdirAll(filepath.Dir(config.GlobalFilePath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.GlobalFilePath(), []byte(`{"loom":{"enabled":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loadBlueprintConfig(t, root)
+	const rules = `{
+		"schema_version": 3, "name": "rendering", "version": "1.0.0",
+		"display_name": "Rendering", "description": "Rendering preferences",
+		"default_layer": "personal",
+		"decisions": [
+			{"topic":"web-rendering","decision":"Render on the server.","rationale":"Fast first load."},
+			{"topic":"admin-rendering","decision":"Render on the client.","rationale":"Interactive dashboard.",
+			 "applicability":{"kind":"context","any_of":[{"paths":["apps/admin/**"]}]},"supersedes":["web-rendering"]}
+		]
+	}`
+	if err := os.WriteFile("rules.json", []byte(rules), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdBlueprint(db, []string{"import", "--personal-store=personal", "rules.json"}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(text string) {
+		t.Helper()
+		if !strings.Contains(text, "apps/admin/**") || strings.Count(text, "Supersedes within applicability: web-rendering.") != 1 {
+			t.Errorf("expected one scoped exception in %q", text)
+		}
+	}
+	for _, args := range [][]string{{"context", "--brief"}, {"context", "--brief", "--decisions-only"}} {
+		out := captureStdout(t, func() {
+			if err := cmdSession(db, args); err != nil {
+				t.Error(err)
+			}
+		})
+		var got SessionInitResult
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatal(err)
+		}
+		exception := decisionByTopic(got.Decisions, "admin-rendering")
+		if !got.Brief || exception == nil || decisionByTopic(got.Decisions, "web-rendering") == nil {
+			t.Fatalf("expected both personal rules in %v: %s", args, out)
+		}
+		check(exception.Assessment)
+	}
+	check(captureStdout(t, func() {
+		if err := cmdDecision(db, []string{"get", "admin-rendering", "--effective"}); err != nil {
+			t.Error(err)
+		}
+	}))
+}
+
 func TestSessionCodebaseMapSetting(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
