@@ -21,6 +21,7 @@ import {
 } from "fs";
 import { delimiter, join } from "path";
 import { tmpdir } from "os";
+import * as TOML from "smol-toml";
 
 vi.mock("fs", () => isolatedTmpFs());
 
@@ -451,7 +452,12 @@ describe("Codex config generator", () => {
       const prefix = "bunx --bun --package @jmylchreest/aide-plugin@0.4.4 aide-plugin hook ";
       const expected = prefix + "pre-compact";
       expect(hook.command).toBe(expected);
-      expect(readFileSync(configPath, "utf8")).toContain('command = "bunx"');
+      expect(TOML.parse(readFileSync(configPath, "utf8"))).toMatchObject({
+        mcp_servers: { aide: {
+          command: "bunx",
+          args: ["--bun", "--package", "@jmylchreest/aide-plugin@0.4.4", "aide-plugin", "mcp"],
+        } },
+      });
 
       hook.command = "aide-plugin hook pre-compact";
       hook.timeout = 77;
@@ -469,6 +475,53 @@ describe("Codex config generator", () => {
       expect(installCodex("user")).toMatchObject({ hooksWritten: false, configWritten: false });
     } finally {
       process.env.PATH = path;
+    }
+  });
+
+  it.each([{ flags: ["-y"] }, { flags: [] }])("updates bare MCP launcher flags $flags and later managed pins without losing server settings", async ({ flags }) => {
+    const { installCodex, getCodexConfigTomlPath } = await import("../cli/codex-config.js");
+    const path = getCodexConfigTomlPath("user");
+    mkdirSync(join(tempHome, ".codex"));
+    const extra = ["--project-root", "my project"];
+    const server = {
+      command: "bunx",
+      args: [...flags, "@jmylchreest/aide-plugin", "mcp", ...extra],
+      env: { AIDE_CODE_WATCH: "0" },
+      startup_timeout_sec: 45,
+      enabled: false,
+    };
+    writeFileSync(path, TOML.stringify({ mcp_servers: { aide: server } }));
+    for (const version of ["0.4.4", "0.4.5"]) {
+      installerVersion = version;
+      expect(installCodex("user")).toMatchObject({ configWritten: true, mcpRepaired: true });
+      expect(TOML.parse(readFileSync(path, "utf8"))).toMatchObject({
+        mcp_servers: { aide: {
+          ...server,
+          args: ["--bun", "--package", `@jmylchreest/aide-plugin@${version}`, "aide-plugin", "mcp", ...extra],
+        } },
+      });
+      expect(installCodex("user")).toMatchObject({ configWritten: false, mcpRepaired: false });
+    }
+  });
+
+  it("leaves custom MCP launchers and direct package pins alone", async () => {
+    const { installCodex, getCodexConfigTomlPath } = await import("../cli/codex-config.js");
+    const path = getCodexConfigTomlPath("user");
+    mkdirSync(join(tempHome, ".codex"));
+    for (const args of [
+      ["-y", "@jmylchreest/aide-plugin@0.4.3", "mcp"],
+      ["-y", "@jmylchreest/aide-plugin@latest", "mcp"],
+      ["--bun", "--package", "@jmylchreest/aide-plugin@0.4.3", "my-wrapper", "mcp"],
+      ["--bun", "--package", "@other/aide-plugin@0.4.3", "aide-plugin", "mcp"],
+      ["@jmylchreest/aide-plugin", "other", "mcp"],
+    ]) {
+      const config = TOML.stringify({
+        features: { hooks: true },
+        mcp_servers: { aide: { command: "bunx", args } },
+      });
+      writeFileSync(path, config);
+      expect(installCodex("user")).toMatchObject({ configWritten: false, mcpRepaired: false });
+      expect(readFileSync(path, "utf8")).toBe(config);
     }
   });
 

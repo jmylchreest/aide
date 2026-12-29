@@ -35,17 +35,38 @@ import {
 const MCP_SERVER_NAME = "aide";
 const AIDE_PLUGIN_BIN_NAME = "aide-plugin";
 
-// A bare bunx cache can outlive the installer and lack newly registered hooks.
+// A bare bunx cache can outlive the installer and lack new hooks or MCP tools.
 // The explicit package-and-binary form identifies pins we own on the next
 // upgrade. Keep users' direct @version commands pinned to their chosen version.
 const MANAGED_HOOK = /^bunx --bun --package @jmylchreest\/aide-plugin@\d+\.\d+\.\d+ aide-plugin hook /;
 const BARE_HOOK = /^bunx (?:-y )?@jmylchreest\/aide-plugin hook /;
 
-function managedHookPrefix(): string | undefined {
+function managedPackageLauncher() {
   const version = getRunningPluginVersion();
   if (version && /^\d+\.\d+\.\d+$/.test(version)) {
-    return `bunx --bun --package @jmylchreest/aide-plugin@${version} aide-plugin hook`;
+    const args = ["--bun", "--package", `@jmylchreest/aide-plugin@${version}`, AIDE_PLUGIN_BIN_NAME];
+    return { hookPrefix: `bunx ${args.join(" ")} hook`, mcpArgs: [...args, "mcp"] };
   }
+}
+
+// Match argv boundaries exactly. Arguments following "mcp" belong to the user.
+function refreshPackageMcp(server: Record<string, unknown>, next: string[]): boolean {
+  const args = server.args;
+  if (server.command !== "bunx" || !Array.isArray(args)) return false;
+  const offset = args[0] === "-y" ? 1 : 0;
+  if (args[offset] === "@jmylchreest/aide-plugin" && args[offset + 1] === "mcp") {
+    server.args = [...next, ...args.slice(offset + 2)];
+    return true;
+  }
+  if (
+    args[0] === "--bun" && args[1] === "--package" &&
+    typeof args[2] === "string" && /^@jmylchreest\/aide-plugin@\d+\.\d+\.\d+$/.test(args[2]) &&
+    args[3] === AIDE_PLUGIN_BIN_NAME && args[4] === "mcp" && args[2] !== next[2]
+  ) {
+    args[2] = next[2];
+    return true;
+  }
+  return false;
 }
 
 /** Runnability check for a hooks.json command string (space-separated). */
@@ -60,17 +81,11 @@ function isHookCommandRunnable(command: string): boolean {
  * Use bunx for package-runner shims and the executable for global installs.
  * Otherwise fall back to `bun <path-to-cli>` for local dev.
  */
-function resolvePluginCommand(packagePrefix?: string): { bin: string; hookPrefix: string; mcpCommand: string; mcpArgs: string[]; wrapperEnv?: Record<string, string> } {
+function resolvePluginCommand(launcher: ReturnType<typeof managedPackageLauncher>): { bin: string; hookPrefix: string; mcpCommand: string; mcpArgs: string[]; wrapperEnv?: Record<string, string> } {
   try {
     const resolved = whichSync.sync(AIDE_PLUGIN_BIN_NAME, { nothrow: true });
-    if (resolved && isPackageRunnerShim(resolved) && packagePrefix) {
-      const args = ["-y", "@jmylchreest/aide-plugin"];
-      return {
-        bin: "bunx",
-        hookPrefix: packagePrefix,
-        mcpCommand: "bunx",
-        mcpArgs: [...args, "mcp"],
-      };
+    if (resolved && isPackageRunnerShim(resolved) && launcher) {
+      return { bin: "bunx", mcpCommand: "bunx", ...launcher };
     }
     if (resolved && !isPackageRunnerShim(resolved)) {
       return {
@@ -543,8 +558,9 @@ export function installCodex(scope: "user" | "project"): {
   let hooksWritten = false;
 
   const config = readCodexToml(configPath);
-  const packagePrefix = managedHookPrefix();
-  const resolved = resolvePluginCommand(packagePrefix);
+  const launcher = managedPackageLauncher();
+  const packagePrefix = launcher?.hookPrefix;
+  const resolved = resolvePluginCommand(launcher);
   let configChanged = false;
 
   // Enable hooks feature flag (required for Codex to process hooks.json).
@@ -585,6 +601,9 @@ export function installCodex(scope: "user" | "project"): {
       }
       configChanged = true;
     }
+  } else if (existingMcp && launcher && refreshPackageMcp(existingMcp, launcher.mcpArgs)) {
+    mcpRepaired = true;
+    configChanged = true;
   } else {
     const existingMcpRunnable =
       existingMcp &&
