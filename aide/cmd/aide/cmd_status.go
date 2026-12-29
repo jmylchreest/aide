@@ -646,14 +646,14 @@ func getStoreStatus(dbPath string) StoreStatus {
 		status.Sizes["memory.bleve"] = size
 	}
 
-	// code.db + code search.bleve — code symbol index
+	// Keep the original status keys for all code store backends.
 	location, pathErr := getCodeLocation(dbPath)
 	if pathErr != nil {
 		return status
 	}
-	if info, err := os.Stat(location.Index); err == nil {
+	if size, err := location.IndexSize(); err == nil {
 		status.Paths["code.db"] = location.Index
-		status.Sizes["code.db"] = info.Size()
+		status.Sizes["code.db"] = size
 	}
 	if size, err := dirSize(location.Search); err == nil {
 		status.Paths["code.bleve"] = location.Search

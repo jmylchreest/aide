@@ -187,7 +187,7 @@ func (b *Backend) IndexCode(paths []string, force bool) (*CodeIndexResult, error
 // (server activity keeps the stream alive); cancel via the context returned
 // by signal handling if needed. The legacy 10s adapter.RPCTimeout previously
 // applied here was the cause of "DeadlineExceeded" failures on large repos.
-func (b *Backend) IndexCodeWithProgress(paths []string, force bool, progress func(path string, symbols int)) (*CodeIndexResult, error) {
+func (b *Backend) IndexCodeWithProgress(paths []string, force bool, progress func(path string, symbols int)) (summary *CodeIndexResult, err error) {
 	if b.useGRPC {
 		stream, err := b.grpcClient.Code.Index(context.Background(), &grpcapi.CodeIndexRequest{
 			Paths: paths,
@@ -222,7 +222,12 @@ func (b *Backend) IndexCodeWithProgress(paths []string, force bool, progress fun
 	if err != nil {
 		return nil, err
 	}
-	defer codeStore.Close()
+	defer func() {
+		if closeErr := codeStore.Close(); err == nil && closeErr != nil {
+			summary = nil
+			err = closeErr
+		}
+	}()
 
 	parser := code.NewParser(newGrammarLoader(b.dbPath, nil))
 	defer parser.Close()

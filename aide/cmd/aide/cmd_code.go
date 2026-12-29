@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -52,9 +53,9 @@ func cmdCodeReconcile(dbPath string) error {
 		if openErr != nil {
 			return fmt.Errorf("failed to open code store: %w", openErr)
 		}
-		defer cs.Close()
-		idx := NewIndexerFromStore(cs, newGrammarLoader(dbPath, nil), store.ProjectRootFromDB(dbPath))
+		idx := NewIndexerFromStore(cs, newGrammarLoader(dbPath, nil), store.CheckoutRoot(dbPath))
 		res, err = idx.reconcileRPC(context.Background())
+		err = errors.Join(err, idx.Close(), cs.Close())
 	}
 	if err != nil {
 		return fmt.Errorf("reconcile failed: %w", err)
@@ -522,13 +523,8 @@ type ReconcileResult struct {
 	Touched []string
 }
 
-// Reconcile walks the file index and brings it back in sync with the working
-// tree: orphan entries (file deleted on disk) are removed, entries whose path
-// now matches an aideignore rule are removed, and stale entries (file mtime
-// newer than the indexed mtime) are re-indexed. Then a second sweep walks
-// every symbol and reference bucket entry to catch orphan rows whose fileinfo
-// was already cleared but whose symbol/reference rows survived. Finally the
-// working tree is walked to pick up files the index has never seen.
+// Reconcile refreshes changed source files and removes stale entries. Bolt
+// also needs a sweep for detached rows left by interrupted older writes.
 func (idx *Indexer) Reconcile() (ReconcileResult, error) { return idx.reconcile(context.Background()) }
 
 func (idx *Indexer) reconcileRPC(ctx context.Context) (*grpcapi.CodeReconcileResponse, error) {
@@ -559,18 +555,9 @@ func (idx *Indexer) reconcile(ctx context.Context) (res ReconcileResult, err err
 		}
 	}()
 
-	// Unchanged files will be skipped by the source scan even if their search
-	// documents disappeared. Repair the search layer before incremental writes.
-	if checker, ok := idx.store.(interface{ CheckSearchIndex() error }); ok {
-		if err := checker.CheckSearchIndex(); err != nil {
-			return res, fmt.Errorf("check code search: %w", err)
-		}
-	}
-	ignore, err := aideignore.New(idx.rootDir)
-	if err != nil {
-		return res, fmt.Errorf("load ignore rules before orphan sweep: %w", err)
-	}
-	if _, err := idx.store.ListAllFileInfo(); err != nil {
+	// An unchanged source scan cannot recover missing search documents.
+	// Wait for any active publication before checking the current pair.
+	if err := idx.beforeScan(ctx); err != nil {
 		return res, err
 	}
 	result, runErr := codeindex.Run(ctx, idx.store, idx.parser, idx.rootDir, nil, false, idx.seed, func(p codeindex.Progress) error {
@@ -582,109 +569,158 @@ func (idx *Indexer) reconcile(ctx context.Context) (res ReconcileResult, err err
 	res.Checked = result.Indexed + result.Skipped + result.Removed
 	res.Removed = result.Removed
 	res.Refreshed = result.Indexed
-	if err := ctx.Err(); err != nil {
-		return res, err
-	}
 	if runErr != nil {
 		res.Errors++
+		if ctx.Err() != nil {
+			return res, errors.Join(ctx.Err(), runErr)
+		}
+		// Legacy per-file implementations report partial failures in Errors.
+		// A failed publication can leave the entire new generation unavailable.
+		if _, ok := idx.store.(interface{ BeginChanges() (func() error, error) }); ok {
+			return res, fmt.Errorf("reconcile code index: %w", runErr)
+		}
 		return res, nil
+	}
+	err = idx.afterScan(ctx, &res)
+	return res, err
+}
+
+func (idx *Indexer) lockIndex() func() {
+	if owner, ok := idx.store.(interface{ LockIndex() func() }); ok {
+		return owner.LockIndex()
+	}
+	return func() {}
+}
+
+func (idx *Indexer) checkSearchIndex() error {
+	if checker, ok := idx.store.(interface{ CheckSearchIndex() error }); ok {
+		if err := checker.CheckSearchIndex(); err != nil {
+			return fmt.Errorf("check code search: %w", err)
+		}
+	}
+	return nil
+}
+
+func (idx *Indexer) beforeScan(ctx context.Context) error {
+	defer idx.lockIndex()()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := idx.checkSearchIndex(); err != nil {
+		return err
+	}
+	// Run loads the rules and enumerates keys for publishing stores. Preserve
+	// the legacy distinction between setup errors and per-file failures.
+	if _, ok := idx.store.(interface{ BeginChanges() (func() error, error) }); ok {
+		return nil
+	}
+	if _, err := aideignore.New(idx.rootDir); err != nil {
+		return fmt.Errorf("load ignore rules before indexing: %w", err)
+	}
+	_, err := idx.store.ListAllFileInfo()
+	return err
+}
+
+func (idx *Indexer) afterScan(ctx context.Context, res *ReconcileResult) error {
+	// Run released LockIndex. A watcher may have published newer IDs since
+	// then. Read membership and rows together under the same checkout lock
+	// and keep it through deletion and any resulting search publication.
+	defer idx.lockIndex()()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Packed pages and file membership are published together.
+	if cs, ok := idx.store.(interface{ PackedCode() bool }); ok && cs.PackedCode() {
+		return idx.checkSearchIndex()
+	}
+	ignore, err := aideignore.New(idx.rootDir)
+	if err != nil {
+		return fmt.Errorf("load ignore rules before orphan sweep: %w", err)
 	}
 	infos, err := idx.store.ListAllFileInfo()
 	if err != nil {
-		return res, err
+		return err
 	}
-	idx.sweepOrphans(infos, ignore, &res)
-	return res, nil
+	ids, paths, err := idx.classifyOrphans(infos)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(ids) == 0 && len(paths) == 0 {
+		return nil
+	}
+	for _, id := range ids {
+		res.Checked++
+		if err := idx.store.DeleteSymbol(id); err != nil {
+			res.Errors++
+		} else {
+			res.Removed++
+		}
+	}
+	for p := range paths {
+		res.Checked++
+		if !idx.shouldDropPath(p, ignore) {
+			continue
+		}
+		if err := idx.store.ClearFile(p); err != nil {
+			res.Errors++
+			continue
+		}
+		if err := idx.store.ClearFileReferences(p); err != nil {
+			res.Errors++
+			continue
+		}
+		res.Removed++
+	}
+	return idx.checkSearchIndex()
 }
 
-// sweepOrphans handles the post-fileinfo cleanup pass: corrupt rows (empty
-// FilePath), in-file orphans (rows whose FilePath matches a tracked file
-// but whose ID is missing from that file's SymbolIDs), and orphan-path rows
-// (FilePath has no FileInfo entry). The pass is split out from Reconcile
-// to keep complexity reasonable.
-func (idx *Indexer) sweepOrphans(infos []*code.FileInfo, ignore *aideignore.Matcher, res *ReconcileResult) {
-	expectedByPath := make(map[string]map[string]struct{}, len(infos))
+// classifyOrphans finds corrupt and unlisted symbols, plus paths without
+// metadata. Finish both reads before deleting anything.
+func (idx *Indexer) classifyOrphans(infos []*code.FileInfo) ([]string, map[string]struct{}, error) {
+	expected := make(map[string]map[string]struct{}, len(infos))
 	for _, info := range infos {
 		ids := make(map[string]struct{}, len(info.SymbolIDs))
 		for _, id := range info.SymbolIDs {
 			ids[id] = struct{}{}
 		}
-		expectedByPath[info.Path] = ids
+		expected[info.Path] = ids
 	}
-
-	corruptSymIDs, inFileOrphanIDs, orphanPaths := idx.classifyOrphans(expectedByPath)
-
-	for id := range corruptSymIDs {
-		res.Checked++
-		if err := idx.store.DeleteSymbol(id); err == nil {
-			res.Removed++
-		} else {
-			res.Errors++
-		}
+	syms, err := idx.store.ListAllSymbols(-1)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list symbols before orphan sweep: %w", err)
 	}
-	for id := range inFileOrphanIDs {
-		res.Checked++
-		if err := idx.store.DeleteSymbol(id); err == nil {
-			res.Removed++
-		} else {
-			res.Errors++
-		}
-	}
-	for p := range orphanPaths {
-		res.Checked++
-		if !idx.shouldDropPath(p, ignore) {
-			continue
-		}
-		if err := idx.store.ClearFile(p); err == nil {
-			_ = idx.store.ClearFileReferences(p)
-			res.Removed++
-		} else {
-			res.Errors++
-		}
-	}
-}
-
-// classifyOrphans partitions symbol/reference rows into three buckets:
-// corrupt (empty FilePath), in-file orphan (path tracked but ID not listed
-// in FileInfo), and orphan-path (path not tracked at all).
-func (idx *Indexer) classifyOrphans(expectedByPath map[string]map[string]struct{}) (corrupt, inFile, paths map[string]struct{}) {
-	corrupt = map[string]struct{}{}
-	inFile = map[string]struct{}{}
-	paths = map[string]struct{}{}
-
-	if syms, err := idx.store.ListAllSymbols(-1); err == nil {
-		for _, s := range syms {
-			if s.FilePath == "" {
-				corrupt[s.ID] = struct{}{}
-				continue
+	var ids []string
+	paths := make(map[string]struct{})
+	for _, s := range syms {
+		if s.FilePath == "" {
+			ids = append(ids, s.ID)
+		} else if members, tracked := expected[s.FilePath]; tracked {
+			if _, listed := members[s.ID]; !listed {
+				ids = append(ids, s.ID)
 			}
-			if expected, seen := expectedByPath[s.FilePath]; seen {
-				if _, listed := expected[s.ID]; !listed {
-					inFile[s.ID] = struct{}{}
-				}
-				continue
-			}
+		} else {
 			paths[s.FilePath] = struct{}{}
 		}
 	}
-	if refs, err := idx.store.ListAllReferences(-1); err == nil {
-		for _, r := range refs {
-			if r.FilePath == "" {
-				continue
-			}
-			if _, seen := expectedByPath[r.FilePath]; seen {
-				continue
-			}
+	refs, err := idx.store.ListAllReferences(-1)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list references before orphan sweep: %w", err)
+	}
+	for _, r := range refs {
+		if _, tracked := expected[r.FilePath]; !tracked && r.FilePath != "" {
 			paths[r.FilePath] = struct{}{}
 		}
 	}
-	return corrupt, inFile, paths
+	return ids, paths, nil
 }
 
 // shouldDropPath reports whether an orphan path should be cleared from the
 // index: matches an aideignore rule, or doesn't exist on disk anymore.
 func (idx *Indexer) shouldDropPath(p string, ignore *aideignore.Matcher) bool {
-	if ignore.ShouldIgnoreFile(p) {
+	if ignore.ShouldIgnoreFile(p) || ignore.PrunedParent(p) {
 		return true
 	}
 	abs := p

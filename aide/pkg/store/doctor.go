@@ -30,7 +30,20 @@ func DoctorChecks(db, source string) []doctor.Check {
 			case err != nil:
 				return doctor.Result{Level: doctor.Error, Message: "Cannot resolve checkout identity", Action: "Check the working tree and checkout metadata."}
 			default:
-				loc := checkoutCode(CheckoutDir(db, c), cfg.Code.ExperimentalCompactRefs)
+				loc := codeLocation(CheckoutDir(db, c), cfg.Code.ExperimentalCompactRefs, cfg.Code.ExperimentalBackend)
+				if e := loc.validate(); e != nil {
+					return doctor.Result{Level: doctor.Error, Message: e.Error()}
+				}
+				if loc.IsPacked() {
+					r := doctor.Result{Fields: map[string]string{"path": loc.Index}, Action: action, Level: doctor.Warning, Message: "Packed code store missing or incomplete"}
+					if _, e := os.Stat(loc.Index + ".incomplete"); !os.IsNotExist(e) {
+						return r
+					}
+					if st, e := os.Stat(loc.Index); e == nil && st.IsDir() {
+						r.Level, r.Message, r.Action = doctor.OK, "Packed code store present", ""
+					}
+					return r
+				}
 				return inspectStoreFile(loc.Index, action)
 			}
 		}},

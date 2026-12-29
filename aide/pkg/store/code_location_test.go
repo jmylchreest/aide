@@ -125,3 +125,39 @@ func TestCodeProfileIsolation(t *testing.T) {
 	run(choose(false), "alpha", false)
 	run(choose(true), "bravo", false)
 }
+
+func TestCodeBackendSelection(t *testing.T) {
+	root := t.TempDir()
+	for _, tt := range []struct {
+		mode        string
+		compact     bool
+		dir, search string
+		valid       bool
+	}{
+		{"", false, "code", "search.bleve", true},
+		{"bleve", true, "code-compact-v1", "search.bleve", true},
+		{"bolt-indicis", false, "code-bolt-indicis-v1", "search.indicis-v2", hasIndicis},
+		{"bolt-indicis", true, "code-compact-v1-bolt-indicis-v1", "search.indicis-v2", hasIndicis},
+		{"indicis", false, "code-indicis-packed-v2", "search.indicis-v2", hasIndicis},
+		{"indicis", true, "", "", false},
+		{"unknown", false, "", "", false},
+	} {
+		loc := codeLocation(root, tt.compact, tt.mode)
+		if !tt.valid {
+			if cs, err := loc.Open(); err == nil {
+				_ = cs.Close()
+				t.Fatalf("opened invalid profile %+v", tt)
+			}
+			continue
+		}
+		if err := loc.validate(); err != nil {
+			t.Fatal(err)
+		}
+		if loc.Index != filepath.Join(root, tt.dir, "index.db") || loc.Search != filepath.Join(root, tt.dir, tt.search) {
+			t.Fatalf("profile %+v resolved to %+v", tt, loc)
+		}
+	}
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+		t.Fatalf("rejected profile created files: %v, %v", entries, err)
+	}
+}

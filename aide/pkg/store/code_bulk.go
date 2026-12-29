@@ -29,9 +29,18 @@ func CheckoutSeed(dbPath, root string) (func(string, string, string) (code.FileB
 		if !entry.IsDir() || entry.Name() == c.ID {
 			continue
 		}
-		path := CheckoutCode(filepath.Join(filepath.Dir(dbPath), "checkouts", entry.Name())).Index
+		loc := CheckoutCode(filepath.Join(filepath.Dir(dbPath), "checkouts", entry.Name()))
+		path := loc.Index
 		if _, err := os.Stat(path); err != nil {
 			continue
+		}
+		if loc.IsPacked() {
+			// The catalog and its page locator must belong to the same generation.
+			source, err := loc.Open()
+			if err != nil {
+				continue
+			}
+			return source.SeedFile, func() { _ = source.Close() }
 		}
 		db, err := bolt.Open(path, 0600, &bolt.Options{ReadOnly: true, Timeout: 10 * time.Millisecond})
 		if err != nil {
@@ -49,8 +58,17 @@ func (s *CodeStore) IndexFiles(files []code.FileBatch) error {
 	if len(files) == 0 {
 		return nil
 	}
+	if s.packed != nil {
+		return s.packed.indexFiles(files)
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	// A pinned Indicis reader resolves old bodies from the same Bolt
+	// transaction that supersedes them. The view stays immutable until swap.
+	if !s.retainPrevious {
+		s.viewMu.Lock()
+		defer s.viewMu.Unlock()
+	}
 	if s.searchDirty {
 		return fmt.Errorf("code search update failed; run aide code reconcile to rebuild search")
 	}
@@ -136,6 +154,14 @@ func (s *CodeStore) IndexFiles(files []code.FileBatch) error {
 		return nil
 	}
 	s.searchDirty = true
+	if s.ext != nil {
+		if err := s.indexExternal(deleted, symbols); err != nil {
+			return err
+		}
+		s.searchDirty = false
+		notify()
+		return nil
+	}
 	if s.search == nil {
 		return fmt.Errorf("code search index unavailable")
 	}
@@ -163,6 +189,11 @@ func (s *CodeStore) IndexFiles(files []code.FileBatch) error {
 // The target must supply hashes of its actual bytes and current parser. Legacy
 // records without those proofs are never reused. No source IDs escape the copy.
 func (s *CodeStore) SeedFile(path, hash, parser string) (code.FileBatch, error) {
+	if s.packed != nil {
+		s.viewMu.RLock()
+		defer s.viewMu.RUnlock()
+		return s.packed.seedFile(path, hash, parser)
+	}
 	f := code.FileBatch{Path: path, ContentHash: hash, ParserFingerprint: parser}
 	if hash == "" || parser == "" {
 		return f, ErrNotFound
@@ -221,6 +252,11 @@ func (s *CodeStore) SeedFile(path, hash, parser string) (code.FileBatch, error) 
 
 // IndexedPaths enumerates checkout-relative keys without decoding file metadata.
 func (s *CodeStore) IndexedPaths() ([]string, error) {
+	if s.packed != nil {
+		s.viewMu.RLock()
+		defer s.viewMu.RUnlock()
+		return s.packed.paths(), nil
+	}
 	var paths []string
 	err := s.db.View(func(tx *bolt.Tx) error {
 		c := tx.Bucket(BucketFileIndex).Cursor()

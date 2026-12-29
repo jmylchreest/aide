@@ -5,6 +5,7 @@ package store
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -53,21 +54,33 @@ var (
 // The callback runs under the writer lock and must only enqueue work. An
 // empty path means the entire index was cleared.
 func (s *CodeStore) SetFileChangeHandler(fn func(string)) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	defer s.lockWrite()()
 	s.onFileChange = fn
 }
 
 // CodeStore provides symbol storage and search.
 type CodeStore struct {
-	compactRefs  bool
-	onFileChange func(string)
-	writeMu      sync.RWMutex
-	indexMu      sync.Mutex
-	searchDirty  bool
-	db           *bolt.DB
-	search       bleve.Index
-	searchPath   string
+	compactRefs      bool
+	retainPrevious   bool
+	onFileChange     func(string)
+	writeMu          sync.Mutex
+	viewMu           sync.RWMutex
+	indexMu          sync.Mutex
+	searchDirty      bool
+	db               *bolt.DB
+	search           bleve.Index
+	ext              externalSearch
+	externalModified bool
+	packed           packedIndex
+	searchPath       string
+}
+
+// Writers serialize independently of the search view. A watcher with a pinned reader can
+// keep the view readable while it prepares a replacement generation.
+func (s *CodeStore) lockWrite() func() {
+	s.writeMu.Lock()
+	s.viewMu.Lock()
+	return func() { s.viewMu.Unlock(); s.writeMu.Unlock() }
 }
 
 // CodeSearchResult represents a symbol search match with score.
@@ -85,6 +98,9 @@ func NewCodeStore(dbPath, searchPath string) (*CodeStore, error) {
 
 // Open uses the record format and both paths selected together for this checkout.
 func (loc CodeLocation) Open() (*CodeStore, error) {
+	if err := loc.validate(); err != nil {
+		return nil, err
+	}
 	dbPath, searchPath := loc.Index, loc.Search
 	// Ensure directories exist
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
@@ -94,6 +110,9 @@ func (loc CodeLocation) Open() (*CodeStore, error) {
 		return nil, fmt.Errorf("failed to create search directory: %w", err)
 	}
 
+	if loc.IsPacked() {
+		return openPacked(loc)
+	}
 	db, err := bolt.Open(dbPath, 0o600, indexerBoltOptions(1*time.Second))
 	if err != nil {
 		return nil, fmt.Errorf("failed to open code db: %w", err)
@@ -117,6 +136,21 @@ func (loc CodeLocation) Open() (*CodeStore, error) {
 	if err := loc.migrate(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("code schema migration failed: %w", err)
+	}
+
+	if loc.backend == boltIndicis {
+		ext, err := openExternal(searchPath)
+		if err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		cs := &CodeStore{db: db, ext: ext, searchPath: searchPath, compactRefs: loc.compact}
+		if err = ext.check(cs); err != nil {
+			_ = ext.close()
+			_ = db.Close()
+			return nil, err
+		}
+		return cs, nil
 	}
 
 	// Open or create Bleve search index (auto-recovers from corruption)
@@ -236,8 +270,10 @@ func buildCodeIndexMapping() (mapping.IndexMapping, error) {
 // CheckSearchIndex checks an already-open store without reparsing any source.
 // The writer lock keeps both counts stable and hides partial rebuilds.
 func (s *CodeStore) CheckSearchIndex() error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	defer s.lockWrite()()
+	if s.ext != nil {
+		return s.ext.check(s)
+	}
 	return s.ensureCodeSearchMapping(s.searchPath)
 }
 
@@ -343,19 +379,28 @@ func (s *CodeStore) ensureCodeSearchMapping(searchPath string) error {
 func (s *CodeStore) Close() error {
 	s.indexMu.Lock()
 	defer s.indexMu.Unlock()
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	defer s.lockWrite()()
+	if s.packed != nil {
+		return s.packed.close()
+	}
+	var publishErr error
+	if s.ext != nil {
+		publishErr = s.ext.close()
+		if publishErr == nil && !s.searchDirty && s.externalModified {
+			publishErr = s.ext.finishPublication(s)
+		}
+		s.ext = nil
+	}
 	if s.search != nil {
 		s.search.Close()
 		s.search = nil
 	}
 	if s.db != nil {
-		return s.db.Close()
+		return errors.Join(publishErr, s.db.Close())
 	}
 	return nil
 }
 
-// AddSymbol stores a symbol and indexes it for search.
 // composeFileKey builds a composite bbolt key for the by-file secondary
 // indexes — `<filePath>\x00<id>`. The NUL separator gives a fixed-width
 // boundary for prefix range scans, and is illegal in both file paths and
@@ -446,21 +491,42 @@ func (s *CodeStore) addSymbolTx(tx *bolt.Tx, sym *code.Symbol) error {
 	return tx.Bucket(BucketSymbolsByFile).Put(composeFileKey(sym.FilePath, sym.ID), nil)
 }
 
+// Keep the Bolt recovery marker until the external writer has flushed on close.
+func (s *CodeStore) indexExternal(ids []string, syms []*code.Symbol) error {
+	s.externalModified = true
+	err := s.ext.indexBatch(ids, syms)
+	if err != nil {
+		s.searchDirty = true
+	}
+	return err
+}
+
 // AddSymbol stores a symbol and indexes it for search. Each call opens its
 // own bbolt transaction and a single Bleve Index call — fine for ad-hoc
 // callers (CLI helpers, tests) but inefficient for indexer hot paths, which
 // should use IndexFileBatch instead.
 func (s *CodeStore) AddSymbol(sym *code.Symbol) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if s.search == nil {
+	if s.packed != nil {
+		return s.packed.addSymbol(sym)
+	}
+	defer s.lockWrite()()
+	if s.search == nil && s.ext == nil {
 		return fmt.Errorf("code search index unavailable")
 	}
 	err := s.db.Update(func(tx *bolt.Tx) error {
+		if s.ext != nil {
+			if err := tx.Bucket(BucketCodeMeta).Put([]byte("search_dirty"), []byte{1}); err != nil {
+				return err
+			}
+		}
+
 		return s.addSymbolTx(tx, sym)
 	})
 	if err != nil {
 		return fmt.Errorf("failed to store symbol: %w", err)
+	}
+	if s.ext != nil {
+		return s.indexExternal(nil, []*code.Symbol{sym})
 	}
 	if err := s.search.Index(sym.ID, buildSymbolBleveDoc(sym)); err != nil {
 		return fmt.Errorf("failed to index symbol: %w", err)
@@ -470,6 +536,11 @@ func (s *CodeStore) AddSymbol(sym *code.Symbol) error {
 
 // GetSymbol retrieves a symbol by ID.
 func (s *CodeStore) GetSymbol(id string) (*code.Symbol, error) {
+	if s.packed != nil {
+		s.viewMu.RLock()
+		defer s.viewMu.RUnlock()
+		return s.packed.getSymbol(id)
+	}
 	var sym code.Symbol
 	err := s.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketSymbols)
@@ -488,12 +559,20 @@ func (s *CodeStore) GetSymbol(id string) (*code.Symbol, error) {
 // DeleteSymbol removes a symbol by ID from both the primary bucket and the
 // file-keyed secondary index, then drops it from the Bleve search index.
 func (s *CodeStore) DeleteSymbol(id string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if s.search == nil {
+	if s.packed != nil {
+		return s.packed.deleteSymbol(id)
+	}
+	defer s.lockWrite()()
+	if s.search == nil && s.ext == nil {
 		return fmt.Errorf("code search index unavailable")
 	}
 	err := s.db.Update(func(tx *bolt.Tx) error {
+		if s.ext != nil {
+			if err := tx.Bucket(BucketCodeMeta).Put([]byte("search_dirty"), []byte{1}); err != nil {
+				return err
+			}
+		}
+
 		b := tx.Bucket(BucketSymbols)
 		data := b.Get([]byte(id))
 		if data == nil {
@@ -501,6 +580,9 @@ func (s *CodeStore) DeleteSymbol(id string) error {
 		}
 		var sym code.Symbol
 		if err := json.Unmarshal(data, &sym); err != nil {
+			return err
+		}
+		if err := s.savePrevious(tx, id); err != nil {
 			return err
 		}
 		if err := deleteCounted(b, []byte(id)); err != nil {
@@ -511,13 +593,23 @@ func (s *CodeStore) DeleteSymbol(id string) error {
 	if err != nil {
 		return err
 	}
+	if s.ext != nil {
+		return s.indexExternal([]string{id}, nil)
+	}
 	return s.search.Delete(id)
 }
 
 // SearchSymbols performs full-text search on symbols.
 func (s *CodeStore) SearchSymbols(query string, opts code.SearchOptions) ([]*CodeSearchResult, error) {
-	s.writeMu.RLock()
-	defer s.writeMu.RUnlock()
+	s.viewMu.RLock()
+	defer s.viewMu.RUnlock()
+	if s.ext != nil {
+		// A pending writer can be dirty without invalidating a pinned reader.
+		if !s.retainPrevious && s.searchDirty {
+			return nil, fmt.Errorf("code search update failed")
+		}
+		return s.ext.search(s, query, opts)
+	}
 	if s.search == nil {
 		return nil, fmt.Errorf("code search index unavailable")
 	}
@@ -652,6 +744,9 @@ func (s *CodeStore) addReferenceTx(tx *bolt.Tx, ref *code.Reference) error {
 // AddReference stores a reference. Indexer hot paths should use
 // IndexFileBatch instead so all of a file's references commit in one tx.
 func (s *CodeStore) AddReference(ref *code.Reference) error {
+	if s.packed != nil {
+		return s.packed.addReference(ref)
+	}
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		return s.addReferenceTx(tx, ref)
 	})
@@ -663,6 +758,11 @@ func (s *CodeStore) AddReference(ref *code.Reference) error {
 
 // GetReference retrieves a reference by ID.
 func (s *CodeStore) GetReference(id string) (*code.Reference, error) {
+	if s.packed != nil {
+		s.viewMu.RLock()
+		defer s.viewMu.RUnlock()
+		return s.packed.getReference(id)
+	}
 	var ref code.Reference
 	err := s.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketReferences)
@@ -682,6 +782,11 @@ func (s *CodeStore) GetReference(id string) (*code.Reference, error) {
 // BucketRefIndex by the symbolName prefix; each composite key carries the
 // reference ID directly so we never reload a slice or count entries upfront.
 func (s *CodeStore) SearchReferences(opts code.ReferenceSearchOptions) ([]*code.Reference, error) {
+	if s.packed != nil {
+		s.viewMu.RLock()
+		defer s.viewMu.RUnlock()
+		return s.packed.searchReferences(opts)
+	}
 	limit := opts.Limit
 	if limit <= 0 {
 		limit = 100
@@ -736,6 +841,11 @@ func (s *CodeStore) GetFileReferences(filePath string) ([]*code.Reference, error
 // bodies. Nil requests all rows. An empty non-nil list requests none. The caller
 // still applies its full rules, including reference kind and file exclusions.
 func (s *CodeStore) FileReferenceCandidates(filePath string, names []string) ([]*code.Reference, error) {
+	if s.packed != nil {
+		s.viewMu.RLock()
+		defer s.viewMu.RUnlock()
+		return s.packed.fileReferenceCandidates(filePath, names)
+	}
 	if names != nil && len(names) == 0 {
 		return nil, nil
 	}
@@ -823,6 +933,9 @@ func (s *CodeStore) clearFileReferencesTx(tx *bolt.Tx, filePath string) error {
 
 // ClearFileReferences removes all references from a file.
 func (s *CodeStore) ClearFileReferences(filePath string) error {
+	if s.packed != nil {
+		return s.packed.clearFileReferences(filePath)
+	}
 	return s.db.Update(func(tx *bolt.Tx) error {
 		return s.clearFileReferencesTx(tx, filePath)
 	})
@@ -830,6 +943,11 @@ func (s *CodeStore) ClearFileReferences(filePath string) error {
 
 // GetFileInfo retrieves file tracking info.
 func (s *CodeStore) GetFileInfo(path string) (*code.FileInfo, error) {
+	if s.packed != nil {
+		s.viewMu.RLock()
+		defer s.viewMu.RUnlock()
+		return s.packed.getFileInfo(path)
+	}
 	var info code.FileInfo
 	err := s.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketFileIndex)
@@ -849,6 +967,11 @@ func (s *CodeStore) GetFileInfo(path string) (*code.FileInfo, error) {
 // tracked in the index. Used by reconcile passes that need to compare on-disk
 // state to the index (missing files, stale mtimes).
 func (s *CodeStore) ListAllFileInfo() ([]*code.FileInfo, error) {
+	if s.packed != nil {
+		s.viewMu.RLock()
+		defer s.viewMu.RUnlock()
+		return s.packed.listAllFileInfo()
+	}
 	var infos []*code.FileInfo
 	err := s.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketFileIndex)
@@ -879,6 +1002,9 @@ func (s *CodeStore) setFileInfoTx(tx *bolt.Tx, info *code.FileInfo) error {
 
 // SetFileInfo stores file tracking info.
 func (s *CodeStore) SetFileInfo(info *code.FileInfo) error {
+	if s.packed != nil {
+		return s.packed.setFileInfo(info)
+	}
 	return s.db.Update(func(tx *bolt.Tx) error {
 		return s.setFileInfoTx(tx, info)
 	})
@@ -911,6 +1037,9 @@ func (s *CodeStore) clearFileTx(tx *bolt.Tx, filePath string) ([]string, error) 
 
 	symBucket := tx.Bucket(BucketSymbols)
 	for i, id := range matchingIDs {
+		if err := s.savePrevious(tx, id); err != nil {
+			return nil, err
+		}
 		if err := deleteCounted(symBucket, []byte(id)); err != nil {
 			return nil, err
 		}
@@ -927,19 +1056,32 @@ func (s *CodeStore) clearFileTx(tx *bolt.Tx, filePath string) ([]string, error) 
 // ClearFile removes all symbols for a file (in bbolt and Bleve) and its
 // FileInfo entry.
 func (s *CodeStore) ClearFile(filePath string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if s.search == nil {
+	if s.packed != nil {
+		return s.packed.clearFile(filePath)
+	}
+	defer s.lockWrite()()
+	if s.search == nil && s.ext == nil {
 		return fmt.Errorf("code search index unavailable")
 	}
 	var clearedIDs []string
 	err := s.db.Update(func(tx *bolt.Tx) error {
+		if s.ext != nil {
+			if err := tx.Bucket(BucketCodeMeta).Put([]byte("search_dirty"), []byte{1}); err != nil {
+				return err
+			}
+		}
+
 		ids, err := s.clearFileTx(tx, filePath)
 		clearedIDs = ids
 		return err
 	})
 	if err != nil {
 		return err
+	}
+	if s.ext != nil {
+		if err := s.indexExternal(clearedIDs, nil); err != nil {
+			return err
+		}
 	}
 	if s.search != nil && len(clearedIDs) > 0 {
 		batch := s.search.NewBatch()
@@ -987,8 +1129,10 @@ func (s *CodeStore) IndexFileBatch(
 func (s *CodeStore) Clear() error {
 	s.indexMu.Lock()
 	defer s.indexMu.Unlock()
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	if s.packed != nil {
+		return s.packed.clear()
+	}
+	defer s.lockWrite()()
 	// Clear BBolt buckets
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		for _, bucket := range [][]byte{BucketSymbols, BucketReferences, BucketFileIndex, BucketRefIndex, BucketSymbolsByFile, BucketReferencesByFile} {
@@ -1000,10 +1144,29 @@ func (s *CodeStore) Clear() error {
 				return err
 			}
 		}
+		if s.ext != nil {
+			return tx.Bucket(BucketCodeMeta).Put([]byte("search_dirty"), []byte{1})
+		}
 		return nil
 	})
 	if err != nil {
 		return err
+	}
+
+	if s.ext != nil {
+		s.searchDirty = true
+		if err := s.ext.clear(); err != nil {
+			return err
+		}
+		if err := s.ext.finishPublication(s); err != nil {
+			return err
+		}
+		s.searchDirty = false
+		s.externalModified = false
+		if s.onFileChange != nil {
+			s.onFileChange("")
+		}
+		return nil
 	}
 
 	// Recreate search index.
@@ -1049,6 +1212,11 @@ func (s *CodeStore) Clear() error {
 
 // Stats returns indexing statistics.
 func (s *CodeStore) Stats() (*code.IndexStats, error) {
+	if s.packed != nil {
+		s.viewMu.RLock()
+		defer s.viewMu.RUnlock()
+		return s.packed.stats()
+	}
 	stats := &code.IndexStats{}
 
 	err := s.db.View(func(tx *bolt.Tx) error {
@@ -1075,6 +1243,11 @@ func (s *CodeStore) Stats() (*code.IndexStats, error) {
 
 // GetFileSymbols returns all symbols for a given file.
 func (s *CodeStore) GetFileSymbols(filePath string) ([]*code.Symbol, error) {
+	if s.packed != nil {
+		s.viewMu.RLock()
+		defer s.viewMu.RUnlock()
+		return s.packed.getFileSymbols(filePath)
+	}
 	var symbols []*code.Symbol
 	err := s.db.View(func(tx *bolt.Tx) error {
 		data := tx.Bucket(BucketFileIndex).Get([]byte(filePath))
@@ -1130,6 +1303,11 @@ func (s *CodeStore) GetContainingSymbol(filePath string, line int) (*code.Symbol
 
 // TopReferencedSymbols returns symbols ranked by reference count (descending).
 func (s *CodeStore) TopReferencedSymbols(limit int, kind string) ([]*code.SymbolRefCount, error) {
+	if s.packed != nil {
+		s.viewMu.RLock()
+		defer s.viewMu.RUnlock()
+		return s.packed.topReferencedSymbols(limit, kind)
+	}
 	if limit <= 0 {
 		limit = 25
 	}
@@ -1211,6 +1389,11 @@ func (s *CodeStore) TopReferencedSymbols(limit int, kind string) ([]*code.Symbol
 // ListAllSymbols returns all symbols. limit semantics follow the project
 // max-depth convention: 0 → default (1000), positive → cap, negative → unlimited.
 func (s *CodeStore) ListAllSymbols(limit int) ([]*code.Symbol, error) {
+	if s.packed != nil {
+		s.viewMu.RLock()
+		defer s.viewMu.RUnlock()
+		return s.packed.listAllSymbols(limit)
+	}
 	if limit == 0 {
 		limit = 1000
 	}
@@ -1243,6 +1426,11 @@ func (s *CodeStore) ListAllSymbols(limit int) ([]*code.Symbol, error) {
 // fileinfo entry was already cleared (so the fileinfo-driven pass misses
 // them). Pass limit < 0 for unbounded iteration.
 func (s *CodeStore) ListAllReferences(limit int) ([]*code.Reference, error) {
+	if s.packed != nil {
+		s.viewMu.RLock()
+		defer s.viewMu.RUnlock()
+		return s.packed.listAllReferences(limit)
+	}
 	if limit == 0 {
 		limit = 1000
 	}

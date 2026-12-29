@@ -20,7 +20,11 @@ func storeCompactPaths(dbPath string) []string {
 		return []string{dbPath}
 	}
 	dir := store.CheckoutDir(dbPath, c)
-	return []string{dbPath, store.CheckoutCode(dir).Index, filepath.Join(dir, "findings", "findings.db"), filepath.Join(dir, "survey", "survey.db")}
+	paths := []string{dbPath}
+	if loc := store.CheckoutCode(dir); !loc.IsPacked() {
+		paths = append(paths, loc.Index)
+	}
+	return append(paths, filepath.Join(dir, "findings", "findings.db"), filepath.Join(dir, "survey", "survey.db"))
 }
 
 // compactStoresOnExit compacts every bolt store, reclaiming the free pages

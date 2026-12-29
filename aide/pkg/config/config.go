@@ -211,6 +211,8 @@ type CodeConfig struct {
 	// StoreSync makes code-store opening synchronous (default false =
 	// lazy-init in the background). AIDE_CODE_STORE_SYNC=1.
 	StoreSync bool `koanf:"store_sync"`
+	// ExperimentalBackend selects a derived code store. Empty keeps Bolt and Bleve.
+	ExperimentalBackend string `koanf:"experimental_backend"`
 	// ExperimentalCompactRefs selects a separate checkout code database and search index.
 	ExperimentalCompactRefs bool `koanf:"experimental_compact_refs"`
 	// RespectGitignore layers the repository's own ignore rules (.gitignore

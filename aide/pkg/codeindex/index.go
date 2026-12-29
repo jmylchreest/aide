@@ -154,7 +154,13 @@ func prepareFile(cs store.CodeIndexStore, parser *code.Parser, abs, rel string, 
 	}
 	hash := code.ContentHash(data)
 	if !force {
-		if old, err := cs.GetFileInfo(rel); err == nil && old.ContentHash == hash && old.ParserFingerprint == fingerprint {
+		if catalog, ok := cs.(interface {
+			MatchesSource(string, string, string) bool
+		}); ok {
+			if catalog.MatchesSource(rel, hash, fingerprint) {
+				return preparedFile{unchanged: true}, nil
+			}
+		} else if old, err := cs.GetFileInfo(rel); err == nil && old.ContentHash == hash && old.ParserFingerprint == fingerprint {
 			return preparedFile{unchanged: true}, nil
 		}
 	}

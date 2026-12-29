@@ -242,6 +242,7 @@ func printResolvedConfig(cfg *config.Config) {
 	fmt.Printf("  %-17s %s\n", "watch_delay", emptyDash(cfg.Code.WatchDelay))
 	fmt.Printf("  %-17s %v\n", "store_enabled", cfg.Code.StoreEnabled)
 	fmt.Printf("  %-17s %v\n", "store_sync", cfg.Code.StoreSync)
+	fmt.Printf("  %-17s %v\n", "experimental_backend", cfg.Code.ExperimentalBackend)
 	fmt.Printf("  %-17s %v\n", "experimental_compact_refs", cfg.Code.ExperimentalCompactRefs)
 	fmt.Printf("  %-17s %v\n", "respect_gitignore", cfg.Code.RespectGitignoreEnabled())
 

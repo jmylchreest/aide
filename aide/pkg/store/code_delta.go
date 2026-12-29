@@ -86,6 +86,9 @@ func (s *CodeStore) fileDelta(tx *bolt.Tx, f code.FileBatch, deleted *[]string) 
 		func(_ string, b []byte, s *code.Symbol) error { return json.Unmarshal(b, s) },
 		func(v code.Symbol) code.Symbol { v.ID = ""; v.CreatedAt = time.Time{}; return v },
 		func(id string, _ code.Symbol) error {
+			if err := s.savePrevious(tx, id); err != nil {
+				return err
+			}
 			*deleted = append(*deleted, id)
 			return nil
 		})
@@ -98,4 +101,23 @@ func (s *CodeStore) fileDelta(tx *bolt.Tx, f code.FileBatch, deleted *[]string) 
 			return tx.Bucket(BucketRefIndex).Delete(composeNameRefKey(v.SymbolName, id))
 		})
 	return syms, refs, err
+}
+
+// Keep only superseded symbol bodies needed to hydrate the previous search
+// generation. A long-lived Bolt read transaction would block mmap growth.
+var previousSymbols = []byte("watch_previous_symbols")
+
+func (s *CodeStore) savePrevious(tx *bolt.Tx, id string) error {
+	if !s.retainPrevious {
+		return nil
+	}
+	b, err := tx.CreateBucketIfNotExists(previousSymbols)
+	if err != nil {
+		return err
+	}
+	key := []byte(id)
+	if b.Get(key) != nil {
+		return nil
+	}
+	return b.Put(key, tx.Bucket(BucketSymbols).Get(key))
 }

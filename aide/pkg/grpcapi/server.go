@@ -2788,7 +2788,12 @@ func getStoreSizes(dbPath string, checkouts ...*checkout.Info) []*StatusStore {
 
 	var stores []*StatusStore
 	for _, e := range entries {
-		size := dirOrFileSize(e.path)
+		var size int64
+		if e.name == "code.db" {
+			size, _ = codeLocation.IndexSize()
+		} else {
+			size = dirOrFileSize(e.path)
+		}
 		if size > 0 {
 			rel, _ := filepath.Rel(projectRoot, e.path)
 			stores = append(stores, &StatusStore{

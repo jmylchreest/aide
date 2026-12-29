@@ -35,6 +35,11 @@ func fileReferenceName(v []byte) (name string, isImport, tagged bool) {
 // same snapshot until their file is reindexed. Remote callers can continue
 // to use GetFileReferences.
 func (s *CodeStore) ModuleReferences(path string) ([]ModuleReference, error) {
+	if s.packed != nil {
+		s.viewMu.RLock()
+		defer s.viewMu.RUnlock()
+		return s.packed.moduleReferences(path)
+	}
 	var refs []ModuleReference
 	err := s.db.View(func(tx *bolt.Tx) error {
 		prefix := fileKeyPrefix(path)
