@@ -93,6 +93,8 @@ export interface LoomMemoryRank {
 }
 
 export interface SessionInitResult {
+  /** Set only by a binary that actually produced the brief projection. */
+  brief?: boolean;
   state_keys_deleted: number;
   stale_agents_cleaned: number;
   retention_pruned?: Record<string, number>;
@@ -121,6 +123,7 @@ export interface SessionInitResult {
   }>;
   project_memories: Array<{
     id: string;
+    created_at?: string;
     content: string;
     category: string;
     tags: string[];
@@ -130,6 +133,7 @@ export interface SessionInitResult {
   }>;
   project_memory_overflow?: boolean;
   decisions: Array<{
+    expandable?: boolean;
     applicability?: DecisionApplicability;
     supersedes?: string[];
     topic: string;
@@ -162,7 +166,7 @@ export interface SessionInitResult {
   recent_sessions: Array<{
     session_id: string;
     last_at: string;
-    memories: Array<{ content: string; category: string }>;
+    memories: Array<{ id?: string; content: string; category: string }>;
   }>;
   codebase_map?: Array<{ name: string; size: number; hub: string }>;
   codebase_map_note?: string;
@@ -187,6 +191,7 @@ export interface InjectedSource {
 }
 
 export interface MemoryInjection {
+  brief?: boolean;
   static: {
     global: string[];
     project: string[];

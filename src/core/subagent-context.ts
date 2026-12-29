@@ -12,8 +12,10 @@ import {
   type ContextualDecision,
 } from "./decision-context.js";
 import { DECISION_PRECEDENCE_OVERRIDE } from "./types.js";
+import { PROJECT_BRIEF_GUIDE, readSessionContext } from "./session-init.js";
 
 export interface SubagentMemories {
+  brief?: boolean;
   global: string[];
   project: string[];
   decisions: string[];
@@ -49,6 +51,23 @@ export function fetchSubagentMemories(
     decisions: [],
     overridingDecisions: [],
   };
+
+  if (process.env.AIDE_CONTEXT_MODE === "brief") {
+    // One read-only snapshot, within the existing subagent timeout. Do not
+    // repeat startup maintenance or bring the parent's recent sessions along.
+    const snapshot = readSessionContext(
+      binary, cwd, projectName, 0, undefined, undefined, timeout,
+    );
+    if (!snapshot) {
+      opts.onError?.("decisions", new Error("Failed to read subagent context"));
+      return result;
+    }
+    return {
+      brief: snapshot.brief,
+      ...snapshot.static,
+      overridingDecisions: snapshot.static.overridingDecisions ?? [],
+    };
+  }
 
   try {
     const out = execFileSync(
@@ -121,6 +140,8 @@ export function formatSubagentContext(
   opts: { includeMessaging?: boolean } = {},
 ): string {
   const lines: string[] = ["<aide-subagent-context>"];
+
+  if (memories.brief) lines.push("", PROJECT_BRIEF_GUIDE);
 
   if (memories.decisions.length || memories.overridingDecisions.length) {
     lines.push("", DECISION_APPLICABILITY_GUIDANCE);

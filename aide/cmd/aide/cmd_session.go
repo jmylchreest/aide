@@ -32,6 +32,7 @@ import (
 
 // SessionInitResult is the JSON output of `aide session init`.
 type SessionInitResult struct {
+	Brief bool `json:"brief,omitempty"`
 	// State cleanup results
 	StateKeysDeleted   int `json:"state_keys_deleted"`
 	StaleAgentsCleaned int `json:"stale_agents_cleaned"`
@@ -104,6 +105,7 @@ type SessionMemory struct {
 // SessionDecision is a decision entry for JSON output. Origin fields
 // identify estate decisions, or mark a row containing personal defaults only.
 type SessionDecision struct {
+	Expandable bool `json:"expandable,omitempty"`
 	memory.DecisionMetadata
 	Details     string                     `json:"details,omitempty"`
 	DecidedBy   string                     `json:"decided_by,omitempty"`
@@ -146,6 +148,7 @@ Subcommands:
 
 Options:
   init and context:
+    --brief              Seed rules, memory previews and a short project overview
     --project=NAME       Project name for memory filtering
     --session-limit=N    Number of recent sessions to include (default: 3)
   init only:
@@ -357,6 +360,9 @@ func sessionInit(dbPath string, args []string) error {
 func writeSessionContext(backend *Backend, args []string, sessionLimit int, refreshPeers bool, result *SessionInitResult) error {
 	if validateProjectRoot(backend.dbPath) {
 		sessionFetchContext(backend, parseFlag(args, "--project="), sessionLimit, refreshPeers, result)
+		if hasFlag(args, "--brief") {
+			*result = sessionBrief(*result)
+		}
 	}
 	sessionInitDefaults(result)
 
@@ -396,6 +402,9 @@ func sessionContext(dbPath string, args []string) error {
 		}
 		defer backend.Close()
 		fetchSessionContext(backend, project, sessionLimit, false, &result, loomInputs)
+		if hasFlag(args, "--brief") {
+			result = sessionBrief(result)
+		}
 	}
 	sessionInitDefaults(&result)
 	return printJSON(result)

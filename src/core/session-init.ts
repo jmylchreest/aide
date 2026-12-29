@@ -339,6 +339,14 @@ export function runSessionInit(
     ?? emptyMemoryInjection();
 }
 
+export const PROJECT_BRIEF_GUIDE = [
+  "## Project brief",
+  "",
+  "- Apply decisions within scope. Before acting, expand relevant [more] topics via `decision_get` (topic, effective=true). Find rules with `decision_search` (query), browse `decision_list` (effective=true, compact=true), or check prior versions with `decision_history`.",
+  "- Treat project memories and past sessions as historical evidence, even memories in category decision. Verify against current rules and code. Use `memory_search` (query) or `memory_list` (category) with compact=true, then `memory_get` by ID.",
+  "- CLI equivalents include `./.aide/bin/aide decision get TOPIC --effective` and `./.aide/bin/aide memory get ID`.",
+].join("\n");
+
 /** Refresh context without startup side effects. Keep cached context on failure. */
 export function readSessionContext(
   binary: string,
@@ -347,9 +355,10 @@ export function readSessionContext(
   sessionLimit: number,
   loomContextHash?: string,
   alreadyInjectedPaths?: readonly string[],
+  timeoutMs?: number,
 ): MemoryInjection | null {
   return loadSessionContext(binary, cwd, projectName, sessionLimit, "context",
-    false, false, loomContextHash, alreadyInjectedPaths);
+    false, false, loomContextHash, alreadyInjectedPaths, timeoutMs);
 }
 
 function emptyMemoryInjection(): MemoryInjection {
@@ -369,6 +378,7 @@ function loadSessionContext(
   preserveMode = false,
   loomContextHash?: string,
   alreadyInjectedPaths?: readonly string[],
+  timeoutMs = 15000,
 ): MemoryInjection | null {
   const result = emptyMemoryInjection();
   if (isFalsy(process.env.AIDE_MEMORY_INJECT)) {
@@ -383,6 +393,7 @@ function loadSessionContext(
       `--session-limit=${sessionLimit}`,
     ];
 
+    if (process.env.AIDE_CONTEXT_MODE === "brief") args.push("--brief");
     // Add --share-import if configured or env var set
     if (shareImport) args.push("--share-import");
     if (preserveMode) args.push("--preserve-mode");
@@ -396,7 +407,7 @@ function loadSessionContext(
       cwd,
       input,
       encoding: "utf-8",
-      timeout: 15000,
+      timeout: timeoutMs,
     }).trim();
 
     if (!output) return null;
@@ -426,15 +437,22 @@ function loadSessionContext(
       return result;
     }
 
+    if (data.brief) result.brief = true;
+    const renderProjectMemory = (m: SessionInitResult["project_memories"][number]) => {
+      if (!data.brief || !m.id || m.loom_origin) return m.content;
+      const metadata = [m.category, m.created_at?.slice(0, 10), m.id].filter(Boolean);
+      return `[${metadata.join(", ")}] ${m.content}`;
+    };
     result.static.global = data.global_memories.map((m) => m.content);
-    result.static.project = data.project_memories.map((m) => m.content);
+    result.static.project = data.project_memories.map(renderProjectMemory);
     result.static.projectOverflow = data.project_memory_overflow ?? false;
     // Split at the override threshold. Ordering within each bucket is already
     // fixed by the CLI (precedence desc, then ring, then topic), so the
     // rendered block is byte-identical across runs for an unchanged store.
-    const renderDecision = (d: SessionInitResult["decisions"][number]) =>
-      d.assessment ??
-      `${renderContextualDecision(d)}${decisionOriginSuffix(d)}`;
+    const renderDecision = (d: SessionInitResult["decisions"][number]) => {
+      const rule = d.assessment ?? `${renderContextualDecision(d)}${decisionOriginSuffix(d)}`;
+      return data.brief && d.expandable ? `${rule} [more]` : rule;
+    };
     result.assessedDecisions = data.decisions.some((d) =>
       Boolean(d.assessment),
     );
@@ -452,7 +470,7 @@ function loadSessionContext(
       const timeAgo = sess.last_at ? formatTimeAgo(sess.last_at) : "";
       const header = `Session ${sess.session_id}${timeAgo ? ` (${timeAgo})` : ""}`;
       const memories = sess.memories
-        .map((m) => `- [${m.category}] ${m.content}`)
+        .map((m) => `- [${m.category}${data.brief && m.id ? ", " + m.id : ""}] ${m.content}`)
         .join("\n");
       result.dynamic.sessions.push(`${header}:\n${memories}`);
     }
@@ -501,7 +519,7 @@ function loadSessionContext(
         scope: "project",
         id: m.id,
         name: m.tags?.[0] ?? m.category ?? "memory",
-        content: m.content,
+        content: renderProjectMemory(m),
         category: m.category,
         tags: m.tags,
         score: m.score,
@@ -531,7 +549,7 @@ function loadSessionContext(
         sources.push({
           kind: "session_memory",
           scope: "session",
-          id: `${sess.session_id}:${m.content.slice(0, 32)}`,
+          id: data.brief && m.id ? m.id : `${sess.session_id}:${m.content.slice(0, 32)}`,
           name: m.category || "session",
           content: m.content,
           category: m.category,
@@ -643,20 +661,35 @@ export function buildWelcomeContext(
   lines.push(`Project: ${getProjectName(state.cwd)}`);
   lines.push("");
 
-  lines.push("## Binary Path");
-  lines.push("");
-  lines.push(
-    "The aide CLI is at `.aide/bin/aide`. When running aide commands in Bash:",
-  );
-  lines.push("- Use full path: `./.aide/bin/aide <command>`");
-  lines.push(
-    '- Or add to PATH: `export PATH="$PWD/.aide/bin:$PATH" && aide <command>`',
-  );
-  lines.push("");
-
-  lines.push(
-    "When planning work that may be governed by project decisions, start with `./.aide/bin/aide decision context` to see the effective local and inherited rules.",
-  );
+  if (memories.brief) {
+    lines.push(PROJECT_BRIEF_GUIDE);
+    // Put project-specific bearings before potentially long rule sets. In
+    // OpenCode these are the stable startup snapshot, never a moving prefix.
+    if (memories.codebaseMap?.length) {
+      const asOf = memories.codebaseMapNote ? ` (${memories.codebaseMapNote})` : "";
+      lines.push("", `Module hubs${asOf}. Browse with \`survey_list\` (kind=module).`);
+      for (const mod of memories.codebaseMap) {
+        lines.push(`- **${mod.name}** — ${mod.size} files, hub: ${mod.hub}`);
+      }
+    }
+    for (const session of memories.dynamic.sessions) {
+      lines.push("", `Previous work · ${session}`);
+    }
+  } else {
+    lines.push("## Binary Path");
+    lines.push("");
+    lines.push(
+      "The aide CLI is at `.aide/bin/aide`. When running aide commands in Bash:",
+    );
+    lines.push("- Use full path: `./.aide/bin/aide <command>`");
+    lines.push(
+      '- Or add to PATH: `export PATH="$PWD/.aide/bin:$PATH" && aide <command>`',
+    );
+    lines.push("");
+    lines.push(
+      "When planning work that may be governed by project decisions, start with `./.aide/bin/aide decision context` to see the effective local and inherited rules.",
+    );
+  }
   lines.push("");
 
   lines.push("## Code Retrieval");
@@ -722,7 +755,7 @@ export function buildWelcomeContext(
   if (memories.static.project.length > 0) {
     lines.push("## Project Context");
     lines.push("");
-    lines.push("Memories relevant to this project:");
+    lines.push(memories.brief ? "Selected project memories (historical evidence)" : "Memories relevant to this project:");
     lines.push("");
     for (const mem of memories.static.project) {
       lines.push(`- ${mem}`);
@@ -740,7 +773,7 @@ export function buildWelcomeContext(
     lines.push(formatLoomGuidance(memories.personalContext));
   }
 
-  if (memories.dynamic.sessions.length > 0) {
+  if (!memories.brief && memories.dynamic.sessions.length > 0) {
     lines.push("## Recent Sessions");
     lines.push("");
     for (const session of memories.dynamic.sessions) {
@@ -754,7 +787,7 @@ export function buildWelcomeContext(
     }
   }
 
-  if (memories.codebaseMap && memories.codebaseMap.length > 0) {
+  if (!memories.brief && memories.codebaseMap && memories.codebaseMap.length > 0) {
     const note = memories.codebaseMapNote
       ? ` (${memories.codebaseMapNote})`
       : "";

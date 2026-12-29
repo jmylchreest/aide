@@ -14,6 +14,7 @@ AIDE reads optional settings from `~/.aide/config/aide.json` and the project’s
 | `AIDE_INDEX_NON_VCS=1`           | Allow watcher/indexing in non-VCS dirs (default: refuse) |
 | `AIDE_INDEX_WORKERS=N`           | Parallel parser workers for code indexing (default: NumCPU, capped at 32) |
 | `AIDE_MEMORY_INJECT=0`           | Disable memory injection                         |
+| `AIDE_CONTEXT_MODE=brief`        | Opt in to the [project brief](#project-brief) at startup. The default is full context. |
 | `AIDE_CASCADE_DISABLED=1`        | Disable all cross-project decision layers in session context: the ancestor cascade and the peer subscription layer (session-start fetch and session-end publish included) |
 | `AIDE_MCP_SYNC=1`                | Enable cross-assistant MCP server sync (default: disabled; accepts `1`/`true`/`on`/`yes`; `0`/`false`/`off`/`no` keeps it off) |
 | `AIDE_MEMORY_SCORING_DISABLED=1` | Disable memory scoring (use chronological order) |
@@ -21,6 +22,16 @@ AIDE reads optional settings from `~/.aide/config/aide.json` and the project’s
 | `AIDE_SHARE_AUTO_IMPORT=1`       | Import shared records per policy at session start   |
 | `AIDE_MAINTENANCE_COMPACT_ON_EXIT=0` | Disable automatic bolt-store compaction when the daemon/MCP server exits (default: on) |
 | `AIDE_REFLECT=1`                 | Enable the reflect Stop hook (extracts instinct proposals from session observe events). Accepts any truthy value: `1`/`true`/`on`/`yes`. Equivalent to `reflect.enabled=true` in `.aide/config/aide.json`. Env wins when set; otherwise the config file value wins; otherwise default off. |
+
+## Project brief
+
+Set `AIDE_CONTEXT_MODE=brief` in the shell that launches Claude Code, Codex, OpenCode or Antigravity. Start a fresh session. Unset it to return to full context. The hook requests `--brief` on the existing session read. It uses the full renderer when an older binary returns a full snapshot. `AIDE_MEMORY_INJECT=0` still disables injection.
+
+The brief retains all effective decision texts, scope, precedence, supersession and provenance. Ordinary rules can defer their rationale. Overrides and combined assessments keep their qualifications. Expand a relevant `[more]` topic with `decision_get` using `effective=true` before acting. Search helps locate rules and has no effect on their authority.
+
+When available, the brief includes up to four module hubs, one recent session preview and up to three ranked project memory previews with dates and IDs. Global preferences and admitted personal context retain their existing handling. Memories are evidence about past work. Retrieve one in full with `memory_get`. No classifier, extra model call or new record metadata is required.
+
+Claude Code, Codex and Antigravity receive the welcome context at session start. OpenCode keeps orientation in the stable system prefix and delivers the initial decisions and memories with the first prompt, then sends changes. OpenCode V2 requires assembled messages in `session.context` for those updates.
 
 ## Where env vars are read from
 
@@ -38,6 +49,7 @@ var to where it actually needs to live:
 | `AIDE_INDEX_NON_VCS`   | daemon               | MCP env block                                       |
 | `AIDE_MCP_SYNC`        | session-start hook and OpenCode engine | shell that launches the harness |
 | `AIDE_MEMORY_INJECT`   | hooks                | shell that launches the harness                     |
+| `AIDE_CONTEXT_MODE`    | hooks and OpenCode plugin | shell that launches the harness                |
 | `AIDE_MEMORY_SCORING_DISABLED` | daemon       | MCP env block                                       |
 | `AIDE_MEMORY_DECAY_DISABLED`   | CLI scoring and session startup | CLI environment or the shell that launches the harness. See [Disable recency decay](../features/memory-scoring.md#disable-recency-decay). |
 | `AIDE_PROJECT_ROOT`    | CLI                  | shell at CLI invocation                             |

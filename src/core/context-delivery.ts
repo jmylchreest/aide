@@ -72,7 +72,13 @@ export class ContextDelivery {
     const sources: InjectedSource[] = [];
     for (const [id, prior] of this.delivered ?? []) {
       if (!next.has(id)) {
-        changes.push("Remove [" + id + "]. Disregard its previous contents.");
+        // Ranking can rotate an observation out of the brief without changing
+        // the underlying record. Withdraw instructions unambiguously.
+        const preview = context.brief && prior.source?.kind === "memory" &&
+          prior.source.scope === "project" && !prior.source.loomOrigins;
+        changes.push(preview
+          ? `Remove [${id}] from the selected memory previews. Check the stored record before reuse.`
+          : `Remove [${id}]. Disregard its previous contents.`);
         if (prior.source) sources.push(prior.source);
       }
     }
