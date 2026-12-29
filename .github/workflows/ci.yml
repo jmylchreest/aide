@@ -62,11 +62,10 @@ jobs:
   binary-installation:
     name: Binary installation (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-15-intel, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -239,6 +238,42 @@ jobs:
           path: aide-web/internal/webdist/build
           retention-days: 1
           if-no-files-found: error
+
+  darwin-link:
+    name: Darwin CLI and dashboard (amd64 and arm64)
+    needs: go-web
+    # Build and Release already builds these targets with the Apple SDK.
+    if: github.workflow == 'CI'
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: aide/go.mod
+          cache-dependency-path: |
+            go.work
+            aide/go.sum
+            aide-web/go.sum
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ci-web-assets
+          path: aide-web/internal/webdist/build
+      - name: Link both Darwin architectures and verify Mach-O headers
+        shell: bash
+        env:
+          CGO_ENABLED: 1
+          GOOS: darwin
+        run: |
+          for target in amd64 arm64; do
+            arch=${target/amd64/x86_64}
+            export GOARCH="$target" CC="clang -arch $arch" CXX="clang++ -arch $arch"
+            for app in aide aide-web; do
+              out="$RUNNER_TEMP/$app-$target"
+              go build -C "$app" -ldflags "-s -w" -o "$out" "./cmd/$app"
+              lipo "$out" -verify_arch "$arch"
+            done
+          done
+
   go-lint:
     name: Go Lint
     runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
