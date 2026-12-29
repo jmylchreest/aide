@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { decisionRelevance } from "./disclosure-relevance.js";
+import { bytes, contextByteLimit } from "./context-budget.js";
 import { DECISION_APPLICABILITY_GUIDANCE } from "./decision-context.js";
 import { formatLoomGuidance } from "./session-init.js";
 import type { InjectedSource, MemoryInjection } from "./types.js";
@@ -19,6 +20,7 @@ export function startupSnapshot(context: MemoryInjection): MemoryInjection {
 interface Entry {
   text: string;
   source?: InjectedSource;
+  decision: boolean;
 }
 
 function fingerprint(value: string) {
@@ -38,7 +40,7 @@ function entries(context: MemoryInjection) {
     const index = counts.get(key) ?? 0;
     counts.set(key, index + 1);
     const id = recordId(identity, index);
-    result.set(id, { text, source });
+    result.set(id, { text, source, decision: identity[0] === "decision" });
   };
   const sources = context.sources ?? [];
   let decision = 0;
@@ -113,6 +115,60 @@ interface DeliveryRecord {
 export interface DeliveryState {
   turn: number;
   records: Record<string, DeliveryRecord>;
+  /** Previously selected rules that have never been emitted in this window. */
+  pending?: Record<string, string>;
+  deferredNotice?: string;
+}
+
+interface Change {
+  id: string;
+  line: string;
+  source?: InjectedSource;
+  record?: DeliveryRecord;
+}
+
+const OPEN = "<aide-context-update>";
+const CLOSE = "</aide-context-update>";
+const OVERFLOW =
+  "Some rules are pending. Check decision_list(effective=true) before acting.";
+
+/** Account for both wrappers, delimiters and the recovery instruction.
+ * Never include a fragment of a rule, a revision or a withdrawal. */
+function fitChanges(changes: Change[], initial: boolean, limit: number) {
+  if (!changes.length) return { accepted: [], text: "" };
+  const header = initial
+    ? [
+        OPEN,
+        "New AIDE context. Latest operation per ID wins. Overriding rules take priority in scope.",
+        DECISION_APPLICABILITY_GUIDANCE,
+      ].join("\n")
+    : OPEN;
+  let room = limit - bytes(header) - bytes(CLOSE) - 1;
+  const cost = (c: Change) => bytes(c.line) + 1;
+  const rules = changes.filter(
+    (c) => !c.record || c.record.kind === "decision",
+  );
+  const pending =
+    rules.length > 0 && rules.reduce((total, c) => total + cost(c), 0) > room;
+  const notice = pending ? OVERFLOW : "";
+  if (notice) room -= bytes(notice) + 1;
+  const accepted = changes.filter((change) => {
+    const n = cost(change);
+    if (n > room) return false;
+    room -= n;
+    return true;
+  });
+  const warning = [OPEN, notice, CLOSE].join("\n");
+  const text = accepted.length
+    ? [header, ...accepted.map((c) => c.line), notice, CLOSE]
+        .filter(Boolean)
+        .join("\n")
+    : notice && bytes(warning) <= limit
+      ? warning
+      : notice && bytes(notice) <= limit
+        ? notice
+        : "";
+  return { accepted, text };
 }
 
 type Lookup = { kind: "decision" | "memory"; id: string };
@@ -155,15 +211,23 @@ export class ContextDelivery {
     return false;
   }
 
-  prepare(context: MemoryInjection, prompt = "") {
+  prepare(
+    context: MemoryInjection,
+    prompt = "",
+    limit = contextByteLimit(context.injectionTokenBudget),
+  ) {
     const next = entries(context);
-    const changes: string[] = [];
-    const sources: InjectedSource[] = [];
+    const changes: Change[] = [];
     const prior = this.current.records;
     const incomplete = context.incompleteDecisionLayers ?? [];
     const uncertain = (origin: InjectedSource["origin"]) =>
       !!origin && origin !== "local" && incomplete.includes(origin);
     const records = { ...prior };
+    const pending: Record<string, string> = {};
+    for (const [id, revision] of Object.entries(this.current.pending ?? {})) {
+      if (next.has(id) || incomplete.length || context.decisionsUnavailable)
+        pending[id] = revision;
+    }
     const nextSources = new Map(this.sources);
     const turn = this.current.turn + 1;
     const now = Date.now();
@@ -175,15 +239,14 @@ export class ContextDelivery {
       if (context.decisionsOnly && previous.kind !== "decision") continue;
       if (context.decisionsUnavailable && previous.kind === "decision")
         continue;
-      changes.push(
-        previous.kind === "preview"
-          ? `Remove [${id}] from the selected memory previews. Check the stored record before reuse.`
-          : `Remove [${id}]. Disregard its previous contents.`,
-      );
-      const source = this.sources.get(id);
-      if (source) sources.push(source);
-      delete records[id];
-      nextSources.delete(id);
+      changes.push({
+        id,
+        source: this.sources.get(id),
+        line:
+          previous.kind === "preview"
+            ? `Remove [${id}] from the selected memory previews. Check the stored record before reuse.`
+            : `Remove [${id}]. Disregard its previous contents.`,
+      });
     }
     for (const [id, entry] of next) {
       const source = entry.source;
@@ -193,20 +256,21 @@ export class ContextDelivery {
         this.current.turn
       )
         continue;
-      // A missing parent must not silently promote a lower-ranked peer.
+      const revision = fingerprint(
+        JSON.stringify([entry.text, source?.revision]),
+      );
+      // Partial reads cannot promote a different rule. They may finish an
+      // identical, previously selected revision left out by the last budget.
       if (
         source?.kind === "decision" &&
         this.current.turn &&
         source.origin !== "local" &&
+        pending[id] !== revision &&
         (uncertain(prior[id]?.origin) ||
           uncertain(source.origin) ||
           (source.origin === "peer" && incomplete.includes("parent")))
       )
         continue;
-      if (source) nextSources.set(id, source);
-      const revision = fingerprint(
-        JSON.stringify([entry.text, source?.revision]),
-      );
       const previous = prior[id];
       if (previous?.revision === revision) {
         if (
@@ -238,8 +302,9 @@ export class ContextDelivery {
         source?.kind === "memory" &&
         source.scope === "project" &&
         !source.loomOrigins;
-      const decision = source?.kind === "decision";
-      records[id] = {
+      const decision = entry.decision;
+      if (decision && !previous) pending[id] = revision;
+      const record: DeliveryRecord = {
         origin: source?.origin,
         revision,
         kind: decision ? "decision" : preview ? "preview" : "other",
@@ -251,8 +316,7 @@ export class ContextDelivery {
         relevantTurn: turn,
         count: 1,
       };
-      changes.push(`Set [${id}] ${entry.text}`);
-      if (source) sources.push(source);
+      changes.push({ id, line: `Set [${id}] ${entry.text}`, source, record });
     }
 
     // Prefer real changes. Never truncate a rule into a different instruction.
@@ -260,7 +324,7 @@ export class ContextDelivery {
     if (reminder && isReminder) {
       const { id, source } = reminder;
       const record = records[id];
-      records[id] = {
+      const repeated = {
         ...record,
         lastTurn: turn,
         lastAt: now,
@@ -271,29 +335,62 @@ export class ContextDelivery {
         currentRule.length <= 240
           ? currentRule
           : `Review **${source.id}** with decision_get (effective=true) before acting.`;
-      changes.push(`Reminder [${id}] within its stated scope — ${rule}`);
-      sources.push(source);
+      changes.push({
+        id,
+        line: `Reminder [${id}] within its stated scope — ${rule}`,
+        source,
+        record: repeated,
+      });
     }
-    const text = changes.length
-      ? [
-          "<aide-context-update>",
-          ...(!Object.keys(prior).length
-            ? [
-                "Start a new AIDE context set. The latest operation for each ID replaces earlier versions.",
-                "Overriding decisions take precedence within their stated applicability.",
-                DECISION_APPLICABILITY_GUIDANCE,
-              ]
-            : []),
-          ...changes,
-          "</aide-context-update>",
-        ].join("\n\n")
-      : "";
+    const { accepted, text } = fitChanges(
+      changes,
+      !Object.keys(prior).length,
+      limit,
+    );
+    const sources: InjectedSource[] = [];
+    const sourceIds = new Map<InjectedSource, string>();
+    for (const { id, record, source } of accepted) {
+      delete pending[id];
+      if (source) {
+        sources.push(source);
+        sourceIds.set(source, id);
+      }
+      if (record) {
+        records[id] = record;
+        if (source) nextSources.set(id, source);
+      } else {
+        delete records[id];
+        nextSources.delete(id);
+      }
+    }
+    // Reconsider deferred records on the next refresh. A single oversized
+    // rule must not produce the same fallback warning on every prompt.
+    const deferredNotice =
+      !accepted.length && text
+        ? fingerprint(
+            JSON.stringify(changes.map((c) => [c.id, c.record?.revision])),
+          )
+        : undefined;
     return {
-      text,
+      text:
+        deferredNotice && deferredNotice === this.current.deferredNotice
+          ? ""
+          : text,
       sources,
+      sourceIds,
       isReminder,
+      delivery: {
+        recordIds: accepted.map((c) => c.id),
+        deferredCount: changes.length - accepted.length,
+        budgetBytes: limit,
+      },
       acknowledge: () => {
-        this.current = { turn, records };
+        this.current = {
+          turn,
+          records,
+          deferredNotice,
+          ...(Object.keys(pending).length && { pending }),
+        };
         this.sources = nextSources;
       },
     };

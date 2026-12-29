@@ -60,6 +60,7 @@ import {
 } from "../core/session-init.js";
 import { claudeInstructions, isFileGuidance } from "./claude-instructions.js";
 import { HookDisclosure } from "../core/hook-disclosure.js";
+import { bytes, joinContext, remainingBytes } from "../core/context-budget.js";
 import { syncMcpServers } from "../core/mcp-sync.js";
 import type {
   AideConfig,
@@ -479,7 +480,7 @@ function welcomeSessionContext(
   return context;
 }
 
-function resumeSessionContext(ctx: StartupContext, context: string) {
+function resumeSessionContext(ctx: StartupContext, context: string, limit: number) {
   const { cwd, sessionId, data, log } = ctx;
   // On resume/compact, re-inject the last session checkpoint so the agent
   // rebuilds working context instead of relearning it (MiMo-style context
@@ -498,13 +499,13 @@ function resumeSessionContext(ctx: StartupContext, context: string) {
         sessionId,
         data.source,
       );
-      if (resume) {
-        context = `${context}\n\n${resume}`;
+      if (resume && bytes(resume) <= remainingBytes(limit, context)) {
+        context = joinContext(context, resume);
         debugLog(`Injected resume checkpoint (source=${data.source})`);
         observeBatch.push(
           injectionBatchEvent({
             source: "resume-checkpoint",
-            delivery: { channel: "startup", reason: "resume-checkpoint" },
+            delivery: { channel: "startup", reason: "resume-checkpoint", outcome: "emitted" },
             subtype: "session_memory",
             content: resume,
             sessionId,
@@ -524,7 +525,7 @@ function resumeSessionContext(ctx: StartupContext, context: string) {
 function observeSessionStart(
   ctx: StartupContext,
   context: string,
-  memories: MemoryInjection,
+  start: ReturnType<HookDisclosure["start"]>,
   observeBatch: ObserveBatchEvent[],
 ) {
   const { cwd, sessionId, data, log } = ctx;
@@ -541,13 +542,20 @@ function observeSessionStart(
         category: "lifecycle",
         subtype: data.source || "startup",
         session: sessionId,
+        attrs: {
+          context_epoch: start.epoch,
+          emitted_bytes: String(bytes(context)),
+          deferred_count: String(start.deferredCount),
+          ...(Number.isFinite(start.limit) && { budget_bytes: String(start.limit) }),
+        },
       });
     }
-    if (binary && context && memories.sources) {
-      for (const [index, src] of memories.sources.entries()) {
+    if (binary && context && start.sources) {
+      for (const [index, src] of start.sources.entries()) {
+        const recordId = start.sourceIds?.get(src);
         const provenance = loomProvenance(src, index);
         const redactPreview = loomPreviewPrivate(src);
-        const attrs: Record<string, string> = { scope: src.scope };
+        const attrs: Record<string, string> = { scope: src.scope, context_epoch: start.epoch };
         if (src.category) attrs.category = src.category;
         if (!redactPreview && src.tags && src.tags.length > 0) attrs.tags = src.tags.join(",");
         if (src.sessionId) attrs.source_session_id = src.sessionId;
@@ -558,7 +566,10 @@ function observeSessionStart(
         observeBatch.push(
           injectionBatchEvent({
             source: SOURCE,
-            delivery: { channel: "startup", reason: SOURCE },
+            delivery: {
+              channel: "startup", reason: SOURCE, outcome: "emitted",
+              ...(recordId && { recordIds: [recordId] }),
+            },
             subtype: src.kind,
             name: redactPreview ? src.id : src.name,
             redactPreview,
@@ -670,13 +681,9 @@ async function main(): Promise<void> {
     const { state, memories } = initializeSessionContext(ctx);
 
     const delivery = new HookDisclosure(cwd, detectPlatform(), sessionId, data.agent_id);
-    const start = delivery.start(memories, ctx.epoch);
-    let context = welcomeSessionContext(ctx, state, start.welcome, binaryResult);
-    if (start.text) context += "\n\n" + start.text;
-
-    const resumed = resumeSessionContext(ctx, context);
-    context = resumed.context;
-    observeSessionStart(ctx, context, memories, resumed.observeBatch);
+    const start = delivery.start(memories, ctx.epoch, (welcome) =>
+      welcomeSessionContext(ctx, state, welcome, binaryResult));
+    const { context, observeBatch } = resumeSessionContext(ctx, joinContext(start.prefix, start.text), start.limit);
 
     log.end("total");
     log.info("Session start complete");
@@ -693,8 +700,9 @@ async function main(): Promise<void> {
       },
     };
 
-    emitHookResult(output);
+    if (emitHookResult(output) === false) return;
     start.acknowledge();
+    observeSessionStart(ctx, context, start, observeBatch);
   } catch (error) {
     debugLog(`ERROR: ${error}`);
     // Log error if logger is available

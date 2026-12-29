@@ -499,6 +499,26 @@ describe.each([
     expect(await d.system("ses_rules")).toEqual(prefix);
   });
 
+  it("keeps the cached prefix stable as deferred decisions reach the tail", async () => {
+    const submit = async (budget: number) => {
+      vi.mocked(readSessionContext).mockReturnValueOnce({
+        brief: true, injectionTokenBudget: budget,
+        static: { global: [], project: [], decisions: ["first rule", "second " + "x".repeat(1500)] },
+        dynamic: { sessions: [] },
+      });
+      return d.start("ses_budget", "check progress");
+    };
+    const first = await submit(500);
+    expect(first).toContain("first rule");
+    expect(first).not.toContain("second ");
+    const prefix = await d.system("ses_budget");
+    const next = await submit(900);
+    expect(next).toContain("second ");
+    expect(next).not.toContain("first rule");
+    expect(await d.system("ses_budget")).toEqual(prefix);
+    expect(await submit(900)).not.toContain("second ");
+  });
+
   it("adds aide context to compaction", async () => {
     await d.start("ses_a", "hello");
     vi.mocked(execFileSync).mockClear();

@@ -312,6 +312,66 @@ describe("Codex config generator", () => {
     expect(listHooks()).toEqual(expect.arrayContaining(generated));
   });
 
+  it("sets the default limit only on handlers that emit additional context", async () => {
+    vi.stubEnv("AIDE_MEMORY_INJECTION_TOKEN_BUDGET", undefined);
+    const { generateHooksJson } = await import("../cli/codex-config.js");
+    const { hooks } = generateHooksJson("aide-plugin hook");
+    const emitters = new Set([
+      "session-start",
+      "subagent-tracker",
+      "skill-injector",
+      "write-guard",
+      "pre-tool-enforcer",
+      "context-guard",
+      "search-enrichment",
+      "comment-checker",
+    ]);
+    for (const group of Object.values(hooks).flat()) {
+      for (const hook of group.hooks) {
+        const name = hook.command.split(" ").at(-1)!;
+        if (emitters.delete(name)) {
+          expect(hook.additionalContextLimit).toBe(8000);
+        } else {
+          expect(hook).not.toHaveProperty("additionalContextLimit");
+        }
+      }
+    }
+    expect(emitters.size).toBe(0);
+    vi.stubEnv("AIDE_MEMORY_INJECTION_TOKEN_BUDGET", "0");
+    const unbounded = generateHooksJson("aide-plugin hook");
+    expect(unbounded.hooks.SessionStart[0].hooks[0].additionalContextLimit).toBe(8000);
+  });
+
+  it("updates installed context limits in place and preserves other handlers", async () => {
+    const { installCodex, getCodexHooksJsonPath } =
+      await import("../cli/codex-config.js");
+    installCodex("user");
+    const path = getCodexHooksJsonPath("user");
+    const initial = readJson(path);
+    const handlers = initial.hooks.SessionStart[0].hooks;
+    delete handlers[0].additionalContextLimit;
+    handlers[0].command =
+      "bunx -y @jmylchreest/aide-plugin@0.4.3 hook session-start";
+    handlers[0].timeout = 75;
+    const other = {
+      type: "command",
+      command: "echo aide-plugin hook session-start",
+    };
+    handlers.push(other);
+    writeFileSync(path, JSON.stringify(initial));
+
+    vi.stubEnv("AIDE_MEMORY_INJECTION_TOKEN_BUDGET", "4290");
+    expect(installCodex("user").hooksWritten).toBe(true);
+    const { hooks } = readJson(path);
+    expect(hooks.SessionStart[0].hooks).toEqual([
+      { ...handlers[0], additionalContextLimit: 4290 },
+      handlers[1],
+      other,
+    ]);
+    expect(hooks.UserPromptSubmit[0].hooks[0].additionalContextLimit).toBe(4290);
+    expect(installCodex("user").hooksWritten).toBe(false);
+  });
+
   it("installs MCP config and hooks for Codex", async () => {
     const { installCodex, isCodexConfigured, getCodexConfigTomlPath, getCodexHooksJsonPath } =
       await import("../cli/codex-config.js");

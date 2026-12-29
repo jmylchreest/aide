@@ -14,6 +14,10 @@ Each automatic match supplies the full skill on first use. A repeated match in t
 
 Inspect `injection_channel` and `injection_reason` on prepared context events alongside `payload_bytes` and `content_boundary`. OpenCode reports `prefix_status` for AIDE system blocks and a zero-based `first_changed_block` when they change. For repeated skills, `suppressed_skill_count` counts the bodies replaced by reminders. Compare these observations with provider usage separately. The adapter sees only its own blocks, and the host may add or transform other content.
 
+Budgeted updates use the same delivery fields. `record_ids` identifies the operations in the emitted update. `deferred_count` counts operations left out, and `budget_bytes` gives the available space. `delivery_outcome` describes the last observable adapter action, such as emitting hook output or appending to the conversation. Only included operations advance the delivery record. A host may still transform content before inference.
+
+Keep AIDE’s system prefix byte-stable across normal turns and tool calls so a provider can reuse its KV cache. Apply changed budgets and changing rules at the conversation tail. Test both the prefix and the position of previous updates. Measure actual cache hits with provider usage data where available.
+
 ## How events flow
 
 ```mermaid

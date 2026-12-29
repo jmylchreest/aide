@@ -19,8 +19,10 @@ import {
 } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
+import { execFileSync } from "child_process";
 
 vi.mock("fs", () => isolatedTmpFs());
+vi.mock("child_process", () => ({ execFileSync: vi.fn(() => "") }));
 
 let tempHome = "";
 
@@ -155,6 +157,23 @@ describe("loadConfig", () => {
   });
 });
 
+it.each([undefined, 0, 3179])(
+  "preserves the CLI injection budget (%s), including an explicit zero",
+  async (budget) => {
+    const { readSessionContext } = await import("../core/session-init.js");
+    vi.mocked(execFileSync).mockReturnValueOnce(JSON.stringify({
+      injection_token_budget: budget,
+      global_memories: [],
+      project_memories: [],
+      decisions: [],
+      recent_sessions: [],
+    }));
+    const snapshot = readSessionContext("aide", process.cwd(), "project", 0);
+    expect(snapshot).not.toBeNull();
+    expect(snapshot?.injectionTokenBudget).toBe(budget);
+  },
+);
+
 describe("buildWelcomeContext codebase map", () => {
   const state = {
     sessionId: "abcd1234efgh",
@@ -165,6 +184,22 @@ describe("buildWelcomeContext codebase map", () => {
   const emptyInjection = () => ({
     static: { global: [], project: [], decisions: [] },
     dynamic: { sessions: [] },
+  });
+
+  it("keeps the fixed progressive instructions under 1 KiB with lookup routes intact", async () => {
+    const { buildWelcomeContext } = await import("../core/session-init.js");
+    const ctx = buildWelcomeContext(state as never, {
+      ...emptyInjection(),
+      brief: true,
+    });
+    expect(Buffer.byteLength(ctx)).toBeLessThan(1024);
+    expect(ctx).toContain("decision_get(topic,effective=true)");
+    expect(ctx).toContain("historical evidence");
+    expect(ctx).toContain("memory_get(id)");
+    for (const tool of ["code_search", "code_references", "code_symbols", "code_outline", "code_read_symbol"]) {
+      expect(ctx.split(tool)).toHaveLength(2);
+    }
+    expect(ctx).toContain("current source");
   });
 
   it("offers code retrieval choices before exploration without requiring an index", async () => {

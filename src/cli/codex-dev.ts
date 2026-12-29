@@ -357,7 +357,9 @@ export function switchCodexDev(
       JSON.stringify(
         mergeHooks(
           hooks,
-          hookPolicy === "inherit" ? { hooks: {} } : generateHooksJson(prefix),
+          hookPolicy === "inherit"
+            ? { hooks: {} }
+            : generateHooksJson(prefix, paths.repo),
         ),
         null,
         2,

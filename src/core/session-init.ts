@@ -352,9 +352,9 @@ export function runSessionInit(
 export const PROJECT_BRIEF_GUIDE = [
   "## Project brief",
   "",
-  "- Apply decisions within scope. Before acting, expand relevant [more] topics via `decision_get` (topic, effective=true). Find rules with `decision_search` (query), browse `decision_list` (effective=true, compact=true), or check prior versions with `decision_history`.",
-  "- Treat project memories and past sessions as historical evidence, even memories in category decision. Verify against current rules and code. Use `memory_search` (query) or `memory_list` (category) with compact=true, then `memory_get` by ID.",
-  "- CLI equivalents include `./.aide/bin/aide decision get TOPIC --effective` and `./.aide/bin/aide memory get ID`.",
+  "Apply decisions in scope. Expand relevant [more] rules before acting with `decision_get(topic,effective=true)`. Browse `decision_search`, `decision_list(effective=true,compact=true)` or `decision_history`.",
+  "Sessions and project memories (even category decision) are historical evidence. Verify against current rules and code. Use `memory_search` or `memory_list` with compact=true, then `memory_get(id)`.",
+  "CLI `./.aide/bin/aide` accepts `decision get TOPIC --effective` or `memory get ID`.",
 ].join("\n");
 
 /** Refresh context without startup side effects. Keep cached context on failure. */
@@ -449,6 +449,9 @@ function loadSessionContext(
       }
     }
 
+    if (data.injection_token_budget !== undefined) {
+      result.injectionTokenBudget = data.injection_token_budget;
+    }
     if (isFalsy(process.env.AIDE_MEMORY_INJECT)) {
       return result;
     }
@@ -699,6 +702,10 @@ export function buildWelcomeContext(
     for (const session of memories.dynamic.sessions) {
       lines.push("", `Previous work · ${session}`);
     }
+    lines.push(
+      "",
+      "Use `code_search` for definitions, `code_references` for callers, `code_symbols` or `code_outline` for structure. Read known bodies via `code_read_symbol` in batches or bounded reads. Search text for literals/imports. Verify against current source, reuse reads and follow selectors for gaps. Empty or stale results can miss matches.",
+    );
   } else {
     lines.push("## Binary Path");
     lines.push("");
@@ -713,17 +720,16 @@ export function buildWelcomeContext(
     lines.push(
       "When planning work that may be governed by project decisions, start with `./.aide/bin/aide decision context` to see the effective local and inherited rules.",
     );
+    lines.push("");
+    lines.push("## Code Retrieval");
+    lines.push("");
+    lines.push(
+      "For code tasks, discover aide's code tools when available: `code_search` for definitions by name/signature; `code_references` for callers and impact candidates; `code_symbols` or `code_outline` when file structure is unknown. With known files and symbols, go straight to bodies via `code_read_symbol` (batch related symbols) or bounded reads.",
+    );
+    lines.push(
+      "Use text search for literals/imports and direct reads for small files or when most contents matter. Follow returned read selectors for missing source; do not repeat discovery for a location already identified. Reuse sufficient current source evidence; avoid fetching unchanged bodies through both symbol and direct reads without a specific gap. Read again when needed for missing context or post-edit verification. Verify discovery candidates against current source; a current symbol-body read can supply that evidence. Empty or stale results are not proof of absence.",
+    );
   }
-  lines.push("");
-
-  lines.push("## Code Retrieval");
-  lines.push("");
-  lines.push(
-    "For code tasks, discover aide's code tools when available: `code_search` for definitions by name/signature; `code_references` for callers and impact candidates; `code_symbols` or `code_outline` when file structure is unknown. With known files and symbols, go straight to bodies via `code_read_symbol` (batch related symbols) or bounded reads.",
-  );
-  lines.push(
-    "Use text search for literals/imports and direct reads for small files or when most contents matter. Follow returned read selectors for missing source; do not repeat discovery for a location already identified. Reuse sufficient current source evidence; avoid fetching unchanged bodies through both symbol and direct reads without a specific gap. Read again when needed for missing context or post-edit verification. Verify discovery candidates against current source; a current symbol-body read can supply that evidence. Empty or stale results are not proof of absence.",
-  );
   lines.push("");
 
   if (
@@ -856,11 +862,15 @@ export function buildWelcomeContext(
     lines.push("");
   }
 
-  lines.push("## Available Modes");
-  lines.push("");
-  lines.push("- **autopilot**: Full autonomous execution");
-  lines.push("- **swarm**: Parallel agents with shared memory");
-  lines.push("- **plan**: Planning interview workflow");
+  if (memories.brief) {
+    lines.push("Modes include autopilot (autonomous), swarm (parallel) and plan (interview).");
+  } else {
+    lines.push("## Available Modes");
+    lines.push("");
+    lines.push("- **autopilot**: Full autonomous execution");
+    lines.push("- **swarm**: Parallel agents with shared memory");
+    lines.push("- **plan**: Planning interview workflow");
+  }
   lines.push("");
   lines.push("</aide-context>");
 

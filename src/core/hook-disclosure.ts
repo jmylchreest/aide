@@ -7,6 +7,12 @@ import {
   type DeliveryState,
 } from "./context-delivery.js";
 import { contextScope } from "./context-window.js";
+import {
+  bytes,
+  contextByteLimit,
+  joinContext,
+  remainingBytes,
+} from "./context-budget.js";
 import { disclosedLookup } from "./disclosure-lookup.js";
 import {
   progressiveConfigured,
@@ -34,7 +40,7 @@ export class HookDisclosure {
 
   constructor(
     private readonly root: string,
-    host: string,
+    private readonly host: string,
     sessionId: string,
     actorId?: string,
   ) {
@@ -118,28 +124,66 @@ export class HookDisclosure {
     if (this.active) this.save(epoch, new ContextDelivery(), true);
   }
 
-  start(context: MemoryInjection, epoch: string = randomUUID()) {
-    if (!this.path || !context.brief) {
-      if (this.active) {
-        try {
-          unlinkSync(this.path);
-        } catch {
-          /* Best effort cleanup. */
-        }
+  start(
+    context: MemoryInjection,
+    epoch: string = randomUUID(),
+    render: (welcome: MemoryInjection) => string = () => "",
+  ) {
+    const limit = contextByteLimit(
+      context.injectionTokenBudget,
+      this.host,
+      this.root,
+    );
+    const clear = () => {
+      if (!this.active) return;
+      try {
+        unlinkSync(this.path);
+      } catch {
+        /* Best effort cleanup. */
       }
-      return { welcome: context, text: "", acknowledge: () => {} };
-    }
-    // File guidance uses the separate native loaded-file evidence path.
-    const welcome = {
-      ...startupSnapshot(context),
-      personalContext: context.personalContext,
     };
+    if (!context.brief) {
+      const prefix = render(context);
+      if (bytes(prefix) <= limit)
+        return {
+          welcome: context,
+          prefix,
+          text: "",
+          sources: context.sources,
+          epoch,
+          limit,
+          sourceIds: undefined,
+          deferredCount: 0,
+          acknowledge: clear,
+        };
+    }
+    // Decisions take priority over orientation and history. In complete mode
+    // use this record-aware fallback only when the full rendering would spill.
+    const welcome = startupSnapshot(context);
     const initial = new ContextDelivery();
-    const update = initial.prepare({ ...context, personalContext: [] });
+    let prefix = render(welcome);
+    let update = initial.prepare(context, "", remainingBytes(limit, prefix));
+    if (bytes(prefix) > limit || update.delivery.deferredCount) {
+      const guide = context.brief ? PROJECT_BRIEF_GUIDE : "";
+      prefix = bytes(guide) <= limit ? guide : "";
+      welcome.sources = [];
+      update = initial.prepare(context, "", remainingBytes(limit, prefix));
+      if (prefix && update.delivery.deferredCount && !update.sources.length) {
+        prefix = "";
+        update = initial.prepare(context, "", limit);
+      }
+    }
     return {
       welcome,
+      prefix,
+      epoch,
+      limit,
       text: update.text,
+      sources: [...(welcome.sources ?? []), ...update.sources],
+      sourceIds: update.sourceIds,
+      deferredCount: update.delivery.deferredCount,
       acknowledge: () => {
+        if (!context.brief) return clear();
         update.acknowledge();
         this.save(epoch, initial, true);
       },
@@ -147,7 +191,7 @@ export class HookDisclosure {
   }
 
   /** A single bounded read for hosts without a file-guidance refresh on this event. */
-  refresh(binary: string, prompt: string) {
+  refresh(binary: string, prompt: string, adjacent = "") {
     const context = readSessionContext(
       binary,
       this.root,
@@ -158,10 +202,10 @@ export class HookDisclosure {
       hookCommandTimeout(800),
       "decisions",
     );
-    return this.prepare(context, prompt);
+    return this.prepare(context, prompt, adjacent);
   }
 
-  prepare(context: MemoryInjection | null, prompt: string) {
+  prepare(context: MemoryInjection | null, prompt: string, adjacent = "") {
     if (!this.path || !context?.brief || context.decisionsUnavailable) return;
     const epoch = this.state?.epoch ?? randomUUID();
     const restore = !this.state?.delivery.turn;
@@ -178,10 +222,21 @@ export class HookDisclosure {
       decisionsOnly: true,
       personalContext: [],
     };
-    const update = this.delivery.prepare(snapshot, prompt);
-    const text = restore
-      ? [PROJECT_BRIEF_GUIDE, update.text].filter(Boolean).join("\n\n")
-      : update.text;
+    const limit = contextByteLimit(
+      context.injectionTokenBudget,
+      this.host,
+      this.root,
+      "skill-injector",
+    );
+    const room = remainingBytes(limit, adjacent);
+    const guide =
+      restore && bytes(PROJECT_BRIEF_GUIDE) <= room ? PROJECT_BRIEF_GUIDE : "";
+    const update = this.delivery.prepare(
+      snapshot,
+      prompt,
+      remainingBytes(room, guide),
+    );
+    const text = joinContext(guide, update.text);
     const reason = restore
       ? "decision-restore"
       : update.isReminder
@@ -190,19 +245,24 @@ export class HookDisclosure {
     return {
       text,
       epoch,
+      limit,
       reason,
       event: (sessionId?: string) =>
         injectionBatchEvent({
           source: "progressive-disclosure",
           subtype: "decision",
           sessionId,
-          delivery: { channel: "prompt", reason },
+          delivery: {
+            channel: "prompt",
+            reason,
+            ...update.delivery,
+            outcome: "emitted",
+          },
           content: text,
           contentBoundary: "appended_text",
           redactPreview: true,
           attrs: {
             context_epoch: epoch,
-            record_count: String(update.sources.length),
           },
         }),
       acknowledge: () => {

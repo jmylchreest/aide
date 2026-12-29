@@ -50,6 +50,7 @@ import { enqueueObservation } from "../../lib/background-observability.js";
 import { isToolDenied } from "../../core/tool-enforcement.js";
 import { checkPersistence, getActiveMode } from "../../core/persistence-logic.js";
 import { ContextDelivery, startupSnapshot } from "../../core/context-delivery.js";
+import { bytes, contextByteLimit, remainingBytes } from "../../core/context-budget.js";
 import { disclosedLookup } from "../../core/disclosure-lookup.js";
 import { prepareDependencyAdvisory } from "../../core/dependency-advisory.js";
 import { checkWriteGuard } from "../../core/write-guard.js";
@@ -102,7 +103,7 @@ import { canonicalOpenCodeToolName, normaliseTool } from "./tools.js";
 import { debug } from "../../lib/logger.js";
 
 import { inMemoryClaims, planSkillInjection, type SkillClaim } from "../../core/skill-injection.js";
-import { PrefixMonitor, type InjectionChannel } from "../../core/injection.js";
+import { PrefixMonitor, type Delivery, type InjectionChannel } from "../../core/injection.js";
 
 const SOURCE = "opencode-engine";
 
@@ -495,8 +496,12 @@ async function handleSessionCreated(
   if (state.memories) {
     session.memories = state.memories;
     const startup = startupSnapshot(state.memories);
-    session.welcomeSources = startup.sources;
-    session.welcome = buildWelcomeContext(session.startup, startup);
+    // Freeze the prefix once. Later budget changes affect only the tail.
+    const welcome = buildWelcomeContext(session.startup, startup);
+    if (bytes(welcome) <= contextByteLimit(startup.injectionTokenBudget, "opencode", state.cwd)) {
+      session.welcomeSources = startup.sources;
+      session.welcome = welcome;
+    }
   }
 
   // Log startup info
@@ -607,14 +612,18 @@ async function handleUserPrompt(
   const additions: {
     reason: string;
     text: string;
+    delivery?: Partial<Delivery>;
     sources?: MemoryInjection["sources"];
     attrs?: Record<string, string>;
   }[] = [];
   const context = currentContext(state, session);
-  const update = context && (session.delivery ??= new ContextDelivery()).prepare(context, command ? "" : prompt);
+  const limit = contextByteLimit(context?.injectionTokenBudget, "opencode", state.cwd);
+  const room = session.delivery ? limit : remainingBytes(limit, session.welcome ?? "");
+  const update = context && (session.delivery ??= new ContextDelivery()).prepare(context, command ? "" : prompt, room);
   if (update?.text) additions.push({
     reason: update.isReminder ? "decision-reminder" : "guidance-update",
     text: update.text, sources: update.sources,
+    delivery: { ...update.delivery, outcome: "appended" },
   });
 
   // Missing after hooks, failures and protocol results have no writable text channel.
@@ -630,10 +639,11 @@ async function handleUserPrompt(
     const skills = discoverSkills(state.cwd, state.pluginRoot ?? undefined);
     const { matched, delivery, text, reused } = planSkillInjection(
       prompt, skills, "opencode", () => session.skillClaim ??= inMemoryClaims(),
+      () => remainingBytes(room, additions.map(item => item.text).join("\n\n")),
     );
-    if (matched.length) {
+    if (text) {
       additions.push({
-        reason: delivery.reason, text, attrs: { suppressed_skill_count: String(reused.length) },
+        delivery, reason: delivery.reason, text, attrs: { suppressed_skill_count: String(reused.length) },
       });
       matchLog = "Matched " + matched.length + " skills: " + matched.map(s => s.name).join(", ");
     }
@@ -643,8 +653,8 @@ async function handleUserPrompt(
   session.memories = context;
   seen.add(partId);
   if (seen.size > 1000) seen.delete(seen.values().next().value!);
-  for (const { reason, text, sources, attrs } of additions) {
-    recordPreparedContext(state, "prompt", sessionId, [text], { turnId: partId, reason, sources, attrs });
+  for (const { reason, text, sources, attrs, delivery } of additions) {
+    recordPreparedContext(state, "prompt", sessionId, [text], { turnId: partId, reason, sources, attrs, delivery });
   }
   if (matchLog) await state.host.log("info", matchLog);
 }
@@ -1019,10 +1029,16 @@ function createCompactionHandler(
     }
 
     if (session?.startup && session.memories) {
-      const summary = buildWelcomeContext(session.startup, session.memories);
+      let summary = buildWelcomeContext(session.startup, session.memories);
+      const limit = contextByteLimit(session.memories.injectionTokenBudget, "opencode", state.cwd);
+      const fallback = bytes(summary) > limit
+        ? new ContextDelivery().prepare(session.memories, "", limit) : undefined;
+      if (fallback) summary = fallback.text;
+      if (!summary) return;
       output.context.push(summary);
       recordPreparedContext(state, "compaction", input.sessionID, [summary], {
-        sources: session.memories.sources,
+        sources: fallback?.sources ?? session.memories.sources,
+        delivery: { ...fallback?.delivery, outcome: "appended" },
       });
     }
   };
@@ -1048,6 +1064,7 @@ function recordPreparedContext(
   options: {
     turnId?: string;
     reason?: string;
+    delivery?: Partial<Delivery>;
     attrs?: Record<string, string>;
     sources?: MemoryInjection["sources"];
   } = {},
@@ -1066,7 +1083,7 @@ function recordPreparedContext(
       const sources = options.sources ?? (source === "system" ? session?.welcomeSources : undefined) ?? [];
       const provenance = sources.map(loomProvenance).filter((item) => item !== undefined);
       return injectionBatchEvent({
-        delivery: { channel: source === "command" ? "prompt" : source, reason },
+        delivery: { ...options.delivery, channel: source === "command" ? "prompt" : source, reason },
         source: `opencode-${source}`,
         subtype: "context",
         sessionId,

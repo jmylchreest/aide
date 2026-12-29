@@ -39,11 +39,19 @@ Run `aide config get context.disclosure_mode` to see the resolved mode. Run `aid
 
 Session CLI flags `--brief` and `--full` take precedence over `AIDE_DISCLOSURE_MODE`, then the project setting, then the global setting. The earlier `AIDE_CONTEXT_MODE=brief` and `AIDE_CONTEXT_MODE=full` aliases still work when the new variable is unset. Set environment overrides in the shell launching the harness. `AIDE_MEMORY_INJECT=0` still disables injection.
 
-The brief retains all effective decision texts, scope, precedence, supersession and provenance. Ordinary rules can defer their rationale. Overrides and combined assessments keep their qualifications. Expand a relevant `[more]` topic with `decision_get` using `effective=true` before acting. Search helps locate rules and has no effect on their authority.
+The brief selects all effective decisions with their scope, precedence, supersession and provenance. Ordinary rules can defer their rationale. Overrides and combined assessments keep their qualifications. Expand a relevant `[more]` topic with `decision_get` using `effective=true` before acting. Search helps locate rules and has no effect on their authority.
 
 When available, the brief includes up to four module hubs, one recent session preview and up to three ranked project memory previews with dates and IDs. Global preferences and admitted personal context retain their existing handling. Memories are evidence about past work. Retrieve one in full with `memory_get`. No classifier, extra model call or new record metadata is required.
 
 Claude Code, Codex and Antigravity receive the welcome context at session start. OpenCode keeps orientation in the stable system prefix and delivers the initial decisions and memories with the first prompt, then sends changes. OpenCode V2 requires assembled messages in `session.context` for those updates.
+
+### Context budget
+
+`memory.injection_token_budget` defaults to 8,000 estimated tokens. Set it with `aide config set memory.injection_token_budget 4000` or override it with `AIDE_MEMORY_INJECTION_TOKEN_BUDGET`. Zero disables AIDE’s own budget. Harness limits still apply.
+
+The CLI uses this setting to select memories. The adapter also budgets the rendered context, including headings, record IDs, guidance and any resume checkpoint. It allows three UTF-8 bytes per estimated token. When space runs short, it favours whole rules over history and previews. If rules are pending, inspect `decision_list(effective=true)` before acting. Progressive delivery retries omitted rules on later prompts. A single rule larger than the available space requires explicit retrieval.
+
+The Codex installer and dev toggle set `additionalContextLimit` on handlers that return context. A user install uses the global budget, and project installs and development builds include the project setting. When AIDE’s budget is disabled, the generated Codex limit remains 8,000. Refresh the installation after increasing the setting, then restart Codex. Until then the adapter respects the lower of the runtime budget and the installed handler limit. Older registrations without a limit use the [Codex default of 2,500](https://developers.openai.com/codex/hooks/#large-hook-output).
 
 ### Updates and reminders
 
@@ -69,6 +77,7 @@ var to where it actually needs to live:
 | `AIDE_INDEX_NON_VCS`   | daemon               | MCP env block                                       |
 | `AIDE_MCP_SYNC`        | session-start hook and OpenCode engine | shell that launches the harness |
 | `AIDE_MEMORY_INJECT`   | hooks                | shell that launches the harness                     |
+| `AIDE_MEMORY_INJECTION_TOKEN_BUDGET` | session CLI, adapters and Codex registration | shell that launches the harness or runs installation |
 | `AIDE_DISCLOSURE_MODE` | session CLI, hooks and OpenCode plugin | shell that launches the harness |
 | `AIDE_MEMORY_SCORING_DISABLED` | daemon       | MCP env block                                       |
 | `AIDE_MEMORY_DECAY_DISABLED`   | CLI scoring and session startup | CLI environment or the shell that launches the harness. See [Disable recency decay](../features/memory-scoring.md#disable-recency-decay). |

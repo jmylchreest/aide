@@ -96,6 +96,7 @@ export interface LoomMemoryRank {
 }
 
 export interface SessionInitResult {
+  injection_token_budget?: number;
   incomplete_decision_layers?: ("parent" | "peer" | "personal")[];
   decisions_only?: boolean;
   decisions_unavailable?: boolean;
@@ -201,6 +202,7 @@ export interface InjectedSource {
 }
 
 export interface MemoryInjection {
+  injectionTokenBudget?: number;
   incompleteDecisionLayers?: SessionInitResult["incomplete_decision_layers"];
   decisionsOnly?: boolean;
   decisionsUnavailable?: boolean;

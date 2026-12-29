@@ -48,6 +48,7 @@ vi.mock("../lib/hook-utils.js", () => ({
 }));
 vi.mock("../lib/anchor.js", () => ({
   setSessionContext: vi.fn(),
+  anchoredRoot: (cwd: string) => ({ root: cwd }),
   getAnchoredRoot: ({cwd}: {cwd: string}) => ({root: cwd}),
 }));
 vi.mock("../core/read-tracking.js", () => ({
@@ -95,6 +96,29 @@ async function lifecycle(overrides: Record<string, unknown> = {}) {
 }
 
 describe("subagent context initialization", () => {
+  it.each([true, false])("records subagent priming only after output succeeds (%s)", async (emitted) => {
+    mocks.emit.mockReturnValueOnce(emitted);
+    await lifecycle();
+    const { emitInjectionEvent } = await import("../core/read-tracking.js");
+    const content = mocks.emit.mock.calls[0][0].hookSpecificOutput.additionalContext;
+    expect(content).toContain("## Agent Communication");
+    if (!emitted) {
+      expect(emitInjectionEvent).not.toHaveBeenCalled();
+      return;
+    }
+    expect(emitInjectionEvent).toHaveBeenCalledWith("aide", "/project", expect.objectContaining({
+      content,
+      contentBoundary: "appended_text",
+      delivery: {
+        channel: "subagent",
+        reason: "subagent-tracker",
+        outcome: "emitted",
+        deferredCount: 0,
+        budgetBytes: expect.any(Number),
+      },
+    }));
+  });
+
   it("handles Codex PostCompact for only the reported actor and records its reset", async () => {
     mocks.host = "codex";
     const { updateContextWindow, contextWindow } =

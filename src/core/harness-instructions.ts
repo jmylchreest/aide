@@ -67,15 +67,18 @@ export class HarnessInstructions {
     return [...paths];
   }
 
-  claim(source: string, path: string, hash: string): boolean {
-    const name = "emitted-" + key(source, path);
+  hasClaim(source: string, path: string, hash: string): boolean {
     try {
-      if (readFileSync(join(this.contextDir, name), "utf8") === hash) return false;
+      return readFileSync(join(this.contextDir, "emitted-" + key(source, path)), "utf8") === hash;
     } catch {
-      // No prior injection for this file.
+      return false;
     }
+  }
+
+  claim(source: string, path: string, hash: string): boolean {
+    if (this.hasClaim(source, path, hash)) return false;
     try {
-      this.write(name, hash);
+      this.write("emitted-" + key(source, path), hash);
     } catch {
       // AIDE can still emit guidance when its local state is unavailable.
     }

@@ -94,6 +94,7 @@ import { trackToolUse, updateToolStats } from "../core/tool-tracking.js";
 import { catchUpTranscriptUsage } from "../core/transcript-usage.js";
 import { pendingGuidance } from "../hooks/claude-instructions.js";
 import { HookDisclosure } from "../core/hook-disclosure.js";
+import { bytes, contextByteLimit, remainingBytes } from "../core/context-budget.js";
 import type { ToolUseInfo } from "../core/types.js";
 import { checkWriteGuard } from "../core/write-guard.js";
 import { getAnchoredRoot, setSessionContext } from "../lib/anchor.js";
@@ -597,6 +598,7 @@ function refreshLoomContext(
   cwd: string,
   sessionId: string,
   prompt: string,
+  adjacent: string,
 ): string | null {
   if (!sessionId || sessionId === "unknown" || !isAbsolute(cwd)) return null;
   try {
@@ -619,10 +621,13 @@ function refreshLoomContext(
       [],
       undefined, disclosure.shouldRefresh() ? "with-guidance" : undefined,
     );
-    const update = disclosure.prepare(context, prompt);
-    const records = pendingGuidance(state, context?.personalContext ?? []);
-    if (context?.loomContextHash) state.saveContextHash(context.loomContextHash);
+    const update = disclosure.prepare(context, prompt, adjacent);
+    const limit = update?.limit ?? contextByteLimit(context?.injectionTokenBudget, "antigravity", root);
+    const guidance = pendingGuidance(state, context,
+      remainingBytes(remainingBytes(limit, adjacent), update?.text ?? ""));
+    const { records } = guidance;
     if (!records.length && !update?.text) {
+      guidance.acknowledge();
       update?.acknowledge();
       return null;
     }
@@ -649,6 +654,7 @@ function refreshLoomContext(
     if (update?.text) events.push(update.event(sessionId));
     recordObserveEventsBatch(binary, root, events);
     const section = [update?.text, records.length ? formatLoomGuidance(records) : ""].filter(Boolean).join("\n\n");
+    guidance.acknowledge();
     update?.acknowledge();
     return section;
   } catch (err) {
@@ -796,7 +802,7 @@ function handlePreInvocation(
         // A rewind can happen between steps of a single turn. Restore rules
         // before that inference instead of waiting for another user prompt.
         if (normalized.invocation_num !== 0 && disclosure.shouldRefresh()) {
-          const update = disclosure.refresh(binary, "");
+          const update = disclosure.refresh(binary, "", sections.join("\n\n"));
           if (update?.text) {
             sections.push(update.text);
             recordObserveEventsBatch(binary, root, [update.event(sessionId)]);
@@ -817,7 +823,7 @@ function handlePreInvocation(
           },
         });
         const resume = buildResumeContext(binary, cwd, sessionId, "compact");
-        if (resume) {
+        if (resume && bytes(resume) <= remainingBytes(contextByteLimit(undefined, "antigravity", cwd), sections.join("\n\n"))) {
           sections.unshift(resume);
           emitInjectionEvent(binary, cwd, {
             source: "resume-checkpoint",
@@ -868,6 +874,10 @@ function handlePreInvocation(
       }
     }
 
+    if (binary) {
+      const loomText = refreshLoomContext(binary, cwd, sessionId, prompt, sections.join("\n\n"));
+      if (loomText) sections.push(loomText);
+    }
     if (prompt) {
       try {
         const pluginRoot = resolvePluginRoot();
@@ -880,8 +890,9 @@ function handlePreInvocation(
             binary
               ? hookSkillClaims(binary, cwd, "antigravity", sessionId)
               : undefined,
+          () => remainingBytes(contextByteLimit(undefined, "antigravity", cwd), sections.join("\n\n")),
         );
-        if (plan.matched.length > 0 && plan.text) {
+        if (plan.text) {
           sections.push(plan.text);
           if (binary) {
             try {
@@ -921,9 +932,6 @@ function handlePreInvocation(
     }
 
     if (binary) {
-      const loomText = refreshLoomContext(binary, cwd, sessionId, prompt);
-      if (loomText) sections.push(loomText);
-
       if (sessionId !== "unknown") {
         try {
           catchUpTranscriptUsage(
