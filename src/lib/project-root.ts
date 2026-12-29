@@ -105,6 +105,15 @@ export function findProjectRoot(cwd: string): ProjectRootResult {
     }
   }
 
+  return walkProjectRoot(cwd, false);
+}
+
+/** Host configuration lives in the checkout even when AIDE shares a store. */
+export function checkoutRoot(cwd: string): string {
+  return walkProjectRoot(cwd, true).root;
+}
+
+function walkProjectRoot(cwd: string, checkout: boolean): ProjectRootResult {
   const startCwd = resolve(cwd);
   const home = homedir();
 
@@ -133,6 +142,7 @@ export function findProjectRoot(cwd: string): ProjectRootResult {
 
     const vcs = vcsMarkerAt(dir);
     if (vcs.ok) {
+      if (checkout) return rootResult(dir, true);
       cand.hasVCS = true;
       cand.vcsResolved = vcs.resolved || dir;
     }

@@ -685,7 +685,7 @@ async function main(): Promise<void> {
 
     const { state, memories } = initializeSessionContext(ctx);
 
-    const delivery = new HookDisclosure(cwd, detectPlatform(), sessionId, data.agent_id);
+    const delivery = new HookDisclosure(cwd, detectPlatform(), sessionId, data.agent_id, launchedCwd);
     const start = delivery.start(memories, ctx.epoch, (welcome) =>
       welcomeSessionContext(ctx, state, welcome, binaryResult));
     const { context, observeBatch } = resumeSessionContext(ctx, joinContext(start.prefix, start.text), start.limit);

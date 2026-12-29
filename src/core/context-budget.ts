@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { contextSettings } from "./context-config.js";
+import { checkoutRoot } from "../lib/project-root.js";
 import {
   getCodexGlobalConfigDir,
   isAideHookCommand,
@@ -28,7 +29,11 @@ export function configuredContextBudget(cwd?: string): number {
 // older installs. If multiple scopes register this hook, respect the tightest.
 function codexLimit(cwd: string, handler: string): number {
   const limits: number[] = [];
-  for (const dir of [getCodexGlobalConfigDir(), join(cwd, ".codex")]) {
+  for (const dir of new Set([
+    getCodexGlobalConfigDir(),
+    join(cwd, ".codex"),
+    join(checkoutRoot(cwd), ".codex"),
+  ])) {
     const hooks = read(join(dir, "hooks.json"))?.hooks;
     if (!hooks || typeof hooks !== "object") continue;
     for (const groups of Object.values(hooks)) {

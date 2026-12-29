@@ -26,13 +26,13 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function install(limit?: number, dir = "codex-home") {
+function install(limit?: number, dir = "codex-home", handler = "session-start") {
   mkdirSync(join(root, dir), { recursive: true });
   writeFileSync(
     join(root, dir, "hooks.json"),
     JSON.stringify({
       hooks: {
-        SessionStart: [
+        [handler === "session-start" ? "SessionStart" : "UserPromptSubmit"]: [
           {
             hooks: [
               {
@@ -40,7 +40,7 @@ function install(limit?: number, dir = "codex-home") {
                 additionalContextLimit: 1,
               },
               {
-                command: "bun '/project/src/cli/index.ts' hook session-start",
+                command: "bun '/project/src/cli/index.ts' hook " + handler,
                 additionalContextLimit: limit,
               },
             ],
@@ -50,6 +50,35 @@ function install(limit?: number, dir = "codex-home") {
     }),
   );
 }
+
+it("uses the launching checkout's registration but shares delivery with the main store", () => {
+  const metadata = join(root, ".git", "worktrees", "linked");
+  const checkout = join(root, "linked");
+  const cwd = join(checkout, "subdir");
+  mkdirSync(metadata, { recursive: true });
+  mkdirSync(cwd, { recursive: true });
+  writeFileSync(join(checkout, ".git"), "gitdir: " + metadata);
+  writeFileSync(join(metadata, "gitdir"), join(checkout, ".git"));
+  vi.stubEnv("AIDE_PROJECT_ROOT", root);
+  install(8000, ".codex");
+  install(500, "linked/.codex");
+  const disclosure = () => new HookDisclosure(root, "codex", "worktree", undefined, cwd);
+  const context = rules("first", "long " + "x".repeat(1800));
+  const start = disclosure().start(context);
+  expect(start.limit).toBe(1500);
+  expect(start.text).not.toContain("long ");
+  start.acknowledge();
+  expect(new HookDisclosure(root, "codex", "worktree").active).toBe(true);
+  install(600, "linked/.codex", "skill-injector");
+  const small = disclosure().prepare(context, "")!;
+  expect(small.limit).toBe(1800);
+  expect(small.text).not.toContain("long ");
+  small.acknowledge();
+  install(2000, "linked/.codex", "skill-injector");
+  const retry = disclosure().prepare(context, "")!;
+  expect(retry.text).toContain("long ");
+  expect(retry.text).not.toContain("Decision: first");
+});
 
 function rules(...texts: string[]): MemoryInjection {
   return {

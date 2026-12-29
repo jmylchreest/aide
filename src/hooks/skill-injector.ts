@@ -208,7 +208,7 @@ async function main(): Promise<void> {
     if (host === "codex" && sessionId && sessionId !== "unknown") {
       try {
         const { root } = getAnchoredRoot({ sessionId, cwd });
-        const disclosure = new HookDisclosure(root, host, sessionId, data.agent_id);
+        const disclosure = new HookDisclosure(root, host, sessionId, data.agent_id, cwd);
         if (disclosure.shouldRefresh()) {
           binary ??= findAideBinary(cwd, sessionId);
           if (binary) {

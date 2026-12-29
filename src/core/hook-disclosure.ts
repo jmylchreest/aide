@@ -1,5 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   ContextDelivery,
@@ -33,6 +42,123 @@ interface WindowState {
   delivery: DeliveryState;
 }
 
+function readWindow(path: string) {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+
+function parseWindow(serialized?: string) {
+  if (!serialized) return;
+  const saved: WindowState = JSON.parse(serialized);
+  if (
+    saved?.version === 1 &&
+    typeof saved.epoch === "string" &&
+    Number.isSafeInteger(saved.delivery.turn) &&
+    Object.entries(saved.delivery.records).every(
+      ([id, entry]) =>
+        /^[0-9a-f]{16}$/.test(id) &&
+        /^[0-9a-f]{64}$/.test(entry?.revision) &&
+        Number.isSafeInteger(entry.count) &&
+        Number.isSafeInteger(entry.lastAt) &&
+        Number.isSafeInteger(entry.lastTurn) &&
+        Number.isSafeInteger(entry.relevantTurn),
+    )
+  )
+    return saved;
+}
+
+// The staged file doubles as a unique owner marker. Never remove a lock
+// recursively: another observer may already have acquired it.
+function recoverLock(dir: string) {
+  try {
+    const names = readdirSync(dir);
+    if (!names.length && Date.now() - statSync(dir).mtimeMs > 10_000) {
+      rmdirSync(dir);
+      return;
+    }
+    const owner = names.length === 1 && /^(\d+)-[a-f0-9-]+$/.exec(names[0]);
+    if (!owner) return;
+    try {
+      process.kill(Number(owner[1]), 0);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") return;
+      unlinkSync(join(dir, names[0]));
+      rmdirSync(dir);
+    }
+  } catch {
+    // The owner released the lock, or another waiter cleaned up first.
+  }
+}
+
+// Hook processes share a window. Serialize only the local read/merge/rename,
+// never the context query, rendering or delivery to the host.
+function withWindowLock(path: string, write: (temp: string) => void) {
+  const dir = path + ".lock";
+  const temp = join(dir, `${process.pid}-${randomUUID()}`);
+  const deadline = performance.now() + 100;
+  for (;;) {
+    try {
+      mkdirSync(dir, { mode: 0o700 });
+      break;
+    } catch (error) {
+      if (
+        (error as NodeJS.ErrnoException).code !== "EEXIST" ||
+        performance.now() >= deadline
+      )
+        throw error;
+      recoverLock(dir);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2);
+    }
+  }
+  try {
+    writeFileSync(temp, "", { mode: 0o600, flag: "wx" });
+    write(temp);
+  } finally {
+    try {
+      unlinkSync(temp);
+    } catch {
+      // Usually renamed into place already.
+    }
+    rmdirSync(dir);
+  }
+}
+
+// Only prompts advance turns. Fold concurrent lookup deltas into the prompt's
+// authoritative set, never reviving a removed or superseded revision.
+function mergeObservations(
+  base: DeliveryState,
+  current: DeliveryState,
+  incoming: DeliveryState,
+) {
+  const prompt = incoming.turn > base.turn;
+  if (prompt && current.turn !== base.turn) return;
+  const target = prompt ? incoming : current;
+  const observations = prompt ? current : incoming;
+  for (const [id, observed] of Object.entries(observations.records)) {
+    const previous = base.records[id];
+    const record = target.records[id];
+    if (
+      observed.depth !== "full" ||
+      previous?.revision !== observed.revision ||
+      record?.revision !== observed.revision ||
+      observed.count <= previous.count
+    )
+      continue;
+    target.records[id] = {
+      ...record,
+      depth: "full",
+      count: record.count + observed.count - previous.count,
+      lastAt: Math.max(record.lastAt, observed.lastAt),
+      lastTurn: Math.max(record.lastTurn, observed.lastTurn),
+      relevantTurn: Math.max(record.relevantTurn, observed.relevantTurn),
+    };
+  }
+  return target;
+}
+
 export class HookDisclosure {
   private readonly path: string;
   private prior?: string;
@@ -44,6 +170,7 @@ export class HookDisclosure {
     private readonly host: string,
     private readonly sessionId: string,
     actorId?: string,
+    private readonly launchCwd = root,
   ) {
     const scope = contextScope({
       host,
@@ -55,22 +182,8 @@ export class HookDisclosure {
       : "";
     if (this.path) {
       try {
-        this.prior = readFileSync(this.path, "utf8");
-        const saved: WindowState = JSON.parse(this.prior);
-        if (
-          saved.version === 1 &&
-          typeof saved.epoch === "string" &&
-          Number.isSafeInteger(saved.delivery.turn) &&
-          Object.entries(saved.delivery.records).every(
-            ([id, entry]) =>
-              /^[0-9a-f]{16}$/.test(id) &&
-              /^[0-9a-f]{64}$/.test(entry?.revision) &&
-              Number.isSafeInteger(entry.lastTurn) &&
-              Number.isSafeInteger(entry.relevantTurn),
-          )
-        ) {
-          this.state = saved;
-        }
+        this.prior = readWindow(this.path);
+        this.state = parseWindow(this.prior);
       } catch {
         // No state is normal in complete mode and on a new session.
       }
@@ -89,32 +202,35 @@ export class HookDisclosure {
 
   private save(epoch: string, delivery: ContextDelivery, reset = false) {
     if (!this.path) return;
-    const temp = this.path + "." + randomUUID();
     try {
-      const state: WindowState = {
-        version: 1,
-        epoch,
-        delivery: delivery.snapshot(),
-      };
-      // A late lookup or slow prompt must not resurrect an earlier window.
-      if (
-        !reset &&
-        this.prior !== undefined &&
-        readFileSync(this.path, "utf8") !== this.prior
-      )
-        return;
-      const serialized = JSON.stringify(state);
-      writeFileSync(temp, serialized, { mode: 0o600, flag: "wx" });
-      renameSync(temp, this.path);
-      this.prior = serialized;
-      this.state = state;
-      this.delivery = delivery;
+      withWindowLock(this.path, (temp) => {
+        const state: WindowState = {
+          version: 1,
+          epoch,
+          delivery: delivery.snapshot(),
+        };
+        const latest = reset ? this.prior : readWindow(this.path);
+        if (latest !== this.prior) {
+          const current = parseWindow(latest);
+          const prior = parseWindow(this.prior);
+          if (current?.epoch !== epoch || prior?.epoch !== epoch) return;
+          const merged = mergeObservations(
+            prior.delivery,
+            current.delivery,
+            state.delivery,
+          );
+          if (!merged) return;
+          state.delivery = merged;
+          delivery = new ContextDelivery(merged);
+        }
+        const serialized = JSON.stringify(state);
+        writeFileSync(temp, serialized);
+        renameSync(temp, this.path);
+        this.prior = serialized;
+        this.state = state;
+        this.delivery = delivery;
+      });
     } catch (error) {
-      try {
-        unlinkSync(temp);
-      } catch {
-        /* No file created. */
-      }
       debug("disclosure", `Delivery state unavailable: ${error}`);
     }
   }
@@ -133,12 +249,15 @@ export class HookDisclosure {
     const limit = contextByteLimit(
       context.injectionTokenBudget,
       this.host,
-      this.root,
+      this.launchCwd,
     );
     const clear = () => {
       if (!this.active) return;
       try {
-        unlinkSync(this.path);
+        withWindowLock(this.path, () => unlinkSync(this.path));
+        this.state = undefined;
+        this.prior = undefined;
+        this.delivery = new ContextDelivery();
       } catch {
         /* Best effort cleanup. */
       }
@@ -227,7 +346,7 @@ export class HookDisclosure {
     const limit = contextByteLimit(
       context.injectionTokenBudget,
       this.host,
-      this.root,
+      this.launchCwd,
       "skill-injector",
     );
     const room = remainingBytes(limit, adjacent);
