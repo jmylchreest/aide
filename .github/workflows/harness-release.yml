@@ -1,0 +1,76 @@
+name: Native AIDE harnesses
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'aide/**'
+      - 'src/**'
+      - 'bin/**'
+      - 'scripts/**'
+      - 'skills/**'
+      - 'packages/**'
+      - '.*-plugin/**'
+      - '.github/workflows/*release.yml'
+      - '.github/scripts/**'
+      - '*.json'
+      - 'bun.lock'
+  workflow_call:
+    inputs:
+      release_assets:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  harnesses:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        if: ${{ !inputs.release_assets }}
+        with:
+          go-version-file: aide/go.mod
+          cache-dependency-path: aide/go.sum
+      - name: Build and pack a local candidate
+        if: ${{ !inputs.release_assets }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist packages/aide-binary-linux-amd64/bin
+          version=$(jq -r .version package.json)
+          ld=github.com/jmylchreest/aide/aide/internal/version
+          (cd aide && go build -ldflags "-s -w -X $ld.Version=$version -X $ld.Commit=$GITHUB_SHA" -o ../dist/aide-linux-amd64 ./cmd/aide)
+          cp dist/aide-linux-amd64 packages/aide-binary-linux-amd64/bin/aide
+          bun packages/opencode-plugin/scripts/copy-src.mjs
+          for pkg in opencode-plugin aide-binary-linux-amd64; do
+            (cd "packages/$pkg" && bun pm pack --destination ../../dist)
+          done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: inputs.release_assets
+        with:
+          pattern: '{aide-linux-amd64,npm-package,npm-aide-binary-linux-amd64}'
+          merge-multiple: true
+          path: dist
+      - name: Check the five native loaders in an offline container
+        run: |
+          python3 scripts/test-harnesses.py --engine docker \
+            --binary dist/aide-linux-amd64 \
+            --binary-tarball dist/jmylchreest-aide-binary-linux-amd64-*.tgz \
+            --tarball dist/jmylchreest-aide-plugin-*.tgz \
+            --export aide-marketplace.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: tested-marketplace
+          path: aide-marketplace.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

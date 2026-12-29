@@ -10,14 +10,14 @@
     "PreInvocation": [
       {
         "type": "command",
-        "command": "bun \"./src/cli/index.ts\" hook --platform antigravity pre-invocation",
+        "command": "bun --no-install \"./bin/preflight.mjs\" \"./src/cli/index.ts\" hook --platform antigravity pre-invocation",
         "timeout": 10
       }
     ],
     "PostInvocation": [
       {
         "type": "command",
-        "command": "bun \"./src/cli/index.ts\" hook --platform antigravity post-invocation",
+        "command": "bun --no-install \"./bin/preflight.mjs\" \"./src/cli/index.ts\" hook --platform antigravity post-invocation",
         "timeout": 5
       }
     ],
@@ -27,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun \"./src/cli/index.ts\" hook --platform antigravity pre-tool",
+            "command": "bun --no-install \"./bin/preflight.mjs\" \"./src/cli/index.ts\" hook --platform antigravity pre-tool",
             "timeout": 5
           }
         ]
@@ -39,7 +39,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun \"./src/cli/index.ts\" hook --platform antigravity post-tool",
+            "command": "bun --no-install \"./bin/preflight.mjs\" \"./src/cli/index.ts\" hook --platform antigravity post-tool",
             "timeout": 5
           }
         ]
@@ -48,7 +48,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "bun \"./src/cli/index.ts\" hook --platform antigravity stop",
+        "command": "bun --no-install \"./bin/preflight.mjs\" \"./src/cli/index.ts\" hook --platform antigravity stop",
         "timeout": 15
       }
     ]

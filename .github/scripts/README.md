@@ -34,7 +34,26 @@ runtime code, move the tag, or replace GitHub release assets.
 The normal publishing job then publishes binaries before the main package and
 verifies registry availability. Publication uses GitHub OIDC without an npm token
 fallback, so all seven npm packages must trust `jmylchreest/aide`, `release.yml`,
-with direct publishing enabled. Recovery refuses to move `latest` backwards.
+with direct publishing enabled. The workflow checks the current `latest`
+on **all seven** packages before any upload, in both normal and recovery runs.
+It publishes the main plugin only after all six platform packages resolve.
+A separate npm distribution tag would require an additional trusted publisher
+permission. The workflow uses the existing direct publication permission.
+
+The publisher compares every executable and the plugin archive with the
+GitHub release checksum manifest. It also verifies npm's SHA-512 integrity
+before skipping any previously published version. Recovery allows different
+compression of platform archives when all installed files and executable
+bits agree. A checksum or contents mismatch stops publication. Investigate
+the release before retrying.
+
+To check an existing stable release without publishing, place the seven
+npm tarballs in their artifact directories under `artifacts/` and the
+release's `checksums.txt` at the repository root. Then run the verifier.
+
+```sh
+python3 .github/scripts/npm_release.py 0.4.4 --verify-only
+```
 
 Dispatch from the branch containing the workflow fix. Rerunning the original
 failed run uses its original workflow, which does not pick up newer fixes.
@@ -68,3 +87,23 @@ python3 .github/scripts/release_assets.py 0.3.0
 
 For a snapshot pass its full development version and `--snapshot`. Neither
 command contacts the registry or publishes files.
+
+## Exercise and promote the release catalog
+
+Use the **Native AIDE harnesses** workflow for a branch rehearsal. See
+[the local runner](../../docs/manual/getting-started/upgrading.md#rehearse-plugin-upgrades-without-publishing)
+for Docker and Podman. A stable release invokes the same workflow with the
+Linux amd64 binary, its packaged npm archive and the main npm plugin archive.
+The test stage runs offline in a disposable container with no publishing
+credentials. Local development profiles and the release catalog both have
+to pass before the job exports `aide-marketplace.tar.gz`.
+
+After npm verification the release workflow downloads the catalog and checksum
+manifest from the same GitHub tag. It creates or fast-forwards the dedicated
+`marketplace` branch using the workflow token. Branch protection must permit
+that update. A retry of an identical tree at the same version is safe. A
+changed tree at the same version, an older version or a concurrent update
+fails promotion. Keep the published archive intact and rerun the failed job.
+Npm recovery for a tag that predates the catalog skips promotion. The repository
+default branch remains a source checkout. Existing subscriptions require an
+explicit change of source to follow the release catalog.

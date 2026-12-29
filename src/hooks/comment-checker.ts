@@ -24,6 +24,8 @@ import {
 } from "../core/comment-checker.js";
 import { emitInjectionEvent } from "../core/read-tracking.js";
 
+import { codexPatchChanges, failedPatch } from "../lib/codex-patch.js";
+
 const SOURCE = "comment-checker";
 
 interface HookInput {
@@ -33,6 +35,7 @@ interface HookInput {
   tool_name?: string;
   agent_id?: string;
   tool_input?: Record<string, unknown>;
+  tool_response?: unknown;
   tool_result?: {
     success: boolean;
     duration?: number;
@@ -64,52 +67,62 @@ async function main(): Promise<void> {
     const sessionId = data.session_id || "";
     setSessionContext(sessionId);
 
-    // Only check Write/Edit/MultiEdit tool calls
-    const filePath = getCheckableFilePath(toolName, toolInput);
-    if (!filePath) {
-      emitHookResult({ continue: true });
-      return;
-    }
-
-    // Get the content to analyze
-    const contentResult = getContentToCheck(toolName, toolInput);
-    if (!contentResult) {
-      emitHookResult({ continue: true });
-      return;
-    }
-
-    const [content, isNewContent] = contentResult;
-    const result = checkComments(filePath, content, isNewContent);
-
-    if (result.hasExcessiveComments) {
-      debug(
-        SOURCE,
-        `Detected ${result.suspiciousCount} suspicious comments in ${filePath}`,
-      );
-      try {
-        const binary = findAideBinary(cwd, data.session_id);
-        if (binary && result.warning) {
-          emitInjectionEvent(binary, cwd, {
-            source: SOURCE,
-            delivery: { channel: "tool", reason: SOURCE },
-            subtype: "guard",
-            content: result.warning,
-            sessionId,
-            attrs: {
-              tool: toolName,
-              file: filePath,
-              suspicious_count: String(result.suspiciousCount),
-            },
-          });
+    const warnings = [];
+    if (toolName.toLowerCase() === "apply_patch") {
+      if (!failedPatch(data.tool_response) && !failedPatch(data.tool_result)) {
+        for (const file of codexPatchChanges(toolInput)) {
+          if (!file.lines.length) continue;
+          const result = checkComments(
+            file.path,
+            file.lines.join("\n"),
+            !file.add,
+          );
+          if (result.hasExcessiveComments)
+            warnings.push({ filePath: file.path, result });
         }
-      } catch {
-        // Non-fatal
+      }
+    } else {
+      const filePath = getCheckableFilePath(toolName, toolInput);
+      const content = getContentToCheck(toolName, toolInput);
+      if (filePath && content) {
+        const result = checkComments(filePath, ...content);
+        if (result.hasExcessiveComments) warnings.push({ filePath, result });
+      }
+    }
+
+    if (warnings.length) {
+      for (const { filePath, result } of warnings) {
+        debug(
+          SOURCE,
+          `Detected ${result.suspiciousCount} suspicious comments in ${filePath}`,
+        );
+        try {
+          const binary = findAideBinary(cwd, data.session_id);
+          if (binary && result.warning) {
+            emitInjectionEvent(binary, cwd, {
+              source: SOURCE,
+              delivery: { channel: "tool", reason: SOURCE },
+              subtype: "guard",
+              content: result.warning,
+              sessionId,
+              attrs: {
+                tool: toolName,
+                file: filePath,
+                suspicious_count: String(result.suspiciousCount),
+              },
+            });
+          }
+        } catch {
+          // Non-fatal
+        }
       }
       const output: HookOutput = {
         continue: true,
         hookSpecificOutput: {
           hookEventName: "PostToolUse",
-          additionalContext: result.warning,
+          additionalContext: warnings
+            .map(({ result }) => result.warning)
+            .join("\n"),
         },
       };
       emitHookResult(output);

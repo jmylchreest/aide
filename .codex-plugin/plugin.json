@@ -1,6 +1,6 @@
 {
   "name": "aide",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "description": "AI Development Environment - persistent memory, code intelligence, and multi-agent orchestration",
   "author": {
     "name": "John Mylchreest"
@@ -23,7 +23,7 @@
   "mcpServers": {
     "aide": {
       "command": "bunx",
-      "args": ["-y", "@jmylchreest/aide-plugin@latest", "mcp"]
+      "args": ["--bun", "--package", "@jmylchreest/aide-plugin@0.4.5", "aide-plugin", "mcp"]
     }
   }
 }

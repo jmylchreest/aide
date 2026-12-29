@@ -10,7 +10,8 @@ import {
 import { tmpdir } from "os";
 import { join } from "path";
 import { execFileSync } from "child_process";
-import { downloadAideBinary } from "../lib/aide-downloader.js";
+import { createHash } from "crypto";
+import { downloadAideBinary, getBinaryName } from "../lib/aide-downloader.js";
 import { acquireBinaryDownloadLock } from "../lib/binary-download-lock.js";
 
 vi.mock("child_process", async (original) => ({
@@ -40,6 +41,11 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+function sums(contents: string) {
+  const hash = createHash("sha256").update(contents).digest("hex");
+  return new Response(hash + "  " + getBinaryName() + "\n");
+}
+
 function installed(version = "0.1.18") {
   const contents = `aide version ${version}`;
   writeFileSync(join(dir, binaryName), contents);
@@ -55,7 +61,7 @@ describe("binary installation", () => {
     expect(readdirSync(dir)).toEqual([binaryName]);
   });
 
-  it("rejects an old latest fallback during the release publication window", async () => {
+  it("does not follow latest before a release appears", async () => {
     const old = installed();
     const fetch = vi
       .fn()
@@ -63,8 +69,8 @@ describe("binary installation", () => {
       .mockResolvedValueOnce(new Response("aide version 0.1.18"));
     vi.stubGlobal("fetch", fetch);
     const result = await downloadAideBinary(dir, options);
-    expect(result.message).toContain("older than required v0.2.1");
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(result.message).toContain("checksums.txt: HTTP 404");
+    expect(fetch).toHaveBeenCalledTimes(1);
     expect(readFileSync(join(dir, binaryName), "utf8")).toBe(old);
     expect(readdirSync(dir)).toEqual([binaryName]);
   });
@@ -73,12 +79,52 @@ describe("binary installation", () => {
     const old = installed();
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(new Response("not a binary")),
+      vi
+        .fn()
+        .mockResolvedValueOnce(sums("aide version 0.2.1"))
+        .mockResolvedValueOnce(new Response("not a binary")),
     );
     expect((await downloadAideBinary(dir, options)).success).toBe(false);
     expect(readFileSync(join(dir, binaryName), "utf8")).toBe(old);
     expect(readdirSync(dir)).toEqual([binaryName]);
   });
+
+  it("never executes a corrupt release, even if it would claim the expected version", async () => {
+    vi.mocked(execFileSync).mockClear();
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(sums("different"))
+        .mockResolvedValueOnce(new Response("aide version 0.2.1")),
+    );
+    const result = await downloadAideBinary(dir, options);
+    expect(result.message).toContain("checksum mismatch");
+    expect(
+      vi
+        .mocked(execFileSync)
+        .mock.calls.every(([path]) => path === join(dir, binaryName)),
+    ).toBe(true);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it.each(["0.2.1-dev.1", "0.2.2", "0.1.1"])(
+    "rejects verified bytes for the wrong version %s",
+    async (version) => {
+      const contents = "aide version " + version;
+      vi.stubGlobal(
+        "fetch",
+        vi
+          .fn()
+          .mockResolvedValueOnce(sums(contents))
+          .mockResolvedValueOnce(new Response(contents)),
+      );
+      expect((await downloadAideBinary(dir, options)).message).toContain(
+        "required version 0.2.1",
+      );
+      expect(readdirSync(dir)).toEqual([]);
+    },
+  );
 
   it("serializes simultaneous hook and MCP downloads and rechecks the version", async () => {
     const old = installed();
@@ -87,7 +133,9 @@ describe("binary installation", () => {
     const fetching = new Promise<void>((resolve) => {
       started = resolve;
     });
-    const fetch = vi.fn(() => {
+    const fetch = vi.fn((url: string) => {
+      if (url.endsWith("checksums.txt"))
+        return Promise.resolve(sums("aide version 0.2.1"));
       started();
       return new Promise<Response>((resolve) => {
         finish = resolve;
@@ -102,15 +150,15 @@ describe("binary installation", () => {
     const results = await Promise.all([first, second]);
     expect(results.every((result) => result.success)).toBe(true);
     expect(results.map((result) => result.cached)).toEqual([false, true]);
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
     expect(readFileSync(join(dir, binaryName), "utf8")).toBe(
       "aide version 0.2.1",
     );
     expect(readdirSync(dir)).toEqual([binaryName]);
   });
 
-  it.each(["0.3.0", "0.2.2+abc123"])(
-    "does not downgrade newer executable %s when an older session starts",
+  it.each(["0.2.1", "0.2.1+abc123"])(
+    "keeps the requested release %s when offline",
     async (version) => {
       installed(version);
       const fetch = vi.fn();

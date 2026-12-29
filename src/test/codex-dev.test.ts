@@ -60,6 +60,38 @@ describe("Codex dev toggle", () => {
 
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+  it("requires a consistent pin and preserves an unrecognized MCP server", () => {
+    const custom = {command:"personal",args:["mcp"]};
+    writeConfig({mcp_servers:{aide:custom}});
+    expect(()=>switchCodexDev(paths,"dev")).toThrow("Custom Codex");
+    expect(readConfig().mcp_servers.aide).toEqual(custom);
+    writeConfig({mcp_servers:{aide:{command:"bunx",args:["-y","@jmylchreest/aide-plugin","mcp"]}}});
+    writeHooks({hooks:{SessionStart:[{hooks:[{type:"command",command:"bunx -y @jmylchreest/aide-plugin hook session-start"}]}]}});
+    expect(codexDevMode(paths)).toBe("mixed");
+    expect(()=>switchCodexDev(paths,"prod")).toThrow("No saved");
+    vi.stubEnv("AIDE_RELEASE_VERSION","0.4.4");
+    try {
+      switchCodexDev(paths,"prod");
+      expect(readConfig().mcp_servers.aide.args[2]).toBe("@jmylchreest/aide-plugin@0.4.4");
+      expect(commands()[0]).toContain("@jmylchreest/aide-plugin@0.4.4 ");
+      expect(readHooks().hooks.SessionStart[0].hooks[0].additionalContextLimit).toBeGreaterThan(0);
+      expect(codexDevMode(paths)).toBe("prod");
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("skips project environment overrides when the user scope owns the MCP server", () => {
+    paths.configDir = join(paths.repo, ".codex");
+    mkdirSync(paths.configDir);
+    const before = { mcp_servers: { aide: { env: { AIDE_CODE_WATCH: "1" } } } };
+    writeConfig(before);
+    expect(codexDevMode(paths)).toBe("not-installed");
+    for (const mode of ["dev", "prod"] as const) {
+      expect(switchCodexDev(paths, mode)).toContain("skipping");
+      expect(readConfig()).toEqual(before);
+      expect(existsSync(join(paths.configDir, "hooks.json"))).toBe(false);
+    }
+  });
+
   it("keeps deletions in user-owned MCP fields when restoring production", () => {
     const original = {
       command: "aide-plugin",
@@ -234,7 +266,7 @@ describe("Codex dev toggle", () => {
             hooks: [
               {
                 type: "command",
-                command: "bunx @jmylchreest/aide-plugin hook session-start",
+                command: "bunx --bun --package @jmylchreest/aide-plugin@0.4.4 aide-plugin hook session-start",
                 timeout: 60,
               },
               { type: "command", command: "other-hook" },
@@ -296,7 +328,7 @@ describe("Codex dev toggle", () => {
       mcp_servers: { other: { command: "other" } },
     });
     expect(commands().sort()).toEqual([
-      "bunx @jmylchreest/aide-plugin hook session-start",
+      "bunx --bun --package @jmylchreest/aide-plugin@0.4.4 aide-plugin hook session-start",
       "new-user-hook",
       "other-hook",
     ]);
@@ -687,17 +719,23 @@ describe("Codex dev toggle", () => {
         },
       });
       expect(codexDevMode(paths)).toBe("dev");
-      switchCodexDev(paths, mode);
-      if (mode === "dev") switchCodexDev(paths, "prod");
+      expect(() => switchCodexDev(paths, "prod")).toThrow("No saved Codex release");
+      vi.stubEnv("AIDE_RELEASE_VERSION","0.4.4");
+      try {
+        switchCodexDev(paths, mode);
+        if (mode === "dev") switchCodexDev(paths, "prod");
+      } finally {
+        vi.unstubAllEnvs();
+      }
       expect(codexDevMode(paths)).toBe("prod");
       expect(readConfig().mcp_servers.aide).toEqual({
         command: "bunx",
-        args: ["-y", "@jmylchreest/aide-plugin", "mcp"],
+        args: ["--bun","--package","@jmylchreest/aide-plugin@0.4.4","aide-plugin","mcp"],
         env: { CUSTOM: "keep" },
       });
       expect(commands()).toEqual([
-        "bunx -y @jmylchreest/aide-plugin hook hud-updater",
-        "bunx -y @jmylchreest/aide-plugin hook persistence",
+        "bunx --bun --package @jmylchreest/aide-plugin@0.4.4 aide-plugin hook post-tool-tracker",
+        "bunx --bun --package @jmylchreest/aide-plugin@0.4.4 aide-plugin hook persistence",
       ]);
     },
   );
@@ -753,7 +791,7 @@ describe("Codex dev toggle across inherited scopes", () => {
       join(dir, "config.toml"),
       TOML.stringify({
         mcp_servers: {
-          aide: { command: "bunx", args: ["@jmylchreest/aide-plugin", "mcp"] },
+          aide: { command: "bunx", args: ["--bun","--package","@jmylchreest/aide-plugin@0.4.4","aide-plugin","mcp"] },
         },
       }),
     );
@@ -768,7 +806,7 @@ describe("Codex dev toggle across inherited scopes", () => {
               hooks: [
                 {
                   type: "command",
-                  command: "bunx @jmylchreest/aide-plugin hook session-start",
+                  command: "bunx --bun --package @jmylchreest/aide-plugin@0.4.4 aide-plugin hook session-start",
                 },
                 { type: "command", command: "unrelated-hook" },
               ],
@@ -817,7 +855,7 @@ describe("Codex dev toggle across inherited scopes", () => {
     expect(commands(projectDir)).toEqual([
       "unrelated-hook",
       "added-during-dev",
-      "bunx @jmylchreest/aide-plugin hook session-start",
+      "bunx --bun --package @jmylchreest/aide-plugin@0.4.4 aide-plugin hook session-start",
     ]);
     expect(readHooks(projectDir).custom).toBe("keep");
   });
@@ -867,7 +905,7 @@ describe("Codex dev toggle across inherited scopes", () => {
       run("prod");
       expect(commands(installed)).toEqual([
         "unrelated-hook",
-        "bunx @jmylchreest/aide-plugin hook session-start",
+        "bunx --bun --package @jmylchreest/aide-plugin@0.4.4 aide-plugin hook session-start",
       ]);
     },
   );

@@ -13,7 +13,7 @@ import { setTimeout as delay } from "timers/promises";
 /** Serialize hooks and MCP downloads without ever evicting a live installer. */
 export async function acquireBinaryDownloadLock(
   destDir: string,
-  // Allow an owner to finish both 60-second URL attempts and validation.
+  // Shorter host deadlines can override this for an individual operation.
   timeoutMs = 150000,
 ): Promise<() => void> {
   const lockPath = join(destDir, ".aide-download.lock");

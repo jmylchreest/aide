@@ -1,6 +1,8 @@
 /** Reversible Codex configuration changes used by aide-dev-toggle.sh. */
 import {
   cpSync,
+  readdirSync,
+  rmdirSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -8,8 +10,16 @@ import {
 } from "fs";
 import { join, resolve } from "path";
 import { checkDevOwner, sameLocalFile, writeSetting } from "./dev-settings.js";
+import { codexEnvOverlay } from "../lib/codex-home.js";
 import * as TOML from "smol-toml";
-import { generateHooksJson, isAideHookCommand } from "./codex-config.js";
+import { packageLauncher, quoteArgument } from "../lib/release-launcher.js";
+import {
+  bundledCodexHooks,
+  generateHooksJson,
+  isAideHookCommand,
+  managedCodexServer,
+  refreshPackageMcp,
+} from "./codex-config.js";
 
 type Table = Record<string, any>;
 type Hooks = ReturnType<typeof generateHooksJson>;
@@ -34,15 +44,13 @@ const STATE_DIR = "aide-dev-toggle";
 const MANIFEST = ".aide-skills.json";
 const BINARY = process.platform === "win32" ? "aide.exe" : "aide";
 
-function quoteArgument(value: string): string {
-  return process.platform === "win32"
-    ? `"${value.replace(/"/g, '\\"')}"`
-    : `'${value.replace(/'/g, "'\\''")}'`;
-}
-
 function isLocalHook(command: string, paths: CodexDevPaths): boolean {
   const cli = join(paths.repo, "src", "cli", "index.ts");
-  if (command.includes(cli) || command.includes(quoteArgument(cli)))
+  if (
+    [cli, quoteArgument(cli)].some((path) =>
+      command.startsWith("bun " + path + " hook "),
+    )
+  )
     return true;
   // Recognize the explicit script argument in aide's generated runner command.
   // Decode only our quoting form, without shell execution or interpolation.
@@ -178,7 +186,20 @@ export function codexDevMode(
       matchers.flatMap((matcher) => matcher.hooks.map((hook) => hook.command)),
   );
   const states: boolean[] = [];
-  if (config.mcp_servers?.aide) {
+  const pins = new Set<string>();
+  for (const cmd of [...commands, ...(config.mcp_servers?.aide?.args ?? [])]) {
+    if (typeof cmd !== "string") continue;
+    const match = cmd.match(
+      /(?:^| )@jmylchreest\/aide-plugin(?:@(\S+))?(?: |$)/,
+    );
+    if (match) pins.add(match[1] ?? "floating");
+  }
+  if (pins.size > 1 || [...pins].some((v) => !/^\d+\.\d+\.\d+$/.test(v)))
+    return "mixed";
+  const overlay =
+    resolve(paths.configDir) === resolve(paths.repo, ".codex") &&
+    codexEnvOverlay(config.mcp_servers?.aide);
+  if (config.mcp_servers?.aide && !overlay) {
     const mcp = config.mcp_servers.aide;
     states.push(isLocalMcp(mcp, paths));
   }
@@ -238,10 +259,21 @@ export function switchCodexDev(
   const hooks = readJson<Hooks>(hooksPath, { hooks: {} });
   const backupDir = join(paths.configDir, STATE_DIR);
   let state = readSnapshot(paths);
+  const hasSnapshot = Boolean(state);
   if (!state && codexDevMode(paths) === "not-installed")
     return "not installed - skipping";
-  if (mode === "prod" && !state) {
-    if (codexDevMode(paths) === "prod") return "already in prod mode";
+  const release = process.env.AIDE_RELEASE_VERSION;
+  if (mode === "prod" && !state && !release && codexDevMode(paths) === "prod")
+    return "already in prod mode";
+  if (pluginEntries(config).some(([, plugin]) => plugin.enabled !== false)) {
+    if (mode === "dev" && bundledCodexHooks(paths.configDir))
+      throw new Error(
+        "Use an isolated CODEX_HOME for development with bundled hooks. The installed plugin remains unchanged.",
+      );
+    if (release && mode === "prod")
+      throw new Error(
+        "Codex marketplace owns this release. Upgrade through the marketplace.",
+      );
   }
 
   const manifestPath = join(paths.skillsDir, MANIFEST);
@@ -251,40 +283,42 @@ export function switchCodexDev(
   validateSkillNames(owned);
 
   const ownerPaths = { ...paths, repo: resolve(state?.repo ?? paths.repo) };
+  const server = config.mcp_servers?.aide;
+  if (
+    server &&
+    mode === "dev" &&
+    !isLocalMcp(server, ownerPaths) &&
+    !managedCodexServer(server)
+  ) {
+    const direct =
+      server.command === "bunx" &&
+      Array.isArray(server.args) &&
+      /^(?:-y )?@jmylchreest\/aide-plugin@\d+\.\d+\.\d+ mcp$/.test(
+        server.args.join(" "),
+      );
+    if (!direct)
+      throw new Error(
+        "Custom Codex MCP entry. Use an isolated --profile for development.",
+      );
+  }
+  for (const group of Object.values(hooks.hooks).flat()) {
+    for (const hook of group.hooks) {
+      if (
+        hook.command?.startsWith("bun ") &&
+        isAideHookCommand(hook.command) &&
+        !isLocalHook(hook.command, ownerPaths)
+      )
+        throw new Error(
+          "Unrecognized local Codex command. Use an isolated --profile.",
+        );
+    }
+  }
   if (mode === "dev" && !existsSync(join(paths.repo, "bin", BINARY))) {
     throw new Error(`Build bin/${BINARY} before enabling Codex dev mode`);
   }
   if (!state) {
-    // Older installs could already point at this checkout, without a backup.
-    // Give those local commands a published counterpart for the prod toggle.
     const prodHooks = selectHooks(hooks, true);
-    for (const matchers of Object.values(prodHooks.hooks)) {
-      for (const matcher of matchers) {
-        matcher.hooks = matcher.hooks.map((hook) =>
-          isLocalHook(hook.command, paths)
-            ? {
-                ...hook,
-                // With no saved release, bunx may still serve a cached 0.4.3.
-                // Both that release and the current dispatcher accept the alias.
-                command: hook.command
-                  .replace(/^.*?\s+hook(?=\s|$)/, "bunx -y @jmylchreest/aide-plugin hook")
-                  .replace(/ hook post-tool-tracker$/, " hook hud-updater"),
-              }
-            : hook,
-        );
-      }
-    }
-    let prodMcp = config.mcp_servers?.aide;
-    if (prodMcp && isLocalMcp(prodMcp, paths)) {
-      prodMcp = {
-        ...prodMcp,
-        command: "bunx",
-        args: ["-y", "@jmylchreest/aide-plugin", "mcp"],
-        env: { ...prodMcp.env },
-      };
-      delete prodMcp.env.AIDE_PLUGIN_ROOT;
-      delete prodMcp.env.CLAUDE_PLUGIN_ROOT;
-    }
+    const prodMcp = config.mcp_servers?.aide;
     state = {
       version: 2,
       repo: resolve(paths.repo),
@@ -303,11 +337,96 @@ export function switchCodexDev(
       skills: [],
       devSkills: [],
     };
-    mkdirSync(backupDir, { recursive: true, mode: 0o700 });
-    writeSetting(snapshotPath(paths), JSON.stringify(state, null, 2) + "\n");
   }
   if (mode === "dev" && state.repo !== paths.repo && !existsSync(state.repo)) {
     state.repo = resolve(paths.repo);
+  }
+  if (mode === "prod") {
+    // A missing snapshot is not permission to infer a release from this checkout.
+    const mcp = state.mcp;
+    const commands = Object.values(state.hooks.hooks)
+      .flat()
+      .flatMap((group) => group.hooks.map((h) => h.command));
+    const pins = new Set<string>();
+    for (const cmd of [...(mcp?.args ?? []), ...commands]) {
+      const pin =
+        typeof cmd === "string" &&
+        cmd.match(
+          /(?:^| )@jmylchreest\/aide-plugin@(\d+\.\d+\.\d+)(?: |$)/,
+        )?.[1];
+      if (pin) pins.add(pin);
+    }
+    if (pins.size > 1 && !release)
+      throw new Error(
+        "Conflicting saved Codex releases. Select prod --version explicitly.",
+      );
+    const [savedPin] = pins;
+    const choose = () => {
+      if (!(release || savedPin))
+        throw new Error(
+          "No saved Codex release. Select prod --version latest or an exact version.",
+        );
+      return packageLauncher((release || savedPin)!);
+    };
+    if (
+      mcp?.command === "bunx" &&
+      !managedCodexServer(mcp) &&
+      (release || mcp.args?.includes("@jmylchreest/aide-plugin@latest"))
+    ) {
+      throw new Error(
+        "Codex has a direct user pin or custom launcher. Review it before changing releases.",
+      );
+    }
+    if (
+      release &&
+      commands.some((cmd) =>
+        /^bunx (?:-y )?@jmylchreest\/aide-plugin@/.test(cmd),
+      )
+    )
+      throw new Error(
+        "Codex has directly pinned hooks. Review them before changing releases.",
+      );
+    if (mcp && isLocalMcp(mcp, ownerPaths)) {
+      const launcher = choose();
+      const env = { ...mcp.env };
+      for (const key of ["AIDE_PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT"])
+        if (sameLocalFile(env[key], ownerPaths.repo)) delete env[key];
+      state.mcp = {
+        ...mcp,
+        command: launcher.mcpCommand,
+        args: launcher.mcpArgs,
+        env,
+      };
+    } else if (
+      mcp?.command === "bunx" &&
+      (release || mcp.args?.includes("@jmylchreest/aide-plugin"))
+    ) {
+      refreshPackageMcp(mcp, choose().mcpArgs);
+    }
+    for (const groups of Object.values(state.hooks.hooks)) {
+      for (const hook of groups.flatMap((group) => group.hooks)) {
+        if (
+          !isLocalHook(hook.command, ownerPaths) &&
+          !/^bunx (?:-y )?@jmylchreest\/aide-plugin hook /.test(hook.command) &&
+          !(
+            release &&
+            /^bunx --bun --package @jmylchreest\/aide-plugin@\d+\.\d+\.\d+ aide-plugin hook /.test(
+              hook.command,
+            )
+          )
+        )
+          continue;
+        const name = hook.command.split(" ").at(-1);
+        const prefix = choose().hookPrefix;
+        hook.command = prefix + " " + name;
+        const spec = Object.values(generateHooksJson(prefix, paths.repo).hooks)
+          .flat()
+          .flatMap((group) => group.hooks)
+          .find((h) => h.command === hook.command);
+        if (spec?.additionalContextLimit !== undefined)
+          hook.additionalContextLimit = spec.additionalContextLimit;
+      }
+    }
   }
   const legacyPluginOverride =
     !state.version || state.skills.length > 0 || state.devSkills.length > 0;
@@ -347,6 +466,7 @@ export function switchCodexDev(
     delete config.mcp_servers.aide.url;
     config.features ??= {};
     config.features.hooks = true;
+    mkdirSync(backupDir, { recursive: true, mode: 0o700 });
     writeSetting(snapshotPath(paths), JSON.stringify(state, null, 2) + "\n");
     writeSetting(
       join(paths.configDir, "config.toml"),
@@ -376,7 +496,11 @@ export function switchCodexDev(
   validateSkillNames(state.devSkills);
   config.mcp_servers ??= {};
   const currentMcp = config.mcp_servers.aide;
-  if (currentMcp && isLocalMcp(currentMcp, ownerPaths)) {
+  if (
+    currentMcp &&
+    (isLocalMcp(currentMcp, ownerPaths) ||
+      (release && currentMcp === state.mcp))
+  ) {
     // Only restore fields the toggle replaced. Merging the whole snapshot
     // would bring back settings and environment variables the user removed.
     const restored = { ...currentMcp };
@@ -435,11 +559,18 @@ export function switchCodexDev(
   writeSetting(
     hooksPath,
     JSON.stringify(
-      mergeHooks(hooks, publishedHooks(hooks, state.hooks, ownerPaths)),
+      mergeHooks(
+        hooks,
+        hasSnapshot
+          ? publishedHooks(hooks, state.hooks, ownerPaths)
+          : state.hooks,
+      ),
       null,
       2,
     ) + "\n",
   );
-  rmSync(backupDir, { recursive: true });
+  rmSync(snapshotPath(paths), { force: true });
+  if (existsSync(backupDir) && !readdirSync(backupDir).length)
+    rmdirSync(backupDir);
   return "prod mode (saved setup restored)";
 }

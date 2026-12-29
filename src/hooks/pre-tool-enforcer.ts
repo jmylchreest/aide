@@ -76,8 +76,10 @@ export async function runHook(input?: string): Promise<void> {
       debug(SOURCE, `Failed to resolve active mode (non-fatal): ${err}`);
     }
 
+    const codex = process.env.AIDE_PLATFORM === "codex";
+    const patch = codex && toolName.toLowerCase() === "apply_patch";
     const result = evaluateToolUse(
-      toolName,
+      patch ? "Edit" : toolName,
       agentName || undefined,
       activeMode,
     );
@@ -91,8 +93,29 @@ export async function runHook(input?: string): Promise<void> {
       return;
     }
 
-    const advisory = dependencyAdvisory(toolName, data.tool_input, cwd, sessionId, aideBinary);
-    const reminder = [result.reminder, advisory].filter(Boolean).join("\n");
+    const advisory = dependencyAdvisory(
+      toolName,
+      data.tool_input,
+      cwd,
+      sessionId,
+      aideBinary,
+    );
+    // Use the existing shell hook so ordinary commands don't launch two
+    // extra runtimes. Keep the original tool intact for policy and tracking.
+    let shellAdvice: string | undefined;
+    if (codex && toolName === "Bash") {
+      const { codexShellAdvice } = await import("../lib/codex-advice.js");
+      shellAdvice = codexShellAdvice(
+        data.tool_input,
+        cwd,
+        aideBinary,
+        sessionId,
+        data.agent_id,
+      );
+    }
+    const reminder = [result.reminder, advisory, shellAdvice]
+      .filter(Boolean)
+      .join("\n");
     if (reminder) {
       if (aideBinary) {
         try {

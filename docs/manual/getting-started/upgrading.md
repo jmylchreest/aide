@@ -1,9 +1,14 @@
 # Upgrades and running versions
 
-An aide installation has several versions that can differ: the installed plugin,
-the npm package used to launch MCP, the executable on disk, the running MCP
-process, and the primary process that owns the project's stores. Updating one
-does not replace the others automatically.
+Start by identifying which host owns your installation. A marketplace can install
+hooks and skills, npm can supply the executable, and an older process can still
+own the project's stores. Check both the installed release and the running
+processes before changing anything.
+
+- [Choose the upgrade command](#upgrade-the-distribution-you-use).
+- [Test a candidate in isolation](#rehearse-plugin-upgrades-without-publishing).
+- [Identify the running version](#find-the-version-actually-serving-requests).
+- [Reconnect all sessions](#multiple-sessions-in-one-project).
 
 ## AIDE HUD and statusline retired
 
@@ -66,66 +71,94 @@ AIDE no longer injects model-tier recommendations. Select the model and effort i
 
 ## Upgrade the distribution you use
 
-- **Claude Code:** update the aide marketplace plugin, then reload the plugin or
-  restart Claude Code. The wrapper runs from that plugin's directory and downloads
-  a binary suitable for its version when needed.
-- **Codex marketplace plugin:** upgrade the marketplace. The native manifest uses
-  `bunx -y @jmylchreest/aide-plugin@latest mcp`, which selects the latest **published
-  npm release**. Refresh separately installed hooks with
-  `bunx @jmylchreest/aide-plugin@latest install --platform codex`. Restart or
-  reconnect MCP to load newly installed code.
-- **OpenCode:** run `bunx @jmylchreest/aide-plugin@latest install` to update the
-  plugin and MCP pins together, then restart OpenCode. A marketplace update in
-  another assistant does not update OpenCode's configuration.
-- **Standalone executable:** `aide upgrade` updates only the executable you ran.
-  It does not update plugin files, npm dependencies, or existing processes.
-  Development builds and binaries under `node_modules` support `aide upgrade
-  --check` only. Rebuild the checkout or update the package through its installer.
+For the first upgrade to 0.4.5, follow the
+[release instructions](https://github.com/jmylchreest/aide/releases/tag/v0.4.5).
+The [Codex catalog migration](./codex.md#move-to-the-045-catalog) covers
+older plugins that relied on standalone hooks.
 
-`@latest` refers to npm's distribution tag, not the newest GitHub tag. An
-unversioned package name can also resolve a local installation or cached package.
-[Bun documents the difference](https://bun.sh/docs/pm/bunx). Keep the floating
-published-release channel in the Codex manifest: an exact pin to a Git tag can
-fail before the corresponding npm publication completes.
+Use the same installation source and scope as the original install. After an
+upgrade, restart the host and check AIDE's `instance_info` tool. A successful
+package install only establishes which files are on disk.
 
-Do not use `@latest` independently for every component. OpenCode's installer
-resolves a release, then pins its plugin and MCP command together. Run the
-installer again to advance both. Claude Code loads hooks and skills from its
-marketplace cache; replacing only its MCP command with a floating npm launcher
-would allow those components to drift apart. Its wrapper therefore stays tied
-to the loaded plugin directory. Codex's native MCP launcher floats because
-marketplace metadata can advance before npm publication; separately installed
-hooks still need their own update.
+| Installation | How to upgrade |
+| --- | --- |
+| [Claude Code](./claude-code.md) | Run `claude plugin marketplace update aide`, then `claude plugin update aide@aide`. The marketplace provides the hooks, skills and MCP wrapper. |
+| [Codex marketplace](./codex.md) | Refresh the registered marketplace and update its plugin. If you cloned a local catalog, fast-forward that clone first. Review the active sources and trust decisions in `/hooks`. |
+| OpenCode [V1 or V2](./opencode.md) | Run `bunx @jmylchreest/aide-plugin@latest install --platform opencode`. Use the installed host version to check which configuration it loads. |
+| [Antigravity](./antigravity.md) native plugin | Update the native plugin from its original source. Check `agy plugin list` and the [Antigravity guide](./antigravity.md). |
+| Codex or Antigravity standalone | Run `bunx @jmylchreest/aide-plugin@latest install --platform codex` or substitute `antigravity`. Append `--project` for a project installation. |
+| Standalone executable | Run `aide upgrade` for that executable only. Development builds and files under `node_modules` support `aide upgrade --check`. Rebuild the checkout or use the owning installer to replace them. |
 
-These configuration pins are separate from the exact binary versions in
-`packages/opencode-plugin/package.json`. The npm package pins each platform's
-optional binary dependency to its own release so every npm consumer, including
-Codex, gets the matching executable. Keep both sets of pins. To roll OpenCode
-back deliberately, run `bunx @jmylchreest/aide-plugin@0.2.1 install --platform opencode`
-(add `--project` for a project installation), then stop all aide sessions sharing
-the project before restarting. A pin does not migrate stored data backward;
-check release compatibility before rolling back a future storage-format change.
+### Marketplace and standalone installs
 
-Package resolution also differs from process lifetime: a new invocation of
-`bunx ...@latest` checks npm, but does not change a server that is already running.
-Registry-outage behavior depends on the Bun version. Current Bun documentation
-describes a cached fallback, but the isolated rehearsal on Bun 1.4.4 failed a new
-`@latest` launch on HTTP 503 despite a warm cache. Existing MCP processes kept
-serving requests. OpenCode's current plugin update commands manage its own cache,
-independently of Bun's MCP launcher cache. Avoid putting npm resolution on every
-hook invocation.
+After the first successful release promotion, use the `marketplace` branch
+of [jmylchreest/aide](https://github.com/jmylchreest/aide) for the release
+catalog. To inspect or test a local copy, use the following commands.
+
+```bash
+git clone --branch marketplace --single-branch https://github.com/jmylchreest/aide.git aide-marketplace
+git -C aide-marketplace log -1 --oneline
+```
+
+Update a local copy with `git -C aide-marketplace pull --ff-only` before
+refreshing the host. Keep the directory available while your host uses it.
+
+The release catalog supplies Codex with bundled hooks and MCP commands pinned
+to the same npm version. Confirm the plugin is enabled, inspect `/hooks` and
+approve the hooks you trust. Keep a single owner for each handler. A legacy
+Codex marketplace install may instead use the repository manifest's
+`@latest` MCP command plus separate hooks in `~/.codex/hooks.json`. Check for
+duplicate registrations and preserve custom commands before migrating. Review
+any standalone entries flagged by the installer before retrying.
+
+For Claude Code and native Antigravity, the hook and MCP launchers share binary
+selection. They look for a matching installed executable and can download a
+missing binary from the exact GitHub release. The installer verifies the digest
+in that release's `checksums.txt` before running the new binary. A missing asset,
+digest mismatch or unexpected version fails the download and preserves the
+previous file. Ensure the runtime dependencies and the matching binary are
+cached before testing offline.
+
+### Select a version or roll back
+
+The npm package pins each of its six optional platform dependencies to its own
+version. The installer pins managed runtime commands to the release it runs.
+For a standalone or OpenCode installation, choose a published release explicitly
+when you need to reproduce a previous setup. For example, to select OpenCode's
+AIDE 0.4.4 release, run the following commands from the same installation scope.
+
+```bash
+bun info @jmylchreest/aide-plugin@0.4.4 version
+bunx @jmylchreest/aide-plugin@0.4.4 install --platform opencode
+```
+
+Check storage compatibility and back up the project's data before a downgrade.
+An older executable cannot automatically reverse data migrations. Use
+`--project` for project-level settings. Stop all sessions sharing the project
+before starting the selected release.
+
+`@latest` selects npm's distribution tag. A Git tag may already exist while
+npm publication is still in progress. An unversioned package name may also
+select a local workspace copy. [Bun documents package execution and
+caching](https://bun.com/docs/pm/bunx). A registry outage may still block a
+new launch. In the Bun 1.4.4 rehearsal, a new `@latest` launch failed on HTTP
+503 despite a warm cache, while already running MCP processes stayed healthy.
+OpenCode's plugin loader uses a separate cache from the MCP launcher.
 
 ## Rehearse plugin upgrades without publishing
 
-From a checkout with dependencies installed, run:
+From a checkout with dependencies installed, run the isolated upgrade rehearsal.
+The second command additionally uses a local Claude Code CLI and only exercises
+that host.
 
 ```bash
 python3 scripts/test-plugin-upgrade.py
+python3 scripts/test-plugin-upgrade.py --harness claude --claude-cli
 ```
 
 This developer test requires Python 3, Bun, and Go. It builds two synthetic
 versions, serves npm-format packages and their runtime dependencies from a
-loopback registry, and launches the actual Codex manifest command through Bun.
+loopback registry, and launches the legacy Codex manifest command through Bun.
 It also runs OpenCode's aide installer, imports its configured plugin in a
 separate npm installation, and launches its configured MCP command. Claude's
 manifest launches the real wrapper and downloader, with only GitHub HTTP
@@ -133,8 +166,32 @@ transport redirected to loopback through a test preload.
 All projects, caches, configuration, and stores are disposable. Nothing is
 published and live installations are not upgraded.
 
-CI runs three independent **Plugin upgrade** matrix jobs on every pull request,
-push to main, and release workflow that calls CI:
+For native loader smoke tests across all five targets, use a Linux x86-64
+container engine and a binary stamped with the exact plugin release. The
+initial image build fetches host tools. The test run mounts a read-only copy
+of the candidate and runs with external networking disabled.
+
+```bash
+python3 scripts/test-harnesses.py --engine podman --binary /path/to/release/aide
+```
+
+Use `--engine docker` for Docker, `--host` with one of `claude`, `codex`,
+`v1`, `v2` or `antigravity` for a targeted run, and `--tarball` to supply
+a packed npm plugin candidate. Pass `--binary-tarball` to exercise the Linux
+amd64 platform archive and compare its executable with `--binary`. Use
+`--reuse-image` for local retries after the image builds. The
+`Native AIDE harnesses` GitHub Actions workflow runs on relevant pull requests
+and can be dispatched from a branch. Stable releases call it with the actual
+release artifacts. The job exports the catalog only after development and
+release checks pass on all five hosts. GitHub publishes the catalog archive
+and checksums alongside the binaries. The final job fast-forwards the
+`marketplace` branch after verifying publication of all seven npm packages.
+The tests check loading and execution in
+isolated profiles. Interactive sign-in, user approval and model conversations
+remain outside their scope.
+
+CI also runs three independent **Plugin upgrade** matrix jobs on pull requests,
+pushes to main, and release workflows that call CI.
 
 | Harness | Host path exercised in CI |
 | --- | --- |
@@ -152,13 +209,13 @@ existing macOS and Windows jobs separately cover binary installation and hooks.
 Host setup uses npm 12.2.2 with explicit, version-specific `allowScripts` entries
 for the native CLI installers. Aide's fixture packages need no install scripts.
 
-The test checks these transitions:
+The upgrade rehearsal checks the following transitions.
 
 | Scenario | Expected result |
 | --- | --- |
-| Marketplace fixture advances before npm | The latest published package remains 0.2.1. |
+| Marketplace fixture advances before npm | The new exact launch fails. The existing 0.2.1 daemon stays available. |
 | Registry advances with a warm unversioned cache | The unversioned launcher still selects 0.2.1. |
-| Two `@latest` clients launch after publication | Both load 0.2.2 but attach to the existing 0.2.1 primary, reporting version skew. |
+| Two pinned clients launch after publication | Both load 0.2.2 but attach to the existing 0.2.1 primary, reporting version skew. |
 | Only the old primary restarts | A surviving 0.2.1 client can become primary. |
 | Every session restarts | The primary and clients use 0.2.2, and stored state survives. |
 | Registry returns HTTP 503 | The test records whether Bun launches its cached copy or fails the new launch; existing processes must remain healthy. |
@@ -166,8 +223,8 @@ The test checks these transitions:
 | OpenCode installer runs at `@latest` | Plugin and MCP advance together to 0.2.2, ignoring stale inherited plugin roots and preserving user configuration. |
 | OpenCode cached exact pin during HTTP 503 | The MCP command still launches 0.2.2. |
 | OpenCode explicit rollback | The installer, imported plugin and restarted MCP return to 0.2.1. |
-| Claude plugin arrives before its binary | An older `latest` fallback is rejected; the previous executable and running primary survive. |
-| Two Claude wrappers upgrade concurrently | One real binary download installs 0.2.2; both clients report the older primary until restart. |
+| Claude plugin arrives before its binary | The exact release is unavailable. The previous executable and running primary survive. |
+| Two Claude wrappers upgrade concurrently | A single checksum request and one binary download install 0.2.2. Both clients report the older primary until restart. |
 | Claude restarts with a cached binary | The new primary runs 0.2.2 without a GitHub request. |
 
 Use `--keep` to retain logs, package archives, registry requests, and `report.json`.
@@ -184,8 +241,7 @@ The default is `--harness all`. Use `--report-dir /path/to/reports` to export ju
 the JSON reports and logs on success or failure, without retaining large caches
 and package archives.
 
-To additionally exercise an installed Claude CLI's marketplace add, install,
-refresh and update commands, run:
+To test both installed native CLIs and retain the resulting fixtures, run the following command.
 
 ```bash
 python3 scripts/test-plugin-upgrade.py --claude-cli --opencode-cli --keep
@@ -211,7 +267,8 @@ versions aligned, but do not invalidate that separate HTTP cache. The test
 records this case and requires verified recovery instead of treating exit zero
 as a successful plugin load.
 
-Codex's marketplace step still replaces a **fixture manifest**. OpenCode's
+The Codex upgrade rehearsal replaces a **fixture manifest**. The separate
+container test checks native discovery of bundled hooks. OpenCode's
 default local test exercises the installer and package entry point; the CLI
 mode used in CI additionally exercises its host loader. These checks do not verify interactive reloads, host configuration
 precedence, or separately installed hook migration.
@@ -229,16 +286,19 @@ the primary process; `version_skew` flags different client and primary versions.
 The primary's version matters even when the client and executable are current.
 
 Run `./.aide/bin/aide version` to inspect the project CLI executable. Check the
-wrapper log under the loaded plugin's `.aide/_logs/wrapper.log` for the package
-root, bundled binary selection, downloaded version, and executed path. A line
-such as `Using bundled binary v0.1.18 (plugin v0.1.18)` means an old npm package
-was selected before the wrapper ran; it does not show a failed binary download.
+wrapper log at `_logs/wrapper.log` under the plugin data directory, or under
+the loaded plugin's `.aide` directory when no persistent data path was supplied.
+It records the plugin root, data directory and selected executable. Compare
+these with the running process. For a configuration check from the source
+checkout, run `bun scripts/dev-toggle.ts doctor --platform claude`, substituting
+`codex`, `opencode` or `antigravity` as appropriate. This checks registrations
+without launching the configured processes.
 
-If npm and the marketplace disagree, check publication before clearing caches:
+If npm and the marketplace disagree, check publication before clearing caches.
 
 ```bash
-npm view @jmylchreest/aide-plugin dist-tags.latest --prefer-online
-npm view @jmylchreest/aide-plugin@0.2.1 version --prefer-online
+bun info @jmylchreest/aide-plugin@latest version
+bun info @jmylchreest/aide-plugin@0.2.1 version
 ```
 
 Substitute the expected release for `0.2.1`. Registry failure and an unpublished
@@ -265,10 +325,13 @@ the installed version after waiting, and do not steal a live installer's lock.
 
 ## Release requirements
 
-A release must publish all six binary packages, then the main npm package, and
-verify that npm's `latest` serves that version before creating the public GitHub
-release. Git tags and marketplace metadata can still appear during the build;
-the floating npm channel continues using the preceding published release then.
+A stable release starts by publishing the GitHub assets and their checksums.
+The npm job checks those artifacts, publishes and verifies the six platform
+packages, then publishes the main plugin. It checks both the exact release and
+the `latest` tag, and verifies npm payloads against the GitHub release.
+Promote the `marketplace` branch only after these checks succeed. Keep the
+previous catalog in place during any failed publication or verification.
+A public GitHub release alone does not establish that npm installation works.
 
 The 0.2.0 and 0.2.1 release jobs failed while publishing the first binary package
 with npm `E404` on a registry `PUT`. GitHub releases had already been published,
@@ -369,10 +432,13 @@ time limit. Development hooks can point directly at a checkout even when the
 marketplace plugin comes from a different version.
 
 Codex uses [tool name matchers](https://developers.openai.com/codex/hooks/) to
-start the write, read, search and comment checks only for tools they handle.
-For a decision lookup, only `pre-tool-enforcer` runs synchronously. Refresh
-existing wildcard registrations with `aide-plugin install --platform codex`
-or `./aide-dev-toggle.sh dev` for a development checkout, then restart Codex.
+select handlers for native patches and named tools. The existing shell hook
+also recognises simple reads and symbol searches. See the
+[Codex tool coverage](../reference/hooks.md#codex-native-tools).
+For a decision lookup, only `pre-tool-enforcer` runs synchronously. For
+standalone installs, refresh existing wildcard registrations with
+`bunx @jmylchreest/aide-plugin@latest install --platform codex`, then restart
+Codex. For a catalog with bundled hooks, update the plugin and review `/hooks`.
 The installer preserves custom matchers and timeout overrides on these checks.
 
 Observation-only handlers (tool tracking, tool recording, usage

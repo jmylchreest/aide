@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { parse } from "smol-toml";
 import { join } from "node:path";
 import { contextSettings } from "./context-config.js";
 import { checkoutRoot } from "../lib/project-root.js";
@@ -29,12 +30,25 @@ export function configuredContextBudget(cwd?: string): number {
 // older installs. If multiple scopes register this hook, respect the tightest.
 function codexLimit(cwd: string, handler: string): number {
   const limits: number[] = [];
+  const definitions = [];
+  const plugin = process.env.PLUGIN_ROOT;
+  if (plugin)
+    definitions.push(read(join(plugin, "hooks", "hooks.json"))?.hooks);
   for (const dir of new Set([
     getCodexGlobalConfigDir(),
     join(cwd, ".codex"),
     join(checkoutRoot(cwd), ".codex"),
   ])) {
-    const hooks = read(join(dir, "hooks.json"))?.hooks;
+    definitions.push(read(join(dir, "hooks.json"))?.hooks);
+    try {
+      definitions.push(
+        parse(readFileSync(join(dir, "config.toml"), "utf8")).hooks,
+      );
+    } catch {
+      /* Most checkouts have no inline hooks. */
+    }
+  }
+  for (const hooks of definitions) {
     if (!hooks || typeof hooks !== "object") continue;
     for (const groups of Object.values(hooks)) {
       if (!Array.isArray(groups)) continue;

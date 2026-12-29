@@ -3,16 +3,21 @@ import { spawnSync } from "child_process";
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
+  readFileSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
+import {
+  getArchPackageSuffix,
+  getBinaryPackageName,
+} from "../lib/binary-resolve.js";
 let dir: string;
 let root: string;
 let stale: string;
@@ -36,7 +41,13 @@ describe.skipIf(process.platform === "win32")("MCP wrapper startup", () => {
       join(repo, "bin/aide-wrapper.ts"),
       join(root, "bin/aide-wrapper.ts"),
     );
-    symlinkSync(join(repo, "node_modules"), join(root, "node_modules"));
+    cpSync(join(repo, "src/lib"), join(root, "src/lib"), { recursive: true });
+    // Never fetch real releases during an offline fixture test.
+    writeFileSync(join(dir, "bunfig.toml"), 'preload = ["./no-network.ts"]');
+    writeFileSync(
+      join(dir, "no-network.ts"),
+      'globalThis.fetch=async()=>{throw new Error("fixture is offline")}',
+    );
   });
 
   afterEach(() => {
@@ -78,100 +89,51 @@ describe.skipIf(process.platform === "win32")("MCP wrapper startup", () => {
     expect(result.stdout).toBe(realpathSync(root));
   });
 
-  it("passes its version to the downloader, retains the old file, and keeps stdout clean", () => {
-    binary(join(root, "bin/aide"), "0.1.18");
-    const downloader = join(root, "src/lib");
-    mkdirSync(downloader, { recursive: true });
-    writeFileSync(
-      join(downloader, "aide-downloader.ts"),
-      `
-      import { readFileSync, writeFileSync, renameSync } from "fs";
-      import { join } from "path";
-      const args = process.argv.slice(2);
-      if (args[args.indexOf("--version") + 1] !== "0.2.1") throw new Error("wrong target");
-      const dest = join(args[args.indexOf("--dest") + 1], "aide");
-      const old = readFileSync(dest, "utf8");
-      if (!old.includes("0.1.18")) throw new Error("old binary removed before download");
-      writeFileSync(dest + ".new", old.replace("0.1.18", "0.2.1"), { mode: 0o755 });
-      renameSync(dest + ".new", dest);
-      console.log("installer progress");
-    `,
-    );
+  it.each(["0.2.2", "0.1.18", "0.2.1-dev.1"])(
+    "does not start a mismatched release %s when offline",
+    (version) => {
+      binary(join(root, "bin/aide"), version);
+      const result = run();
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("fixture is offline");
+      expect(result.stdout).toBe("");
+    },
+  );
+
+  it.each(["PLUGIN_DATA", "CLAUDE_PLUGIN_DATA"])(
+    "uses the exact cached release from %s with a stale root",
+    (key) => {
+      const pluginData = join(dir, "plugin data");
+      const cache = join(pluginData, "bin", "0.2.1", getArchPackageSuffix()!);
+      mkdirSync(cache, { recursive: true });
+      binary(join(cache, "aide"), "0.2.1");
+      binary(join(root, "bin/aide"), "0.2.2");
+      chmodSync(join(root, "bin"), 0o555);
+      const result = spawnSync(
+        "bun",
+        [join(root, "bin/aide-wrapper.ts"), "mcp"],
+        {
+          cwd: dir,
+          env: { ...process.env, [key]: pluginData },
+          encoding: "utf8",
+          timeout: 10000,
+        },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toBe(realpathSync(root));
+      expect(
+        readFileSync(join(pluginData, "_logs", "wrapper.log"), "utf8"),
+      ).toContain("Executing: " + join(cache, "aide"));
+    },
+  );
+
+  it("uses the hoisted release before an inconsistent local binary", () => {
+    const bundled = join(root, "node_modules", getBinaryPackageName()!, "bin");
+    mkdirSync(bundled, { recursive: true });
+    binary(join(bundled, "aide"), "0.2.1");
+    binary(join(root, "bin/aide"), "0.2.3");
     const result = run();
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe(realpathSync(root));
-    expect(result.stderr).toContain("installer progress");
-  });
-
-  it("writes wrapper logs to PLUGIN_DATA and downloads into PLUGIN_DATA/bin when set", () => {
-    const pluginData = join(dir, "plugin-data");
-    const downloader = join(root, "src/lib");
-    mkdirSync(downloader, { recursive: true });
-    writeFileSync(
-      join(downloader, "aide-downloader.ts"),
-      `
-      import { mkdirSync, writeFileSync } from "fs";
-      import { join } from "path";
-      const args = process.argv.slice(2);
-      const destDir = args[args.indexOf("--dest") + 1];
-      mkdirSync(destDir, { recursive: true });
-      writeFileSync(
-        join(destDir, "aide"),
-        "#!/bin/sh\\nif [ \\"$1\\" = version ]; then echo 'aide version 0.2.1'; else printf '%s' \\"$PLUGIN_DATA\\"; fi\\n",
-        { mode: 0o755 },
-      );
-    `,
-    );
-    const result = spawnSync("bun", [join(root, "bin/aide-wrapper.ts"), "mcp"], {
-      cwd: dir,
-      env: {
-        ...process.env,
-        PLUGIN_DATA: pluginData,
-      },
-      encoding: "utf8",
-      timeout: 10000,
-    });
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toBe(pluginData);
-    const logContent = spawnSync("cat", [join(pluginData, "_logs/wrapper.log")], {
-      encoding: "utf8",
-    });
-    expect(logContent.status).toBe(0);
-    expect(logContent.stdout).toContain(`PLUGIN_DATA=${pluginData}`);
-  });
-
-  it("falls back to PLUGIN_DATA/bin when PLUGIN_ROOT/bin/aide is stale and read-only", () => {
-    const pluginData = join(dir, "plugin-data-ro");
-    const rootBinDir = join(root, "bin");
-    binary(join(rootBinDir, "aide"), "0.1.18");
-    const downloader = join(root, "src/lib");
-    mkdirSync(downloader, { recursive: true });
-    writeFileSync(
-      join(downloader, "aide-downloader.ts"),
-      `
-      import { mkdirSync, writeFileSync } from "fs";
-      import { join } from "path";
-      const args = process.argv.slice(2);
-      const destDir = args[args.indexOf("--dest") + 1];
-      mkdirSync(destDir, { recursive: true });
-      writeFileSync(
-        join(destDir, "aide"),
-        "#!/bin/sh\\nif [ \\"$1\\" = version ]; then echo 'aide version 0.2.1'; else printf '%s' \\"$PLUGIN_DATA\\"; fi\\n",
-        { mode: 0o755 },
-      );
-    `,
-    );
-    chmodSync(rootBinDir, 0o555);
-    const result = spawnSync("bun", [join(root, "bin/aide-wrapper.ts"), "mcp"], {
-      cwd: dir,
-      env: {
-        ...process.env,
-        PLUGIN_DATA: pluginData,
-      },
-      encoding: "utf8",
-      timeout: 10000,
-    });
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toBe(pluginData);
   });
 });

@@ -1,34 +1,90 @@
 # Codex CLI
 
-## Recommended: Codex Plugin
+## Install from the release catalog
 
-Requires Codex ≥ 0.144.
+The promoted catalog bundles the Codex MCP server, skills and hooks together.
+Use this route with a Codex version that supports plugin hooks. We exercised
+0.180.0. The catalog becomes available after the first successful marketplace
+promotion. Until then use the standalone installation below.
 
 ```bash
-codex plugin marketplace add jmylchreest/aide
+codex plugin marketplace add jmylchreest/aide --ref marketplace
 codex plugin add aide@aide
-bunx @jmylchreest/aide-plugin@latest install --platform codex   # hooks only
+codex plugin list --json
 ```
 
-Codex uses aide's native `.codex-plugin/plugin.json` manifest. The plugin provides:
+Restart Codex and review the commands and sources in `/hooks`. Approve only
+the commands you trust. Registration and trust are separate. AIDE leaves
+your trust choices alone. Both MCP and hooks invoke one exact npm version.
+The bundled session-start handler requests an 8,000-token ceiling. A lower
+project budget can reduce the context that AIDE sends.
 
-- **MCP server**\
-  all aide tools, registered from the plugin manifest
-- **Skills**\
-  discovered from the plugin, namespaced `aide:<name>`
+If the name `aide` is already registered, check its source first. Updating an
+existing marketplace keeps its source. Record your custom settings before
+removing old loose hooks or standalone MCP entries. Review both user and
+project scope, including inline TOML hooks. Keep one active registration
+per handler. The installer refuses conflicting standalone settings when it
+detects a bundled installation. Older installations without bundled hooks
+can keep using the standalone route.
 
-The final step generates `~/.codex/hooks.json` and enables the `[features].hooks` flag. Codex does not support plugin-shipped hooks, so lifecycle hooks (context injection, skill matching, tool tracking, persistence) must be registered directly. The installer detects a plugin-managed setup and manages only hooks. It also cleans up any redundant MCP entry or skill copies left by a previous standalone install.
+Refresh the marketplace using `codex plugin marketplace upgrade`. Review
+changed commands and restart all sessions sharing the project. See
+[Upgrades and running versions](./upgrading.md).
 
-Update the plugin with:
+### Move to the 0.4.5 catalog
 
-```bash
-codex plugin marketplace upgrade
-```
+First check that the [release catalog](https://github.com/jmylchreest/aide/tree/marketplace)
+shows the expected version. Back up `config.toml` and `hooks.json` in your Codex
+home and the project's `.codex` directory. Exit other Codex sessions and restore
+production settings if you were testing a development checkout.
 
-The MCP runtime comes from the latest published npm package, which can differ
-from the marketplace version if release publication failed. See
-[Upgrades and running versions](./upgrading.md) for diagnosis and restarting
-multiple sessions that share a project.
+1. Run `codex plugin marketplace list`, `codex plugin list --json` and
+   `codex mcp list`. Check which source owns the installed plugin and AIDE
+   server. If the marketplace already tracks `marketplace` and you have no
+   loose AIDE registrations, refresh it and skip to step 4.
+2. For each standalone installation, run
+   `bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin uninstall --platform codex`.
+   Append `--project` in the project directory for project settings. This
+   removes managed entries in the selected scope. Review inline TOML hooks,
+   custom commands, manual pins and overrides separately. If you explicitly
+   disabled the plugin's AIDE MCP server while using standalone MCP, re-enable
+   it when switching to the bundled server.
+3. If the old `aide` marketplace points at a different branch or local
+   checkout, remove the old plugin with `codex plugin remove aide@aide`
+   and remove that source with `codex plugin marketplace remove aide`.
+   Check that no other installed plugins use that source first. Run the
+   release catalog installation commands above.
+4. Start a fresh session. Review the source and pinned version of the 19 AIDE
+   commands in `/hooks`. Approve those you trust. Check that each appears
+   once, and that `codex mcp list` shows one active AIDE server. Check the
+   project root and client and daemon versions with `instance_info`.
+
+To keep a standalone installation, leave the bundled plugin disabled and run
+`bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin install --platform codex`
+in the original scope. Review updated commands as in step 4. If you need to
+roll back, restore the backed-up settings and the corresponding plugin version
+together, then restart all hosts sharing the project.
+
+### Repair a legacy installation
+
+Exit 126 can occur when an unversioned `bunx` command selects a local
+workspace script whose executable bit is unset. Making the file executable
+can leave it pointing at a different build. To inspect the registrations
+from this checkout, use `bun scripts/dev-toggle.ts doctor --platform codex`.
+
+For an older plugin that supplies MCP and has **no bundled hooks**, run the
+updated installer for the selected release. A developer testing the fix in
+this checkout can run `bun src/cli/index.ts install --platform codex` after
+confirming the checkout's version is available on npm. This writes user
+settings. Use `--project` for project scope. The installer replaces managed
+bare commands, fills missing handlers and removes a redundant managed MCP
+registration. It leaves custom launchers and direct user pins alone.
+A legacy marketplace manifest can still select `@latest` for MCP. Move to
+the promoted catalog to keep the plugin, hooks and MCP pinned together.
+
+If the plugin already bundles hooks, first review the standalone installation
+and remove its managed entries with `uninstall --platform codex` in that
+scope. Keep your own custom hooks and review trust after restarting Codex.
 
 ## Invoking Skills
 
@@ -58,14 +114,24 @@ bunx @jmylchreest/aide-plugin@latest status --platform codex
 
 ## Local Development Builds
 
-From an aide checkout with dependencies installed (`bun install`), use the same
-toggle as OpenCode and Claude Code:
+For a bundled installation, test a fresh profile. This keeps your marketplace
+and hook trust settings separate.
 
 ```bash
-./aide-dev-toggle.sh status
-./aide-dev-toggle.sh dev
-./aide-dev-toggle.sh prod
-./aide-dev-toggle.sh       # toggle when installed platforms agree
+profile="$(mktemp -d)/codex"
+bun scripts/dev-toggle.ts dev --platform codex --profile "$profile"
+bun "$profile/codex.mjs"
+```
+
+The profile includes a test project, binary, hooks and skills. Review
+`/hooks` in the test session. Exit that session to return to the normal
+installation. To switch an existing standalone configuration in place, use
+the following commands from the owning checkout.
+
+```bash
+bun scripts/dev-toggle.ts doctor --platform codex
+bun scripts/dev-toggle.ts dev --platform codex --scope user
+bun scripts/dev-toggle.ts prod --platform codex --scope user
 ```
 
 Dev mode builds the local Go binary and switches configured Codex installations
@@ -89,7 +155,7 @@ Restoration can bring back an originally overlapping hook setup; `status`
 reports it so the installation scopes can be corrected deliberately. Separate
 user/project installer invocations remain scoped to their requested location.
 For older installs already pointing at this checkout without a saved production
-setup, local MCP and hook commands switch to the published npm package.
+setup, select a verified target explicitly using `prod --platform codex --version latest` or a stable version such as `--version 0.4.4`. Direct user pins and custom commands require manual review.
 
 The toggle checks both `~/.codex` (or `CODEX_HOME`) and the checkout's `.codex`
 directory, skipping installations without aide. Restoration data lives in
@@ -103,7 +169,7 @@ to use the new checkout. If the original checkout still exists, switch to
 production there first. The toggle leaves an independently installed
 `.aide/bin/aide` in place.
 
-The same toggle also selects the dashboard build. Dev mode builds aide-web's
+The all-platform toggle also selects the dashboard build in user scope. Dev mode builds aide-web's
 frontend and Go server, then records the local binary in
 `~/.aide/dashboard-dev.path`. `aide dashboard` uses that selection; prod removes
 it and returns to the published dashboard beside the running aide binary.

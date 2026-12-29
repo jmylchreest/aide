@@ -19,6 +19,7 @@ const repo = resolve(repoArg);
 const configIdentity = (dir: string) =>
   existsSync(dir) ? realpathSync(dir) : resolve(dir);
 const seenConfigs = new Set<string>();
+const scope = process.env.AIDE_TOGGLE_SCOPE ?? "both";
 const scopes = [
   {
     label: "Global",
@@ -34,9 +35,16 @@ const scopes = [
   },
 ].filter((paths) => {
   const identity = configIdentity(paths.configDir);
-  if (seenConfigs.has(identity)) return false;
+  if (seenConfigs.has(identity)) {
+    if (scope === "project")
+      throw new Error("Project Codex config aliases the user directory");
+    return false;
+  }
   seenConfigs.add(identity);
-  return true;
+  return (
+    scope === "both" ||
+    (scope === "project" ? paths.label === "Project" : paths.label === "Global")
+  );
 });
 
 try {
@@ -55,7 +63,9 @@ try {
     // Hooks from global and project settings accumulate. When global aide is
     // installed, it owns development hooks; retain project MCP configuration.
     const inheritGlobalHooks =
-      action !== "status" && codexDevMode(scopes[0]) !== "not-installed";
+      scopes.length > 1 &&
+      action !== "status" &&
+      codexDevMode(scopes[0]) !== "not-installed";
     for (const [index, paths] of scopes.entries()) {
       const status =
         action === "status"
