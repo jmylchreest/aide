@@ -40,6 +40,7 @@ import {
   runSessionInit,
   readSessionContext,
   buildWelcomeContext,
+  PROJECT_BRIEF_GUIDE,
 } from "../../core/session-init.js";
 import { syncMcpServers } from "../../core/mcp-sync.js";
 import {
@@ -502,7 +503,7 @@ async function handleSessionCreated(
     }
     session.memories = state.memories;
     const startup = startupSnapshot(state.memories);
-    // Freeze the prefix once. Later budget changes affect only the tail.
+    // The first prompt can still make room for rules before the prefix is used.
     const welcome = buildWelcomeContext(session.startup, startup);
     if (bytes(welcome) <= contextByteLimit(startup.injectionTokenBudget, "opencode", state.cwd)) {
       session.welcomeSources = startup.sources;
@@ -583,6 +584,37 @@ async function handleSessionDeleted(
   state.pruningTrackers.complete(sessionId);
 }
 
+function preparePromptContext(
+  session: OpenCodeSessionState,
+  context: MemoryInjection | undefined,
+  prompt: string,
+  limit: number,
+) {
+  // A prior system transform or prompt fixes the prefix, even across compaction.
+  const first = !session.prefix && !session.processedPrompts.size;
+  let room = first ? remainingBytes(limit, session.welcome ?? "") : limit;
+  if (!context) return { room };
+  const delivery = (session.delivery ??= new ContextDelivery());
+  let update = delivery.prepare(context, prompt, room);
+  if (room < limit && update.delivery.deferredCount) {
+    // Reclaim history only when it displaces rules or their recovery notice.
+    const { decisions, overridingDecisions } = context.static;
+    const rules = delivery.prepare({
+      ...context,
+      static: { global: [], project: [], decisions, overridingDecisions },
+      personalContext: [],
+    }, "", limit);
+    if (bytes(rules.text) > room) {
+      session.welcomeSources = [];
+      session.welcome = context.brief && bytes(PROJECT_BRIEF_GUIDE) <= remainingBytes(limit, rules.text)
+        ? PROJECT_BRIEF_GUIDE : undefined;
+      room = remainingBytes(limit, session.welcome ?? "");
+      update = delivery.prepare(context, prompt, room);
+    }
+  }
+  return { room, update };
+}
+
 async function handleUserPrompt(
   state: AideState,
   sessionId: string,
@@ -624,8 +656,7 @@ async function handleUserPrompt(
   }[] = [];
   const context = currentContext(state, session, sessionId, "prompt");
   const limit = contextByteLimit(context?.injectionTokenBudget, "opencode", state.cwd);
-  const room = session.delivery ? limit : remainingBytes(limit, session.welcome ?? "");
-  const update = context && (session.delivery ??= new ContextDelivery()).prepare(context, command ? "" : prompt, room);
+  const { room, update } = preparePromptContext(session, context, command ? "" : prompt, limit);
   if (update?.text) additions.push({
     reason: update.isReminder ? "decision-reminder" : "guidance-update",
     text: update.text, sources: update.sources,

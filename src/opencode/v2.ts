@@ -134,8 +134,7 @@ export async function wireV2(
    * goes through this store and is replayed there.
    */
   const hidden = (engine.host as Partial<V2HostPort>).hidden ?? createHiddenContext();
-  /** Instructions from an `aide:<skill>` command, awaiting their prompt admission. */
-  const pendingCommands = new Map<string, string[]>();
+  const commands = engine.skillCommands();
 
   const register = async (what: string, fn: () => Promise<V2Disposable>) => {
     try {
@@ -167,18 +166,12 @@ export async function wireV2(
         debug(SOURCE, `hook session.prompt session=${e.sessionID.slice(0, 12)} len=${e.prompt?.text?.length ?? 0}`);
         meter.prompt(e.sessionID, e.messageID);
         await ensureStarted(e.sessionID);
-        const command = e.metadata?.[SKILL_COMMAND] === true;
-        const queued = pendingCommands.get(e.sessionID);
+        const skill = e.metadata?.[SKILL_COMMAND];
+        const command = typeof skill === "string" && commands.some(c => c.skill === skill);
         const additions: string[] = [];
         if (command) {
-          const instruction = queued?.shift();
-          if (queued && queued.length === 0) pendingCommands.delete(e.sessionID);
+          const instruction = await engine.activateSkill(e.sessionID, skill, e.prompt.text.trim());
           if (instruction) additions.push(instruction);
-        } else if (queued) {
-          // A command whose admission never ran must not lend its instructions
-          // to an unrelated prompt.
-          pendingCommands.delete(e.sessionID);
-          debug(SOURCE, `dropped ${queued.length} unadmitted skill command instruction(s)`);
         }
         await engine.userPrompt(
           e.sessionID, e.prompt.text, e.messageID, command,
@@ -295,7 +288,6 @@ export async function wireV2(
   );
 
   // ---------------------------------------------------------------- commands / skills
-  const commands = engine.skillCommands();
   await register("command.transform", () =>
     ctx.command.transform((ed) => inLocation(() => {
       for (const cmd of commands) {
@@ -306,11 +298,6 @@ export async function wireV2(
             guard(`command ${cmd.name}`, async () => {
               await ensureStarted(inv.sessionID);
               const args = inv.prompt.text;
-              const instruction = await engine.activateSkill(inv.sessionID, cmd.skill, args.trim());
-              if (!instruction) return;
-              const queued = pendingCommands.get(inv.sessionID) ?? [];
-              queued.push(instruction);
-              pendingCommands.set(inv.sessionID, queued);
               await ctx.session.prompt({
                 ...inv.prompt,
                 sessionID: inv.sessionID,
@@ -320,7 +307,9 @@ export async function wireV2(
                 // admitted message's outgoing model call.
                 text: args,
                 delivery: inv.delivery,
-                metadata: { [SKILL_COMMAND]: true },
+                // Admissions can be reordered or rejected. Resolve the body
+                // only for the registered skill on this admitted prompt.
+                metadata: { [SKILL_COMMAND]: cmd.skill },
               });
             }, true),
         });
@@ -364,7 +353,6 @@ export async function wireV2(
           const sessionId = typeof ev.data?.sessionID === "string" ? ev.data.sessionID : "";
           if (sessionId) {
             hidden.forget(sessionId);
-            pendingCommands.delete(sessionId);
           }
         }
         await guard(`event ${ev?.type}`, () => onEvent(engine, started, meter, ev));
@@ -389,7 +377,6 @@ export async function wireV2(
     for (const sessionId of started) await engine.sessionEnded(sessionId);
     started.clear();
     hidden.clear();
-    pendingCommands.clear();
     await Promise.race([loop, new Promise((r) => setTimeout(r, 100))]);
   });
 }

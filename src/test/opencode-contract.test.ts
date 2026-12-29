@@ -17,7 +17,7 @@ vi.mock("../core/session-init.js", async (original) => {
     runSessionInit: vi.fn(() => ({ static: { decisions: [], project: [], global: [] }, dynamic: { sessions: [] } })),
     readSessionContext: vi.fn(actual.readSessionContext),
     initializeSession: (sessionId: string) => ({ sessionId, cwd: "/tmp", startedAt: "t" }),
-    buildWelcomeContext: () => "<aide-welcome>WELCOME</aide-welcome>",
+    buildWelcomeContext: vi.fn(() => "<aide-welcome>WELCOME</aide-welcome>"),
     getProjectName: () => "test",
   };
 });
@@ -31,9 +31,9 @@ vi.mock("../core/aide-client.js", async (original) => ({
 vi.mock("../core/skill-matcher.js", () => {
   const skill = { name: "magic", description: "magic skill", path: "/s/magic/SKILL.md", content: "SKILLBODY", triggers: ["magic"] };
   return {
-    discoverSkills: () => [skill],
+    discoverSkills: () => [skill, { ...skill, name: "other", content: "OTHERBODY" }],
     matchSkills: (prompt: string) => (prompt.includes("magic") ? [skill] : []),
-    formatSkillsContext: () => "<skills>SKILLBODY</skills>",
+    formatSkillsContext: (items: typeof skill[]) => "<skills>" + items[0].content + "</skills>",
   };
 });
 vi.mock("../core/persistence-logic.js", () => ({
@@ -58,7 +58,7 @@ vi.mock("../core/memory-query.js", async (original) => ({
   listMemoriesJson: vi.fn(() => []),
 }));
 import { getState, incrementState } from "../core/aide-client.js";
-import { runSessionInit, readSessionContext } from "../core/session-init.js";
+import { buildWelcomeContext, runSessionInit, readSessionContext } from "../core/session-init.js";
 import { recordToolEvent } from "../core/tool-observe.js";
 import { createEngine } from "../opencode/core/engine.js";
 import dualPlugin, { AidePlugin } from "../opencode/index.js";
@@ -232,7 +232,7 @@ function channel<T>() {
   };
 }
 
-async function v2Driver(location?: V2Context["location"]): Promise<V2Driver> {
+async function v2Driver(location?: V2Context["location"], beforeAdmission?: (text: string) => Promise<void>): Promise<V2Driver> {
   const hooks = new Map<string, (e: any) => Promise<void> | void>();
   const commandDefs: { name: string; execute: (i: any) => Promise<void> }[] = [];
   /** Synthetic continuations the host admitted, as it persisted them. */
@@ -265,6 +265,7 @@ async function v2Driver(location?: V2Context["location"]): Promise<V2Driver> {
       },
       prompt: async (input: Parameters<V2Context["session"]["prompt"]>[0]) => {
         prompted.push(input);
+        if (beforeAdmission) await beforeAdmission(input.text);
         const messageID = `p-${++promptNumber}`;
         admitted.push({ sessionID: input.sessionID, id: messageID, text: input.text });
         lastMessageId = messageID;
@@ -499,6 +500,27 @@ describe.each([
     expect(await d.system("ses_rules")).toEqual(prefix);
   });
 
+  it("reserves space for rules before freezing a welcome that could fill the first prompt", async () => {
+    const history = "界".repeat(500);
+    vi.mocked(buildWelcomeContext).mockReturnValueOnce(history);
+    const submit = async (budget: number) => {
+      vi.mocked(readSessionContext).mockReturnValueOnce({
+        brief: true, injectionTokenBudget: budget,
+        static: { global: [], project: [], decisions: [], overridingDecisions: ["Keep production data private."] },
+        dynamic: { sessions: [history] },
+      });
+      return d.start("ses_tight", "plan");
+    };
+    const first = await submit(500);
+    expect(first).toContain("Overriding decision: Keep production data private.");
+    const prefix = await d.system("ses_tight");
+    expect(prefix.join("")).toContain("decision_get");
+    expect(prefix.join("")).not.toContain(history);
+    expect(Buffer.byteLength([...prefix, first].join("\n\n"))).toBeLessThanOrEqual(1500);
+    expect(await submit(8000)).not.toContain("Keep production data private.");
+    expect(await d.system("ses_tight")).toEqual(prefix);
+  });
+
   it("keeps the cached prefix stable as deferred decisions reach the tail", async () => {
     const submit = async (budget: number) => {
       vi.mocked(readSessionContext).mockReturnValueOnce({
@@ -512,6 +534,7 @@ describe.each([
     expect(first).toContain("first rule");
     expect(first).not.toContain("second ");
     const prefix = await d.system("ses_budget");
+    expect(prefix).toContain("<aide-welcome>WELCOME</aide-welcome>");
     const next = await submit(900);
     expect(next).toContain("second ");
     expect(next).not.toContain("first rule");
@@ -889,6 +912,32 @@ describe("OpenCode v2 specifics", () => {
     );
   });
 
+  it("associates each command with its actual admission after a failure or a reordered prompt", async () => {
+    let release!: () => void;
+    let pending!: () => void;
+    const ready = new Promise<void>(resolve => { pending = resolve; });
+    const delayed = new Promise<void>(resolve => { release = resolve; });
+    const d = await v2Driver(undefined, async text => {
+      if (text === "reject") throw new Error("rejected by host");
+      if (text === "wait") {
+        pending();
+        await delayed;
+      }
+    });
+    try {
+      await expect(d.runCommand("s", "aide:magic", "reject")).rejects.toThrow("rejected by host");
+      expect(await d.runCommand("s", "aide:other", "ok")).toContain("OTHERBODY");
+      const first = d.runCommand("s", "aide:magic", "wait");
+      await ready;
+      expect(await d.runCommand("s", "aide:other", "overtake")).toContain("OTHERBODY");
+      release();
+      expect(await first).toContain("SKILLBODY");
+    } finally {
+      release();
+      await d.dispose();
+    }
+  });
+
   it("preserves command attachments and their mention offsets", async () => {
     const d = await v2Driver();
     const prompt = {
@@ -1005,8 +1054,9 @@ describe("OpenCode v2 specifics", () => {
 
     expect(await registerWithExisting(["magic"])).toEqual([
       { id: "aide-magic", name: "aide-magic" },
+      { id: "aide-other", name: "aide-other" },
     ]);
-    expect(await registerWithExisting(["aide-magic"])).toEqual([]);
+    expect(await registerWithExisting(["aide-magic", "aide-other"])).toEqual([]);
   });
 });
 
