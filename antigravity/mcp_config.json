@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "aide": {
+      "command": "bun",
+      "args": ["${PLUGIN_ROOT}/bin/aide-wrapper.ts", "mcp"]
+    }
+  }
+}

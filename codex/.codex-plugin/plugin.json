@@ -1,0 +1,35 @@
+{
+  "name": "aide",
+  "version": "0.4.5",
+  "description": "AI Development Environment - persistent memory, code intelligence, and multi-agent orchestration",
+  "author": {
+    "name": "John Mylchreest"
+  },
+  "homepage": "https://github.com/jmylchreest/aide",
+  "websiteURL": "https://jmylchreest.github.io/aide/",
+  "privacyPolicyURL": "https://jmylchreest.github.io/aide/legal/privacy",
+  "termsOfServiceURL": "https://jmylchreest.github.io/aide/legal/terms",
+  "repository": "https://github.com/jmylchreest/aide",
+  "keywords": [
+    "memory",
+    "code-intelligence",
+    "multi-agent",
+    "orchestration",
+    "claude-code",
+    "opencode"
+  ],
+  "license": "MIT",
+  "skills": "./skills/",
+  "mcpServers": {
+    "aide": {
+      "command": "bunx",
+      "args": [
+        "--bun",
+        "--package",
+        "@jmylchreest/aide-plugin@0.4.5",
+        "aide-plugin",
+        "mcp"
+      ]
+    }
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "name": "@jmylchreest/aide-plugin",
+  "version": "0.4.5",
+  "description": "aide plugin for OpenCode, Codex CLI, and Google Antigravity — multi-agent orchestration, memory, skills, and persistence",
+  "type": "module",
+  "main": "./src/opencode/index.ts",
+  "exports": {
+    ".": {
+      "import": "./src/opencode/index.ts"
+    }
+  },
+  "files": [
+    "src/opencode",
+    "src/core",
+    "src/cli",
+    "src/lib",
+    "src/hooks",
+    "skills",
+    "bin",
+    "README.md"
+  ],
+  "bin": {
+    "aide-plugin": "./src/cli/index.ts",
+    "aide-wrapper": "./bin/aide-wrapper.ts"
+  },
+  "scripts": {
+    "prebuild": "bun run copy-src",
+    "build": "echo 'Ships TypeScript source — no compilation needed'",
+    "copy-src": "bun scripts/copy-src.mjs",
+    "prepublishOnly": "bun run copy-src"
+  },
+  "keywords": [
+    "aide",
+    "opencode",
+    "codex",
+    "antigravity",
+    "ai",
+    "agents",
+    "orchestration",
+    "plugin",
+    "memory",
+    "skills"
+  ],
+  "author": "John Mylchreest",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jmylchreest/aide",
+    "directory": "packages/opencode-plugin"
+  },
+  "engines": {
+    "bun": ">=1.0.0"
+  },
+  "dependencies": {
+    "cross-spawn": "^8.0.0",
+    "smol-toml": "^1.9.1",
+    "which": "^7.0.0"
+  },
+  "optionalDependencies": {
+    "@jmylchreest/aide-binary-darwin-amd64": "0.4.5",
+    "@jmylchreest/aide-binary-darwin-arm64": "0.4.5",
+    "@jmylchreest/aide-binary-linux-amd64": "0.4.5",
+    "@jmylchreest/aide-binary-linux-arm64": "0.4.5",
+    "@jmylchreest/aide-binary-windows-amd64": "0.4.5",
+    "@jmylchreest/aide-binary-windows-arm64": "0.4.5"
+  }
+}

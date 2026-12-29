@@ -1,0 +1,21 @@
+{
+  "name": "@jmylchreest/aide-binary-linux-amd64",
+  "version": "0.4.5",
+  "description": "Bundled aide binary for linux/x64. Companion to @jmylchreest/aide-plugin.",
+  "license": "MIT",
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "preferUnplugged": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jmylchreest/aide",
+    "directory": "packages/aide-binary-linux-amd64"
+  },
+  "files": [
+    "bin/**"
+  ]
+}

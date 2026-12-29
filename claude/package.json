@@ -1,0 +1,51 @@
+{
+  "name": "aide",
+  "version": "0.4.5",
+  "description": "AI Development Environment - Multi-agent orchestration for Claude Code, Google Antigravity, OpenCode, and Codex CLI",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc --watch",
+    "test": "vitest --exclude 'dist/**'",
+    "lint": "eslint src/ scripts/",
+    "format": "prettier --write src/",
+    "typecheck": "tsc --noEmit",
+    "prepare": "lefthook install || true"
+  },
+  "keywords": [
+    "ai",
+    "claude",
+    "agents",
+    "orchestration",
+    "development"
+  ],
+  "author": "John Mylchreest",
+  "license": "MIT",
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "@types/which": "^3.0.5",
+    "@typescript-eslint/eslint-plugin": "^8.77.0",
+    "@typescript-eslint/parser": "^8.77.0",
+    "@typescript/native": "npm:typescript@^7.1.2",
+    "eslint": "^10.17.0",
+    "lefthook": "^2.3.3",
+    "prettier": "^3.10.3",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "bun": ">=1.0.0"
+  },
+  "trustedDependencies": [
+    "lefthook"
+  ],
+  "dependencies": {
+    "cross-spawn": "^8.0.0",
+    "smol-toml": "^1.9.1",
+    "which": "^7.0.0"
+  }
+}

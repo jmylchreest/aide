@@ -1,0 +1,197 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook session-start",
+            "additionalContextLimit": 8000,
+            "timeout": 60,
+            "statusMessage": "Initializing aide session"
+          },
+          {
+            "type": "command",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook usage-catchup",
+            "timeout": 15,
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook subagent-tracker",
+            "additionalContextLimit": 8000,
+            "timeout": 30,
+            "statusMessage": "Initializing aide subagent"
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook pre-compact",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook post-compact",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook skill-injector",
+            "additionalContextLimit": 8000,
+            "timeout": 5,
+            "statusMessage": "Matching aide skills"
+          },
+          {
+            "type": "command",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook usage-catchup",
+            "timeout": 15,
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook tool-tracker",
+            "timeout": 15,
+            "async": true
+          }
+        ]
+      },
+      {
+        "matcher": "^([wW][rR][iI][tT][eE]|[aA][pP][pP][lL][yY]_[pP][aA][tT][cC][hH])$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook write-guard",
+            "additionalContextLimit": 8000,
+            "timeout": 3
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook pre-tool-enforcer",
+            "additionalContextLimit": 8000,
+            "timeout": 3
+          }
+        ]
+      },
+      {
+        "matcher": "^([rR][eE][aA][dD])$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook context-guard",
+            "additionalContextLimit": 8000,
+            "timeout": 2
+          }
+        ]
+      },
+      {
+        "matcher": "^([gG][rR][eE][pP])$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook search-enrichment",
+            "additionalContextLimit": 8000,
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook tool-observe",
+            "timeout": 15,
+            "async": true
+          },
+          {
+            "type": "command",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook post-tool-tracker",
+            "timeout": 15,
+            "async": true
+          }
+        ]
+      },
+      {
+        "matcher": "^([wW][rR][iI][tT][eE]|[eE][dD][iI][tT]|[mM][uU][lL][tT][iI][eE][dD][iI][tT]|[nN][oO][tT][eE][bB][oO][oO][kK][eE][dD][iI][tT]|[aA][pP][pP][lL][yY]_[pP][aA][tT][cC][hH])$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook comment-checker",
+            "additionalContextLimit": 8000,
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook persistence",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook session-summary",
+            "timeout": 15,
+            "async": true
+          },
+          {
+            "type": "command",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook agent-cleanup",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook session-end",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
