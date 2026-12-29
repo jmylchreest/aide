@@ -12,6 +12,7 @@
  */
 
 import { listMemoriesJson, type MemoryEntry } from "./memory-query.js";
+import { contextSettings } from "./context-config.js";
 
 /** SessionStart `source` values for which a resume injection is warranted. */
 const RESUME_SOURCES = new Set(["resume", "compact"]);
@@ -98,6 +99,7 @@ export function buildResumeContext(
   source: string | undefined,
 ): string | null {
   if (!source || !RESUME_SOURCES.has(source)) return null;
+  if (!contextSettings(cwd).injectionEnabled) return null;
   const content = getLatestCheckpoint(binary, cwd, sessionId);
   if (!content) return null;
   return renderResumeContext(content);

@@ -268,7 +268,11 @@ export class ContextDelivery {
         pending[id] !== revision &&
         (uncertain(prior[id]?.origin) ||
           uncertain(source.origin) ||
-          (source.origin === "peer" && incomplete.includes("parent")))
+          (source.origin === "peer" && incomplete.includes("parent")) ||
+          // Personal topics use global IDs, so prior[id] cannot identify
+          // the project-scoped rule that normally shadows this default.
+          (source.origin === "personal" &&
+            (incomplete.includes("parent") || incomplete.includes("peer"))))
       )
         continue;
       const previous = prior[id];

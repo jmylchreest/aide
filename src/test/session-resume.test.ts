@@ -4,7 +4,8 @@
  * Run with: npx vitest run src/test/session-resume.test.ts
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import * as memories from "../core/memory-query.js";
 import {
   renderResumeContext,
   buildResumeContext,
@@ -22,6 +23,20 @@ describe("renderResumeContext", () => {
 });
 
 describe("buildResumeContext gating", () => {
+  it.each(["resume", "compact"])("honours disabled injection on %s before reading memory", (source) => {
+    const list = vi.spyOn(memories, "listMemoriesJson").mockReturnValue([{ id: "a", content: "saved checkpoint" }]);
+    try {
+      vi.stubEnv("AIDE_CONTEXT_INJECTION_ENABLED", "0");
+      expect(buildResumeContext("aide", process.cwd(), "s1", source)).toBeNull();
+      expect(list).not.toHaveBeenCalled();
+      vi.stubEnv("AIDE_CONTEXT_INJECTION_ENABLED", "1");
+      expect(buildResumeContext("aide", process.cwd(), "s1", source)).toContain("saved checkpoint");
+    } finally {
+      list.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   // These cases return before any IO, so no real binary is needed.
   it("returns null for a fresh startup", () => {
     expect(buildResumeContext("/no/such/bin", "/tmp", "s1", "startup")).toBeNull();

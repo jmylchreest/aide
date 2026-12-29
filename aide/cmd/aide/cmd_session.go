@@ -817,11 +817,21 @@ func sessionProjectDecisions(backend *Backend) ([]SessionDecision, error) {
 }
 
 func projectDecisionRows(dbPath string, list func() ([]*memory.Decision, error), refreshPeers bool) ([]SessionDecision, error) {
-	return collectProjectDecisionRows(dbPath, list, refreshPeers, nil)
+	// Effective lookups have no previous snapshot to reconcile. A missing
+	// higher-priority layer could make an inherited or personal fallback
+	// appear authoritative, so report the incomplete lookup before ranking.
+	var status SessionInitResult
+	rows, err := collectProjectDecisionRows(dbPath, list, refreshPeers, &status)
+	if err != nil {
+		return nil, err
+	}
+	if len(status.IncompleteDecisionLayers) > 0 {
+		return nil, fmt.Errorf("incomplete decision lookup (%s unavailable); retry or inspect local decisions only", strings.Join(status.IncompleteDecisionLayers, ", "))
+	}
+	return rows, nil
 }
 
 // A failed optional layer cannot revoke previous decisions from that layer.
-// Plain list and search callers do not reconcile a previous session snapshot.
 func (r *SessionInitResult) incompleteDecisionLayer(layer string) {
 	if r != nil && !slices.Contains(r.IncompleteDecisionLayers, layer) {
 		r.IncompleteDecisionLayers = append(r.IncompleteDecisionLayers, layer)

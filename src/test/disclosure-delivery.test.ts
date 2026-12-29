@@ -109,6 +109,26 @@ it("retains existing authority across a failed parent read or unavailable projec
   expect(delivery.prepare(replacement).text).toContain("portable paths");
 });
 
+it.each(["parent", "peer"] as const)("keeps %s authority when a partial read returns a personal default", (origin) => {
+  const previous = snapshot();
+  previous.sources![0].origin = origin;
+  const first = new ContextDelivery();
+  first.prepare(previous).acknowledge();
+  const delivery = new ContextDelivery(JSON.parse(JSON.stringify(first.snapshot())));
+  const fallback = snapshot("personal-v1");
+  Object.assign(fallback.sources![0], { origin: "personal", scope: "global" });
+  fallback.static.decisions = ["**runtime-paths**: Personal default."];
+  fallback.incompleteDecisionLayers = [origin];
+  const partial = delivery.prepare(fallback);
+  expect(partial.text).toBe("");
+  partial.acknowledge();
+  expect(delivery.snapshot().records).toEqual(first.snapshot().records);
+  fallback.incompleteDecisionLayers = [];
+  const confirmed = delivery.prepare(fallback);
+  expect(confirmed.text).toContain("Remove [");
+  expect(confirmed.text).toContain("Personal default.");
+});
+
 it("persists fingerprints and depth only after emission, and invalidates expanded details", () => {
   const d = new ContextDelivery();
   const first = d.prepare(snapshot());

@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/jmylchreest/aide/aide/pkg/config"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 	"github.com/jmylchreest/aide/aide/pkg/personalcontext"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -100,6 +103,62 @@ func TestDecisionDiscoveryInherited(t *testing.T) {
 	})
 	if !strings.Contains(out, "estate-rule") || !strings.Contains(out, "parent:") {
 		t.Fatal(out)
+	}
+}
+
+func TestEffectiveDecisionLookupsRejectIncompleteLayers(t *testing.T) {
+	parent, child := cascadeFixture(t)
+	isolateHome(t)
+	if err := os.MkdirAll(filepath.Dir(config.GlobalFilePath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.GlobalFilePath(), []byte(`{"loom":{"enabled":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := personalDecisionWrite("set", []string{"parent-only", "Shadowed personal preference"}, "personal"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewBackend(computeDBPath(child))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	s := newMCPServer(&mcpBackend{store: b.Store()})
+	s.dbPath = b.dbPath
+	ctx := context.Background()
+	prior := config.Get()
+	t.Cleanup(func() { config.Set(prior) })
+	config.Set(&config.Config{})
+	if err := os.WriteFile(computeDBPath(parent), []byte("invalid database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check := func(err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "parent unavailable") {
+			t.Fatalf("expected incomplete parent lookup, got %v", err)
+		}
+	}
+	check(decisionGet(b, []string{"parent-only", "--effective"}))
+	check(decisionSearch(b, []string{"parent-only", "--format=json"}))
+	check(decisionList(b, []string{"--effective", "--compact"}))
+	check(decisionList(b, []string{"--effective"}))
+	checkMCP := func(result *mcp.CallToolResult, _ any, err error) {
+		t.Helper()
+		if err != nil || !result.IsError || !strings.Contains(result.Content[0].(*mcp.TextContent).Text, "parent unavailable") {
+			t.Fatalf("expected incomplete parent lookup, got %+v, %v", result, err)
+		}
+	}
+	checkMCP(s.handleDecisionGet(ctx, nil, DecisionGetInput{Topic: "parent-only", Effective: true}))
+	checkMCP(s.handleDecisionSearch(ctx, nil, DecisionSearchInput{Query: "parent-only"}))
+	checkMCP(s.handleDecisionList(ctx, nil, DecisionListInput{Compact: true, Effective: true}))
+	checkMCP(s.handleDecisionList(ctx, nil, DecisionListInput{Effective: true}))
+	if err := decisionGet(b, []string{"child-only", "--local"}); err != nil {
+		t.Fatalf("local lookup failed: %v", err)
+	}
+
+	config.Set(&config.Config{Subscriptions: []config.SubscriptionConfig{{Name: "absent", Path: filepath.Join(child, "missing")}}})
+	if err := decisionSearch(b, []string{"parent-only"}); err == nil || !strings.Contains(err.Error(), "parent, peer unavailable") {
+		t.Fatalf("expected both unavailable layers, got %v", err)
 	}
 }
 
