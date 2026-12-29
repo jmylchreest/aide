@@ -32,10 +32,31 @@ export interface V2SessionPrompt {
   delivery?: string;
 }
 
+export interface V2MessagePart {
+  type: string;
+  text?: string;
+  /** Tool-result parts carry the call ID aide keys its annotations by. */
+  id?: string;
+  result?: { type?: string; value?: unknown; [k: string]: unknown };
+  [k: string]: unknown;
+}
+
+export interface V2Message {
+  id?: string;
+  role?: string;
+  content?: string | V2MessagePart[];
+  [k: string]: unknown;
+}
+
 export interface V2SessionContext {
   readonly sessionID: string;
   readonly agent?: string;
   system: V2SystemPart[];
+  /**
+   * Messages assembled for this one model call. Edits reach the model and are
+   * never persisted, so they stay out of the user's transcript.
+   */
+  messages?: V2Message[];
 }
 
 export interface V2SessionIdle {

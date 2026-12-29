@@ -142,18 +142,26 @@ The V2 adapter registers hooks and transforms once per OpenCode location and rou
 
 | OpenCode V2 boundary | AIDE behavior |
 | --- | --- |
-| [`session.prompt`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L210) | Initialize the session and append matched skills and guidance updates after the original text to preserve attachment offsets. |
-| [`session.context`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L211) | Ensure the session is started, run the shared system transform, and append text to `event.system` before a model request. |
+| [`session.prompt`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L210) | Initialize the session and record the matched skills and guidance updates for the admitted message. The prompt text is never edited, because V2 persists and renders prompt-hook edits in the chat window. |
+| [`session.context`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L211) | Ensure the session is started, run the shared system transform, append text to `event.system`, and replay the recorded context onto `event.messages` before a model request. |
 | [`session.compaction`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L212) | Run the shared compaction handler and add preserved context. |
-| [`session.experimental.idle`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L223) | Apply V2 persistence while the current execution is still active. The adapter can queue synthetic continuation input. |
-| [`tool.execute.before`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/tool.ts#L26), [`tool.execute.after`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/tool.ts#L36) | Map tool identity, parameters, results, and failures into the shared engine. |
+| [`session.experimental.idle`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/session.ts#L223) | Apply V2 persistence while the current execution is still active. The adapter admits an empty synthetic continuation and delivers the reason through `session.context`, so the transcript shows nothing. |
+| [`tool.execute.before`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/tool.ts#L26), [`tool.execute.after`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/tool.ts#L36) | Map tool identity, parameters, results, and failures into the shared engine. Pruning, hints and warnings change what the model reads and are replayed through `session.context`; the host's own result is left as produced. |
 | [`permission.evaluate`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/permission.ts#L22), [`shell.create.before`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/shell.ts#L12) | Apply permission policy and pass shell environment at the V2 boundaries. |
-| [`command.transform`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/command.ts#L25), [`skill.transform`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/skill.ts#L15) | Register AIDE commands and publish skills through V2 transforms. |
+| [`command.transform`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/command.ts#L25), [`skill.transform`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/plugin/src/effect/skill.ts#L15) | Register AIDE commands and publish skills through V2 transforms. A command submits the user's own text unchanged and attaches its instructions to the model call. |
 | [`session.execution.succeeded`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/schema/src/session-event.ts#L248), [`session.execution.failed`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/schema/src/session-event.ts#L252), [`session.execution.interrupted`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/schema/src/session-event.ts#L259) | Mark the tracked execution stopped. |
 | [`session.compaction.ended`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/schema/src/session-event.ts#L620), [`session.step.ended`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/schema/src/session-event.ts#L372) | Confirm compaction and record per-step usage, respectively. |
 | [`session.deleted`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/schema/src/session-event.ts#L183), [location teardown](https://opencode.ai/docs/build/plugins/server#lifecycle) | Drain observations and end tracked session state; dispose registrations at teardown. |
 
 The adapter scopes events to the sessions it started in its own location. The captured V2 fixtures include [`session.instructions.updated`](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/schema/src/session-event.ts#L267). The adapter does not yet consume it for Loom. [V2 plugin migration](https://opencode.ai/docs/build/plugins/migrate-v1)
+
+#### Context delivery on OpenCode V2
+
+V2 has no synthetic message part. Prompt-hook edits become the canonical persisted user input, tool-result edits are persisted and rendered, and synthetic messages are stored as transcript rows. Anything AIDE writes in those places appears in the user's chat window, so it writes nothing there. It records what it would have added for each admitted user message and each tool call, and replays it onto `event.messages` in `session.context`. Persistence continuations are admitted with empty text and their reason rides the same channel. Those edits reach the model and are never persisted, so the transcript shows only what the user typed and what the tools actually returned.
+
+Every model call re-assembles messages from persisted history, so the replay restores earlier turns' blocks, tool-result changes and continuations on each step, and keeps the request prefix byte-stable.
+
+This requires assembled messages on `session.context`. A host that omits them receives the stable system prefix only. AIDE disables hidden continuations if the host cannot supply a message ID.
 
 #### Additional OpenCode V2 runtime hooks
 

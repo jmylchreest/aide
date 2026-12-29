@@ -93,9 +93,10 @@ interface Driver {
   shellEnv(sessionId: string): Promise<Record<string, string>>;
   toolAllowed(sessionId: string, agent: string): Promise<boolean>;
   commands(): Promise<string[]>;
-  runCommand(sessionId: string, name: string, args: string): Promise<void>;
-  /** Texts the host was asked to continue the session with. */
-  continuations(): string[];
+  /** Run a command; return the text the model receives for the submitted prompt. */
+  runCommand(sessionId: string, name: string, args: string): Promise<string>;
+  /** Texts the model receives for each continuation the host was asked to send. */
+  continuations(): Promise<string[]>;
   /** Texts the host was asked to send as prompts (commands). */
   prompts(): string[];
 }
@@ -107,6 +108,20 @@ interface V2Driver extends Driver {
   commandPrompt(): Parameters<V2Context["session"]["prompt"]>[0] | undefined;
   errorWrite(sessionId: string): Promise<void> | void;
   executeCommand(sessionId: string, prompt: { text: string; files: unknown[] }): Promise<void>;
+  /** The prompt draft the host handed to the prompt hook for the latest admission. */
+  submittedPrompt(): { text: string; files?: unknown[] } | undefined;
+  /** ID of the message admitted by the latest prompt, command or continuation. */
+  lastMessageId(): string | undefined;
+  /** Text the model receives for one admitted user message. */
+  modelText(sessionId: string, messageId?: string): Promise<string>;
+  /** Run one model call over caller-supplied assembled messages. */
+  contextCall(sessionId: string, messages: unknown[]): Promise<void>;
+  /** One assembled tool-result message, as the host rebuilds it per model call. */
+  toolMessage(callId: string): { role: string; content: { type: string; id: string; result: { type: string; value: string } }[] };
+  /** Text the model receives for one completed tool result. */
+  toolText(sessionId: string, callId: string): Promise<string>;
+  /** Payloads the host persisted for synthetic continuations. */
+  syntheticPayloads(): string[];
 }
 
 // ----------------------------------------------------------------- V1 driver
@@ -185,8 +200,9 @@ async function v1Driver(): Promise<Driver> {
       const out = { parts: [] as { type: string; text: string }[] };
       await hooks["command.execute.before"]!({ command: name, sessionID: sid, arguments: args }, out);
       commandParts.push(...out.parts.map((p) => p.text));
+      return out.parts.map((p) => p.text).join("\n");
     },
-    continuations: () => prompted,
+    continuations: async () => prompted,
     prompts: () => commandParts,
   };
 }
@@ -219,9 +235,16 @@ function channel<T>() {
 async function v2Driver(location?: V2Context["location"]): Promise<V2Driver> {
   const hooks = new Map<string, (e: any) => Promise<void> | void>();
   const commandDefs: { name: string; execute: (i: any) => Promise<void> }[] = [];
-  const synthetic: string[] = [];
+  /** Synthetic continuations the host admitted, as it persisted them. */
+  const synthetics: { sessionID: string; id: string; text: string }[] = [];
   const prompted: Array<Parameters<V2Context["session"]["prompt"]>[0]> = [];
   const events = channel<V2Event>();
+  /** Every admitted user message, as the host persists it. */
+  const admitted: { sessionID: string; id: string; text: string }[] = [];
+  /** Text the host produced for each completed tool call. */
+  const toolResults = new Map<string, string>();
+  let submitted: { text: string; files?: unknown[] } | undefined;
+  let lastMessageId: string | undefined;
   let promptNumber = 0;
   const domain = (d: string) => ({
     hook: async (name: string, fn: any) => {
@@ -233,14 +256,21 @@ async function v2Driver(location?: V2Context["location"]): Promise<V2Driver> {
     location: location ?? fx("v2", "setup.json").location,
     session: {
       ...domain("session"),
-      synthetic: async (i: { text: string }) => {
-        synthetic.push(i.text);
+      synthetic: async (i: { sessionID: string; text: string }) => {
+        const id = `synth-${synthetics.length + 1}`;
+        synthetics.push({ sessionID: i.sessionID, id, text: i.text });
+        admitted.push({ sessionID: i.sessionID, id, text: i.text });
+        lastMessageId = id;
+        return { id };
       },
       prompt: async (input: Parameters<V2Context["session"]["prompt"]>[0]) => {
         prompted.push(input);
+        const messageID = `p-${++promptNumber}`;
+        admitted.push({ sessionID: input.sessionID, id: messageID, text: input.text });
+        lastMessageId = messageID;
         await hooks.get("session.prompt")?.({
           sessionID: input.sessionID,
-          messageID: `p-${++promptNumber}`,
+          messageID,
           prompt: { text: input.text },
           metadata: input.metadata,
         });
@@ -273,6 +303,26 @@ async function v2Driver(location?: V2Context["location"]): Promise<V2Driver> {
   };
   const read = fx<any[]>("v2", "hook_tool.execute.before.json").find((c) => c.tool === "read");
   const contextFx = fx("v2", "hook_session.context.json");
+  const contextCall = async (sid: string, messages: unknown[]): Promise<void> => {
+    await call("session.context", { ...contextFx, sessionID: sid, system: [], messages });
+  };
+  /** One model call: assemble the session's messages afresh, as the host does. */
+  const modelText = async (sid: string, messageId?: string) => {
+    const messages = admitted
+      .filter((m) => m.sessionID === sid)
+      .map((m) => ({ id: m.id, role: "user", content: [{ type: "text", text: m.text }] }));
+    await contextCall(sid, messages);
+    const target = messageId ? messages.find((m) => m.id === messageId) : messages.at(-1);
+    return target ? target.content.map((p: { text: string }) => p.text).filter(Boolean).join("\n") : "";
+  };
+  const toolMessage = (callId: string) => ({
+    role: "tool",
+    content: [{
+      type: "tool-result",
+      id: callId,
+      result: { type: "text", value: toolResults.get(callId) ?? "" },
+    }],
+  });
   return {
     dispose,
     async writeResult(sid, status) {
@@ -282,18 +332,23 @@ async function v2Driver(location?: V2Context["location"]): Promise<V2Driver> {
       }
       const result = { content: status === "empty" ? [] : [{ type: "text", text: "ok" }] };
       await call("tool.execute.after", { sessionID: sid, id: "write", tool: "write", input: {}, status: "completed", result });
-      return result.content[0]?.text ?? "";
+      const original = result.content[0]?.text ?? "";
+      toolResults.set("write", original);
+      // The host result must stay exactly as the host produced it.
+      return original;
     },
     async writeCall(sid, path, content) {
       await call("tool.execute.before", { sessionID: sid, id: "write", tool: "write", input: { path, content } });
     },
     async start(sid, prompt) {
       const e = fx("v2", "hook_session.prompt.json");
-      const submitted = { text: prompt, files: [] };
-      await call("session.prompt", {
-        ...e, sessionID: sid, messageID: "p-" + ++promptNumber, prompt: submitted,
-      });
-      return submitted.text;
+      const draft = { text: prompt, files: [] as unknown[] };
+      const messageID = "p-" + ++promptNumber;
+      admitted.push({ sessionID: sid, id: messageID, text: prompt });
+      submitted = draft;
+      lastMessageId = messageID;
+      await call("session.prompt", { ...e, sessionID: sid, messageID, prompt: draft });
+      return modelText(sid, messageID);
     },
     async system(sid) {
       const e = { ...contextFx, sessionID: sid, system: [{ type: "text", text: "host system" }] };
@@ -337,10 +392,26 @@ async function v2Driver(location?: V2Context["location"]): Promise<V2Driver> {
     },
     async runCommand(sid, name, args) {
       await commandDefs.find((d) => d.name === name)!.execute({ sessionID: sid, prompt: { text: args }, delivery: "steer" });
+      return modelText(sid);
     },
-    continuations: () => synthetic,
+    continuations: async () => {
+      const texts: string[] = [];
+      for (const entry of synthetics) texts.push(await modelText(entry.sessionID, entry.id));
+      return texts;
+    },
     prompts: () => prompted.map((input) => input.text),
     commandPrompt: () => prompted.at(-1),
+    submittedPrompt: () => submitted,
+    lastMessageId: () => lastMessageId,
+    modelText,
+    contextCall,
+    toolMessage,
+    async toolText(sid, callId) {
+      const message = toolMessage(callId);
+      await contextCall(sid, [message]);
+      return message.content[0].result.value;
+    },
+    syntheticPayloads: () => synthetics.map((entry) => entry.text),
     errorWrite: (sid: string) => call("tool.execute.after", {
       sessionID: sid, id: "failed-write", tool: "write",
       input: { path: "/project/failed.ts" }, status: "error",
@@ -441,13 +512,13 @@ describe.each([
     await d.start("ses_a", "hello");
     vi.mocked(checkPersistence).mockReturnValue({ reason: "KEEP GOING" } as never);
     await d.stop("ses_a");
-    expect(d.continuations()).toEqual(["KEEP GOING"]);
+    expect(await d.continuations()).toEqual(["KEEP GOING"]);
   });
 
   it("does not continue when persistence is inactive", async () => {
     await d.start("ses_a", "hello");
     await d.stop("ses_a");
-    expect(d.continuations()).toEqual([]);
+    expect(await d.continuations()).toEqual([]);
   });
 
   it("writes a session summary and runs reflection when the agent stops", async () => {
@@ -482,8 +553,7 @@ describe.each([
     expect(repeat).toContain("earlier AIDE skill instructions");
     expect(repeat).not.toContain("SKILLBODY");
     expect(await d.start("ses_b", "magic")).toContain("SKILLBODY");
-    await d.runCommand("ses_a", "aide:magic", "now");
-    expect(d.prompts().join("")).toContain("SKILLBODY");
+    expect(await d.runCommand("ses_a", "aide:magic", "now")).toContain("SKILLBODY");
     await d.compaction("ses_a");
     expect(await d.start("ses_a", "magic")).toContain("SKILLBODY");
   });
@@ -519,8 +589,7 @@ describe.each([
   it("registers aide:<skill> commands and injects instructions when run", async () => {
     expect(await d.commands()).toContain("aide:magic");
     await d.start("ses_a", "hello");
-    await d.runCommand("ses_a", "aide:magic", "now");
-    expect(d.prompts().join("\n")).toContain("<aide-instructions>");
+    expect(await d.runCommand("ses_a", "aide:magic", "now")).toContain("<aide-instructions>");
   });
 });
 
@@ -548,7 +617,8 @@ describe("OpenCode v2 specifics", () => {
       expect(incrementState).not.toHaveBeenCalled();
       if (status === "failed") {
         await write();
-        expect(await driver.writeResult("ses_retry")).toContain("Use the native API.");
+        expect(await driver.writeResult("ses_retry")).toBe("ok");
+        expect(await driver.toolText("ses_retry", "write")).toContain("Use the native API.");
       } else {
         expect(await driver.start("ses_retry", "continue")).toContain("Use the native API.");
       }
@@ -571,10 +641,115 @@ describe("OpenCode v2 specifics", () => {
       }]);
       vi.mocked(incrementState).mockReturnValueOnce(1);
       await driver.writeCall("ses_advisory", "package.json", '{"dependencies":{"old":"1"}}');
-      expect(await driver.writeResult("ses_advisory")).toContain("Use the native API.");
+      // The host result stays as produced; the advice rides along with the
+      // model call.
+      expect(await driver.writeResult("ses_advisory")).toBe("ok");
+      expect(await driver.toolText("ses_advisory", "write")).toContain("Use the native API.");
     } finally {
       await driver.dispose();
       rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps tool-result changes out of the host result and replays them per model call", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "aide-opencode-tool-hidden-"));
+    mkdirSync(join(directory, ".git"));
+    const driver = await v2Driver({ directory });
+    try {
+      await driver.start("ses_tool", "hello");
+      vi.mocked(listMemoriesJson).mockReturnValueOnce([{
+        id: "1", category: "abandoned", content: "Use the native API.",
+        tags: ["project:test", "package:npm:old"],
+      }]);
+      vi.mocked(incrementState).mockReturnValueOnce(1);
+      await driver.writeCall("ses_tool", "package.json", '{"dependencies":{"old":"1"}}');
+      expect(await driver.writeResult("ses_tool")).toBe("ok");
+
+      const visible = await driver.toolText("ses_tool", "write");
+      expect(visible).toContain("ok");
+      expect(visible).toContain("Use the native API.");
+
+      // A host that reuses the assembled message must not collect a second copy.
+      const message = driver.toolMessage("write");
+      await driver.contextCall("ses_tool", [message]);
+      await driver.contextCall("ses_tool", [message]);
+      expect(message.content[0].result.value).toBe(visible);
+    } finally {
+      await driver.dispose();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves tool results aide never touched alone", async () => {
+    const driver = await v2Driver();
+    try {
+      await driver.start("ses_untouched_tool", "hello");
+      const message = {
+        role: "tool",
+        content: [{ type: "tool-result", id: "call_other", result: { type: "text", value: "other session" } }],
+      };
+      await driver.contextCall("ses_untouched_tool", [message]);
+      expect(message.content[0].result.value).toBe("other session");
+    } finally {
+      await driver.dispose();
+    }
+  });
+
+  it("continues persistence without putting the reason in the transcript", async () => {
+    const driver = await v2Driver();
+    try {
+      await driver.start("ses_persist", "hello");
+      vi.mocked(checkPersistence).mockReturnValue({ reason: "KEEP GOING" } as never);
+      await driver.stop("ses_persist");
+      // The admitted synthetic message carries no text; the reason reaches the
+      // model through the context hook.
+      expect(driver.syntheticPayloads()).toEqual([""]);
+      expect(await driver.continuations()).toEqual(["KEEP GOING"]);
+    } finally {
+      await driver.dispose();
+    }
+  });
+
+  it("never falls back to visible continuation text when hidden delivery is unavailable", async () => {
+    const synthetic = vi.fn(async () => undefined);
+    const host = createV2Host({ session: { synthetic } } as unknown as V2Context);
+    expect(await host.continueSession("ses_unknown", "PRIVATE")).toBe(false);
+    expect(synthetic).not.toHaveBeenCalled();
+    host.hidden.observe([]);
+    // A missing synthetic ID prevents attachment. Do not enqueue more empty prompts.
+    expect(await host.continueSession("ses_unknown", "PRIVATE")).toBe(false);
+    expect(await host.continueSession("ses_unknown", "PRIVATE")).toBe(false);
+    expect(synthetic).toHaveBeenCalledExactlyOnceWith({ sessionID: "ses_unknown", text: "", delivery: "queue" });
+  });
+
+  it("replays progressive guidance at its original message without changing the prefix or visible prompts", async () => {
+    const d = await v2Driver();
+    try {
+      const submit = async (text: string, decisions: string[]) => {
+        vi.mocked(readSessionContext).mockReturnValueOnce({
+          static: { decisions, project: [], global: [] },
+          dynamic: { sessions: [] },
+        });
+        const context = await d.start("ses_delta", text);
+        expect(d.submittedPrompt()?.text).toBe(text);
+        return context;
+      };
+      const first = await submit("plan", ["initial rule"]);
+      const firstId = d.lastMessageId();
+      const prefix = await d.system("ses_delta");
+      expect(first).toContain("initial rule");
+      const delta = await submit("edit", ["initial rule", "edit advice"]);
+      expect(delta).toContain("edit advice");
+      expect(delta).not.toContain("initial rule");
+      expect(await d.modelText("ses_delta", firstId)).toEqual(first);
+      expect(await d.system("ses_delta")).toEqual(prefix);
+      await d.compaction("ses_delta");
+      const restored = await submit("resume", ["initial rule", "edit advice"]);
+      expect(restored).toContain("initial rule");
+      expect(restored).toContain("edit advice");
+      expect(await d.system("ses_delta")).toEqual(prefix);
+    } finally {
+      await d.dispose();
     }
   });
 
@@ -682,8 +857,55 @@ describe("OpenCode v2 specifics", () => {
     };
     await d.executeCommand("ses_a", prompt);
     expect(d.commandPrompt()).toMatchObject({ files: prompt.files, delivery: "steer" });
-    expect(d.commandPrompt()?.text).toMatch(/^ @file\n\n<aide-instructions>/);
+    // The command submits the user's own text untouched; the instructions
+    // travel with the model call instead of the persisted prompt.
+    expect(d.commandPrompt()?.text).toBe(" @file");
+    expect(await d.modelText("ses_a")).toContain("<aide-instructions>");
     expect(await d.system("ses_a")).not.toContain("<skills>SKILLBODY</skills>");
+  });
+
+  it("keeps injected context out of the persisted prompt and replays it per model call", async () => {
+    const d = await v2Driver();
+    const visible = await d.start("ses_hidden", "please do magic");
+    // What the user typed is what the host stores and renders.
+    expect(d.submittedPrompt()?.text).toBe("please do magic");
+    expect(d.commandPrompt()).toBeUndefined();
+    expect(visible).toContain("please do magic");
+    expect(visible).toContain("<skills>SKILLBODY</skills>");
+
+    // Every step re-assembles messages from persisted history, so the block is
+    // reapplied each time and the window keeps its earlier turns.
+    const second = await d.start("ses_hidden", "magic again");
+    expect(second).toContain("earlier AIDE skill instructions");
+    expect(second).not.toContain("SKILLBODY");
+    const firstId = "p-1";
+    expect(await d.modelText("ses_hidden", firstId)).toContain("<skills>SKILLBODY</skills>");
+    expect(await d.modelText("ses_hidden", d.lastMessageId())).toBe(second);
+  });
+
+  it("does not accumulate copies when a host reuses message objects across steps", async () => {
+    const d = await v2Driver();
+    await d.start("ses_reuse", "please do magic");
+    const messages = [{ id: d.lastMessageId(), role: "user", content: [{ type: "text", text: "please do magic" }] }];
+    await d.contextCall("ses_reuse", messages);
+    await d.contextCall("ses_reuse", messages);
+    await d.contextCall("ses_reuse", messages);
+    const text = messages[0].content.map((p: { text: string }) => p.text).join("\n");
+    expect(text.match(/<skills>SKILLBODY<\/skills>/g)).toHaveLength(1);
+  });
+
+  it("leaves messages aide never enriched untouched", async () => {
+    const d = await v2Driver();
+    await d.start("ses_untouched", "hello");
+    const messages = [
+      { id: "msg_other", role: "user", content: [{ type: "text", text: "from another session" }] },
+      { id: "msg_assistant", role: "assistant", content: [{ type: "text", text: "reply" }] },
+    ];
+    await d.contextCall("ses_untouched", messages);
+    expect(messages.map((m) => m.content.map((p: { text: string }) => p.text).join(""))).toEqual([
+      "from another session",
+      "reply",
+    ]);
   });
 
   it("records a failed mutation without creating a success memory", async () => {
