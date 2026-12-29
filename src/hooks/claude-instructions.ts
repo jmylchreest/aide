@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { isAbsolute } from "node:path";
 import { HarnessInstructions } from "../core/harness-instructions.js";
+import { HookDisclosure } from "../core/hook-disclosure.js";
 import { formatLoomGuidance, getProjectName, readSessionContext } from "../core/session-init.js";
 import { injectionBatchEvent, loomPreviewPrivate, loomProvenance, recordObserveEventsBatch } from "../core/read-tracking.js";
 import type { MemoryInjection } from "../core/types.js";
@@ -11,6 +12,7 @@ import { findProjectRoot } from "../lib/project-root.js";
 const SOURCE = "claude-instructions";
 
 interface ClaudeInstructionEvent {
+  prompt?: string;
   hook_event_name?: string;
   session_id?: string;
   agent_id?: string;
@@ -68,13 +70,19 @@ async function main(): Promise<void> {
     const { root } = findProjectRoot(event.cwd);
     const binary = findAideBinary(root, event.session_id);
     if (!binary) return;
+    const disclosure = new HookDisclosure(root, "claude-code", event.session_id ?? "", event.agent_id);
     const context = readSessionContext(
       binary, root, getProjectName(root), 0, state.contextHash(), state.loadedPaths(),
+      undefined, disclosure.shouldRefresh() ? "with-guidance" : undefined,
     );
+    const update = disclosure.prepare(context, event.prompt ?? "");
     for (const diagnostic of context?.personalContextDiagnostics ?? []) debug(SOURCE, diagnostic);
     const records = pendingGuidance(state, context?.personalContext ?? []);
     if (context?.loomContextHash) state.saveContextHash(context.loomContextHash);
-    if (records.length === 0) return;
+    if (!records.length && !update?.text) {
+      update?.acknowledge();
+      return;
+    }
     const events = records.map((record, index) => {
       const src = context?.sources?.find((candidate) => candidate.id === record.hash);
       const provenance = src && loomProvenance(src, index);
@@ -92,14 +100,16 @@ async function main(): Promise<void> {
         },
       });
     });
+    if (update?.text) events.push(update.event(event.session_id));
     recordObserveEventsBatch(binary, root, events);
     emitHookResult({
       continue: true,
       hookSpecificOutput: {
         hookEventName: "UserPromptSubmit",
-        additionalContext: formatLoomGuidance(records),
+        additionalContext: [update?.text, records.length ? formatLoomGuidance(records) : ""].filter(Boolean).join("\n\n"),
       },
     });
+    update?.acknowledge();
   } catch (error) {
     debug(SOURCE, `Could not refresh Claude instructions: ${error}`);
   }

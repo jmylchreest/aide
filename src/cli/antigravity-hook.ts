@@ -93,6 +93,7 @@ import { recordToolEvent } from "../core/tool-observe.js";
 import { trackToolUse, updateToolStats } from "../core/tool-tracking.js";
 import { catchUpTranscriptUsage } from "../core/transcript-usage.js";
 import { pendingGuidance } from "../hooks/claude-instructions.js";
+import { HookDisclosure } from "../core/hook-disclosure.js";
 import type { ToolUseInfo } from "../core/types.js";
 import { checkWriteGuard } from "../core/write-guard.js";
 import { getAnchoredRoot, setSessionContext } from "../lib/anchor.js";
@@ -595,6 +596,7 @@ function refreshLoomContext(
   binary: string,
   cwd: string,
   sessionId: string,
+  prompt: string,
 ): string | null {
   if (!sessionId || sessionId === "unknown" || !isAbsolute(cwd)) return null;
   try {
@@ -607,6 +609,7 @@ function refreshLoomContext(
       sessionId,
       cwd: root,
     });
+    const disclosure = new HookDisclosure(root, "antigravity", sessionId);
     const context = readSessionContext(
       binary,
       root,
@@ -614,10 +617,15 @@ function refreshLoomContext(
       0,
       state.contextHash(),
       [],
+      undefined, disclosure.shouldRefresh() ? "with-guidance" : undefined,
     );
+    const update = disclosure.prepare(context, prompt);
     const records = pendingGuidance(state, context?.personalContext ?? []);
     if (context?.loomContextHash) state.saveContextHash(context.loomContextHash);
-    if (records.length === 0) return null;
+    if (!records.length && !update?.text) {
+      update?.acknowledge();
+      return null;
+    }
 
     const events = records.map((record, index) => {
       const src = context?.sources?.find((c) => c.id === record.hash);
@@ -638,8 +646,11 @@ function refreshLoomContext(
         },
       });
     });
+    if (update?.text) events.push(update.event(sessionId));
     recordObserveEventsBatch(binary, root, events);
-    return formatLoomGuidance(records);
+    const section = [update?.text, records.length ? formatLoomGuidance(records) : ""].filter(Boolean).join("\n\n");
+    update?.acknowledge();
+    return section;
   } catch (err) {
     debug(SOURCE, `Loom refresh skipped: ${err}`);
     return null;
@@ -779,6 +790,19 @@ function handlePreInvocation(
           normalized,
           "compact",
         );
+        const { root } = getAnchoredRoot({ sessionId, cwd });
+        const disclosure = new HookDisclosure(root, "antigravity", sessionId);
+        disclosure.reset(window?.id);
+        // A rewind can happen between steps of a single turn. Restore rules
+        // before that inference instead of waiting for another user prompt.
+        if (normalized.invocation_num !== 0 && disclosure.shouldRefresh()) {
+          const update = disclosure.refresh(binary, "");
+          if (update?.text) {
+            sections.push(update.text);
+            recordObserveEventsBatch(binary, root, [update.event(sessionId)]);
+            update.acknowledge();
+          }
+        }
         recordObserveEvent(binary, cwd, {
           kind: "session",
           name: "post-compact",
@@ -897,7 +921,7 @@ function handlePreInvocation(
     }
 
     if (binary) {
-      const loomText = refreshLoomContext(binary, cwd, sessionId);
+      const loomText = refreshLoomContext(binary, cwd, sessionId, prompt);
       if (loomText) sections.push(loomText);
 
       if (sessionId !== "unknown") {

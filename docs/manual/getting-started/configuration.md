@@ -14,7 +14,7 @@ AIDE reads optional settings from `~/.aide/config/aide.json` and the project’s
 | `AIDE_INDEX_NON_VCS=1`           | Allow watcher/indexing in non-VCS dirs (default: refuse) |
 | `AIDE_INDEX_WORKERS=N`           | Parallel parser workers for code indexing (default: NumCPU, capped at 32) |
 | `AIDE_MEMORY_INJECT=0`           | Disable memory injection                         |
-| `AIDE_CONTEXT_MODE=brief`        | Opt in to the [project brief](#project-brief) at startup. The default is full context. |
+| `AIDE_DISCLOSURE_MODE`           | Override [context disclosure](#project-brief) with `complete` or `progressive`. |
 | `AIDE_CASCADE_DISABLED=1`        | Disable all cross-project decision layers in session context: the ancestor cascade and the peer subscription layer (session-start fetch and session-end publish included) |
 | `AIDE_MCP_SYNC=1`                | Enable cross-assistant MCP server sync (default: disabled; accepts `1`/`true`/`on`/`yes`; `0`/`false`/`off`/`no` keeps it off) |
 | `AIDE_MEMORY_SCORING_DISABLED=1` | Disable memory scoring (use chronological order) |
@@ -25,13 +25,33 @@ AIDE reads optional settings from `~/.aide/config/aide.json` and the project’s
 
 ## Project brief
 
-Set `AIDE_CONTEXT_MODE=brief` in the shell that launches Claude Code, Codex, OpenCode or Antigravity. Start a fresh session. Unset it to return to full context. The hook requests `--brief` on the existing session read. It uses the full renderer when an older binary returns a full snapshot. `AIDE_MEMORY_INJECT=0` still disables injection.
+The default disclosure mode is `complete`. The AIDE repository opts into `progressive` in its tracked `.aide/config/aide.json`. Use the same setting in another project or in `~/.aide/config/aide.json` for all your projects.
+
+```json
+{
+  "context": {
+    "disclosure_mode": "progressive"
+  }
+}
+```
+
+Run `aide config get context.disclosure_mode` to see the resolved mode. Run `aide config set context.disclosure_mode complete` to opt a project out. Linked Git worktrees share the main checkout's project settings. Start a new session after switching modes.
+
+Session CLI flags `--brief` and `--full` take precedence over `AIDE_DISCLOSURE_MODE`, then the project setting, then the global setting. The earlier `AIDE_CONTEXT_MODE=brief` and `AIDE_CONTEXT_MODE=full` aliases still work when the new variable is unset. Set environment overrides in the shell launching the harness. `AIDE_MEMORY_INJECT=0` still disables injection.
 
 The brief retains all effective decision texts, scope, precedence, supersession and provenance. Ordinary rules can defer their rationale. Overrides and combined assessments keep their qualifications. Expand a relevant `[more]` topic with `decision_get` using `effective=true` before acting. Search helps locate rules and has no effect on their authority.
 
 When available, the brief includes up to four module hubs, one recent session preview and up to three ranked project memory previews with dates and IDs. Global preferences and admitted personal context retain their existing handling. Memories are evidence about past work. Retrieve one in full with `memory_get`. No classifier, extra model call or new record metadata is required.
 
 Claude Code, Codex and Antigravity receive the welcome context at session start. OpenCode keeps orientation in the stable system prefix and delivers the initial decisions and memories with the first prompt, then sends changes. OpenCode V2 requires assembled messages in `session.context` for those updates.
+
+### Updates and reminders
+
+In progressive mode, a prompt can add, replace or withdraw a rule. A change to supporting detail also invalidates an earlier expansion. AIDE keeps the previous guidance if the refresh fails. A confirmed context reset makes the rules eligible again at the next writable boundary.
+
+After eight intervening prompts away from a topic, an explicit mention or a matching repository path can prompt one short reminder. Changes take priority. An elapsed interval alone never triggers a reminder. This initial threshold is a trial setting. Memories are historical observations and receive no periodic reminders.
+
+Short-lived hooks keep a private file of fingerprints, delivery depth, timestamps and counters under `.aide/state/`, scoped to harness, session, actor and window. The delivery file contains no prompts or record text. OpenCode keeps its delivery state in memory. AIDE records a full lookup when the host exposes a matching successful AIDE tool result. Antigravity currently reports status alone. Explicit retrieval remains available at all times.
 
 ## Where env vars are read from
 
@@ -49,7 +69,7 @@ var to where it actually needs to live:
 | `AIDE_INDEX_NON_VCS`   | daemon               | MCP env block                                       |
 | `AIDE_MCP_SYNC`        | session-start hook and OpenCode engine | shell that launches the harness |
 | `AIDE_MEMORY_INJECT`   | hooks                | shell that launches the harness                     |
-| `AIDE_CONTEXT_MODE`    | hooks and OpenCode plugin | shell that launches the harness                |
+| `AIDE_DISCLOSURE_MODE` | session CLI, hooks and OpenCode plugin | shell that launches the harness |
 | `AIDE_MEMORY_SCORING_DISABLED` | daemon       | MCP env block                                       |
 | `AIDE_MEMORY_DECAY_DISABLED`   | CLI scoring and session startup | CLI environment or the shell that launches the harness. See [Disable recency decay](../features/memory-scoring.md#disable-recency-decay). |
 | `AIDE_PROJECT_ROOT`    | CLI                  | shell at CLI invocation                             |

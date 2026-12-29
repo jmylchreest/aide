@@ -631,6 +631,7 @@ aide dashboard upgrade                 # Update the dashboard
 ```bash
 aide session init                        # Initialize session
 aide session context --brief             # Preview a brief without startup maintenance
+aide session context --full              # Request complete context for one read
 aide session end --session=ID            # End session (teardown + metrics)
 aide upgrade                             # Self-upgrade binary
 aide mcp                                 # Start MCP server (and gRPC primary)
@@ -647,4 +648,6 @@ aide version                             # Show version
 | `mcp`          | Start the MCP server (stdio)                                                                                      |
 | `version`      | Show the installed version                                                                                        |
 
-`session init` and `session context` both accept `--brief` to request the [project brief](../getting-started/configuration.md#project-brief).
+`session init` and `session context` accept `--brief` or `--full` to override [context disclosure](../getting-started/configuration.md#project-brief) for one request. Set `context.disclosure_mode` to `progressive` or `complete` for a persistent choice.
+
+Prompt adapters use `session context --decisions-only` to refresh progressive decisions without querying project memories or surveys. When the adapter also refreshes Loom guidance, `--refresh-decisions` requests a decision snapshot even if `--if-loom-unchanged` matches. A matching Loom hash alone cannot establish that project rules are unchanged.

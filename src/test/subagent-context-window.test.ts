@@ -46,7 +46,10 @@ vi.mock("../lib/hook-utils.js", () => ({
   setMemoryState: () => true,
   isFalsy: () => true,
 }));
-vi.mock("../lib/anchor.js", () => ({ setSessionContext: vi.fn() }));
+vi.mock("../lib/anchor.js", () => ({
+  setSessionContext: vi.fn(),
+  getAnchoredRoot: ({cwd}: {cwd: string}) => ({root: cwd}),
+}));
 vi.mock("../core/read-tracking.js", () => ({
   recordObserveEvent: vi.fn(),
   emitInjectionEvent: vi.fn(),

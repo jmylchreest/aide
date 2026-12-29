@@ -85,6 +85,16 @@ async function main(): Promise<void> {
       turnId: data.turn_id,
       actorId: data.agent_id,
     });
+    // Keep disclosure code off the hot path for other tool completions.
+    if (/(?:decision|memory)_get$/.test(toolName) &&
+        data.hook_event_name === "PostToolUse" && !data.is_error && !data.error &&
+        data.tool_result?.success !== false) {
+      const { getAnchoredRoot } = await import("../lib/anchor.js");
+      const { HookDisclosure } = await import("../core/hook-disclosure.js");
+      const { root } = getAnchoredRoot({ sessionId: data.session_id, cwd });
+      new HookDisclosure(root, detectPlatform(), data.session_id, data.agent_id)
+        .lookup(toolName, data.tool_input, data.tool_response);
+    }
   } catch (err) {
     debug(SOURCE, `Hook error: ${err}`);
   }

@@ -12,7 +12,7 @@ import {
   type ContextualDecision,
 } from "./decision-context.js";
 import { DECISION_PRECEDENCE_OVERRIDE } from "./types.js";
-import { PROJECT_BRIEF_GUIDE, readSessionContext } from "./session-init.js";
+import { progressiveConfigured, PROJECT_BRIEF_GUIDE, readSessionContext } from "./session-init.js";
 
 export interface SubagentMemories {
   brief?: boolean;
@@ -52,7 +52,9 @@ export function fetchSubagentMemories(
     overridingDecisions: [],
   };
 
-  if (process.env.AIDE_CONTEXT_MODE === "brief") {
+  // Avoid adding a fourth CLI invocation in complete mode. The actual
+  // projection is confirmed by the binary on the returned snapshot.
+  if (progressiveConfigured(cwd)) {
     // One read-only snapshot, within the existing subagent timeout. Do not
     // repeat startup maintenance or bring the parent's recent sessions along.
     const snapshot = readSessionContext(

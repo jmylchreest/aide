@@ -252,6 +252,16 @@ export function loadConfig(cwd: string): AideConfig {
   return global;
 }
 
+/** A cheap gate before starting a process. Go confirms the projection returned. */
+export function progressiveConfigured(cwd: string): boolean {
+  if (isFalsy(process.env.AIDE_MEMORY_INJECT)) return false;
+  const mode = process.env.AIDE_DISCLOSURE_MODE?.trim();
+  if (mode) return mode === "progressive";
+  if (process.env.AIDE_CONTEXT_MODE === "brief") return true;
+  if (process.env.AIDE_CONTEXT_MODE === "full") return false;
+  return loadConfig(cwd).context?.disclosure_mode === "progressive";
+}
+
 /**
  * Initialize session state file
  */
@@ -356,9 +366,10 @@ export function readSessionContext(
   loomContextHash?: string,
   alreadyInjectedPaths?: readonly string[],
   timeoutMs?: number,
+  refresh?: "decisions" | "with-guidance",
 ): MemoryInjection | null {
   return loadSessionContext(binary, cwd, projectName, sessionLimit, "context",
-    false, false, loomContextHash, alreadyInjectedPaths, timeoutMs);
+    false, false, loomContextHash, alreadyInjectedPaths, timeoutMs, refresh);
 }
 
 function emptyMemoryInjection(): MemoryInjection {
@@ -379,6 +390,7 @@ function loadSessionContext(
   loomContextHash?: string,
   alreadyInjectedPaths?: readonly string[],
   timeoutMs = 15000,
+  refresh?: "decisions" | "with-guidance",
 ): MemoryInjection | null {
   const result = emptyMemoryInjection();
   if (isFalsy(process.env.AIDE_MEMORY_INJECT)) {
@@ -393,7 +405,11 @@ function loadSessionContext(
       `--session-limit=${sessionLimit}`,
     ];
 
-    if (process.env.AIDE_CONTEXT_MODE === "brief") args.push("--brief");
+    // Go owns the mode, including global/project overrides. Preserve explicit
+    // legacy opt-in for older CLIs unless the new environment setting wins.
+    if (!process.env.AIDE_DISCLOSURE_MODE && process.env.AIDE_CONTEXT_MODE === "brief") args.push("--brief");
+    if (refresh === "decisions") args.push("--decisions-only");
+    if (refresh === "with-guidance") args.push("--refresh-decisions");
     // Add --share-import if configured or env var set
     if (shareImport) args.push("--share-import");
     if (preserveMode) args.push("--preserve-mode");
@@ -438,6 +454,9 @@ function loadSessionContext(
     }
 
     if (data.brief) result.brief = true;
+    if (data.decisions_only) result.decisionsOnly = true;
+    if (data.decisions_unavailable) result.decisionsUnavailable = true;
+    if (data.incomplete_decision_layers) result.incompleteDecisionLayers = data.incomplete_decision_layers;
     const renderProjectMemory = (m: SessionInitResult["project_memories"][number]) => {
       if (!data.brief || !m.id || m.loom_origin) return m.content;
       const metadata = [m.category, m.created_at?.slice(0, 10), m.id].filter(Boolean);
@@ -496,6 +515,11 @@ function loadSessionContext(
         scope: d.origin_kind === "personal" ? "global" : "project",
         id: d.topic,
         name: d.topic,
+        ...(data.brief ? {
+          revision: d.revision, applicability: d.applicability,
+          origin: d.origin_kind === "parent" || d.origin_kind === "peer" || d.origin_kind === "personal"
+            ? d.origin_kind : "local",
+        } : {}),
         loomOrigins: d.loom_origins,
         content:
           renderDecision(d),

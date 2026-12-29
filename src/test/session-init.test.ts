@@ -124,6 +124,35 @@ describe("loadConfig", () => {
     const config = loadConfig(projectDir);
     expect(config.share?.autoImport).toBe(true);
   });
+
+  it("schedules progressive refreshes using the project and launch overrides", async () => {
+    const { progressiveConfigured } = await import("../core/session-init.js");
+    const setMode = (root: string, mode: string) => {
+      const dir = join(root, ".aide", "config");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "aide.json"),
+        JSON.stringify({ context: { disclosure_mode: mode } }),
+      );
+    };
+    try {
+      vi.stubEnv("AIDE_MEMORY_INJECT", undefined);
+      vi.stubEnv("AIDE_CONTEXT_MODE", undefined);
+      vi.stubEnv("AIDE_DISCLOSURE_MODE", undefined);
+      expect(progressiveConfigured(projectDir)).toBe(false);
+      setMode(tempHome, "progressive");
+      expect(progressiveConfigured(projectDir)).toBe(true);
+      setMode(projectDir, "complete");
+      expect(progressiveConfigured(projectDir)).toBe(false);
+      vi.stubEnv("AIDE_CONTEXT_MODE", "full");
+      vi.stubEnv("AIDE_DISCLOSURE_MODE", "progressive");
+      expect(progressiveConfigured(projectDir)).toBe(true);
+      vi.stubEnv("AIDE_MEMORY_INJECT", "0");
+      expect(progressiveConfigured(projectDir)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe("buildWelcomeContext codebase map", () => {

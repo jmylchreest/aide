@@ -59,6 +59,7 @@ import {
   formatTimeAgo,
 } from "../core/session-init.js";
 import { claudeInstructions, isFileGuidance } from "./claude-instructions.js";
+import { HookDisclosure } from "../core/hook-disclosure.js";
 import { syncMcpServers } from "../core/mcp-sync.js";
 import type {
   AideConfig,
@@ -285,6 +286,7 @@ function debugLog(msg: string): void {
 installHookSafetyNet(SOURCE);
 
 interface StartupContext {
+  epoch?: string;
   data: HookInput;
   launchedCwd: string;
   cwd: string;
@@ -353,7 +355,7 @@ function persistSessionAnchor(
   // shelling out, then to the TS walk.
   if (resolvedBinary && sessionId !== "unknown") {
     const source = data.source;
-    updateHookContextWindow(
+    const window = updateHookContextWindow(
       resolvedBinary,
       cwd,
       detectPlatform(),
@@ -365,6 +367,7 @@ function persistSessionAnchor(
         ? source
         : "unknown",
     );
+    ctx.epoch = window?.id;
     debugLog("anchor resolve/persist starting...");
     try {
       const anchor = resolveAnchorViaBinary(resolvedBinary, launchedCwd);
@@ -666,7 +669,10 @@ async function main(): Promise<void> {
 
     const { state, memories } = initializeSessionContext(ctx);
 
-    let context = welcomeSessionContext(ctx, state, memories, binaryResult);
+    const delivery = new HookDisclosure(cwd, detectPlatform(), sessionId, data.agent_id);
+    const start = delivery.start(memories, ctx.epoch);
+    let context = welcomeSessionContext(ctx, state, start.welcome, binaryResult);
+    if (start.text) context += "\n\n" + start.text;
 
     const resumed = resumeSessionContext(ctx, context);
     context = resumed.context;
@@ -688,6 +694,7 @@ async function main(): Promise<void> {
     };
 
     emitHookResult(output);
+    start.acknowledge();
   } catch (error) {
     debugLog(`ERROR: ${error}`);
     // Log error if logger is available

@@ -28,6 +28,7 @@ import {
 import { setSessionContext } from "../lib/anchor.js";
 import { getAnchoredRoot } from "../lib/anchor.js";
 import { loadGlobalConfig } from "../core/session-init.js";
+import { HookDisclosure } from "../core/hook-disclosure.js";
 import { discoverSkills as coreDiscoverSkills } from "../core/skill-matcher.js";
 import { planSkillInjection } from "../core/skill-injection.js";
 import { hookSkillClaims } from "../core/hook-skill-claims.js";
@@ -36,6 +37,7 @@ import {
   recordObserveEvent,
   previewContent,
   emitInjectionEvent,
+  recordObserveEventsBatch,
 } from "../core/read-tracking.js";
 import { reflectEnabled } from "../lib/hook-utils.js";
 
@@ -204,13 +206,31 @@ async function main(): Promise<void> {
       return binary ? hookSkillClaims(binary, cwd, host, sessionId, data.agent_id) : undefined;
     });
     const { matched } = plan;
+    // Claude and Antigravity reuse their existing instruction refresh. Codex
+    // has only this writable prompt channel. Skip the CLI in complete mode.
+    let update: ReturnType<HookDisclosure["prepare"]>;
+    if (host === "codex" && sessionId && sessionId !== "unknown") {
+      try {
+        const { root } = getAnchoredRoot({ sessionId, cwd });
+        const disclosure = new HookDisclosure(root, host, sessionId, data.agent_id);
+        if (disclosure.shouldRefresh()) {
+          binary ??= findAideBinary(cwd, sessionId);
+          if (binary) {
+            update = disclosure.refresh(binary, prompt);
+            if (update?.text) recordObserveEventsBatch(binary, root, [update.event(sessionId)]);
+          }
+        }
+      } catch (error) {
+        debugLog(`Decision refresh unavailable: ${error}`);
+      }
+    }
     debugLog(
       `matchSkills complete: ${matched.length} matches (${Date.now() - hookStart}ms)`,
     );
 
     log.end("total");
 
-    if (matched.length > 0) {
+    if (matched.length > 0 || update?.text) {
       log.info(
         `Injecting ${matched.length} skills: ${matched.map((s) => s.name).join(", ")}`,
       );
@@ -258,7 +278,7 @@ async function main(): Promise<void> {
         continue: true,
         hookSpecificOutput: {
           hookEventName: "UserPromptSubmit",
-          additionalContext: plan.text,
+          additionalContext: [update?.text, plan.text].filter(Boolean).join("\n\n"),
         },
       };
       emitHookResult(output);
@@ -269,6 +289,7 @@ async function main(): Promise<void> {
       debugLog(`Hook complete (${Date.now() - hookStart}ms total)`);
       emitHookResult({ continue: true });
     }
+    update?.acknowledge();
   } catch (error) {
     debugLog(`ERROR: ${error}`);
     // Log error if logger is available

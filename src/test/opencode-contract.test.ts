@@ -480,6 +480,25 @@ describe.each([
     expect(await d.system("ses_a")).toEqual(prefix);
   });
 
+  it("reminds on a return to a decision after intervening prompts and preserves the prefix", async () => {
+    const submit = async (prompt: string) => {
+      const rule = "**runtime-paths** Use portable paths.";
+      vi.mocked(readSessionContext).mockReturnValueOnce({
+        brief: true,
+        static: { global: [], project: [], decisions: [rule] },
+        dynamic: { sessions: [] },
+        sources: [{ kind: "decision", scope: "project", id: "runtime-paths", name: "runtime-paths", content: rule }],
+      });
+      return d.start("ses_rules", prompt);
+    };
+    expect(await submit("hello")).toContain("Use portable paths.");
+    const prefix = await d.system("ses_rules");
+    for (let n = 0; n < 8; n++) expect(await submit("work elsewhere")).not.toContain("Use portable paths.");
+    expect(await submit("check runtime-paths")).toContain("Reminder [");
+    expect(await submit("check runtime-paths")).not.toContain("Reminder [");
+    expect(await d.system("ses_rules")).toEqual(prefix);
+  });
+
   it("adds aide context to compaction", async () => {
     await d.start("ses_a", "hello");
     vi.mocked(execFileSync).mockClear();

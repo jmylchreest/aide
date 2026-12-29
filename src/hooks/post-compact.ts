@@ -7,8 +7,9 @@ import {
   findAideBinary,
   detectPlatform,
 } from "../lib/hook-utils.js";
-import { setSessionContext } from "../lib/anchor.js";
+import { getAnchoredRoot, setSessionContext } from "../lib/anchor.js";
 import { updateHookContextWindow } from "../core/hook-context.js";
+import { HookDisclosure } from "../core/hook-disclosure.js";
 import { recordObserveEvent } from "../core/read-tracking.js";
 import { debug } from "../lib/logger.js";
 
@@ -34,6 +35,8 @@ async function main(): Promise<void> {
     if (!binary) return;
     const host = detectPlatform();
     const window = updateHookContextWindow(binary, cwd, host, data, "compact");
+    const { root } = getAnchoredRoot({ sessionId, cwd });
+    new HookDisclosure(root, host, sessionId, data.agent_id).reset(window?.id);
     recordObserveEvent(binary, cwd, {
       kind: "session",
       name: SOURCE,

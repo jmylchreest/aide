@@ -50,6 +50,7 @@ import { enqueueObservation } from "../../lib/background-observability.js";
 import { isToolDenied } from "../../core/tool-enforcement.js";
 import { checkPersistence, getActiveMode } from "../../core/persistence-logic.js";
 import { ContextDelivery, startupSnapshot } from "../../core/context-delivery.js";
+import { disclosedLookup } from "../../core/disclosure-lookup.js";
 import { prepareDependencyAdvisory } from "../../core/dependency-advisory.js";
 import { checkWriteGuard } from "../../core/write-guard.js";
 import {
@@ -610,8 +611,11 @@ async function handleUserPrompt(
     attrs?: Record<string, string>;
   }[] = [];
   const context = currentContext(state, session);
-  const update = context && (session.delivery ??= new ContextDelivery()).prepare(context);
-  if (update?.text) additions.push({ reason: "guidance-update", text: update.text, sources: update.sources });
+  const update = context && (session.delivery ??= new ContextDelivery()).prepare(context, command ? "" : prompt);
+  if (update?.text) additions.push({
+    reason: update.isReminder ? "decision-reminder" : "guidance-update",
+    text: update.text, sources: update.sources,
+  });
 
   // Missing after hooks, failures and protocol results have no writable text channel.
   for (const claim of session.dependencyAdvisories?.values() ?? []) {
@@ -825,6 +829,10 @@ function createToolAfterHandler(state: AideState): (
     }
 
     const session = sessionState(state, input.sessionID);
+    if (!failed && session.memories?.brief && session.delivery) {
+      const lookup = disclosedLookup(input.tool, toolArgs, _output);
+      if (lookup) session.delivery.noteLookup(lookup);
+    }
     // Existing mutations apply only to the rendered-string contract. Never
     // invent an output property on a protocol result or count that as a change.
     if (failed || typeof _output.output !== "string") return;
@@ -1064,7 +1072,7 @@ function recordPreparedContext(
         sessionId,
         content,
         contentBoundary: "appended_text",
-        redactPreview: reason === "guidance-update" || sources.some(loomPreviewPrivate),
+        redactPreview: reason === "guidance-update" || reason === "decision-reminder" || sources.some(loomPreviewPrivate),
         attrs: {
           host: "opencode",
           ...prefix,

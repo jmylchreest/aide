@@ -10,6 +10,9 @@ import type { DecisionApplicability } from "./decision-context.js";
 // =============================================================================
 
 export interface AideConfig {
+  context?: {
+    disclosure_mode?: "complete" | "progressive";
+  };
   /**
    * When true (default), AIDE refuses to bootstrap if no `.git/` or `.aide/`
    * marker is found walking up from the launched cwd. This prevents the hook
@@ -93,6 +96,9 @@ export interface LoomMemoryRank {
 }
 
 export interface SessionInitResult {
+  incomplete_decision_layers?: ("parent" | "peer" | "personal")[];
+  decisions_only?: boolean;
+  decisions_unavailable?: boolean;
   /** Set only by a binary that actually produced the brief projection. */
   brief?: boolean;
   state_keys_deleted: number;
@@ -133,6 +139,7 @@ export interface SessionInitResult {
   }>;
   project_memory_overflow?: boolean;
   decisions: Array<{
+    revision?: string;
     expandable?: boolean;
     applicability?: DecisionApplicability;
     supersedes?: string[];
@@ -177,6 +184,9 @@ export interface SessionInitResult {
 // =============================================================================
 
 export interface InjectedSource {
+  origin?: "local" | "parent" | "peer" | "personal";
+  revision?: string;
+  applicability?: DecisionApplicability;
   kind: "memory" | "decision" | "session_memory" | "module" | "guidance" | "reference";
   scope: "global" | "project" | "session";
   id: string;
@@ -191,6 +201,9 @@ export interface InjectedSource {
 }
 
 export interface MemoryInjection {
+  incompleteDecisionLayers?: SessionInitResult["incomplete_decision_layers"];
+  decisionsOnly?: boolean;
+  decisionsUnavailable?: boolean;
   brief?: boolean;
   static: {
     global: string[];
