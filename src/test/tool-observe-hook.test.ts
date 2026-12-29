@@ -51,8 +51,9 @@ describe("tool observe hook adapter", () => {
           tool_response: response,
         }),
       );
-      await import("../hooks/tool-observe.js");
-      await vi.waitFor(() => expect(mocks.emitHookResult).toHaveBeenCalled());
+      const { runHook } = await import("../hooks/tool-observe.js");
+      await runHook();
+      expect(mocks.emitHookResult).toHaveBeenCalledOnce();
       expect(mocks.recordToolEvent).toHaveBeenCalledWith(
         "aide",
         "/project",
@@ -83,8 +84,9 @@ describe("tool observe hook adapter", () => {
           exit_code: 2,
         }),
       );
-      await import("../hooks/tool-observe.js");
-      await vi.waitFor(() => expect(mocks.emitHookResult).toHaveBeenCalled());
+      const { runHook } = await import("../hooks/tool-observe.js");
+      await runHook();
+      expect(mocks.emitHookResult).toHaveBeenCalledOnce();
       expect(mocks.recordToolEvent).toHaveBeenCalledWith(
         "aide",
         "/project",

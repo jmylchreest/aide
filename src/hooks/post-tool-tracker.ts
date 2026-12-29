@@ -41,11 +41,12 @@ interface HookInput {
   permission_mode?: string;
 }
 
-async function main(): Promise<void> {
+export async function runHook(input?: string): Promise<void> {
+  installHookSafetyNet(SOURCE);
   let log: Logger | null = null;
 
   try {
-    const input = await readStdin();
+    input ??= await readStdin();
     if (!input.trim()) {
       emitHookResult({ continue: true });
       return;
@@ -99,6 +100,4 @@ async function main(): Promise<void> {
   }
 }
 
-installHookSafetyNet(SOURCE);
-
-main();
+if (import.meta.main) void runHook();

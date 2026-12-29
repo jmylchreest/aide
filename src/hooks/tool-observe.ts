@@ -48,9 +48,10 @@ interface HookInput {
   exit_code?: number;
 }
 
-async function main(): Promise<void> {
+export async function runHook(input?: string): Promise<void> {
+  installHookSafetyNet(SOURCE);
   try {
-    const input = await readStdin();
+    input ??= await readStdin();
     if (!input.trim()) {
       emitHookResult();
       return;
@@ -109,6 +110,4 @@ type ToolInput = {
   pattern?: string;
 };
 
-installHookSafetyNet(SOURCE);
-
-main();
+if (import.meta.main) void runHook();

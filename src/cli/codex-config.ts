@@ -17,7 +17,7 @@ import { getCodexGlobalConfigDir, isAideHookCommand } from "../lib/codex-home.js
 import { homedir } from "os";
 import * as TOML from "smol-toml";
 import whichSync from "which";
-import { BACKGROUND_HOOKS, BACKGROUND_HOOK_TIMEOUT_SECONDS } from "../lib/hook-policy.js";
+import { BACKGROUND_HOOKS, BACKGROUND_HOOK_TIMEOUT_SECONDS, CODEX_TOOL_MATCHERS } from "../lib/hook-policy.js";
 import {
   configuredContextBudget,
   DEFAULT_CONTEXT_BUDGET,
@@ -219,6 +219,39 @@ function removeAideHooks(config: CodexHooksJson): boolean {
   return changed;
 }
 
+// Compare installed commands without changing a working launcher or package pin.
+function policyCommand(command: string, prefix: string): string {
+  return command?.replace(
+    /^bunx (?:-y )?@jmylchreest\/aide-plugin(?:@\S+)? hook /,
+    () => prefix + " ",
+  );
+}
+
+// Split only AIDE's wildcard registrations. Keep the order of commands in
+// shared groups, as well as any user-assigned matchers or timeout overrides.
+function narrowToolHooks(config: CodexHooksJson, prefix: string): boolean {
+  let changed = false;
+  for (const event of ["PreToolUse", "PostToolUse"]) {
+    const groups = config.hooks[event];
+    if (!groups) continue;
+    config.hooks[event] = groups.flatMap((group) => {
+      if (group.matcher !== "*" || !group.hooks.length) return [group];
+      const split: CodexHookMatcher[] = [];
+      for (const hook of group.hooks) {
+        const command = policyCommand(hook.command, prefix);
+        const name = command?.startsWith(prefix + " ") ? command.slice(prefix.length + 1) : "";
+        const matcher = CODEX_TOOL_MATCHERS.get(name)?.source ?? "*";
+        if (matcher !== "*") changed = true;
+        const last = split.at(-1);
+        if (last?.matcher === matcher) last.hooks.push(hook);
+        else split.push({ ...group, matcher, hooks: [hook] });
+      }
+      return split;
+    });
+  }
+  return changed;
+}
+
 export function generateHooksJson(hookPrefix: string, cwd?: string): CodexHooksJson {
   // Codex applies this per command. Zero disables its safety limit entirely,
   // so keep a finite ceiling even when memory selection is unbounded.
@@ -415,6 +448,7 @@ export function generateHooksJson(hookPrefix: string, cwd?: string): CodexHooksJ
       }
     }
   }
+  narrowToolHooks(config, hookPrefix);
   return config;
 }
 
@@ -594,17 +628,12 @@ export function installCodex(scope: "user" | "project"): {
   );
 
   // Refresh policies in place so user commands, matchers and timeouts survive.
-  let policyChanged = false;
+  let policyChanged = narrowToolHooks(existingHooks, resolved.hookPrefix);
   for (const [event, matchers] of Object.entries(existingHooks.hooks)) {
     const handlers = generated[event]?.flatMap((group) => group.hooks);
     for (const matcher of matchers) {
       for (const hook of matcher.hooks ?? []) {
-        // A working package-runner command can survive a change in how
-        // the installer was invoked. Keep its launcher and package pin.
-        const command = hook.command?.replace(
-          /^bunx (?:-y )?@jmylchreest\/aide-plugin(?:@\S+)? hook /,
-          () => resolved.hookPrefix + " ",
-        );
+        const command = policyCommand(hook.command, resolved.hookPrefix);
         const limit = handlers?.find((entry) => entry.command === command)
           ?.additionalContextLimit;
         if (

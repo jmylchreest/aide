@@ -499,6 +499,29 @@ describe("Codex config generator", () => {
     expect(installCodex("user").hooksWritten).toBe(false);
   });
 
+  it("narrows old wildcard handlers without changing custom matchers or unrelated commands", async () => {
+    const { installCodex, getCodexHooksJsonPath } = await import("../cli/codex-config.js");
+    installCodex("user");
+    const path = getCodexHooksJsonPath("user");
+    const before = readJson(path);
+    const all = before.hooks.PreToolUse.flatMap((group: { hooks: {command: string}[] }) => group.hooks);
+    const guard = all.find((hook: {command: string}) => hook.command.endsWith(" write-guard"));
+    guard.timeout = 6;
+    const user = { type: "command", command: "echo aide-plugin hook write-guard" };
+    const custom = { matcher: "CustomTool", hooks: [guard] };
+    before.hooks.PreToolUse = [{ matcher: "*", hooks: [...all, user] }, custom];
+    writeFileSync(path, JSON.stringify(before));
+    expect(installCodex("user").hooksWritten).toBe(true);
+    const after = readJson(path).hooks.PreToolUse;
+    expect(after.at(-1)).toEqual(custom);
+    const wildcard = after.filter((group: {matcher: string}) => group.matcher === "*").flatMap((group: {hooks: object[]}) => group.hooks);
+    expect(wildcard).toContainEqual(user);
+    expect(wildcard).not.toContainEqual(guard);
+    expect(after.filter((group: {matcher: string}) => group.matcher !== "*" && new RegExp(group.matcher).test("Write")))
+      .toEqual([{ matcher: expect.any(String), hooks: [guard] }]);
+    expect(installCodex("user").hooksWritten).toBe(false);
+  });
+
   it("upgrades existing observation hooks to async while preserving control hooks and user commands", async () => {
     const { installCodex, getCodexHooksJsonPath } = await import("../cli/codex-config.js");
     installCodex("user");
