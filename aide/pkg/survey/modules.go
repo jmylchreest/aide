@@ -66,6 +66,34 @@ type ModulesResult struct {
 	ImportsResolved int
 }
 
+// moduleLookup reuses the local source's complete, sorted table. Caching a
+// second copy of every referenced name in the graph is only useful for
+// sources that resolve definitions individually.
+func moduleLookup(source ModulesSource) (func(string) []string, error) {
+	if bulk, ok := source.(interface {
+		ModuleDefinitions() (map[string][]string, error)
+	}); ok {
+		defs, err := bulk.ModuleDefinitions()
+		if err != nil {
+			return nil, err
+		}
+		return func(sym string) []string { return defs[sym] }, nil
+	}
+	cache := make(map[string][]string)
+	return func(sym string) []string {
+		if cached, ok := cache[sym]; ok {
+			return cached
+		}
+		found, err := source.DefiningFiles(sym)
+		if err != nil {
+			found = nil
+		}
+		sort.Strings(found)
+		cache[sym] = found
+		return found
+	}, nil
+}
+
 // RunModules builds the file graph and clusters it into module entries.
 func RunModules(cfg ModulesConfig) (*ModulesResult, error) {
 	if cfg.Source == nil {
@@ -86,19 +114,7 @@ func RunModules(cfg ModulesConfig) (*ModulesResult, error) {
 	result := &ModulesResult{Files: len(files)}
 
 	g := NewModuleGraph()
-	definers := make(map[string][]string)
-	lookupDefiners := func(sym string) []string {
-		if cached, ok := definers[sym]; ok {
-			return cached
-		}
-		found, derr := cfg.Source.DefiningFiles(sym)
-		if derr != nil {
-			found = nil
-		}
-		sort.Strings(found)
-		definers[sym] = found
-		return found
-	}
+	var lookupDefiners func(string) []string
 
 	for _, f := range files {
 		from := node(f.Path)
@@ -131,6 +147,12 @@ func RunModules(cfg ModulesConfig) (*ModulesResult, error) {
 			sortedSymbols = append(sortedSymbols, s)
 		}
 		sort.Strings(sortedSymbols)
+		if len(sortedSymbols) != 0 && lookupDefiners == nil {
+			lookupDefiners, err = moduleLookup(cfg.Source)
+			if err != nil {
+				return nil, fmt.Errorf("read module definitions: %w", err)
+			}
+		}
 
 		// Sorted, because community assignments are persisted and
 		// stored-id-determinism forbids map-iteration order reaching them.

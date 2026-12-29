@@ -19,6 +19,42 @@ type unreadableAssignments struct {
 	replaced bool
 }
 
+type priorSurvey struct {
+	store.SurveyStore
+	calls    []survey.SearchOptions
+	replaced bool
+}
+
+func (s *priorSurvey) ListEntries(opts survey.SearchOptions) ([]*survey.Entry, error) {
+	s.calls = append(s.calls, opts)
+	return []*survey.Entry{{Analyzer: opts.Analyzer, Name: "gone", FilePath: "gone.go"}}, nil
+}
+
+func (s *priorSurvey) ReplaceEntriesForAnalyzer(string, []*survey.Entry) error {
+	s.replaced = true
+	return nil
+}
+
+func TestPreviousSurveyReadOnceAndComplete(t *testing.T) {
+	cs, err := store.NewCodeStore(filepath.Join(t.TempDir(), "code.db"), filepath.Join(t.TempDir(), "search"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	for _, analyzer := range AllAnalyzers() {
+		t.Run(analyzer, func(t *testing.T) {
+			prior := &priorSurvey{}
+			results := Run(t.TempDir(), []string{analyzer}, prior, cs)
+			if len(results) != 1 || results[0].Err != "" || !prior.replaced || !strings.Contains(results[0].Summary, ", -1)") {
+				t.Fatalf("expected removal of the previous entry, got %+v", results)
+			}
+			if len(prior.calls) != 1 || prior.calls[0].Analyzer != analyzer || prior.calls[0].Limit != -1 {
+				t.Fatalf("expected one complete read, got %+v", prior.calls)
+			}
+		})
+	}
+}
+
 func (s *unreadableAssignments) ListEntries(survey.SearchOptions) ([]*survey.Entry, error) {
 	return nil, errors.New("assignment read failed")
 }
@@ -104,6 +140,127 @@ func TestRunUnknownAnalyzer(t *testing.T) {
 	results := Run(t.TempDir(), []string{"nonsense"}, ss, nil)
 	if len(results) != 1 || results[0].Err == "" {
 		t.Errorf("unknown analyzer should produce an error result, got %+v", results)
+	}
+}
+
+type moduleCatalog struct {
+	store.CodeIndexStore
+	referenceReads []string
+}
+
+func (c *moduleCatalog) ListAllFileInfo() ([]*code.FileInfo, error) {
+	return []*code.FileInfo{
+		{Path: "inline.go", SymbolIDs: []string{"id"}},
+		{Path: "packed.go"},
+		{Path: "refs.go"},
+		{Path: "empty.go"},
+	}, nil
+}
+
+func (c *moduleCatalog) HasIndexedSymbols(path string) bool {
+	return path == "packed.go"
+}
+
+func (c *moduleCatalog) GetFileReferences(path string) ([]*code.Reference, error) {
+	c.referenceReads = append(c.referenceReads, path)
+	if path == "refs.go" {
+		return []*code.Reference{{SymbolName: "target"}}, nil
+	}
+	return nil, nil
+}
+
+func TestModuleSourceFilesWithPackedCatalog(t *testing.T) {
+	cs := new(moduleCatalog)
+	source := modulesSource{store: cs}
+	got, err := source.ListSourceFiles()
+	want := []survey.ModuleFile{
+		{Path: "inline.go", Language: "go"},
+		{Path: "packed.go", Language: "go"},
+		{Path: "refs.go", Language: "go"},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v, err %v", got, want, err)
+	}
+	if !reflect.DeepEqual(cs.referenceReads, []string{"refs.go", "empty.go"}) {
+		t.Fatalf("unexpected reference reads %v", cs.referenceReads)
+	}
+}
+
+type listedDefinitions struct {
+	store.CodeIndexStore
+	rows []*code.Symbol
+}
+
+func (s listedDefinitions) ListAllSymbols(limit int) ([]*code.Symbol, error) {
+	if limit != -1 {
+		return nil, errors.New("expected an unbounded symbol scan")
+	}
+	return s.rows, nil
+}
+
+type streamedDefinitions struct {
+	store.CodeIndexStore
+	rows  []*code.Symbol
+	calls int
+	err   error
+}
+
+func (s *streamedDefinitions) VisitModuleDefinitions(visit func(name, path string)) error {
+	s.calls++
+	for _, row := range s.rows {
+		visit(row.Name, row.FilePath)
+	}
+	return s.err
+}
+
+func TestModuleDefinitions(t *testing.T) {
+	rows := []*code.Symbol{
+		{Name: "shared", FilePath: "z.go"},
+		{Name: "shared", FilePath: "z.go"},
+		{Name: "single", FilePath: "z.go"},
+		{Name: "shared", FilePath: "c.go"},
+		{Name: "shared", FilePath: "b.go"},
+		{Name: "shared", FilePath: "d.go"},
+		{Name: "shared", FilePath: "a.go"},
+		{Name: "tail", FilePath: "e.go"},
+	}
+	want := map[string][]string{
+		// Retain the first four distinct paths in index order, then sort
+		// that subset as the original per-symbol lookup did.
+		"shared": {"b.go", "c.go", "d.go", "z.go"},
+		"single": {"z.go"},
+		"tail":   {"e.go"},
+	}
+	stream := &streamedDefinitions{rows: rows}
+	for _, cs := range []store.CodeIndexStore{stream, listedDefinitions{rows: rows}} {
+		source := &modulesSource{store: cs}
+		got, err := source.ModuleDefinitions()
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("%T definitions %v, want %v, err %v", cs, got, want, err)
+		}
+		if paths, err := source.DefiningFiles("unknown"); err != nil || len(paths) != 0 {
+			t.Fatalf("%T unexpected definition for missing name: %v, err %v", cs, paths, err)
+		}
+	}
+	if stream.calls != 1 {
+		t.Fatalf("visited definitions %d times", stream.calls)
+	}
+}
+
+func TestModuleDefinitionsDiscardPartialTable(t *testing.T) {
+	stream := &streamedDefinitions{
+		rows: []*code.Symbol{{Name: "stale", FilePath: "bad.go"}},
+		err:  errors.New("failed to read next page"),
+	}
+	source := &modulesSource{store: stream}
+	if got, err := source.ModuleDefinitions(); !errors.Is(err, stream.err) || got != nil {
+		t.Fatalf("expected a failed scan, got %v, err %v", got, err)
+	}
+	stream.rows = []*code.Symbol{{Name: "new", FilePath: "good.go"}}
+	stream.err = nil
+	got, err := source.ModuleDefinitions()
+	if err != nil || len(got) != 1 || !reflect.DeepEqual(got["new"], []string{"good.go"}) {
+		t.Fatalf("cached a partial definition table: %v, err %v", got, err)
 	}
 }
 

@@ -218,7 +218,7 @@ func (s *SurveyStoreImpl) ListEntries(opts survey.SearchOptions) ([]*survey.Entr
 
 // GetFileEntries returns all survey entries for a specific file.
 func (s *SurveyStoreImpl) GetFileEntries(filePath string) ([]*survey.Entry, error) {
-	return s.ListEntries(survey.SearchOptions{FilePath: filePath, Limit: 1000})
+	return s.ListEntries(survey.SearchOptions{FilePath: filePath, Limit: -1})
 }
 
 // ClearAnalyzer removes all survey entries for a specific analyzer.

@@ -2,6 +2,7 @@ package survey
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -21,6 +22,44 @@ func (f *fakeModulesSource) FileReferences(p string) ([]ReferenceHit, error) {
 }
 func (f *fakeModulesSource) DefiningFiles(sym string) ([]string, error) {
 	return f.definers[sym], nil
+}
+
+type bulkModulesSource struct {
+	*fakeModulesSource
+	calls int
+	err   error
+}
+
+func (f *bulkModulesSource) ModuleDefinitions() (map[string][]string, error) {
+	f.calls++
+	return f.definers, f.err
+}
+
+func (f *bulkModulesSource) DefiningFiles(string) ([]string, error) {
+	panic("unexpected per-symbol lookup")
+}
+
+func TestRunModulesBulkDefinitions(t *testing.T) {
+	root, src := modulesFixture(t)
+	want, err := RunModules(ModulesConfig{RootDir: root, Source: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bulk := &bulkModulesSource{fakeModulesSource: src}
+	cfg := ModulesConfig{RootDir: root, Source: bulk}
+	got, err := RunModules(cfg)
+	if err != nil || bulk.calls != 1 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("bulk graph %+v, want %+v, calls %d, err %v", got, want, bulk.calls, err)
+	}
+	bulk.err = errors.New("interrupted scan")
+	if got, err = RunModules(cfg); !errors.Is(err, bulk.err) || got != nil {
+		t.Fatalf("expected failed scan to abort clustering, got %+v, err %v", got, err)
+	}
+	src.refs = nil
+	bulk.calls = 0
+	if _, err = RunModules(cfg); err != nil || bulk.calls != 0 {
+		t.Fatalf("read definitions without symbol references, calls %d, err %v", bulk.calls, err)
+	}
 }
 
 // modulesFixture lays a two-package Go project on disk (the resolver probes

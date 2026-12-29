@@ -9,16 +9,13 @@ package surveyrun
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jmylchreest/aide/aide/pkg/code"
 	"github.com/jmylchreest/aide/aide/pkg/store"
 	"github.com/jmylchreest/aide/aide/pkg/survey"
 )
-
-// diffListLimit bounds how many stored entries are fetched to diff a re-run
-// against. Well above any real analyzer output.
-const diffListLimit = 100000
 
 // Result is one analyzer's outcome.
 type Result struct {
@@ -98,7 +95,7 @@ func runOne(rootDir, name string, surveyStore store.SurveyStore, codeStore store
 			res.Err = "code index not available — run 'aide code index' first"
 			return res
 		}
-		prevEntries, err := surveyStore.ListEntries(survey.SearchOptions{Analyzer: name, Limit: diffListLimit})
+		prevEntries, err := surveyStore.ListEntries(survey.SearchOptions{Analyzer: name, Limit: -1})
 		if err != nil {
 			res.Err = fmt.Sprintf("read previous module assignments: %v", err)
 			return res
@@ -114,7 +111,8 @@ func runOne(rootDir, name string, surveyStore store.SurveyStore, codeStore store
 		}
 		note := fmt.Sprintf(" [%d modules, %d unclustered, imports resolved %d/%d]",
 			result.Communities, result.Singletons, result.ImportsResolved, result.ImportsTotal)
-		res = storeEntries(res, surveyStore, name, headCommit, result.Entries, note)
+		// Use the same snapshot for ID remapping and both diffs.
+		res = replaceEntries(res, surveyStore, name, headCommit, result.Entries, prevEntries, note)
 		if res.Err == "" {
 			if diff := survey.DiffModules(prevEntries, result.Entries).Summary(); diff != "" {
 				res.Summary += "\n  map changes: " + diff
@@ -128,15 +126,9 @@ func runOne(rootDir, name string, surveyStore store.SurveyStore, codeStore store
 	}
 }
 
-// storeEntries stamps the run commit, replaces the analyzer's entries, and
-// formats the display summary with the entry diff. Listing the old entries
-// first is what makes the added/removed diff possible — replace is wholesale.
+// Whole-analyzer replacement needs the complete previous set to count removals.
 func storeEntries(res Result, surveyStore store.SurveyStore, analyzer, headCommit string, entries []*survey.Entry, note string) Result {
-	limit := diffListLimit
-	if analyzer == survey.AnalyzerEntrypoints {
-		limit = -1
-	}
-	oldEntries, err := surveyStore.ListEntries(survey.SearchOptions{Analyzer: analyzer, Limit: limit})
+	oldEntries, err := surveyStore.ListEntries(survey.SearchOptions{Analyzer: analyzer, Limit: -1})
 	if err != nil {
 		if analyzer == survey.AnalyzerEntrypoints {
 			res.Err = fmt.Sprintf("read previous entrypoints: %v", err)
@@ -147,6 +139,10 @@ func storeEntries(res Result, surveyStore store.SurveyStore, analyzer, headCommi
 	if analyzer == survey.AnalyzerEntrypoints {
 		survey.AssignEntrypointIDs(entries, oldEntries)
 	}
+	return replaceEntries(res, surveyStore, analyzer, headCommit, entries, oldEntries, note)
+}
+
+func replaceEntries(res Result, surveyStore store.SurveyStore, analyzer, headCommit string, entries, oldEntries []*survey.Entry, note string) Result {
 	survey.StampRunCommit(entries, headCommit)
 	if err := surveyStore.ReplaceEntriesForAnalyzer(analyzer, entries); err != nil {
 		res.Err = fmt.Sprintf("store error: %v", err)
@@ -267,9 +263,7 @@ func (a *codeSearcher) FindReferences(symbolName string, kind string, limit int)
 	return hits, nil
 }
 
-// modulesSource feeds the modules analyzer from the code index. The
-// symbol->files map is built once from ListAllSymbols rather than issuing a
-// search per referenced name — the analyzer asks about thousands of names.
+// modulesSource feeds the modules analyzer from the code index.
 type modulesSource struct {
 	store    store.CodeIndexStore
 	symFiles map[string][]string
@@ -280,6 +274,8 @@ func (a *modulesSource) ListSourceFiles() ([]survey.ModuleFile, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A packed catalog can report symbols without listing all their IDs.
+	catalog, _ := a.store.(interface{ HasIndexedSymbols(string) bool })
 	files := make([]survey.ModuleFile, 0, len(infos))
 	for _, fi := range infos {
 		lang := code.DetectLanguage(fi.Path, nil)
@@ -289,7 +285,7 @@ func (a *modulesSource) ListSourceFiles() ([]survey.ModuleFile, error) {
 		// A file with no symbols and no references (data/config/build
 		// artifacts the index swept up) has nothing to cluster by — it can
 		// only inflate the singleton count and drag on the run.
-		if len(fi.SymbolIDs) == 0 {
+		if len(fi.SymbolIDs) == 0 && (catalog == nil || !catalog.HasIndexedSymbols(fi.Path)) {
 			refs, rerr := a.FileReferences(fi.Path)
 			if rerr != nil || len(refs) == 0 {
 				continue
@@ -321,28 +317,59 @@ func (a *modulesSource) FileReferences(filePath string) ([]survey.ReferenceHit, 
 }
 
 func (a *modulesSource) DefiningFiles(symbolName string) ([]string, error) {
-	if a.symFiles == nil {
-		a.symFiles = make(map[string][]string)
-		syms, err := a.store.ListAllSymbols(1 << 22)
+	files, err := a.ModuleDefinitions()
+	return files[symbolName], err
+}
+
+// ModuleDefinitions builds the complete lookup in index order. Keep only
+// distinct paths, including one beyond the graph's ambiguity threshold.
+func (a *modulesSource) ModuleDefinitions() (map[string][]string, error) {
+	if a.symFiles != nil {
+		return a.symFiles, nil
+	}
+	defs := make(map[string][]string)
+	// Most names have a single defining file. Share its one-element slice.
+	// Its capacity is one, so append always detaches a name's second path.
+	singletons := make(map[string][]string)
+	visit := func(name, path string) {
+		paths := defs[name]
+		if len(paths) > survey.MaxSymbolDefiners || slices.Contains(paths, path) {
+			return
+		}
+		one := singletons[path]
+		if one == nil {
+			one = []string{path}
+			singletons[path] = one
+		}
+		if len(paths) == 0 {
+			defs[name] = one
+		} else {
+			defs[name] = append(paths, one[0])
+		}
+	}
+	if local, ok := a.store.(interface {
+		VisitModuleDefinitions(func(name, path string)) error
+	}); ok {
+		if err := local.VisitModuleDefinitions(visit); err != nil {
+			return nil, err
+		}
+	} else {
+		// Older stores expose only the unbounded list API.
+		syms, err := a.store.ListAllSymbols(-1)
 		if err != nil {
 			return nil, err
 		}
 		for _, s := range syms {
-			existing := a.symFiles[s.Name]
-			dup := false
-			for _, f := range existing {
-				if f == s.FilePath {
-					dup = true
-					break
-				}
-			}
-			// One extra beyond the ambiguity cap is enough to disqualify.
-			if !dup && len(existing) <= survey.MaxSymbolDefiners {
-				a.symFiles[s.Name] = append(existing, s.FilePath)
-			}
+			visit(s.Name, s.FilePath)
 		}
 	}
-	return a.symFiles[symbolName], nil
+	for _, paths := range defs {
+		if len(paths) > 1 {
+			slices.Sort(paths)
+		}
+	}
+	a.symFiles = defs
+	return defs, nil
 }
 
 // IndexedFileEntrypoints reads the same per-file grammar matches for explicit and background surveys.

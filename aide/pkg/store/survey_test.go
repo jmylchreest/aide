@@ -232,6 +232,30 @@ func TestSurveyStore_GetFileEntries(t *testing.T) {
 	}
 }
 
+func TestSurveyStoreFileEntriesComplete(t *testing.T) {
+	ss, cleanup := setupTestSurveyStore(t)
+	defer cleanup()
+	entries := make([]*survey.Entry, 1002)
+	for i := range entries {
+		entries[i] = &survey.Entry{
+			Analyzer: survey.AnalyzerEntrypoints, Kind: survey.KindEntrypoint,
+			Name: fmt.Sprintf("entry-%d", i), FilePath: "large.go",
+		}
+	}
+	entries[0].FilePath = "other.go"
+	if err := ss.ReplaceEntriesForAnalyzer(survey.AnalyzerEntrypoints, entries); err != nil {
+		t.Fatal(err)
+	}
+	all, err := ss.GetFileEntries("large.go")
+	if err != nil || len(all) != len(entries)-1 {
+		t.Fatalf("got %d matching entries, want %d, err %v", len(all), len(entries)-1, err)
+	}
+	page, err := ss.ListEntries(survey.SearchOptions{FilePath: "large.go", Limit: 10})
+	if err != nil || len(page) != 10 {
+		t.Fatalf("explicit result limit returned %d entries, err %v", len(page), err)
+	}
+}
+
 func TestSurveyStore_ClearAnalyzer(t *testing.T) {
 	ss, cleanup := setupTestSurveyStore(t)
 	defer cleanup()
