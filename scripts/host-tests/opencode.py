@@ -24,6 +24,7 @@ def v2_skills(cli, cwd, env):
         cwd=cwd, env=env, stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
     ) as server:
         try:
+            skills = []
             deadline = time.monotonic() + 35
             while time.monotonic() < deadline:
                 output.seek(0)
@@ -35,10 +36,12 @@ def v2_skills(cli, cwd, env):
                     request = Request(match[1] + "/api/skill", headers={"Authorization": f"Basic {token}"})
                     with opener.open(request, timeout=10) as response:
                         skills = json.load(response)["data"]
-                    if skills:
+                    # V2 serves built-in skills while the project plugin is still loading.
+                    if any(skill.get("id") == "aide-review" for skill in skills):
                         return skills
                 time.sleep(0.25)
-            raise RuntimeError(f"No V2 skills registered. {logs[-1400:]}")
+            ids = [s.get("id") for s in skills]
+            raise RuntimeError(f"Timed out waiting for aide-review, received {ids}. {logs[-1400:]}")
         finally:
             # Staged runs include a Bun launcher above the server.
             if server.poll() is None:
