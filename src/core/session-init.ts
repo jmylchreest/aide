@@ -31,10 +31,12 @@ import type {
   InjectedSource,
   StartupNotices,
 } from "./types.js";
-import { DEFAULT_CONFIG, DECISION_PRECEDENCE_OVERRIDE } from "./types.js";
-import { isTruthy, isFalsy } from "../lib/hook-utils.js";
+import { DECISION_PRECEDENCE_OVERRIDE } from "./types.js";
+import { isTruthy } from "../lib/hook-utils.js";
 import { anchoredRoot } from "../lib/anchor.js";
 import { debug } from "../lib/logger.js";
+import { contextSettings } from "./context-config.js";
+export { loadConfig, loadGlobalConfig } from "./context-config.js";
 
 /**
  * Ensure all .aide directories exist
@@ -212,54 +214,10 @@ export function getProjectName(cwd: string): string {
   return basename(cwd) || "unknown";
 }
 
-/**
- * Load config from ~/.aide/config/aide.json (global).
- * Used before a project root has been resolved (e.g. by the SessionStart
- * hook deciding whether to honour `requireGit`).
- */
-export function loadGlobalConfig(): AideConfig {
-  const configPath = join(homedir(), ".aide", "config", "aide.json");
-  if (!existsSync(configPath)) return DEFAULT_CONFIG;
-  try {
-    return {
-      ...DEFAULT_CONFIG,
-      ...JSON.parse(readFileSync(configPath, "utf-8")),
-    };
-  } catch {
-    return DEFAULT_CONFIG;
-  }
-}
-
-/**
- * Load config layered as: defaults → global (~/.aide/config/aide.json) →
- * project (`<cwd>/.aide/config/aide.json`). Project values override global.
- * Does NOT create a default config file — only user-set values are persisted.
- */
-export function loadConfig(cwd: string): AideConfig {
-  const global = loadGlobalConfig();
-  const { root } = anchoredRoot(cwd);
-  const projectPath = join(root, ".aide", "config", "aide.json");
-
-  if (existsSync(projectPath)) {
-    try {
-      const project = JSON.parse(readFileSync(projectPath, "utf-8"));
-      return { ...DEFAULT_CONFIG, ...global, ...project };
-    } catch {
-      return global;
-    }
-  }
-
-  return global;
-}
-
 /** A cheap gate before starting a process. Go confirms the projection returned. */
 export function progressiveConfigured(cwd: string): boolean {
-  if (isFalsy(process.env.AIDE_MEMORY_INJECT)) return false;
-  const mode = process.env.AIDE_DISCLOSURE_MODE?.trim();
-  if (mode) return mode === "progressive";
-  if (process.env.AIDE_CONTEXT_MODE === "brief") return true;
-  if (process.env.AIDE_CONTEXT_MODE === "full") return false;
-  return loadConfig(cwd).context?.disclosure_mode === "progressive";
+  const settings = contextSettings(cwd);
+  return settings.injectionEnabled && settings.progressive;
 }
 
 /**
@@ -345,8 +303,18 @@ export function runSessionInit(
 ): MemoryInjection {
   const shareImport =
     config?.share?.autoImport || isTruthy(process.env.AIDE_SHARE_AUTO_IMPORT);
-  return loadSessionContext(binary, cwd, projectName, sessionLimit, "init", shareImport, preserveMode)
-    ?? emptyMemoryInjection();
+  return (
+    loadSessionContext(
+      binary,
+      cwd,
+      projectName,
+      sessionLimit,
+      "init",
+      contextSettings(cwd, config),
+      shareImport,
+      preserveMode,
+    ) ?? emptyMemoryInjection()
+  );
 }
 
 export const PROJECT_BRIEF_GUIDE = [
@@ -368,8 +336,20 @@ export function readSessionContext(
   timeoutMs?: number,
   refresh?: "decisions" | "with-guidance",
 ): MemoryInjection | null {
-  return loadSessionContext(binary, cwd, projectName, sessionLimit, "context",
-    false, false, loomContextHash, alreadyInjectedPaths, timeoutMs, refresh);
+  return loadSessionContext(
+    binary,
+    cwd,
+    projectName,
+    sessionLimit,
+    "context",
+    contextSettings(cwd),
+    false,
+    false,
+    loomContextHash,
+    alreadyInjectedPaths,
+    timeoutMs,
+    refresh,
+  );
 }
 
 function emptyMemoryInjection(): MemoryInjection {
@@ -385,6 +365,7 @@ function loadSessionContext(
   projectName: string,
   sessionLimit: number,
   command: "init" | "context",
+  settings: ReturnType<typeof contextSettings>,
   shareImport = false,
   preserveMode = false,
   loomContextHash?: string,
@@ -393,9 +374,7 @@ function loadSessionContext(
   refresh?: "decisions" | "with-guidance",
 ): MemoryInjection | null {
   const result = emptyMemoryInjection();
-  if (isFalsy(process.env.AIDE_MEMORY_INJECT)) {
-    return result;
-  }
+  if (!settings.injectionEnabled) return result;
 
   try {
     const args = [
@@ -405,9 +384,8 @@ function loadSessionContext(
       `--session-limit=${sessionLimit}`,
     ];
 
-    // Go owns the mode, including global/project overrides. Preserve explicit
-    // legacy opt-in for older CLIs unless the new environment setting wins.
-    if (!process.env.AIDE_DISCLOSURE_MODE && process.env.AIDE_CONTEXT_MODE === "brief") args.push("--brief");
+    // Older binaries may only recognise the legacy environment names.
+    if (settings.modeOverride) args.push(settings.progressive ? "--brief" : "--full");
     if (refresh === "decisions") args.push("--decisions-only");
     if (refresh === "with-guidance") args.push("--refresh-decisions");
     // Add --share-import if configured or env var set
@@ -451,9 +429,6 @@ function loadSessionContext(
 
     if (data.injection_token_budget !== undefined) {
       result.injectionTokenBudget = data.injection_token_budget;
-    }
-    if (isFalsy(process.env.AIDE_MEMORY_INJECT)) {
-      return result;
     }
 
     if (data.brief) result.brief = true;
@@ -499,10 +474,9 @@ function loadSessionContext(
 
     result.estate = data.estate;
 
-    // Codebase Map — survey modules analyzer output, already capped by the
-    // Go producer. Separately kill-switchable from memory injection.
+    // Older binaries may still return a map when its display is disabled.
     if (
-      !isFalsy(process.env.AIDE_SURVEY_INJECT) &&
+      settings.includeCodebaseMap &&
       data.codebase_map &&
       data.codebase_map.length > 0
     ) {

@@ -313,6 +313,7 @@ describe("Codex config generator", () => {
   });
 
   it("sets the default limit only on handlers that emit additional context", async () => {
+    vi.stubEnv("AIDE_CONTEXT_INJECTION_TOKEN_BUDGET", undefined);
     vi.stubEnv("AIDE_MEMORY_INJECTION_TOKEN_BUDGET", undefined);
     const { generateHooksJson } = await import("../cli/codex-config.js");
     const { hooks } = generateHooksJson("aide-plugin hook");
@@ -340,9 +341,13 @@ describe("Codex config generator", () => {
     vi.stubEnv("AIDE_MEMORY_INJECTION_TOKEN_BUDGET", "0");
     const unbounded = generateHooksJson("aide-plugin hook");
     expect(unbounded.hooks.SessionStart[0].hooks[0].additionalContextLimit).toBe(8000);
+    vi.stubEnv("AIDE_CONTEXT_INJECTION_TOKEN_BUDGET", "3600");
+    const canonical = generateHooksJson("aide-plugin hook");
+    expect(canonical.hooks.SessionStart[0].hooks[0].additionalContextLimit).toBe(3600);
   });
 
   it("updates installed context limits in place and preserves other handlers", async () => {
+    vi.stubEnv("AIDE_CONTEXT_INJECTION_TOKEN_BUDGET", undefined);
     const { installCodex, getCodexHooksJsonPath } =
       await import("../cli/codex-config.js");
     installCodex("user");

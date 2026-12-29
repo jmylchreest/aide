@@ -148,6 +148,7 @@ describe("Codex dev toggle", () => {
   );
 
   it("refreshes the dev checkout's context limit and restores published handlers", () => {
+    vi.stubEnv("AIDE_CONTEXT_INJECTION_TOKEN_BUDGET", undefined);
     vi.stubEnv("AIDE_MEMORY_INJECTION_TOKEN_BUDGET", undefined);
     try {
       const dir = join(paths.repo, ".aide", "config");
@@ -161,10 +162,13 @@ describe("Codex dev toggle", () => {
       writeHooks({
         hooks: { SessionStart: [{ matcher: "*", hooks: [original] }] },
       });
-      for (const budget of [3500, 7000]) {
+      for (const [section, budget] of [
+        ["memory", 3500],
+        ["context", 7000],
+      ] as const) {
         writeFileSync(
           join(dir, "aide.json"),
-          JSON.stringify({ memory: { injection_token_budget: budget } }),
+          JSON.stringify({ [section]: { injection_token_budget: budget } }),
         );
         switchCodexDev(paths, "dev");
         expect(

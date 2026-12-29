@@ -1,15 +1,12 @@
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
-import { anchoredRoot } from "../lib/anchor.js";
+import { contextSettings } from "./context-config.js";
 import {
   getCodexGlobalConfigDir,
   isAideHookCommand,
 } from "../lib/codex-home.js";
 
-// Mirrors Go's memory.injection_token_budget and free-text estimate. At
-// runtime prefer the resolved value returned with the session snapshot.
-export const DEFAULT_CONTEXT_BUDGET = 8000;
+export { DEFAULT_CONTEXT_BUDGET } from "./context-config.js";
 const CODEX_DEFAULT_LIMIT = 2500;
 const valid = (n: unknown): n is number =>
   typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
@@ -24,17 +21,7 @@ function read(path: string) {
 
 /** Installer fallback. A global install must not capture the caller's project. */
 export function configuredContextBudget(cwd?: string): number {
-  const env = process.env.AIDE_MEMORY_INJECTION_TOKEN_BUDGET?.trim();
-  const setting = (root: string) =>
-    read(join(root, ".aide", "config", "aide.json"))?.memory
-      ?.injection_token_budget;
-  const result = env
-    ? /^\d+$/.test(env)
-      ? Number(env)
-      : undefined
-    : ((cwd ? setting(anchoredRoot(cwd).root) : undefined) ??
-      setting(homedir()));
-  return valid(result) ? result : DEFAULT_CONTEXT_BUDGET;
+  return contextSettings(cwd).injectionTokenBudget;
 }
 
 // The installed ceiling can lag the project setting, or still be absent on

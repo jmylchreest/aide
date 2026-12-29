@@ -12,6 +12,9 @@ import type { DecisionApplicability } from "./decision-context.js";
 export interface AideConfig {
   context?: {
     disclosure_mode?: "complete" | "progressive";
+    injection_token_budget?: number;
+    injection_enabled?: boolean;
+    include_codebase_map?: boolean;
   };
   /**
    * When true (default), AIDE refuses to bootstrap if no `.git/` or `.aide/`

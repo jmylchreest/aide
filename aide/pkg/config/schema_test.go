@@ -33,6 +33,9 @@ func TestSchemaKinds(t *testing.T) {
 		{"code.watch", KindBool},
 		{"code.watch_paths", KindString},
 		{"context.disclosure_mode", KindString},
+		{"context.injection_token_budget", KindInt},
+		{"context.injection_enabled", KindBool},
+		{"context.include_codebase_map", KindBool},
 		{"diagnostics.auto_arm", KindBool},
 		{"grammar.url", KindString},
 		{"blueprints.registries", KindStringSlice},
@@ -70,6 +73,9 @@ func TestSchemaKinds(t *testing.T) {
 }
 
 func TestLookup(t *testing.T) {
+	if fi, ok := Lookup("memory.injection_token_budget"); !ok || fi.Key != "context.injection_token_budget" || fi.Kind != KindInt {
+		t.Errorf("legacy budget should resolve to the canonical context key, got %+v", fi)
+	}
 	fi, ok := Lookup("share.decisions.export")
 	if !ok {
 		t.Fatal("Lookup should find share.decisions.export")

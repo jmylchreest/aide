@@ -32,6 +32,13 @@ func TestEnvToKey(t *testing.T) {
 		{"AIDE_INDEX_NON_VCS", "index_non_vcs"},
 		{"AIDE_CODE_WATCH", "code.watch"},
 		{"AIDE_DISCLOSURE_MODE", "context.disclosure_mode"},
+		{"AIDE_CONTEXT_DISCLOSURE_MODE", "context.disclosure_mode"},
+		{"AIDE_CONTEXT_INJECTION_TOKEN_BUDGET", "context.injection_token_budget"},
+		{"AIDE_MEMORY_INJECTION_TOKEN_BUDGET", "context.injection_token_budget"},
+		{"AIDE_CONTEXT_INJECTION_ENABLED", "context.injection_enabled"},
+		{"AIDE_MEMORY_INJECT", "context.injection_enabled"},
+		{"AIDE_CONTEXT_INCLUDE_CODEBASE_MAP", "context.include_codebase_map"},
+		{"AIDE_SURVEY_INJECT", "context.include_codebase_map"},
 		{"AIDE_CODE_WATCH_PATHS", "code.watch_paths"},
 		{"AIDE_CODE_WATCH_DELAY", "code.watch_delay"},
 		{"AIDE_CODE_STORE_DISABLE", "code.store_disable"},
@@ -422,11 +429,80 @@ func TestLoad_GlobalLayerPrecedence(t *testing.T) {
 	}
 }
 
+func clearContextEnv(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{
+		"AIDE_CONTEXT_DISCLOSURE_MODE", "AIDE_DISCLOSURE_MODE", "AIDE_CONTEXT_MODE",
+		"AIDE_CONTEXT_INJECTION_TOKEN_BUDGET", "AIDE_MEMORY_INJECTION_TOKEN_BUDGET",
+		"AIDE_CONTEXT_INJECTION_ENABLED", "AIDE_MEMORY_INJECT",
+		"AIDE_CONTEXT_INCLUDE_CODEBASE_MAP", "AIDE_SURVEY_INJECT",
+	} {
+		t.Setenv(name, "")
+	}
+}
+
+func TestContextLayersAndAliases(t *testing.T) {
+	isolateHome(t)
+	clearContextEnv(t)
+	root := t.TempDir()
+	check := func(budget int, enabled, includeMap bool, mode string) {
+		t.Helper()
+		k, err := Resolve(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if k.Int("context.injection_token_budget") != budget ||
+			k.Bool("context.injection_enabled") != enabled ||
+			k.Bool("context.include_codebase_map") != includeMap ||
+			k.String("context.disclosure_mode") != mode ||
+			k.Exists("memory.injection_token_budget") {
+			t.Errorf("want budget=%d enabled=%v includeMap=%v mode=%q, got %v, legacy budget=%v",
+				budget, enabled, includeMap, mode, k.Get("context"), k.Get("memory.injection_token_budget"))
+		}
+	}
+	check(8000, true, true, "complete")
+	writeGlobalConfig(t, `{"context":{"injection_token_budget":4000,"injection_enabled":false,"disclosure_mode":"progressive"}}`)
+	check(4000, false, true, "progressive")
+	writeProjectConfig(t, root, `{"memory":{"injection_token_budget":1500},"context":{"include_codebase_map":false}}`)
+	check(1500, false, false, "progressive")
+	writeProjectConfig(t, root, `{"context":{"injection_token_budget":0},"memory":{"injection_token_budget":2000}}`)
+	check(0, false, true, "progressive")
+	t.Setenv("AIDE_MEMORY_INJECTION_TOKEN_BUDGET", " 3000 ")
+	t.Setenv("AIDE_MEMORY_INJECT", " yes ")
+	t.Setenv("AIDE_SURVEY_INJECT", " Off ")
+	check(3000, true, false, "progressive")
+	t.Setenv("AIDE_CONTEXT_INJECTION_TOKEN_BUDGET", "5000")
+	t.Setenv("AIDE_CONTEXT_INJECTION_ENABLED", "NO")
+	t.Setenv("AIDE_CONTEXT_INCLUDE_CODEBASE_MAP", "1")
+	check(5000, false, true, "progressive")
+	t.Setenv("AIDE_CONTEXT_INJECTION_TOKEN_BUDGET", " ")
+	t.Setenv("AIDE_CONTEXT_INJECTION_ENABLED", "")
+	t.Setenv("AIDE_CONTEXT_INCLUDE_CODEBASE_MAP", "")
+	check(3000, true, false, "progressive")
+}
+
+func TestContextInvalidSwitchesKeepGuidance(t *testing.T) {
+	isolateHome(t)
+	clearContextEnv(t)
+	root := t.TempDir()
+	writeProjectConfig(t, root, `{"context":{"injection_enabled":"false","include_codebase_map":0,"disclosure_mode":"progressive"}}`)
+	for _, value := range []string{"", "unknown"} {
+		t.Setenv("AIDE_CONTEXT_INJECTION_ENABLED", value)
+		t.Setenv("AIDE_CONTEXT_INCLUDE_CODEBASE_MAP", value)
+		cfg, err := Load(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.Context.InjectionEnabled || !cfg.Context.IncludeCodebaseMap || cfg.Context.DisclosureMode != "progressive" {
+			t.Errorf("invalid switches affected context: %+v", cfg.Context)
+		}
+	}
+}
+
 func TestDisclosurePrecedence(t *testing.T) {
 	isolateHome(t)
 	root := t.TempDir()
-	t.Setenv("AIDE_DISCLOSURE_MODE", "")
-	t.Setenv("AIDE_CONTEXT_MODE", "")
+	clearContextEnv(t)
 	check := func(want string) {
 		t.Helper()
 		cfg, err := Load(root)
@@ -446,6 +522,9 @@ func TestDisclosurePrecedence(t *testing.T) {
 	check("progressive")
 	t.Setenv("AIDE_DISCLOSURE_MODE", "complete")
 	check("complete")
+	t.Setenv("AIDE_CONTEXT_DISCLOSURE_MODE", "progressive")
+	check("progressive")
+	t.Setenv("AIDE_CONTEXT_DISCLOSURE_MODE", " ")
 	t.Setenv("AIDE_CONTEXT_MODE", "full")
 	t.Setenv("AIDE_DISCLOSURE_MODE", "progressive")
 	check("progressive")
@@ -456,34 +535,37 @@ func TestDisclosurePrecedence(t *testing.T) {
 func TestInvalidInjectionTokenBudget(t *testing.T) {
 	isolateHome(t)
 	root := t.TempDir()
-	const env = "AIDE_MEMORY_INJECTION_TOKEN_BUDGET"
-	t.Setenv(env, "")
+	clearContextEnv(t)
 	check := func() {
 		t.Helper()
 		cfg, err := Load(root)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.Memory.InjectionTokenBudget != 8000 || cfg.Mode != "plan" {
-			t.Fatalf("budget = %d, mode = %q", cfg.Memory.InjectionTokenBudget, cfg.Mode)
+		if cfg.Context.InjectionTokenBudget != 8000 || cfg.Mode != "plan" {
+			t.Fatalf("budget = %d, mode = %q", cfg.Context.InjectionTokenBudget, cfg.Mode)
 		}
 	}
-	for _, bad := range []string{"-1", "0.5", "false", `"250"`, "9007199254740992"} {
-		writeProjectConfig(t, root, `{"memory":{"injection_token_budget":`+bad+`},"mode":"plan"}`)
-		check()
+	for _, section := range []string{"memory", "context"} {
+		for _, bad := range []string{"-1", "0.5", "false", `"250"`, "9007199254740992"} {
+			writeProjectConfig(t, root, `{"`+section+`":{"injection_token_budget":`+bad+`},"mode":"plan"}`)
+			check()
+		}
 	}
 	writeProjectConfig(t, root, `{"memory":{"injection_token_budget":1500},"mode":"plan"}`)
-	for _, bad := range []string{"-1", "invalid"} {
-		t.Setenv(env, bad)
-		check()
+	for _, env := range []string{"AIDE_MEMORY_INJECTION_TOKEN_BUDGET", "AIDE_CONTEXT_INJECTION_TOKEN_BUDGET"} {
+		for _, bad := range []string{"-1", "invalid"} {
+			t.Setenv(env, bad)
+			check()
+		}
+		t.Setenv(env, "")
 	}
 }
 
 func TestDisclosureInvalidKeepsOtherSettings(t *testing.T) {
 	isolateHome(t)
 	root := t.TempDir()
-	t.Setenv("AIDE_DISCLOSURE_MODE", "")
-	t.Setenv("AIDE_CONTEXT_MODE", "")
+	clearContextEnv(t)
 	writeProjectConfig(t, root, `{"context":{"disclosure_mode":"brief"},"mode":"plan"}`)
 	cfg, err := Load(root)
 	if err != nil {

@@ -72,6 +72,7 @@ Examples:
   aide config get share.decisions.export
   aide config set share.decisions.export false
   aide config set context.disclosure_mode progressive
+  aide config set context.injection_token_budget 4000
   aide config set --global cleanup.observe_max_age 720h
   aide config set share.memories.export_filter.exclude scope:global session:*
   aide config set share.memories.export_filter.exclude scope:global,session:*
@@ -245,7 +246,10 @@ func printResolvedConfig(cfg *config.Config) {
 	fmt.Printf("  %-17s %v\n", "respect_gitignore", cfg.Code.RespectGitignoreEnabled())
 
 	fmt.Println("\ncontext")
-	fmt.Printf("  disclosure_mode %s\n", cfg.Context.DisclosureMode)
+	fmt.Printf("  disclosure_mode        %s\n", cfg.Context.DisclosureMode)
+	fmt.Printf("  injection_enabled      %v\n", cfg.Context.InjectionEnabled)
+	fmt.Printf("  injection_token_budget %d\n", cfg.Context.InjectionTokenBudget)
+	fmt.Printf("  include_codebase_map   %v\n", cfg.Context.IncludeCodebaseMap)
 
 	fmt.Println("\ndiagnostics")
 	fmt.Printf("  auto_arm        %v\n", cfg.Diagnostics.AutoArm)
@@ -258,7 +262,6 @@ func printResolvedConfig(cfg *config.Config) {
 	fmt.Println("\nmemory")
 	fmt.Printf("  scoring_enabled %v\n", cfg.Memory.ScoringEnabled)
 	fmt.Printf("  decay_enabled   %v\n", cfg.Memory.DecayEnabled)
-	fmt.Printf("  injection_token_budget %d\n", cfg.Memory.InjectionTokenBudget)
 
 	fmt.Println("\nreflect")
 	fmt.Printf("  enabled         %v\n", cfg.Reflect.Enabled)
@@ -318,12 +321,11 @@ func cmdConfigSet(dbPath string, args []string) error {
 	if len(positionals) == 0 {
 		return fmt.Errorf("usage: aide config set <key> <value...>")
 	}
-	key := positionals[0]
 	values := positionals[1:]
 
-	fi, ok := config.Lookup(key)
+	fi, ok := config.Lookup(positionals[0])
 	if !ok {
-		return unknownKeyError(key)
+		return unknownKeyError(positionals[0])
 	}
 
 	typed, err := coerce(fi, values)
@@ -335,17 +337,12 @@ func cmdConfigSet(dbPath string, args []string) error {
 	if err != nil {
 		return err
 	}
-	m, err := readConfigMap(path)
-	if err != nil {
-		return err
-	}
-	setNested(m, strings.Split(key, "."), typed)
-	if err := writeConfigMap(path, m); err != nil {
+	if err := editConfigFile(path, fi.Key, typed); err != nil {
 		return err
 	}
 
-	fmt.Printf("set %s = %s\n", key, formatValue(typed))
-	if name, overrides := envOverride(key); overrides {
+	fmt.Printf("set %s = %s\n", fi.Key, formatValue(typed))
+	if name, overrides := envOverride(fi.Key); overrides {
 		fmt.Printf("  (note: overridden by env %s=%q)\n", name, os.Getenv(name))
 	}
 	return nil
@@ -421,7 +418,8 @@ func cmdConfigUnset(dbPath string, args []string) error {
 	if key == "" {
 		return fmt.Errorf("usage: aide config unset <key>")
 	}
-	if _, ok := config.Lookup(key); !ok {
+	fi, ok := config.Lookup(key)
+	if !ok {
 		return unknownKeyError(key)
 	}
 
@@ -429,23 +427,37 @@ func cmdConfigUnset(dbPath string, args []string) error {
 	if err != nil {
 		return err
 	}
-	m, err := readConfigMap(path)
-	if err != nil {
-		return err
-	}
-	deleteNested(m, strings.Split(key, "."))
-	if err := writeConfigMap(path, m); err != nil {
+	if err := editConfigFile(path, fi.Key, nil); err != nil {
 		return err
 	}
 
-	fmt.Printf("unset %s\n", key)
-	if name, overrides := envOverride(key); overrides {
+	fmt.Printf("unset %s\n", fi.Key)
+	if name, overrides := envOverride(fi.Key); overrides {
 		fmt.Printf("  (note: still overridden by env %s=%q)\n", name, os.Getenv(name))
 	}
 	return nil
 }
 
 // --- JSON file manipulation ---
+
+// editConfigFile writes a canonical key, or unsets it for a nil value.
+// Remove its old spelling in the same file so an unset cannot revive it.
+func editConfigFile(path, key string, value any) error {
+	m, err := readConfigMap(path)
+	if err != nil {
+		return err
+	}
+	if key == config.InjectionTokenBudgetKey {
+		deleteNested(m, strings.Split(config.LegacyInjectionTokenBudgetKey, "."))
+	}
+	parts := strings.Split(key, ".")
+	if value == nil {
+		deleteNested(m, parts)
+	} else {
+		setNested(m, parts, value)
+	}
+	return writeConfigMap(path, m)
+}
 
 // readConfigMap reads aide.json into a generic map. A missing file yields an
 // empty map so the first `set` can create it; a present-but-unparseable file is
@@ -513,7 +525,7 @@ func deleteNested(m *orderedMap, parts []string) {
 	}
 	child, ok := m.get(parts[0])
 	cm, isMap := child.(*orderedMap)
-	if !ok || !isMap {
+	if !ok || !isMap || cm.len() == 0 {
 		return
 	}
 	deleteNested(cm, parts[1:])
@@ -645,7 +657,7 @@ func collectLeafKeys(m map[string]any, prefix string, out map[string]bool) {
 			collectLeafKeys(child, key, out)
 			continue
 		}
-		out[key] = true
+		out[config.CanonicalKey(key)] = true
 	}
 }
 
@@ -669,19 +681,13 @@ func keySource(key string, fileKeys, globalKeys map[string]bool) string {
 	return "default"
 }
 
-// envOverride reverse-maps a dotted key to its AIDE_* env-var name and reports
-// whether that variable is currently set. The forward mapping is the same one
-// the loader uses (envToKey), so the reverse is the dotted key upper-cased with
-// dots turned into underscores and the AIDE_ prefix prepended.
+// envOverride follows the loader's alias precedence for context settings.
 func envOverride(key string) (string, bool) {
-	if key == config.DisclosureModeKey {
-		name, _ := config.DisclosureModeEnv()
+	if strings.HasPrefix(key, "context.") {
+		name, _ := config.ContextEnv(key)
 		return name, name != ""
 	}
 	name := config.EnvPrefix + strings.ToUpper(strings.ReplaceAll(key, ".", "_"))
-	if key == config.InjectionTokenBudgetKey && strings.TrimSpace(os.Getenv(name)) == "" {
-		return "", false
-	}
 	if _, ok := os.LookupEnv(name); ok {
 		return name, true
 	}

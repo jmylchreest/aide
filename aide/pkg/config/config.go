@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -357,36 +358,86 @@ func (c ShareConfig) MemoryImportFilter() ShareFilter {
 
 // ContextConfig selects how the harness receives project knowledge.
 type ContextConfig struct {
-	DisclosureMode string `koanf:"disclosure_mode"`
+	DisclosureMode     string `koanf:"disclosure_mode"`
+	InjectionEnabled   bool   `koanf:"injection_enabled"`
+	IncludeCodebaseMap bool   `koanf:"include_codebase_map"`
+	// Zero disables AIDE's budget for memory selection and final rendering.
+	// Harness limits still apply.
+	InjectionTokenBudget int `koanf:"injection_token_budget"`
 }
 
 const (
-	DisclosureModeKey     = "context.disclosure_mode"
-	DisclosureComplete    = "complete"
-	DisclosureProgressive = "progressive"
+	DisclosureModeKey             = "context.disclosure_mode"
+	DisclosureComplete            = "complete"
+	DisclosureProgressive         = "progressive"
+	InjectionEnabledKey           = "context.injection_enabled"
+	IncludeCodebaseMapKey         = "context.include_codebase_map"
+	InjectionTokenBudgetKey       = "context.injection_token_budget"
+	LegacyInjectionTokenBudgetKey = "memory.injection_token_budget"
+	DefaultInjectionTokenBudget   = 8000
+	// The hook receives this count as a JavaScript number.
+	budgetBits = min(53, strconv.IntSize-1)
 )
 
-// DisclosureModeEnv also supplies the source shown by config show --all.
-// Resolve aliases explicitly so their precedence never depends on env order.
-func DisclosureModeEnv() (name, mode string) {
-	if value := strings.TrimSpace(os.Getenv("AIDE_DISCLOSURE_MODE")); value != "" {
-		return "AIDE_DISCLOSURE_MODE", value
+// CanonicalKey keeps legacy input and source reporting on the same schema.
+func CanonicalKey(key string) string {
+	if key == LegacyInjectionTokenBudgetKey {
+		return InjectionTokenBudgetKey
 	}
-	switch os.Getenv("AIDE_CONTEXT_MODE") {
-	case "brief":
-		return "AIDE_CONTEXT_MODE", DisclosureProgressive
-	case "full":
-		return "AIDE_CONTEXT_MODE", DisclosureComplete
+	return key
+}
+
+// Prefer the canonical variable regardless of the order in os.Environ.
+var contextEnvNames = map[string][]string{
+	DisclosureModeKey:       {"AIDE_CONTEXT_DISCLOSURE_MODE", "AIDE_DISCLOSURE_MODE", "AIDE_CONTEXT_MODE"},
+	InjectionEnabledKey:     {"AIDE_CONTEXT_INJECTION_ENABLED", "AIDE_MEMORY_INJECT"},
+	IncludeCodebaseMapKey:   {"AIDE_CONTEXT_INCLUDE_CODEBASE_MAP", "AIDE_SURVEY_INJECT"},
+	InjectionTokenBudgetKey: {"AIDE_CONTEXT_INJECTION_TOKEN_BUDGET", "AIDE_MEMORY_INJECTION_TOKEN_BUDGET"},
+}
+
+// ContextEnv returns the selected override and its source for config show.
+func ContextEnv(key string) (name, value string) {
+	for _, name := range contextEnvNames[CanonicalKey(key)] {
+		value := strings.TrimSpace(os.Getenv(name))
+		if value == "" {
+			continue
+		}
+		if name == "AIDE_CONTEXT_MODE" {
+			switch value {
+			case "brief":
+				return name, DisclosureProgressive
+			case "full":
+				return name, DisclosureComplete
+			default:
+				continue
+			}
+		}
+		return name, value
 	}
 	return "", ""
 }
 
-const (
-	InjectionTokenBudgetKey     = "memory.injection_token_budget"
-	DefaultInjectionTokenBudget = 8000
-	// The hook receives this count as a JavaScript number.
-	budgetBits = min(53, strconv.IntSize-1)
-)
+func contextEnvOverride(key, name string) (string, any) {
+	selected, value := ContextEnv(key)
+	if selected != name {
+		return "", nil
+	}
+	switch key {
+	case InjectionTokenBudgetKey:
+		if budget, err := ParseInjectionTokenBudget(value); err == nil {
+			return key, budget
+		}
+	case InjectionEnabledKey, IncludeCodebaseMapKey:
+		switch strings.ToLower(value) {
+		case "1", "true", "yes", "on":
+			return key, true
+		case "0", "false", "no", "off":
+			return key, false
+		}
+	}
+	// Preserve invalid values for the same validation used by file settings.
+	return key, value
+}
 
 // ParseInjectionTokenBudget accepts decimal CLI and environment values.
 func ParseInjectionTokenBudget(value string) (int, error) {
@@ -417,9 +468,6 @@ type MemoryConfig struct {
 	// the legacy AIDE_MEMORY_DECAY_DISABLED=1, inverted) leaves scoring
 	// running but pins the recency factor at 1.0 regardless of age.
 	DecayEnabled bool `koanf:"decay_enabled"`
-	// InjectionTokenBudget guides memory selection and the harness's final
-	// context rendering. Zero disables AIDE's budget. Host limits still apply.
-	InjectionTokenBudget int `koanf:"injection_token_budget"`
 }
 
 // IndexWorkerCount resolves Config.IndexWorkers into a positive worker
@@ -472,6 +520,7 @@ func (c CodeConfig) WatchDelayDuration(fallback time.Duration) time.Duration {
 // rewritten as <section>.<rest_with_underscores_kept>.
 var envSections = map[string]struct{}{
 	"code":        {},
+	"context":     {},
 	"diagnostics": {},
 	"pprof":       {}, // Recognize retired keys for the migration notice.
 	"grammar":     {},
@@ -485,9 +534,7 @@ var envSections = map[string]struct{}{
 // envBareKey maps AIDE_<NAME> to a non-default koanf key.
 // Used for ergonomic shortcuts: AIDE_REFLECT=1 means reflect.enabled=true.
 var envBareKey = map[string]string{
-	"reflect":         "reflect.enabled",
-	"disclosure_mode": DisclosureModeKey,
-	"context_mode":    DisclosureModeKey,
+	"reflect": "reflect.enabled",
 }
 
 // defaults are loaded as the lowest-precedence koanf source so that
@@ -497,11 +544,13 @@ var envBareKey = map[string]string{
 // disable features users expect on by default.
 var defaults = map[string]any{
 	DisclosureModeKey:             DisclosureComplete,
+	InjectionEnabledKey:           true,
+	IncludeCodebaseMapKey:         true,
+	InjectionTokenBudgetKey:       DefaultInjectionTokenBudget,
 	"code.store_enabled":          true,
 	"code.watch":                  true,
 	"memory.scoring_enabled":      true,
 	"memory.decay_enabled":        true,
-	InjectionTokenBudgetKey:       DefaultInjectionTokenBudget,
 	"cleanup.enabled":             true,
 	"maintenance.compact_on_exit": true,
 }
@@ -541,6 +590,11 @@ func truthy(v string) bool {
 func envToKey(name string) string {
 	if !strings.HasPrefix(name, EnvPrefix) {
 		return ""
+	}
+	for key, names := range contextEnvNames {
+		if slices.Contains(names, name) {
+			return key
+		}
 	}
 	tail := strings.ToLower(strings.TrimPrefix(name, EnvPrefix))
 	if mapped, ok := envBareKey[tail]; ok {
@@ -592,13 +646,24 @@ func GlobalFilePath() string {
 // loadJSONFile merges a JSON config file into k. A missing file is tolerated
 // (config files are optional at every layer); only real parse errors surface.
 func loadJSONFile(k *koanf.Koanf, path string) error {
-	if err := k.Load(file.Provider(path), json.Parser()); err != nil {
+	layer := koanf.New(".")
+	if err := layer.Load(file.Provider(path), json.Parser()); err != nil {
 		// Missing file is fine; only surface real parse errors.
 		if !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("loading %s: %w", path, err)
 		}
+		return nil
 	}
-	return nil
+	// A project using the old spelling still overrides a global context budget.
+	if layer.Exists(LegacyInjectionTokenBudgetKey) {
+		if !layer.Exists(InjectionTokenBudgetKey) {
+			if err := layer.Set(InjectionTokenBudgetKey, layer.Get(LegacyInjectionTokenBudgetKey)); err != nil {
+				return err
+			}
+		}
+		layer.Delete(LegacyInjectionTokenBudgetKey)
+	}
+	return k.Merge(layer)
 }
 
 // Defaults returns an isolated tree for the default column of config show.
@@ -647,21 +712,8 @@ func buildKoanf(projectRoot string) (*koanf.Koanf, error) {
 				return key, !truthy(value)
 			}
 			key := envToKey(name)
-			if key == InjectionTokenBudgetKey {
-				if strings.TrimSpace(value) == "" {
-					return "", nil
-				}
-				if budget, err := ParseInjectionTokenBudget(value); err == nil {
-					return key, budget
-				}
-				// Leave malformed values as strings for validation below.
-				return key, value
-			}
-			if key == DisclosureModeKey {
-				if selected, mode := DisclosureModeEnv(); selected == name {
-					return key, mode
-				}
-				return "", nil
+			if _, ok := contextEnvNames[key]; ok {
+				return contextEnvOverride(key, name)
 			}
 			if key == "" {
 				return "", nil
@@ -674,6 +726,14 @@ func buildKoanf(projectRoot string) (*koanf.Koanf, error) {
 
 	// A bad disclosure preference should never suppress guidance or discard
 	// unrelated project settings.
+	for _, key := range []string{InjectionEnabledKey, IncludeCodebaseMapKey} {
+		if _, ok := k.Get(key).(bool); !ok {
+			fmt.Fprintf(os.Stderr, "AIDE: %s must be a boolean. Using true.\n", key)
+			if err := k.Set(key, true); err != nil {
+				return nil, err
+			}
+		}
+	}
 	switch k.Get(DisclosureModeKey) {
 	case DisclosureComplete, DisclosureProgressive:
 	default:
@@ -828,6 +888,7 @@ func walkSchema(t reflect.Type, prefix string, out *[]FieldInfo) {
 // known settable leaf. Callers use this to validate user-supplied keys and pick
 // the right coercion.
 func Lookup(key string) (FieldInfo, bool) {
+	key = CanonicalKey(key)
 	for _, fi := range Schema() {
 		if fi.Key == key {
 			return fi, true

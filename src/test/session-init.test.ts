@@ -98,12 +98,115 @@ describe("loadConfig", () => {
   beforeEach(() => {
     projectDir = mkdtempSync(join(tmpdir(), "aide-session-config-"));
     tempHome = mkdtempSync(join(tmpdir(), "aide-home-config-"));
+    for (const key of [
+      "AIDE_CONTEXT_INJECTION_ENABLED",
+      "AIDE_MEMORY_INJECT",
+      "AIDE_CONTEXT_INCLUDE_CODEBASE_MAP",
+      "AIDE_SURVEY_INJECT",
+      "AIDE_CONTEXT_DISCLOSURE_MODE",
+      "AIDE_DISCLOSURE_MODE",
+      "AIDE_CONTEXT_MODE",
+      "AIDE_CONTEXT_INJECTION_TOKEN_BUDGET",
+      "AIDE_MEMORY_INJECTION_TOKEN_BUDGET",
+    ])
+      vi.stubEnv(key, undefined);
     resetModules();
   });
 
   afterEach(() => {
+    vi.mocked(execFileSync).mockReset();
+    vi.unstubAllEnvs();
     rmSync(projectDir, { recursive: true, force: true });
     rmSync(tempHome, { recursive: true, force: true });
+  });
+
+  it("resolves the budget per layer without losing global context settings", async () => {
+    const { loadConfig, progressiveConfigured } =
+      await import("../core/session-init.js");
+    const { configuredContextBudget } =
+      await import("../core/context-budget.js");
+    const save = (root: string, value: object) => {
+      const dir = join(root, ".aide", "config");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "aide.json"), JSON.stringify(value));
+    };
+    save(tempHome, {
+      context: { disclosure_mode: "progressive", injection_token_budget: 6000 },
+    });
+    save(projectDir, { memory: { injection_token_budget: 4100 } });
+    expect(configuredContextBudget()).toBe(6000);
+    expect(configuredContextBudget(projectDir)).toBe(4100);
+    save(projectDir, {
+      context: { injection_token_budget: 0 },
+      memory: { injection_token_budget: 4100 },
+    });
+    expect(loadConfig(projectDir).context).toEqual({
+      disclosure_mode: "progressive",
+      injection_token_budget: 0,
+    });
+    expect(progressiveConfigured(projectDir)).toBe(true);
+    expect(configuredContextBudget(projectDir)).toBe(0);
+    vi.stubEnv("AIDE_MEMORY_INJECTION_TOKEN_BUDGET", "3300");
+    vi.stubEnv("AIDE_CONTEXT_INJECTION_TOKEN_BUDGET", " ");
+    expect(configuredContextBudget(projectDir)).toBe(3300);
+    vi.stubEnv("AIDE_CONTEXT_INJECTION_TOKEN_BUDGET", "2500");
+    expect(configuredContextBudget(projectDir)).toBe(2500);
+    vi.stubEnv("AIDE_CONTEXT_INJECTION_TOKEN_BUDGET", "-1");
+    expect(configuredContextBudget(projectDir)).toBe(8000);
+  });
+
+  it("gates session and child lookups together and can omit only the map", async () => {
+    const { progressiveConfigured, readSessionContext, runSessionInit } =
+      await import("../core/session-init.js");
+    const { fetchSubagentMemories } =
+      await import("../core/subagent-context.js");
+    const dir = join(projectDir, ".aide", "config");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "aide.json"),
+      JSON.stringify({
+        context: { injection_enabled: false, include_codebase_map: false },
+      }),
+    );
+    vi.mocked(execFileSync).mockClear();
+    const query = () => readSessionContext("aide", projectDir, "project", 0);
+    expect(
+      runSessionInit("aide", projectDir, "project", 2).static.decisions,
+    ).toEqual([]);
+    fetchSubagentMemories("aide", projectDir, "project");
+    expect(query()?.static.decisions).toEqual([]);
+    expect(execFileSync).not.toHaveBeenCalled();
+    vi.stubEnv("AIDE_MEMORY_INJECT", "yes");
+    vi.stubEnv("AIDE_DISCLOSURE_MODE", "complete");
+    vi.stubEnv("AIDE_CONTEXT_DISCLOSURE_MODE", "progressive");
+    expect(progressiveConfigured(projectDir)).toBe(true);
+    vi.stubEnv("AIDE_CONTEXT_INJECTION_ENABLED", " off ");
+    expect(progressiveConfigured(projectDir)).toBe(false);
+    vi.stubEnv("AIDE_MEMORY_INJECT", "0");
+    vi.stubEnv("AIDE_CONTEXT_INJECTION_ENABLED", "1");
+    const map = [{ name: "runtime", hub: "src/runtime.ts", size: 9 }];
+    vi.mocked(execFileSync).mockReturnValue(
+      JSON.stringify({
+        brief: true,
+        global_memories: [],
+        project_memories: [],
+        recent_sessions: [],
+        decisions: [{ topic: "paths", value: "Use portable paths." }],
+        codebase_map: map,
+        codebase_map_note: "snapshot",
+      }),
+    );
+    const result = query();
+    expect(result?.static.decisions[0]).toContain("Use portable paths.");
+    expect(result?.codebaseMap).toBeUndefined();
+    expect(result?.codebaseMapNote).toBeUndefined();
+    vi.stubEnv("AIDE_SURVEY_INJECT", "yes");
+    expect(query()?.codebaseMap).toEqual(map);
+    vi.stubEnv("AIDE_CONTEXT_INCLUDE_CODEBASE_MAP", "false");
+    expect(query()?.codebaseMap).toBeUndefined();
+    vi.stubEnv("AIDE_SURVEY_INJECT", "0");
+    vi.stubEnv("AIDE_CONTEXT_INCLUDE_CODEBASE_MAP", "true");
+    expect(query()?.codebaseMapNote).toBe("snapshot");
   });
 
   it("returns default config when missing", async () => {

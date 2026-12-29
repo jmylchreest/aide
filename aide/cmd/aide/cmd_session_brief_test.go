@@ -12,6 +12,7 @@ import (
 	"github.com/jmylchreest/aide/aide/pkg/config"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 	"github.com/jmylchreest/aide/aide/pkg/store"
+	"github.com/jmylchreest/aide/aide/pkg/survey"
 )
 
 func TestBriefProjection(t *testing.T) {
@@ -61,6 +62,8 @@ func TestBriefSessionCLI(t *testing.T) {
 	isolateHome(t)
 	t.Setenv("AIDE_DISCLOSURE_MODE", "")
 	t.Setenv("AIDE_CONTEXT_MODE", "")
+	t.Setenv("AIDE_CONTEXT_DISCLOSURE_MODE", "")
+	t.Setenv("AIDE_CONTEXT_INJECTION_TOKEN_BUDGET", "")
 	t.Setenv("AIDE_MEMORY_INJECTION_TOKEN_BUDGET", "0")
 	prior := config.Get()
 	t.Cleanup(func() { config.Set(prior) })
@@ -109,6 +112,58 @@ func TestBriefSessionCLI(t *testing.T) {
 	t.Setenv("AIDE_DISCLOSURE_MODE", "complete")
 	check(false, "context")
 	check(true, "context", "--brief")
+	t.Setenv("AIDE_CONTEXT_DISCLOSURE_MODE", "progressive")
+	check(true, "context")
+	check(false, "context", "--full")
+}
+
+func TestSessionCodebaseMapSetting(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	isolateHome(t)
+	prior := config.Get()
+	t.Cleanup(func() { config.Set(prior) })
+	t.Setenv("AIDE_CONTEXT_INCLUDE_CODEBASE_MAP", "")
+	t.Setenv("AIDE_SURVEY_INJECT", "")
+	db := computeDBPath(root)
+	if err := os.MkdirAll(filepath.Dir(db), 0700); err != nil {
+		t.Fatal(err)
+	}
+	backend, err := NewBackend(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	ss, err := backend.openSurveyStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = ss.AddEntry(&survey.Entry{
+		Analyzer: survey.AnalyzerModules, Kind: "module", Name: "runtime",
+		Metadata: map[string]string{"size": "7", "hub": "runtime.go"},
+	})
+	closeErr := ss.Close()
+	if err != nil || closeErr != nil {
+		t.Fatalf("seed survey: %v, close: %v", err, closeErr)
+	}
+	check := func(want int) {
+		t.Helper()
+		mustLoad(t, root)
+		var result SessionInitResult
+		sessionFetchContext(backend, "project", 0, false, &result)
+		if len(result.CodebaseMap) != want {
+			t.Fatalf("expected %d modules, got %+v", want, result.CodebaseMap)
+		}
+	}
+	check(1)
+	if err := cmdConfigSet(db, []string{"context.include_codebase_map", "false"}); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+	t.Setenv("AIDE_SURVEY_INJECT", "1")
+	check(1)
+	t.Setenv("AIDE_CONTEXT_INCLUDE_CODEBASE_MAP", "no")
+	check(0)
 }
 
 func TestBriefDecisionRevision(t *testing.T) {
@@ -172,7 +227,10 @@ func TestSessionDecisionsOnly(t *testing.T) {
 	isolateHome(t)
 	t.Setenv("AIDE_MEMORY_INJECT", "1")
 	t.Setenv("AIDE_DISCLOSURE_MODE", "progressive")
-	t.Setenv("AIDE_MEMORY_INJECTION_TOKEN_BUDGET", "4200")
+	t.Setenv("AIDE_CONTEXT_INJECTION_ENABLED", "")
+	t.Setenv("AIDE_CONTEXT_DISCLOSURE_MODE", "")
+	t.Setenv("AIDE_MEMORY_INJECTION_TOKEN_BUDGET", "7000")
+	t.Setenv("AIDE_CONTEXT_INJECTION_TOKEN_BUDGET", "4200")
 	prior := config.Get()
 	t.Cleanup(func() { config.Set(prior) })
 	write := func(path, content string) {
@@ -251,6 +309,11 @@ func TestSessionDecisionsOnly(t *testing.T) {
 	regular := read("--refresh-decisions", "--if-loom-unchanged=stale")
 	if regular.DecisionsOnly || len(regular.PersonalContext) != 1 || len(regular.ProjectMemories) != 1 || !reflect.DeepEqual(narrow.Decisions, regular.Decisions) {
 		t.Fatalf("changed Loom inputs should return the full brief: %+v", regular)
+	}
+	t.Setenv("AIDE_CONTEXT_INJECTION_ENABLED", "0")
+	mustLoad(t, child)
+	if got := read("--decisions-only"); decisionByTopic(got.Decisions, "style") != nil || decisionByTopic(got.Decisions, "parent-only") == nil {
+		t.Fatalf("explicit query with Loom disabled should retain project decisions only: %+v", got.Decisions)
 	}
 }
 

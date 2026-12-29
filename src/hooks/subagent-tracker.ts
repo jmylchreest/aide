@@ -19,13 +19,10 @@ import {
   prepareSubagentContext,
   type SubagentMemories,
 } from "../core/subagent-context.js";
-import { execFileSync } from "child_process";
-import { basename } from "path";
 import { Logger } from "../lib/logger.js";
 import {
   readStdin,
   setMemoryState,
-  isFalsy,
   emitHookResult,
   installHookSafetyNet,
   findAideBinary,
@@ -82,37 +79,6 @@ interface HookOutput {
 }
 
 /**
- * Get project name from git remote or directory name
- */
-function getProjectName(cwd: string): string {
-  try {
-    // Try git remote first
-    const remoteUrl = execFileSync(
-      "git",
-      ["config", "--get", "remote.origin.url"],
-      {
-        cwd,
-        stdio: ["pipe", "pipe", "pipe"],
-        timeout: 2000,
-      },
-    )
-      .toString()
-      .trim();
-
-    // Extract repo name from URL
-    const match = remoteUrl.match(/[/:]([^/]+?)(?:\.git)?$/);
-    if (match) return match[1];
-  } catch (err) {
-    log?.debug(
-      `getProjectName: git remote failed (not a git repo or no remote): ${err}`,
-    );
-  }
-
-  // Fallback to directory name
-  return basename(cwd) || "unknown";
-}
-
-/**
  * Fetch essential memories for subagent context injection
  *
  * Subagents get:
@@ -134,16 +100,12 @@ function fetchSubagentMemories(
     overridingDecisions: [],
   };
 
-  if (isFalsy(process.env.AIDE_MEMORY_INJECT)) {
-    return empty;
-  }
-
   const binary = findAideBinary(cwd, sessionId);
   if (!binary) {
     return empty;
   }
 
-  return fetchSharedSubagentMemories(binary, cwd, getProjectName(cwd), {
+  return fetchSharedSubagentMemories(binary, cwd, undefined, {
     timeoutMs: 3000,
     onError: (section, err) => {
       log?.debug(

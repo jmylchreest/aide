@@ -254,10 +254,13 @@ func TestConfigShowAllHumanAndJSON(t *testing.T) {
 			t.Fatalf("show --all: %v", err)
 		}
 	})
-	for _, want := range []string{"share.decisions.export", "cleanup.observe_max_age", "index_workers", "mode"} {
+	for _, want := range []string{"share.decisions.export", "cleanup.observe_max_age", "index_workers", "mode", "context.injection_token_budget"} {
 		if !strings.Contains(human, want) {
 			t.Errorf("show --all output missing key %q\n%s", want, human)
 		}
+	}
+	if strings.Contains(human, "memory.injection_token_budget") {
+		t.Error("show --all should list the context budget only once under its canonical name")
 	}
 	if !strings.Contains(human, "file") {
 		t.Error("show --all should mark the set key's source as file")
@@ -468,18 +471,23 @@ func TestConfigInjectionTokenBudget(t *testing.T) {
 	db, root := newConfigProject(t)
 	prior := config.Get()
 	t.Cleanup(func() { config.Set(prior) })
-	const key = "memory.injection_token_budget"
-	const env = "AIDE_MEMORY_INJECTION_TOKEN_BUDGET"
+	const key = "context.injection_token_budget"
+	const legacy = "memory.injection_token_budget"
+	const env = "AIDE_CONTEXT_INJECTION_TOKEN_BUDGET"
+	const legacyEnv = "AIDE_MEMORY_INJECTION_TOKEN_BUDGET"
 	t.Setenv(env, "")
+	t.Setenv(legacyEnv, "")
 	check := func(want, source string) {
 		t.Helper()
-		out := captureStdout(t, func() {
-			if err := cmdConfigGet(db, []string{key}); err != nil {
-				t.Fatal(err)
+		for _, name := range []string{key, legacy} {
+			out := captureStdout(t, func() {
+				if err := cmdConfigGet(db, []string{name}); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if strings.TrimSpace(out) != want {
+				t.Fatalf("get %s under %s = %q, want %s", name, source, out, want)
 			}
-		})
-		if strings.TrimSpace(out) != want {
-			t.Fatalf("get under %s = %q, want %s", source, out, want)
 		}
 		views, err := buildConfigKeyViews(root, mustLoad(t, root))
 		if err != nil {
@@ -493,28 +501,107 @@ func TestConfigInjectionTokenBudget(t *testing.T) {
 				return
 			}
 		}
-		t.Fatal("missing memory budget key")
+		t.Fatal("missing context budget key")
 	}
 	check("8000", "default")
 	if err := cmdConfigSet(db, []string{"--global", key, "3200"}); err != nil {
 		t.Fatal(err)
 	}
 	check("3200", "global")
-	if err := cmdConfigSet(db, []string{key, "0"}); err != nil {
+	// A project written by an older version still wins over a global setting.
+	path := config.FilePath(root)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{"-1", "0.5", "none", "9007199254740992"} {
-		if err := cmdConfigSet(db, []string{key, bad}); err == nil {
-			t.Fatalf("accepted budget %q", bad)
+	if err := os.WriteFile(path, []byte(`{"memory":{"injection_token_budget":4200,"decay_enabled":false}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check("4200", "file")
+	if err := cmdConfigSet(db, []string{legacy, "0"}); err != nil {
+		t.Fatal(err)
+	}
+	raw := readRawConfig(t, root)
+	if dig(t, raw, "context", "injection_token_budget") != float64(0) ||
+		dig(t, raw, "memory", "decay_enabled") != false || len(raw["memory"].(map[string]any)) != 1 {
+		t.Fatalf("expected just the budget to move to context, got %v", raw)
+	}
+	for _, name := range []string{key, legacy} {
+		for _, bad := range []string{"-1", "0.5", "none", "9007199254740992"} {
+			if err := cmdConfigSet(db, []string{name, bad}); err == nil {
+				t.Fatalf("%s accepted budget %q", name, bad)
+			}
 		}
 	}
 	check("0", "file")
+	if err := cmdConfigUnset(db, []string{legacy}); err != nil {
+		t.Fatal(err)
+	}
+	check("3200", "global")
+	// Unsetting both spellings must not re-expose a stale same-file alias.
+	if err := os.WriteFile(path, []byte(`{"context":{"injection_token_budget":1000},"memory":{"injection_token_budget":2000}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check("1000", "file")
+	if err := cmdConfigUnset(db, []string{key}); err != nil {
+		t.Fatal(err)
+	}
+	check("3200", "global")
+	if err := os.WriteFile(path, []byte(`{"memory":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdConfigSet(db, []string{key, "4300"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := readRawConfig(t, root)["memory"]; !ok {
+		t.Error("setting the context budget removed an unrelated empty memory section")
+	}
+	check("4300", "file")
+	t.Setenv(legacyEnv, "3800")
+	check("3800", "env ("+legacyEnv+")")
 	t.Setenv(env, "6000")
 	check("6000", "env ("+env+")")
 }
 
+func TestConfigContextSwitches(t *testing.T) {
+	db, root := newConfigProject(t)
+	prior := config.Get()
+	t.Cleanup(func() { config.Set(prior) })
+	for _, tc := range []struct{ key, env, alias string }{
+		{"context.injection_enabled", "AIDE_CONTEXT_INJECTION_ENABLED", "AIDE_MEMORY_INJECT"},
+		{"context.include_codebase_map", "AIDE_CONTEXT_INCLUDE_CODEBASE_MAP", "AIDE_SURVEY_INJECT"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			t.Setenv(tc.env, "")
+			t.Setenv(tc.alias, "on")
+			out := captureStdout(t, func() {
+				if err := cmdConfigSet(db, []string{tc.key, "false"}); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if !strings.Contains(out, "overridden by env "+tc.alias) {
+				t.Fatalf("missing legacy override note in %q", out)
+			}
+			t.Setenv(tc.env, "off")
+			views, err := buildConfigKeyViews(root, mustLoad(t, root))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, v := range views {
+				if v.Key == tc.key {
+					if v.Default != true || v.Value != false || v.Source != "env ("+tc.env+")" {
+						t.Fatalf("unexpected context switch: %+v", v)
+					}
+					return
+				}
+			}
+			t.Fatal("missing context switch")
+		})
+	}
+}
+
 func TestConfigDisclosure(t *testing.T) {
 	db, root := newConfigProject(t)
+	t.Setenv("AIDE_CONTEXT_DISCLOSURE_MODE", "")
 	t.Setenv("AIDE_DISCLOSURE_MODE", "")
 	t.Setenv("AIDE_CONTEXT_MODE", "")
 	prior := config.Get()
@@ -548,6 +635,8 @@ func TestConfigDisclosure(t *testing.T) {
 	check("env (AIDE_CONTEXT_MODE)")
 	t.Setenv("AIDE_DISCLOSURE_MODE", "progressive")
 	check("env (AIDE_DISCLOSURE_MODE)")
+	t.Setenv("AIDE_CONTEXT_DISCLOSURE_MODE", "progressive")
+	check("env (AIDE_CONTEXT_DISCLOSURE_MODE)")
 }
 
 // TestConfigShowAllSourceLayers exercises the four source labels in their

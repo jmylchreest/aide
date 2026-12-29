@@ -16,6 +16,7 @@ let root: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "aide-context-budget-"));
   vi.stubEnv("AIDE_MEMORY_INJECTION_TOKEN_BUDGET", undefined);
+  vi.stubEnv("AIDE_CONTEXT_INJECTION_TOKEN_BUDGET", undefined);
   vi.stubEnv("CODEX_HOME", join(root, "codex-home"));
   mkdirSync(join(root, ".aide/state"), { recursive: true });
   mkdirSync(join(root, ".aide/config"));

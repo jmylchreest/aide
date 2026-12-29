@@ -175,7 +175,7 @@ Options:
 
 Environment:
   AIDE_SHARE_AUTO_IMPORT=1   Enable auto-import of shared data on session init
-  AIDE_DISCLOSURE_MODE       Override context.disclosure_mode (complete or progressive)
+  AIDE_CONTEXT_DISCLOSURE_MODE  Override context.disclosure_mode (complete or progressive)
 
 Examples:
   aide session init --project=myapp
@@ -501,10 +501,9 @@ type sessionLoom struct {
 
 func readSessionLoom() sessionLoom {
 	var snapshot sessionLoom
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("AIDE_MEMORY_INJECT"))) {
-	case "0", "false", "off", "no":
-		snapshot.Disabled = true
-	default:
+	// Direct session queries remain available when automatic injection is off.
+	snapshot.Disabled = !config.Get().Context.InjectionEnabled
+	if !snapshot.Disabled {
 		snapshot.Read, snapshot.Teams = loom.Read()
 	}
 	// An empty collection hash means Loom is disabled. Clients can then skip
@@ -521,7 +520,7 @@ func readSessionLoom() sessionLoom {
 		Budget      int
 		Scoring     memory.ScoringConfig
 	}{snapshot.Read.Hash, snapshot.Read.Diagnostics, snapshot.Teams,
-		config.Get().Memory.InjectionTokenBudget, memoryScoringConfig()})
+		config.Get().Context.InjectionTokenBudget, memoryScoringConfig()})
 	return snapshot
 }
 
@@ -592,7 +591,7 @@ func fetchSessionContext(backend *Backend, project string, sessionLimit int, ref
 	// because user preferences carry the top category weight. budgetState
 	// carries the running remaining-tokens and whether anything has been kept
 	// yet (the single top-scored memory is always kept — see takeWithinBudget).
-	bs := &budgetState{budget: config.Get().Memory.InjectionTokenBudget}
+	bs := &budgetState{budget: config.Get().Context.InjectionTokenBudget}
 	bs.remaining = bs.budget
 
 	// Retrieve eligible records in pages so the daemon response and ranking pool
@@ -702,7 +701,9 @@ func fetchSessionContext(backend *Backend, project string, sessionLimit int, ref
 	}
 	result.RecentSessions = history
 
-	sessionFetchCodebaseMap(backend, result)
+	if config.Get().Context.IncludeCodebaseMap {
+		sessionFetchCodebaseMap(backend, result)
+	}
 	sessionFetchEstate(backend, result)
 }
 
@@ -1276,7 +1277,7 @@ func (c recentSessionCollector) latest(limit int) []*SessionGroup {
 // All snapshot paths, including narrow prompt refreshes, need the resolved
 // budget. A zero value explicitly disables AIDE's cap and must survive JSON.
 func sessionInitDefaults(result *SessionInitResult) {
-	result.InjectionTokenBudget = config.Get().Memory.InjectionTokenBudget
+	result.InjectionTokenBudget = config.Get().Context.InjectionTokenBudget
 	if result.GlobalMemories == nil {
 		result.GlobalMemories = []SessionMemory{}
 	}

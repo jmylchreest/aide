@@ -103,7 +103,6 @@ import {
   emitHookResult,
   findAideBinary,
   installHookSafetyNet,
-  isFalsy,
   readStdin,
   reflectEnabled,
 } from "../lib/hook-utils.js";
@@ -579,8 +578,7 @@ function buildSubagentPrimingContext(
   binary: string,
   cwd: string,
 ): string | null {
-  if (isFalsy(process.env.AIDE_MEMORY_INJECT)) return null;
-  const memories = fetchSubagentMemories(binary, cwd, getProjectName(cwd), {
+  const memories = fetchSubagentMemories(binary, cwd, undefined, {
     timeoutMs: hookCommandTimeout(2500),
   });
   if (!hasSubagentMemories(memories)) {

@@ -23,7 +23,9 @@ Scores range from 0 to 1. Category reflects the type of memory. Provenance is ba
 
 `aide memory list --scored` shows the component breakdown and sorted order. Memory scoring and recency decay are enabled by default. Disabling decay makes every memory's recency factor 1. Disabling scoring preserves chronological order from the store. See [Disable recency decay](./memory-scoring.md#disable-recency-decay) for the user and project config settings and the one-command override.
 
-At session startup, AIDE renders decisions before memory. It considers scoped global memories first when allocating the memory token budget. The project-memory bucket combines native and admitted Loom memories. Each bucket is ranked separately. In the blended bucket, the effective score is the base score in points plus the scope bias and configured source modifier. Equal scores preserve the input order. The scored CLI list is useful for inspecting values across a store. Session eligibility and budget determine which memories are actually included.
+At session startup, AIDE renders decisions before memories. The CLI considers scoped global memories first when selecting memories within the [context budget](../getting-started/configuration.md#context-budget). The adapter applies the same limit to the rendered context, including decisions and guidance.
+
+The project-memory bucket combines native and admitted Loom memories. Each bucket is ranked separately. In the blended bucket, the effective score is the base score in points plus the scope bias and configured source modifier. Equal scores preserve the input order. The scored CLI list is useful for inspecting values across a store. Session eligibility and budget determine which memories are actually included.
 
 ## Decision precedence
 

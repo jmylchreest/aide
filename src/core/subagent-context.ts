@@ -11,17 +11,14 @@ import {
   DECISION_APPLICABILITY_GUIDANCE,
   type ContextualDecision,
 } from "./decision-context.js";
+import { contextSettings } from "./context-config.js";
 import { DECISION_PRECEDENCE_OVERRIDE } from "./types.js";
 import {
-  progressiveConfigured,
+  getProjectName,
   PROJECT_BRIEF_GUIDE,
   readSessionContext,
 } from "./session-init.js";
-import {
-  bytes,
-  configuredContextBudget,
-  contextByteLimit,
-} from "./context-budget.js";
+import { bytes, contextByteLimit } from "./context-budget.js";
 
 export interface SubagentMemories {
   brief?: boolean;
@@ -48,7 +45,7 @@ export function hasSubagentMemories(memories: SubagentMemories): boolean {
 export function fetchSubagentMemories(
   binary: string,
   cwd: string,
-  projectName: string,
+  projectName?: string,
   opts: {
     timeoutMs?: number;
     onError?: (
@@ -65,9 +62,13 @@ export function fetchSubagentMemories(
     overridingDecisions: [],
   };
 
+  const settings = contextSettings(cwd);
+  if (!settings.injectionEnabled) return result;
+  projectName ??= getProjectName(cwd);
+
   // Avoid adding a fourth CLI invocation in complete mode. The actual
   // projection is confirmed by the binary on the returned snapshot.
-  if (progressiveConfigured(cwd)) {
+  if (settings.progressive) {
     // One read-only snapshot, within the existing subagent timeout. Do not
     // repeat startup maintenance or bring the parent's recent sessions along.
     const snapshot = readSessionContext(
@@ -86,13 +87,13 @@ export function fetchSubagentMemories(
     return {
       brief: snapshot.brief,
       injectionTokenBudget:
-        snapshot.injectionTokenBudget ?? configuredContextBudget(cwd),
+        snapshot.injectionTokenBudget ?? settings.injectionTokenBudget,
       ...snapshot.static,
       overridingDecisions: snapshot.static.overridingDecisions ?? [],
     };
   }
 
-  result.injectionTokenBudget = configuredContextBudget(cwd);
+  result.injectionTokenBudget = settings.injectionTokenBudget;
   try {
     const out = execFileSync(
       binary,
