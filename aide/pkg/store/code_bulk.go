@@ -57,14 +57,34 @@ func (s *CodeStore) IndexFiles(files []code.FileBatch) error {
 	var deleted []string
 	var symbols []*code.Symbol
 	err := s.db.Update(func(tx *bolt.Tx) error {
-		if err := tx.Bucket(BucketCodeMeta).Put([]byte("search_dirty"), []byte{1}); err != nil {
-			return err
-		}
 		for _, f := range files {
 			if f.Path == "" {
 				return fmt.Errorf("file path is required")
 			}
-			if tx.Bucket(BucketFileIndex).Get([]byte(f.Path)) != nil {
+			if f.Removed && (len(f.Symbols) != 0 || len(f.References) != 0) {
+				return fmt.Errorf("deleted file %q contains rows", f.Path)
+			}
+			for _, sym := range f.Symbols {
+				if sym == nil {
+					return fmt.Errorf("nil symbol")
+				}
+				sym.FilePath = f.Path
+			}
+			for _, ref := range f.References {
+				if ref == nil {
+					return fmt.Errorf("nil reference")
+				}
+				ref.FilePath = f.Path
+			}
+			addSymbols, addRefs := f.Symbols, f.References
+			exists := tx.Bucket(BucketFileIndex).Get([]byte(f.Path)) != nil
+			if exists && !f.Removed && f.ContentHash != "" {
+				var err error
+				addSymbols, addRefs, err = s.fileDelta(tx, f, &deleted)
+				if err != nil {
+					return err
+				}
+			} else if exists || f.Removed {
 				ids, err := s.clearFileTx(tx, f.Path)
 				if err != nil {
 					return err
@@ -73,36 +93,47 @@ func (s *CodeStore) IndexFiles(files []code.FileBatch) error {
 				if err := s.clearFileReferencesTx(tx, f.Path); err != nil {
 					return err
 				}
-			}
-			ids := make([]string, 0, len(f.Symbols))
-			for _, sym := range f.Symbols {
-				if sym == nil {
-					return fmt.Errorf("nil symbol")
+				if f.Removed {
+					continue
 				}
-				sym.FilePath = f.Path
+			}
+			for _, sym := range addSymbols {
 				if err := s.addSymbolTx(tx, sym); err != nil {
 					return err
 				}
-				ids = append(ids, sym.ID)
 				symbols = append(symbols, sym)
 			}
-			for _, ref := range f.References {
-				if ref == nil {
-					return fmt.Errorf("nil reference")
-				}
-				ref.FilePath = f.Path
+			for _, ref := range addRefs {
 				if err := s.addReferenceTx(tx, ref); err != nil {
 					return err
 				}
+			}
+			ids := make([]string, 0, len(f.Symbols))
+			for _, sym := range f.Symbols {
+				ids = append(ids, sym.ID)
 			}
 			if err := s.setFileInfoTx(tx, &code.FileInfo{Path: f.Path, ModTime: f.ModTime, SizeBytes: f.SizeBytes, Tokens: code.EstimateTokensFromSize(f.Path, f.SizeBytes), SymbolIDs: ids, ContentHash: f.ContentHash, ParserFingerprint: f.ParserFingerprint}); err != nil {
 				return err
 			}
 		}
+		if len(deleted)+len(symbols) > 0 {
+			return tx.Bucket(BucketCodeMeta).Put([]byte("search_dirty"), []byte{1})
+		}
 		return nil
 	})
 	if err != nil {
 		return err
+	}
+	notify := func() {
+		if s.onFileChange != nil {
+			for _, f := range files {
+				s.onFileChange(f.Path)
+			}
+		}
+	}
+	if len(deleted)+len(symbols) == 0 {
+		notify()
+		return nil
 	}
 	s.searchDirty = true
 	if s.search == nil {
@@ -124,11 +155,7 @@ func (s *CodeStore) IndexFiles(files []code.FileBatch) error {
 		return err
 	}
 	s.searchDirty = false
-	if s.onFileChange != nil {
-		for _, f := range files {
-			s.onFileChange(f.Path)
-		}
-	}
+	notify()
 	return nil
 }
 
@@ -190,4 +217,17 @@ func (s *CodeStore) SeedFile(path, hash, parser string) (code.FileBatch, error) 
 		return nil
 	})
 	return f, err
+}
+
+// IndexedPaths enumerates checkout-relative keys without decoding file metadata.
+func (s *CodeStore) IndexedPaths() ([]string, error) {
+	var paths []string
+	err := s.db.View(func(tx *bolt.Tx) error {
+		c := tx.Bucket(BucketFileIndex).Cursor()
+		for k, _ := c.First(); k != nil; k, _ = c.Next() {
+			paths = append(paths, string(k))
+		}
+		return nil
+	})
+	return paths, err
 }

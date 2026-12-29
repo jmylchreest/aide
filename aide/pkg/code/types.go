@@ -64,6 +64,8 @@ type FileInfo struct {
 
 // FileBatch is a complete extraction from one immutable read of a source file.
 type FileBatch struct {
+	// Removed atomically drops this path, its symbols and its references.
+	Removed           bool
 	Path              string
 	Symbols           []*Symbol
 	References        []*Reference
