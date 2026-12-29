@@ -1,7 +1,12 @@
-import { existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { pluginSpec, readConfig } from "../src/cli/config.js";
-import { sameLocalFile, writeSetting } from "../src/cli/dev-settings.js";
+import {
+  checkDevOwner,
+  describeDevMode,
+  sameLocalFile,
+  writeSetting,
+} from "../src/cli/dev-settings.js";
 import { nativeMcpServers } from "../src/lib/opencode-config.js";
 
 type Pins = Partial<Record<"plugin" | "plugins" | "legacy" | "native", string>>;
@@ -37,8 +42,7 @@ export function openCodeToggle(
   )
     throw new Error("Invalid AIDE development snapshot: " + file);
   const owner = saved.repo;
-  if (statSync(owner, { throwIfNoEntry: false }) && !sameLocalFile(owner, repo))
-    throw new Error("OpenCode dev mode belongs to " + owner);
+  checkDevOwner("OpenCode", owner, repo);
   const config = readConfig(path);
   const source = (root: string) => join(root, "src", "opencode", "index.ts");
   const pkg = (root: string) => join(root, "packages", "opencode-plugin");
@@ -113,8 +117,9 @@ export function openCodeToggle(
   return status;
 }
 
-if (import.meta.main) {
-  const [mode, root, ...paths] = process.argv.slice(2);
+function main() {
+  const [action, root, ...paths] = process.argv.slice(2);
+  const mode = action === "mode" ? "status" : action;
   if (
     !root ||
     !(
@@ -126,12 +131,23 @@ if (import.meta.main) {
   )
     throw new Error("Invalid OpenCode toggle arguments");
   for (const path of paths) {
-    const result = openCodeToggle(
-      path,
-      resolve(root),
-      mode,
-      process.env.AIDE_TOGGLE_V2 === "1",
-    );
+    const run = () =>
+      openCodeToggle(
+        path,
+        resolve(root),
+        mode,
+        process.env.AIDE_TOGGLE_V2 === "1",
+      );
+    const result = action === "status" ? describeDevMode(run) : run();
     if (mode === "status") console.log(result);
+  }
+}
+
+if (import.meta.main) {
+  try {
+    main();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
   }
 }

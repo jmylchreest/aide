@@ -4,11 +4,10 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  realpathSync,
   rmSync,
 } from "fs";
-import { isAbsolute, join, resolve } from "path";
-import { sameLocalFile, writeSetting } from "./dev-settings.js";
+import { join, resolve } from "path";
+import { checkDevOwner, sameLocalFile, writeSetting } from "./dev-settings.js";
 import * as TOML from "smol-toml";
 import { generateHooksJson, isAideHookCommand } from "./codex-config.js";
 
@@ -143,21 +142,7 @@ function snapshotPath(paths: CodexDevPaths): string {
 function readSnapshot(paths: CodexDevPaths): Snapshot | null {
   const state = readJson<Snapshot | null>(snapshotPath(paths), null);
   if (!state) return null;
-  if (!isAbsolute(state.repo))
-    throw new Error("Invalid Codex dev snapshot path");
-  // Only a missing owner releases this configuration. Surface permission and I/O failures.
-  let owner: string;
-  try {
-    owner = realpathSync(state.repo);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return state;
-    throw error;
-  }
-  if (owner !== realpathSync(paths.repo)) {
-    throw new Error(
-      `Codex dev mode belongs to ${state.repo}; run its prod toggle first`,
-    );
-  }
+  checkDevOwner("Codex", state.repo, paths.repo);
   return state;
 }
 

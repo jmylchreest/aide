@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { describeDevMode, DevModeConflict } from "../src/cli/dev-settings.js";
 import {
   antigravityDevMode,
   switchAntigravityDev,
@@ -54,11 +55,11 @@ try {
     );
   } else {
     const inheritGlobalHooks =
-      antigravityDevMode(scopes[0]) !== "not-installed";
+      action !== "status" && antigravityDevMode(scopes[0]) !== "not-installed";
     for (const [index, paths] of scopes.entries()) {
       const status =
         action === "status"
-          ? antigravityDevMode(paths)
+          ? describeDevMode(() => antigravityDevMode(paths))
           : switchAntigravityDev(
               paths,
               action as "dev" | "prod",
@@ -69,7 +70,9 @@ try {
   }
 } catch (error) {
   console.error(
-    `Antigravity: ${error instanceof Error ? error.message : error}`,
+    error instanceof DevModeConflict
+      ? error.message
+      : `Antigravity: ${error instanceof Error ? error.message : error}`,
   );
   process.exit(1);
 }
