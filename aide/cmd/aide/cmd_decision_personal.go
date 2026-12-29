@@ -60,6 +60,10 @@ func extractDecisionLayer(args []string) (string, []string, error) {
 	}
 	if len(rest) > 0 {
 		switch rest[0] {
+		case "search":
+			if layer != "" {
+				return "", nil, errors.New("decision search covers effective decisions. Omit --layer or use decision list for one layer")
+			}
 		case "set-personal", "import-personal":
 			if layer == "project" {
 				return "", nil, errors.New("personal decision commands require the personal layer")

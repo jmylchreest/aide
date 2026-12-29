@@ -67,7 +67,7 @@ aide decision delete auth-strategy
 | ------------------ | -------------------------------------------------- |
 | `decision set`     | Record a decision for a topic (appends to history) |
 | `decision get`     | Get the current (latest) decision                  |
-| `decision search`  | Rank effective topics by keyword or path (default 8, maximum 50) |
+| `decision search`  | Rank effective topics by keyword or path (default 8, maximum 50). Use `decision list` with `--layer` to restrict discovery to one layer. |
 | `decision list`    | List this store's decision topics (`--origin` to widen) |
 | `decision history` | Show full history for a topic                      |
 | `decision delete`  | Delete a decision topic                            |

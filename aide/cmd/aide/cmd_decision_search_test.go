@@ -83,6 +83,21 @@ func TestDecisionDiscovery(t *testing.T) {
 	}
 }
 
+func TestDecisionSearchRejectsLayerSelection(t *testing.T) {
+	for _, args := range [][]string{
+		{"--layer=project", "search", "estate"},
+		{"search", "estate", "--layer=project"},
+		{"--layer=personal", "search", "estate"},
+	} {
+		if _, _, err := extractDecisionLayer(args); err == nil || !strings.Contains(err.Error(), "effective") {
+			t.Fatalf("search must not silently widen %q: %v", args, err)
+		}
+	}
+	if layer, args, err := extractDecisionLayer([]string{"search", "estate"}); err != nil || layer != "" || len(args) != 2 {
+		t.Fatalf("unexpected effective search route: %q %v %v", layer, args, err)
+	}
+}
+
 func TestDecisionDiscoveryInherited(t *testing.T) {
 	_, root := cascadeFixture(t)
 	t.Setenv("HOME", t.TempDir())
