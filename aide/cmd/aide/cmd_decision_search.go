@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"unicode"
@@ -148,41 +149,75 @@ func lookupDecisions(ctx context.Context, dbPath string, list func() ([]*memory.
 	return result, nil
 }
 
-func compactDecisionList(ctx context.Context, dbPath string, list func() ([]*memory.Decision, error), effective bool, origin string) ([]decisionPreview, error) {
+// A failed source can leave an older revision visible. Raw Loom diagnostics
+// may name unrelated files, so keep them out of targeted lookups.
+func (r effectiveContext) lookupWarning() string {
+	if personalReadIncomplete(r.Diagnostics) {
+		return "Warning: Personal context was only partially read. Personal decisions may be missing or outdated.\n"
+	}
+	return ""
+}
+
+// Keep JSON output compatible with clients that expect an array or a topic.
+func printDecisionJSON(value any, warning string) error {
+	if warning != "" {
+		fmt.Fprint(os.Stderr, warning)
+	}
+	return printJSON(value)
+}
+
+type decisionPreviewResult struct {
+	rows    []decisionPreview
+	warning string
+}
+
+func (r decisionPreviewResult) text() string {
+	return r.warning + formatDecisionPreviews(r.rows)
+}
+
+func (r decisionPreviewResult) print(asJSON bool) error {
+	if asJSON {
+		return printDecisionJSON(r.rows, r.warning)
+	}
+	fmt.Print(r.text())
+	return nil
+}
+
+func compactDecisionList(ctx context.Context, dbPath string, list func() ([]*memory.Decision, error), effective bool, origin string) (decisionPreviewResult, error) {
 	if effective {
 		if origin != "" {
-			return nil, fmt.Errorf("use either effective or origin for a compact list")
+			return decisionPreviewResult{}, fmt.Errorf("use either effective or origin for a compact list")
 		}
 		result, err := lookupDecisions(ctx, dbPath, list, "")
 		if err != nil {
-			return nil, err
+			return decisionPreviewResult{}, err
 		}
-		return decisionPreviews(result, "", 0), nil
+		return decisionPreviewResult{rows: decisionPreviews(result, "", 0), warning: result.lookupWarning()}, nil
 	}
 	decisions, err := list()
 	if err != nil {
-		return nil, err
+		return decisionPreviewResult{}, err
 	}
 	rows := listedDecisions(dbPath, decisions, origin, true)
 	result, _ := rankContext("", "", rows, personalcontext.ReadResult{}, nil)
-	return decisionPreviews(result, "", 0), nil
+	return decisionPreviewResult{rows: decisionPreviews(result, "", 0)}, nil
 }
 
-func searchDecisionTopics(ctx context.Context, dbPath string, list func() ([]*memory.Decision, error), query string, limit int) ([]decisionPreview, error) {
+func searchDecisionTopics(ctx context.Context, dbPath string, list func() ([]*memory.Decision, error), query string, limit int) (decisionPreviewResult, error) {
 	if len(decisionTerms(query)) == 0 {
-		return nil, fmt.Errorf("decision search requires a query with at least one word")
+		return decisionPreviewResult{}, fmt.Errorf("decision search requires a query with at least one word")
 	}
 	if limit == 0 {
 		limit = defaultDecisionSearchLimit
 	}
 	if limit < 1 || limit > 50 {
-		return nil, fmt.Errorf("decision search limit must be between 1 and 50")
+		return decisionPreviewResult{}, fmt.Errorf("decision search limit must be between 1 and 50")
 	}
 	result, err := lookupDecisions(ctx, dbPath, list, "")
 	if err != nil {
-		return nil, err
+		return decisionPreviewResult{}, err
 	}
-	return decisionPreviews(result, query, limit), nil
+	return decisionPreviewResult{rows: decisionPreviews(result, query, limit), warning: result.lookupWarning()}, nil
 }
 
 func decisionSearch(b *Backend, args []string) error {
@@ -201,15 +236,11 @@ func decisionSearch(b *Backend, args []string) error {
 			return fmt.Errorf("unexpected argument %q, quote a multi-word query", arg)
 		}
 	}
-	rows, err := searchDecisionTopics(context.Background(), b.dbPath, b.ListDecisions, args[0], limit)
+	previews, err := searchDecisionTopics(context.Background(), b.dbPath, b.ListDecisions, args[0], limit)
 	if err != nil {
 		return err
 	}
-	if wantJSON(args) {
-		return printJSON(rows)
-	}
-	fmt.Print(formatDecisionPreviews(rows))
-	return nil
+	return previews.print(wantJSON(args))
 }
 
 // A full context assessment also contains memories, guidance, and references.

@@ -395,7 +395,7 @@ func TestSessionDecisionsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(config.GlobalFilePath(), `{"loom":{"enabled":true,"includes":[{"provider":"file","id":"guide","kind":"guidance","path":"guide.md"}]}}`)
+	write(config.GlobalFilePath(), `{"loom":{"enabled":true,"includes":[{"provider":"file","id":"guide","kind":"guidance","path":"guide.md","weight_modifier":45}]}}`)
 	write(filepath.Join(home, "guide.md"), "User guidance.")
 	write(filepath.Join(home, ".aide", "personal", "decisions", "style", "revision.md"), "---\ntopic: style\ndecision: Use complete sentences.\ncreated_at: 2026-01-01T00:00:00Z\n---\n\n# style\n")
 	mustLoad(t, child)
@@ -428,6 +428,10 @@ func TestSessionDecisionsOnly(t *testing.T) {
 	}
 	matched := "--if-loom-unchanged=" + hash
 	narrow := read("--decisions-only", matched)
+	if len(narrow.PersonalContextDiagnostics) != 1 || !strings.Contains(narrow.PersonalContextDiagnostics[0], "weight_modifier capped") ||
+		len(narrow.IncompleteDecisionLayers) != 0 {
+		t.Fatalf("a capped weight should leave the personal layer available for updates: %+v", narrow)
+	}
 	if narrow.InjectionTokenBudget != 4200 {
 		t.Fatalf("decision refresh has budget %d, want 4200", narrow.InjectionTokenBudget)
 	}

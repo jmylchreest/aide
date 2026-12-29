@@ -177,6 +177,87 @@ func TestEffectiveDecisionLookupsRejectIncompleteLayers(t *testing.T) {
 	}
 }
 
+func TestDecisionDiscoveryPersonalDiagnostics(t *testing.T) {
+	isolateHome(t)
+	db, root := newShareProject(t)
+	t.Setenv("AIDE_CASCADE_DISABLED", "1")
+	prior := config.Get()
+	t.Cleanup(func() { config.Set(prior) })
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(config.GlobalFilePath(), `{"loom":{"enabled":true,"includes":[{"provider":"file","id":"guide","path":"guide.md","weight_modifier":45}]}}`)
+	write(filepath.Join(home, "guide.md"), "Guide text.")
+	revisions := filepath.Join(home, ".aide", "personal", "decisions", "style")
+	write(filepath.Join(revisions, "one.md"), "---\ntopic: style\ndecision: Older rule\ncreated_at: 2026-01-01T00:00:00Z\n---\n")
+	mustLoad(t, root)
+	b, err := NewBackend(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	s := newMCPServer(&mcpBackend{store: b.Store()})
+	s.dbPath = db
+	ctx := t.Context()
+	cli := func(fn func(*Backend, []string) error, args ...string) string {
+		t.Helper()
+		return captureStdout(t, func() {
+			if err := fn(b, args); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	if got := cli(decisionGet, "style", "--effective"); strings.Contains(got, "Warning") || !strings.Contains(got, "Older rule") {
+		t.Fatalf("unexpected result with an informational notice: %s", got)
+	}
+
+	// The unreadable revision leaves the older one visible. Its private file
+	// name and the diagnostic for the weight adjustment must stay out of lookups.
+	write(filepath.Join(revisions, "private-file.md"), "invalid decision Markdown")
+	check := func(out, want string, result *mcp.CallToolResult) {
+		t.Helper()
+		if result.IsError || strings.TrimSpace(extractText(result)) != strings.TrimSpace(out) ||
+			!strings.Contains(out, want) || strings.Count(out, "Warning:") != 1 ||
+			strings.Contains(out, "private-file") || strings.Contains(out, "weight_modifier") {
+			t.Fatalf("expected a warning with %q, got CLI %q, MCP %q", want, out, extractText(result))
+		}
+	}
+	r, _, _ := s.handleDecisionGet(ctx, nil, DecisionGetInput{Topic: "style", Effective: true})
+	check(cli(decisionGet, "style", "--effective"), "Older rule", r)
+	r, _, _ = s.handleDecisionGet(ctx, nil, DecisionGetInput{Topic: "missing", Effective: true})
+	check(cli(decisionGet, "missing", "--effective"), "No decision found", r)
+	r, _, _ = s.handleDecisionList(ctx, nil, DecisionListInput{Compact: true, Effective: true})
+	check(cli(decisionList, "--compact", "--effective"), "Older rule", r)
+	r, _, _ = s.handleDecisionSearch(ctx, nil, DecisionSearchInput{Query: "missing"})
+	check(cli(decisionSearch, "missing"), "No matching decisions", r)
+	if got := cli(decisionList, "--compact"); strings.Contains(got, "Warning") || strings.Contains(got, "Older rule") {
+		t.Fatalf("local listing consulted personal sources: %s", got)
+	}
+	var previews, detail string
+	warnings := captureStdout(t, func() {
+		old := os.Stderr
+		os.Stderr = os.Stdout
+		defer func() { os.Stderr = old }()
+		previews = cli(decisionSearch, "missing", "--json")
+		detail = cli(decisionGet, "style", "--effective", "--format=json")
+	})
+	if strings.Count(warnings, "Warning:") != 2 || strings.Contains(warnings, "private-file") ||
+		strings.TrimSpace(previews) != "[]" || !json.Valid([]byte(detail)) || !strings.Contains(detail, "Older rule") ||
+		strings.Contains(detail, "private-file") || strings.Contains(detail, "Warning:") {
+		t.Fatalf("expected JSON on stdout and warnings on stderr, got %q, %q, %q", previews, detail, warnings)
+	}
+}
+
 func TestDecisionMatchScore(t *testing.T) {
 	q := "survey_graph"
 	byTopic := decisionMatchScore(q, SessionDecision{Topic: "survey-graph"})

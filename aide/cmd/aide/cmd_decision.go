@@ -207,9 +207,9 @@ func decisionGet(b *Backend, args []string) error {
 		}
 		detail := decisionDetails(result, topic)
 		if wantJSON(args) {
-			return printJSON(detail)
+			return printDecisionJSON(detail, result.lookupWarning())
 		}
-		fmt.Print(formatDecisionDetails(detail, topic))
+		fmt.Print(result.lookupWarning(), formatDecisionDetails(detail, topic))
 		return nil
 	}
 	if loom.Enabled() && !hasFlag(args[1:], "--local") {
@@ -293,11 +293,7 @@ func decisionList(b *Backend, args []string) error {
 		if err != nil {
 			return err
 		}
-		if wantJSON(args) {
-			return printJSON(previews)
-		}
-		fmt.Print(formatDecisionPreviews(previews))
-		return nil
+		return previews.print(wantJSON(args))
 	}
 
 	decisions, err := b.ListDecisions()

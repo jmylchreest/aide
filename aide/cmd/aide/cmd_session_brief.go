@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 	"github.com/jmylchreest/aide/aide/pkg/personalcontext"
@@ -54,6 +55,14 @@ func sessionDecisionContext(dbPath string, inputs sessionLoom) error {
 	return printJSON(result)
 }
 
+// Loom reports adjustments such as capped weights even when every source
+// loaded. Only incomplete reads should delay personal rule changes.
+func personalReadIncomplete(diagnostics []string) bool {
+	return slices.ContainsFunc(diagnostics, func(message string) bool {
+		return !strings.HasPrefix(message, "info: ")
+	})
+}
+
 // Project only an already resolved snapshot. Never rank instructions against
 // memories or infer that an unmatched rule does not apply.
 func sessionBrief(full SessionInitResult) SessionInitResult {
@@ -61,7 +70,7 @@ func sessionBrief(full SessionInitResult) SessionInitResult {
 	const maxModules = 4
 	result := full
 	result.Brief = true
-	if len(result.PersonalContextDiagnostics) > 0 {
+	if personalReadIncomplete(result.PersonalContextDiagnostics) {
 		result.incompleteDecisionLayer("personal")
 	}
 	result.Decisions = slices.Clone(full.Decisions)

@@ -407,11 +407,11 @@ func (s *MCPServer) registerDecisionTools() {
 }
 
 func (s *MCPServer) handleDecisionSearch(ctx context.Context, _ *mcp.CallToolRequest, input DecisionSearchInput) (*mcp.CallToolResult, any, error) {
-	rows, err := searchDecisionTopics(ctx, s.dbPath, s.store().ListDecisions, input.Query, input.Limit)
+	previews, err := searchDecisionTopics(ctx, s.dbPath, s.store().ListDecisions, input.Query, input.Limit)
 	if err != nil {
 		return errorResult(err.Error()), nil, nil
 	}
-	return textResult(formatDecisionPreviews(rows)), nil, nil
+	return textResult(previews.text()), nil, nil
 }
 
 func (s *MCPServer) handleDecisionGet(ctx context.Context, _ *mcp.CallToolRequest, input DecisionGetInput) (*mcp.CallToolResult, any, error) {
@@ -425,7 +425,7 @@ func (s *MCPServer) handleDecisionGet(ctx context.Context, _ *mcp.CallToolReques
 		if err != nil {
 			return errorResult(err.Error()), nil, nil
 		}
-		return textResult(formatDecisionDetails(decisionDetails(result, input.Topic), input.Topic)), nil, nil
+		return textResult(result.lookupWarning() + formatDecisionDetails(decisionDetails(result, input.Topic), input.Topic)), nil, nil
 	}
 	if loom.Enabled() && !input.Local {
 		rows, err := projectDecisionRows(s.dbPath, s.store().ListDecisions, true)
@@ -475,7 +475,7 @@ func (s *MCPServer) handleDecisionList(ctx context.Context, _ *mcp.CallToolReque
 		if err != nil {
 			return errorResult(err.Error()), nil, nil
 		}
-		return textResult(formatDecisionPreviews(previews)), nil, nil
+		return textResult(previews.text()), nil, nil
 	}
 	if input.Effective {
 		rows, err := projectDecisionRows(s.dbPath, s.store().ListDecisions, true)
