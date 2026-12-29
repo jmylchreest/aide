@@ -32,6 +32,8 @@ type Config struct {
 	// the built-in patterns. Must be the same matcher the indexer and the
 	// analysers use, or incremental and full-scan results diverge.
 	Ignore *aideignore.Matcher
+	// ReloadIgnore follows project ignore files in long-running AIDE sessions.
+	ReloadIgnore bool
 }
 
 type FileChangeHandler interface {
@@ -46,6 +48,8 @@ func (f FileChangeHandlerFunc) OnChanges(files map[string]fsnotify.Op) {
 
 type Watcher struct {
 	fsnotify    *fsnotify.Watcher
+	flushMu     sync.Mutex        // deliver batches in order while continuing to drain events
+	aliases     map[string]string // symlink -> target, protected by mu
 	config      Config
 	projectRoot string
 	stop        chan struct{}
@@ -96,11 +100,16 @@ func (w *Watcher) shouldWatchFile(path string) bool {
 	if w.config.FileFilter != nil && !w.config.FileFilter(path) {
 		return false
 	}
-	return !w.config.Ignore.ShouldIgnoreFile(w.rel(path))
+	m := w.config.Ignore
+	rel := w.rel(path)
+	return !m.ShouldIgnoreFile(rel) && !m.PrunedParent(rel)
 }
 
 func New(config Config, handlers ...FileChangeHandler) (*Watcher, error) {
-	fsWatcher, err := fsnotify.NewWatcher()
+	// Keep draining the OS queue while path filtering and tree registration
+	// catch up with checkout bursts. One file can produce several events.
+	// This is channel capacity, not a limit on the debounced change set.
+	fsWatcher, err := fsnotify.NewBufferedWatcher(1 << 16)
 	if err != nil {
 		return nil, err
 	}
@@ -123,6 +132,7 @@ func New(config Config, handlers ...FileChangeHandler) (*Watcher, error) {
 	}
 
 	return &Watcher{
+		aliases:     make(map[string]string),
 		fsnotify:    fsWatcher,
 		config:      config,
 		projectRoot: root,
@@ -222,7 +232,11 @@ func (w *Watcher) addTree(dir string, backfill bool) {
 			}
 			return nil
 		}
-		if !backfill || !w.shouldWatchFile(path) {
+		if info.Type()&os.ModeSymlink != 0 && w.shouldWatchFile(path) {
+			w.recordAlias(path)
+		}
+		rule := w.config.ReloadIgnore && aideignore.IsIgnoreFile(path)
+		if !backfill || (!rule && !w.shouldWatchFile(path)) {
 			return nil
 		}
 		w.queueChange(path, fsnotify.Create)
@@ -281,15 +295,27 @@ func (w *Watcher) processEvents() {
 			}
 
 			if event.Op&fsnotify.Create != 0 {
-				if info, err := os.Stat(event.Name); err == nil && info.IsDir() {
+				info, err := os.Lstat(event.Name)
+				if err == nil && info.IsDir() {
 					if !w.shouldSkipDir(event.Name) {
 						watchLog.Printf("watching new directory: %s", event.Name)
 						w.addTree(event.Name, true)
 					}
 					continue
 				}
+				if err == nil && info.Mode()&os.ModeSymlink != 0 {
+					w.recordAlias(event.Name)
+				} else {
+					w.forgetAlias(event.Name)
+				}
+			} else if event.Op&(fsnotify.Rename|fsnotify.Remove) != 0 {
+				w.forgetAlias(event.Name)
 			}
 
+			if w.config.ReloadIgnore && aideignore.IsIgnoreFile(event.Name) && event.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Rename|fsnotify.Remove) != 0 {
+				w.queueChange(event.Name, event.Op)
+				continue
+			}
 			if !w.shouldWatchFile(event.Name) {
 				continue
 			}
@@ -327,6 +353,8 @@ func (w *Watcher) queueChange(path string, op fsnotify.Op) {
 }
 
 func (w *Watcher) flushPending() {
+	w.flushMu.Lock()
+	defer w.flushMu.Unlock()
 	w.mu.Lock()
 	pending := w.pending
 	w.pending = make(map[string]fsnotify.Op)
@@ -340,6 +368,28 @@ func (w *Watcher) flushPending() {
 		return
 	}
 
+	if w.config.ReloadIgnore {
+		for p := range pending {
+			if aideignore.IsIgnoreFile(p) {
+				if err := w.config.Ignore.Reload(w.projectRoot); err != nil {
+					watchLog.Printf("reload ignore rules: %v", err)
+					// Retry this set with the next event, including a corrected rule file.
+					w.mu.Lock()
+					for path, op := range pending {
+						w.pending[path] |= op
+					}
+					w.mu.Unlock()
+					return
+				}
+				// Register watches in directories that have just become visible.
+				for _, root := range w.watchPaths {
+					w.addTree(root, false)
+				}
+				break
+			}
+		}
+	}
+	w.includeAliases(pending)
 	normaliseRemovals(pending)
 
 	watchLog.Printf("processing %d file changes", len(pending))
@@ -367,10 +417,58 @@ func normaliseRemovals(pending map[string]fsnotify.Op) {
 		}
 		if _, err := os.Lstat(path); os.IsNotExist(err) {
 			pending[path] = op | fsnotify.Remove
+		} else if err == nil {
+			// A checkout or atomic save can recreate the path within the window.
+			pending[path] = op&^(fsnotify.Remove|fsnotify.Rename) | fsnotify.Write
 		}
 	}
 }
 
 func IsRemove(op fsnotify.Op) bool {
 	return op&fsnotify.Remove != 0
+}
+
+func (w *Watcher) forgetAlias(path string) {
+	w.mu.Lock()
+	delete(w.aliases, path)
+	w.mu.Unlock()
+}
+
+// A target can itself be a link. Follow the reverse edges once, using the
+// pending set to terminate even on cycles. Directory symlinks are never walked.
+func (w *Watcher) includeAliases(pending map[string]fsnotify.Op) {
+	w.mu.Lock()
+	links := make(map[string][]string, len(w.aliases))
+	var queue []string
+	for link, target := range w.aliases {
+		if _, changed := pending[target]; changed {
+			queue = append(queue, link)
+		} else {
+			links[target] = append(links[target], link)
+		}
+	}
+	w.mu.Unlock()
+	for len(queue) > 0 {
+		link := queue[0]
+		queue = queue[1:]
+		if _, seen := pending[link]; seen || !w.shouldWatchFile(link) {
+			continue
+		}
+		pending[link] = fsnotify.Write
+		queue = append(queue, links[link]...)
+	}
+}
+
+func (w *Watcher) recordAlias(path string) {
+	target, err := os.Readlink(path)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err != nil {
+		delete(w.aliases, path)
+		return
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(path), target)
+	}
+	w.aliases[path] = filepath.Clean(target)
 }

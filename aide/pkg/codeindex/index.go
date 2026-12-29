@@ -24,12 +24,11 @@ type Progress struct {
 
 // Run reads actual bytes before skipping or seeding. A full-root walk also drops
 // deleted and newly ignored files. All paths and persisted keys are checkout-local.
-func Run(ctx context.Context, cs store.CodeIndexStore, parser *code.Parser, root string, paths []string, force bool, seed Seed, progress func(Progress) error) (Result, error) {
+func Run(ctx context.Context, cs store.CodeIndexStore, parser *code.Parser, root string, paths []string, force bool, seed Seed, progress func(Progress) error) (result Result, err error) {
 	if owner, ok := cs.(interface{ LockIndex() func() }); ok {
 		release := owner.LockIndex()
 		defer release()
 	}
-	var result Result
 	if len(paths) == 0 {
 		paths = []string{"."}
 	}
@@ -38,16 +37,8 @@ func Run(ctx context.Context, cs store.CodeIndexStore, parser *code.Parser, root
 		return result, err
 	}
 	skip := ignore.WalkFunc(root)
-	batch := make([]code.FileBatch, 0, 32)
-	batchBytes := int64(0)
-	flush := func() error {
-		if err := commitFiles(ctx, cs, batch, &result, progress); err != nil {
-			return err
-		}
-		batch = batch[:0]
-		batchBytes = 0
-		return nil
-	}
+	writes := fileWrites{ctx: ctx, store: cs, result: &result, progress: progress, maxFiles: 32}
+	defer writes.finish(&err)
 	seen := map[string]bool{}
 	full := false
 	fingerprints := map[string]string{}
@@ -56,18 +47,19 @@ func Run(ctx context.Context, cs store.CodeIndexStore, parser *code.Parser, root
 			path = filepath.Join(root, path)
 		}
 		path = filepath.Clean(path)
-		if _, _, err := checkout.SourcePath(root, path); err != nil {
+		_, requested, err := checkout.SourcePath(root, path)
+		if err != nil {
 			return result, err
 		}
-		if anchor.RealPath(path) == anchor.RealPath(root) {
-			full = true
-		}
-		err := filepath.Walk(path, func(abs string, info os.FileInfo, walkErr error) error {
+		err = filepath.Walk(path, func(abs string, info os.FileInfo, walkErr error) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			if walkErr != nil {
 				return walkErr
+			}
+			if abs == path && requested == "." && info.IsDir() {
+				full = true
 			}
 			if yes, dir := skip(abs, info); yes {
 				if dir {
@@ -108,29 +100,32 @@ func Run(ctx context.Context, cs store.CodeIndexStore, parser *code.Parser, root
 				result.Seeded++
 			}
 			f.ModTime = info.ModTime()
-			batch = append(batch, f)
-			batchBytes += f.SizeBytes
-			if len(batch) >= 32 || batchBytes >= 8<<20 {
-				return flush()
-			}
-			return nil
+			return writes.add(f)
 		})
 		if err != nil {
 			return result, err
 		}
 	}
-	if err := flush(); err != nil {
+	if err := writes.flush(); err != nil {
 		return result, err
 	}
 	if ctx.Err() != nil {
 		return result, ctx.Err()
 	}
 	if full {
-		n, err := removeUnseen(ctx, cs, seen)
-		result.Removed = n
+		keys, err := indexedPaths(cs)
 		if err != nil {
 			return result, err
 		}
+		for _, path := range keys {
+			if !seen[path] {
+				seen[path] = true
+				if err := writes.add(code.FileBatch{Path: path, Removed: true}); err != nil {
+					return result, err
+				}
+			}
+		}
+		return result, writes.flush()
 	}
 	return result, nil
 }
@@ -165,7 +160,7 @@ func prepareFile(cs store.CodeIndexStore, parser *code.Parser, abs, rel string, 
 	}
 	f := code.FileBatch{Path: rel, ContentHash: hash, ParserFingerprint: fingerprint, SizeBytes: int64(len(data))}
 	if seed != nil && !force {
-		if candidate, err := seed(rel, hash, fingerprint); err == nil {
+		if candidate, err := seed(rel, hash, fingerprint); err == nil && candidate.Path == rel && !candidate.Removed {
 			candidate.SizeBytes = int64(len(data))
 			return preparedFile{batch: &candidate, seeded: true}, nil
 		}
@@ -175,61 +170,4 @@ func prepareFile(cs store.CodeIndexStore, parser *code.Parser, abs, rel string, 
 		return preparedFile{}, err
 	}
 	return preparedFile{batch: &f}, nil
-}
-func removeUnseen(ctx context.Context, cs store.CodeIndexStore, seen map[string]bool) (int, error) {
-	files, err := cs.ListAllFileInfo()
-	if err != nil {
-		return 0, err
-	}
-	removed := 0
-	for _, f := range files {
-		if seen[f.Path] {
-			continue
-		}
-		if ctx.Err() != nil {
-			return removed, ctx.Err()
-		}
-		if err := cs.ClearFile(f.Path); err != nil {
-			return removed, err
-		}
-		if err := cs.ClearFileReferences(f.Path); err != nil {
-			return removed, err
-		}
-		removed++
-	}
-	return removed, nil
-}
-
-func commitFiles(ctx context.Context, cs store.CodeIndexStore, batch []code.FileBatch, result *Result, progress func(Progress) error) error {
-	if len(batch) == 0 {
-		return nil
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if bulk, ok := cs.(interface{ IndexFiles([]code.FileBatch) error }); ok {
-		if err := bulk.IndexFiles(batch); err != nil {
-			return err
-		}
-	} else {
-		for _, f := range batch {
-			if err := cs.IndexFileBatch(f.Path, f.Symbols, f.References, f.ModTime, f.SizeBytes); err != nil {
-				return err
-			}
-		}
-	}
-	for _, f := range batch {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		result.Indexed++
-		result.Symbols += len(f.Symbols)
-		result.References += len(f.References)
-		if progress != nil {
-			if err := progress(Progress{Path: f.Path, Symbols: len(f.Symbols)}); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }

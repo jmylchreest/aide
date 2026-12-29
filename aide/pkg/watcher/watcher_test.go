@@ -390,3 +390,71 @@ func TestWatcherReportsFilesCreatedDuringDirectoryRegistration(t *testing.T) {
 		}
 	}
 }
+
+func TestTargetEditNotifiesSymlink(t *testing.T) {
+	root := testRoot(t)
+	target, link := filepath.Join(root, "code.go"), filepath.Join(root, "alias.go")
+	writeFile(t, target)
+	if e := os.Symlink("code.go", link); e != nil {
+		t.Skip(e)
+	}
+	second := filepath.Join(root, "second.go")
+	if e := os.Symlink("alias.go", second); e != nil {
+		t.Skip(e)
+	}
+	c := startWatcher(t, root, nil)
+	writeFile(t, target)
+	time.Sleep(settle)
+	if !c.has(second) || !c.has(link) || !c.has(target) {
+		t.Fatal("missing target or alias")
+	}
+}
+
+func TestIgnoreReloadRegistersRevealedDirectory(t *testing.T) {
+	root := testRoot(t)
+	for _, dir := range []string{".git", "hidden"} {
+		if e := os.Mkdir(filepath.Join(root, dir), 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
+	rule := filepath.Join(root, ".gitignore")
+	if e := os.WriteFile(rule, []byte("hidden/\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	m, e := aideignore.New(root)
+	if e != nil {
+		t.Fatal(e)
+	}
+	c := newCollector()
+	w, e := New(Config{Paths: []string{root}, Ignore: m, ReloadIgnore: true, DebounceDelay: testDebounce}, c)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer w.Close()
+	if e = w.Start(); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(rule, nil, 0600); e != nil {
+		t.Fatal(e)
+	}
+	time.Sleep(settle)
+	path := filepath.Join(root, "hidden", "new.go")
+	writeFile(t, path)
+	time.Sleep(settle)
+	if m.ShouldIgnoreDir("hidden") {
+		t.Fatal("shared analyzer matcher still using old rules")
+	}
+	if !c.has(rule) || !c.has(path) {
+		t.Fatal("missing rules event or new directory watch")
+	}
+}
+
+func TestAtomicReplacementKeepsFinalFile(t *testing.T) {
+	path := filepath.Join(testRoot(t), "source.go")
+	writeFile(t, path)
+	pending := map[string]fsnotify.Op{path: fsnotify.Remove | fsnotify.Create}
+	normaliseRemovals(pending)
+	if IsRemove(pending[path]) || pending[path]&fsnotify.Write == 0 {
+		t.Fatalf("recreated file treated as removed: %v", pending[path])
+	}
+}

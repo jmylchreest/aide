@@ -20,6 +20,7 @@ import (
 	"github.com/jmylchreest/aide/aide/pkg/aideignore"
 	"github.com/jmylchreest/aide/aide/pkg/checkout"
 	"github.com/jmylchreest/aide/aide/pkg/code"
+	"github.com/jmylchreest/aide/aide/pkg/codeindex"
 	"github.com/jmylchreest/aide/aide/pkg/config"
 	"github.com/jmylchreest/aide/aide/pkg/findings"
 	"github.com/jmylchreest/aide/aide/pkg/findings/clone"
@@ -662,6 +663,7 @@ func (s *MCPServer) startCodeWatcher(dbPath string, cfg *mcpConfig) {
 			Paths:         watchPaths,
 			ProjectRoot:   projectRoot,
 			DebounceDelay: debounceDelay,
+			ReloadIgnore:  true,
 			Ignore:        ignore,
 		}, handlers...)
 		if err != nil {
@@ -711,33 +713,19 @@ type codeIndexHandler struct {
 }
 
 func (h *codeIndexHandler) OnChanges(files map[string]fsnotify.Op) {
-	for path, op := range files {
-		if !code.SupportedFile(path) {
-			continue
+	paths := make([]string, 0, len(files))
+	for path := range files {
+		if code.SupportedFile(path) || aideignore.IsIgnoreFile(path) {
+			paths = append(paths, path)
 		}
-		if watcher.IsRemove(op) {
-			if err := h.indexer.RemoveFile(path); err != nil {
-				mcpLog.Printf("failed to remove %s: %v", path, err)
-			} else {
-				mcpLog.Printf("removed %s from index", path)
-			}
-		} else {
-			count, err := h.indexer.IndexFile(path)
-			switch {
-			case err != nil:
-				mcpLog.Printf("failed to index %s: %v", path, err)
-			case count == 0:
-				// Zero symbols may indicate the grammar isn't available yet.
-				// Log at a higher level to distinguish from genuinely empty files.
-				if lang := code.GetLanguageForFile(path); lang != "" {
-					mcpLog.Printf("indexed %s: 0 symbols (grammar %q may not be installed yet)", path, lang)
-				} else {
-					mcpLog.Printf("indexed %s: 0 symbols", path)
-				}
-			default:
-				mcpLog.Printf("indexed %s: %d symbols", path, count)
-			}
-		}
+	}
+	idx := h.indexer
+	result, err := codeindex.ApplyChanges(context.Background(), idx.store, idx.parser, idx.rootDir, paths)
+	if err != nil {
+		mcpLog.Printf("code watcher: %v", err)
+	}
+	if len(paths) > 0 {
+		mcpLog.Printf("code watcher: indexed=%d removed=%d skipped=%d", result.Indexed, result.Removed, result.Skipped)
 	}
 }
 

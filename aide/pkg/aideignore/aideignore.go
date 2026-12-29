@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
@@ -34,7 +35,7 @@ const IgnoreFileName = ".aideignore"
 
 // Matcher tests whether a path should be ignored.
 type Matcher struct {
-	matcher gitignore.Matcher
+	matcher atomic.Value // immutable gitignore.Matcher shared by watcher and analyzers
 }
 
 // Options tunes which pattern sources a Matcher loads. The zero value loads
@@ -245,7 +246,21 @@ func NewEmpty() *Matcher {
 }
 
 func newMatcher(ps []gitignore.Pattern) *Matcher {
-	return &Matcher{matcher: gitignore.NewMatcher(ps)}
+	var m Matcher
+	m.matcher.Store(gitignore.NewMatcher(ps))
+	return &m
+}
+
+// Reload atomically replaces the project rules for all users of this matcher.
+// Failed reads leave the previous rules active.
+func (m *Matcher) Reload(projectRoot string) error {
+	InvalidateGitignoreCache()
+	next, err := New(projectRoot)
+	if err != nil {
+		return err
+	}
+	m.matcher.Store(next.matcher.Load())
+	return nil
 }
 
 // newFromPatternStrings builds a Matcher from raw pattern strings rooted at the
@@ -291,7 +306,24 @@ func (m *Matcher) ShouldIgnore(path string, isDir bool) bool {
 		return false
 	}
 
-	return m.matcher.Match(strings.Split(path, "/"), isDir)
+	return m.matcher.Load().(gitignore.Matcher).Match(strings.Split(path, "/"), isDir)
+}
+
+// PrunedParent reports whether a full walk would skip an ancestor. Negating
+// a file pattern alone cannot restore a file inside a pruned directory.
+func (m *Matcher) PrunedParent(rel string) bool {
+	for dir := filepath.Dir(rel); dir != "." && dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if m.ShouldIgnoreDir(dir) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsIgnoreFile identifies changes that can alter membership without a source event.
+func IsIgnoreFile(path string) bool {
+	name := filepath.Base(path)
+	return name == ".gitignore" || name == IgnoreFileName
 }
 
 // ShouldIgnoreDir is a convenience for ShouldIgnore(path, true).
