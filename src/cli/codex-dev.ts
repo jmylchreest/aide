@@ -264,10 +264,11 @@ export function switchCodexDev(
           isLocalHook(hook.command, paths)
             ? {
                 ...hook,
-                command: hook.command.replace(
-                  /^.*?\s+hook(?=\s|$)/,
-                  "bunx -y @jmylchreest/aide-plugin hook",
-                ),
+                // With no saved release, bunx may still serve a cached 0.4.3.
+                // Both that release and the current dispatcher accept the alias.
+                command: hook.command
+                  .replace(/^.*?\s+hook(?=\s|$)/, "bunx -y @jmylchreest/aide-plugin hook")
+                  .replace(/ hook post-tool-tracker$/, " hook hud-updater"),
               }
             : hook,
         );

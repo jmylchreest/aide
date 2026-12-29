@@ -662,6 +662,17 @@ describe("Codex dev toggle", () => {
       });
       writeHooks({
         hooks: {
+          PostToolUse: [
+            {
+              matcher: "*",
+              hooks: [
+                {
+                  type: "command",
+                  command: `bun ${join(paths.repo, "src", "cli", "index.ts")} hook post-tool-tracker`,
+                },
+              ],
+            },
+          ],
           Stop: [
             {
               matcher: "*",
@@ -685,6 +696,7 @@ describe("Codex dev toggle", () => {
         env: { CUSTOM: "keep" },
       });
       expect(commands()).toEqual([
+        "bunx -y @jmylchreest/aide-plugin hook hud-updater",
         "bunx -y @jmylchreest/aide-plugin hook persistence",
       ]);
     },

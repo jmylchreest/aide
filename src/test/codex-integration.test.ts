@@ -25,6 +25,11 @@ import { tmpdir } from "os";
 vi.mock("fs", () => isolatedTmpFs());
 
 let tempHome = "";
+let installerVersion = "0.4.4";
+
+vi.mock("../lib/plugin-version.js", () => ({
+  getRunningPluginVersion: () => installerVersion,
+}));
 
 vi.mock("os", () => ({
   ...actualOs(),
@@ -285,6 +290,7 @@ describe("Codex config generator", () => {
 
   beforeEach(() => {
     vi.stubEnv("CODEX_HOME", undefined);
+    installerVersion = "0.4.4";
     projectDir = mkdtempSync(join(tmpdir(), "aide-codex-gen-"));
     tempHome = mkdtempSync(join(tmpdir(), "aide-codex-gen-home-"));
     resetModules();
@@ -442,7 +448,8 @@ describe("Codex config generator", () => {
       const configPath = getCodexConfigTomlPath("user");
       const hooks = readJson(hooksPath);
       const hook = hooks.hooks.PreCompact[0].hooks[0];
-      const expected = "bunx -y @jmylchreest/aide-plugin hook pre-compact";
+      const prefix = "bunx --bun --package @jmylchreest/aide-plugin@0.4.4 aide-plugin hook ";
+      const expected = prefix + "pre-compact";
       expect(hook.command).toBe(expected);
       expect(readFileSync(configPath, "utf8")).toContain('command = "bunx"');
 
@@ -456,13 +463,39 @@ describe("Codex config generator", () => {
       const repaired = readJson(hooksPath);
       expect(repaired.hooks.PreCompact[0].hooks[0]).toEqual({ ...hook, command: expected });
       expect(repaired.hooks.PostCompact[0].hooks[0].command).toBe(
-        "bunx -y @jmylchreest/aide-plugin hook post-compact",
+        prefix + "post-compact",
       );
       process.env.PATH = path;
       expect(installCodex("user")).toMatchObject({ hooksWritten: false, configWritten: false });
     } finally {
       process.env.PATH = path;
     }
+  });
+
+  it("refreshes managed hook versions across upgrades without moving an explicit pin", async () => {
+    const { installCodex, getCodexHooksJsonPath } = await import("../cli/codex-config.js");
+    const bin = join(projectDir, "node_modules", ".bin");
+    mkdirSync(bin, { recursive: true });
+    const exe = process.platform === "win32" ? "aide-plugin.cmd" : "aide-plugin";
+    writeFileSync(join(bin, exe), "", { mode: 0o755 });
+    vi.stubEnv("PATH", bin + delimiter + process.env.PATH);
+    installCodex("user");
+    const path = getCodexHooksJsonPath("user");
+    const initial = readJson(path);
+    const pinned = "bunx -y @jmylchreest/aide-plugin@0.4.3 hook session-start";
+    initial.hooks.SessionStart[0].hooks[0].command = pinned;
+    initial.hooks.UserPromptSubmit[0].hooks[0].command =
+      "bunx @jmylchreest/aide-plugin hook skill-injector";
+    writeFileSync(path, JSON.stringify(initial));
+
+    installerVersion = "0.4.5";
+    expect(installCodex("user").hooksWritten).toBe(true);
+    const { hooks } = readJson(path);
+    const prefix = "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook ";
+    expect(hooks.SessionStart[0].hooks[0].command).toBe(pinned);
+    expect(hooks.UserPromptSubmit[0].hooks[0].command).toBe(prefix + "skill-injector");
+    expect(hooks.PostToolUse[0].hooks[1].command).toBe(prefix + "post-tool-tracker");
+    expect(installCodex("user").hooksWritten).toBe(false);
   });
 
   it("does not overwrite existing config on reinstall", async () => {
@@ -496,6 +529,36 @@ describe("Codex config generator", () => {
     writeFileSync(path, JSON.stringify(before));
     expect(installCodex("user").hooksWritten).toBe(true);
     expect(readJson(path)).toEqual(JSON.parse(expected));
+    expect(installCodex("user").hooksWritten).toBe(false);
+  });
+
+  it("drops the 0.4.3 wildcard pruning command without touching custom hooks", async () => {
+    const { installCodex, getCodexHooksJsonPath } = await import("../cli/codex-config.js");
+    installCodex("user");
+    const path = getCodexHooksJsonPath("user");
+    const config = readJson(path);
+    const legacy = "bunx -y @jmylchreest/aide-plugin hook ";
+    const obsolete = { type: "command", command: legacy + "context-pruning", timeout: 3 };
+    const other = { ...obsolete, command: "echo aide-plugin hook context-pruning" };
+    const custom = { matcher: "CustomTool", hooks: [obsolete] };
+    config.hooks.PostToolUse = [{
+      matcher: "*",
+      hooks: [
+        { type: "command", command: legacy + "tool-observe", timeout: 15, async: true },
+        { type: "command", command: legacy + "hud-updater", timeout: 15, async: true },
+        { type: "command", command: legacy + "comment-checker", timeout: 3 },
+        obsolete,
+        other,
+      ],
+    }, custom];
+    writeFileSync(path, JSON.stringify(config));
+    expect(installCodex("user").hooksWritten).toBe(true);
+    const groups = readJson(path).hooks.PostToolUse;
+    expect(groups.at(-1)).toEqual(custom);
+    const wildcard = groups.filter((g: { matcher: string }) => g.matcher === "*")
+      .flatMap((g: { hooks: { command: string }[] }) => g.hooks.map((h) => h.command));
+    const prefix = "bunx --bun --package @jmylchreest/aide-plugin@0.4.4 aide-plugin hook ";
+    expect(wildcard).toEqual([prefix + "tool-observe", prefix + "post-tool-tracker", other.command]);
     expect(installCodex("user").hooksWritten).toBe(false);
   });
 

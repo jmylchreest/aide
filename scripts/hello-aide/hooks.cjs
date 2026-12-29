@@ -50,13 +50,15 @@ function install(home, profile, version) {
   for (const group of Object.values(manifest.hooks).flat())
     for (const hook of group.hooks) {
       const name = hook.command.split(" ").at(-1);
+      const managed = !source &&
+        hook.command === "bunx --bun --package " + plugin(version) + " aide-plugin hook " + name;
       assert(
         allowed.has(name) &&
           hook.type === "command" &&
-          hook.command === prefix + " " + name,
+          (managed || hook.command === prefix + " " + name),
         "Unexpected AIDE hook",
       );
-      if (!source) hook.command = "bunx -y " + plugin(version) + " hook " + name;
+      if (!source && !managed) hook.command = "bunx -y " + plugin(version) + " hook " + name;
       commands.add(hook.command);
     }
   fs.writeFileSync(path, JSON.stringify(manifest));

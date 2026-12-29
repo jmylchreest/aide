@@ -14,6 +14,7 @@ import {
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 import { getCodexGlobalConfigDir, isAideHookCommand } from "../lib/codex-home.js";
+import { getRunningPluginVersion } from "../lib/plugin-version.js";
 import { homedir } from "os";
 import * as TOML from "smol-toml";
 import whichSync from "which";
@@ -34,6 +35,19 @@ import {
 const MCP_SERVER_NAME = "aide";
 const AIDE_PLUGIN_BIN_NAME = "aide-plugin";
 
+// A bare bunx cache can outlive the installer and lack newly registered hooks.
+// The explicit package-and-binary form identifies pins we own on the next
+// upgrade. Keep users' direct @version commands pinned to their chosen version.
+const MANAGED_HOOK = /^bunx --bun --package @jmylchreest\/aide-plugin@\d+\.\d+\.\d+ aide-plugin hook /;
+const BARE_HOOK = /^bunx (?:-y )?@jmylchreest\/aide-plugin hook /;
+
+function managedHookPrefix(): string | undefined {
+  const version = getRunningPluginVersion();
+  if (version && /^\d+\.\d+\.\d+$/.test(version)) {
+    return `bunx --bun --package @jmylchreest/aide-plugin@${version} aide-plugin hook`;
+  }
+}
+
 /** Runnability check for a hooks.json command string (space-separated). */
 function isHookCommandRunnable(command: string): boolean {
   const parts = command.split(" ").filter(Boolean);
@@ -46,19 +60,19 @@ function isHookCommandRunnable(command: string): boolean {
  * Use bunx for package-runner shims and the executable for global installs.
  * Otherwise fall back to `bun <path-to-cli>` for local dev.
  */
-function resolvePluginCommand(): { bin: string; hookPrefix: string; mcpCommand: string; mcpArgs: string[]; wrapperEnv?: Record<string, string> } {
+function resolvePluginCommand(packagePrefix?: string): { bin: string; hookPrefix: string; mcpCommand: string; mcpArgs: string[]; wrapperEnv?: Record<string, string> } {
   try {
     const resolved = whichSync.sync(AIDE_PLUGIN_BIN_NAME, { nothrow: true });
-    if (resolved && isPackageRunnerShim(resolved)) {
+    if (resolved && isPackageRunnerShim(resolved) && packagePrefix) {
       const args = ["-y", "@jmylchreest/aide-plugin"];
       return {
         bin: "bunx",
-        hookPrefix: `bunx ${args.join(" ")} hook`,
+        hookPrefix: packagePrefix,
         mcpCommand: "bunx",
         mcpArgs: [...args, "mcp"],
       };
     }
-    if (resolved) {
+    if (resolved && !isPackageRunnerShim(resolved)) {
       return {
         bin: AIDE_PLUGIN_BIN_NAME,
         hookPrefix: `${AIDE_PLUGIN_BIN_NAME} hook`,
@@ -221,6 +235,7 @@ function removeAideHooks(config: CodexHooksJson): boolean {
 
 // Compare installed commands without changing a working launcher or package pin.
 function policyCommand(command: string, prefix: string): string {
+  if (MANAGED_HOOK.test(command)) return command.replace(MANAGED_HOOK, () => prefix + " ");
   return command?.replace(
     /^bunx (?:-y )?@jmylchreest\/aide-plugin(?:@\S+)? hook /,
     () => prefix + " ",
@@ -240,6 +255,11 @@ function narrowToolHooks(config: CodexHooksJson, prefix: string): boolean {
       for (const hook of group.hooks) {
         const command = policyCommand(hook.command, prefix);
         const name = command?.startsWith(prefix + " ") ? command.slice(prefix.length + 1) : "";
+        // 0.4.3 ran this synchronous no-op on every tool completion.
+        if (event === "PostToolUse" && hook.type === "command" && name === "context-pruning") {
+          changed = true;
+          continue;
+        }
         const matcher = CODEX_TOOL_MATCHERS.get(name)?.source ?? "*";
         if (matcher !== "*") changed = true;
         const last = split.at(-1);
@@ -523,7 +543,8 @@ export function installCodex(scope: "user" | "project"): {
   let hooksWritten = false;
 
   const config = readCodexToml(configPath);
-  const resolved = resolvePluginCommand();
+  const packagePrefix = managedHookPrefix();
+  const resolved = resolvePluginCommand(packagePrefix);
   let configChanged = false;
 
   // Enable hooks feature flag (required for Codex to process hooks.json).
@@ -623,19 +644,22 @@ export function installCodex(scope: "user" | "project"): {
     resolved.hookPrefix,
     scope === "project" ? process.cwd() : undefined,
   ).hooks;
+  let policyChanged = narrowToolHooks(existingHooks, resolved.hookPrefix);
   const missingEvents = Object.entries(generated).filter(
     ([event]) => !hasAideHook(event),
   );
 
   // Refresh policies in place so user commands, matchers and timeouts survive.
-  let policyChanged = narrowToolHooks(existingHooks, resolved.hookPrefix);
   for (const [event, matchers] of Object.entries(existingHooks.hooks)) {
     const handlers = generated[event]?.flatMap((group) => group.hooks);
     for (const matcher of matchers) {
       for (const hook of matcher.hooks ?? []) {
-        const command = policyCommand(hook.command, resolved.hookPrefix);
-        const limit = handlers?.find((entry) => entry.command === command)
-          ?.additionalContextLimit;
+        const current = policyCommand(hook.command, resolved.hookPrefix);
+        const command = current === `${resolved.hookPrefix} hud-updater`
+          ? `${resolved.hookPrefix} post-tool-tracker`
+          : current;
+        const handler = handlers?.find((entry) => entry.command === command);
+        const limit = handler?.additionalContextLimit;
         if (
           hook.type === "command" &&
           limit !== undefined &&
@@ -644,9 +668,15 @@ export function installCodex(scope: "user" | "project"): {
           hook.additionalContextLimit = limit;
           policyChanged = true;
         }
-        if (hook.command === `${resolved.hookPrefix} hud-updater`) {
-          hook.command = hook.command.replace(/hud-updater$/, "post-tool-tracker");
-          hooksRepaired = true;
+        if (hook.type === "command" && handler) {
+          const managed = MANAGED_HOOK.test(hook.command) || BARE_HOOK.test(hook.command);
+          const next = managed && packagePrefix
+            ? packagePrefix + command.slice(resolved.hookPrefix.length)
+            : hook.command === current ? command : hook.command;
+          if (next !== hook.command) {
+            hook.command = next;
+            hooksRepaired = true;
+          }
         }
         const name = hook.command?.trim().split(/\s+/).at(-1) ?? "";
         if (!isAideHookCommand(hook.command) || !BACKGROUND_HOOKS.has(name)) continue;
