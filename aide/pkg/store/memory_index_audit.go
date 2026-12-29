@@ -1,55 +1,39 @@
 package store
 
 import (
-	"context"
-	"errors"
-	"io"
+	"encoding/json"
 
-	bolt "go.etcd.io/bbolt"
+	"github.com/jmylchreest/aide/aide/pkg/memory"
 )
 
-// Compare only record keys. Decoding memory content or fetching stored search
-// fields would make this check unnecessarily expensive on every open.
-func (c *CombinedStore) orphanMemoryIDs(ctx context.Context) ([]string, error) {
-	index, err := c.search.index.Advanced()
-	if err != nil {
-		return nil, err
+// The caller holds memoryMu. After an interrupted publication the next
+// successful partial write cannot clear pending work for other records.
+func (s *domainSearch) Reindex(items []*memory.Memory) error {
+	if err := s.repairSearchLocked(); err != nil {
+		return err
 	}
-	reader, err := index.Reader()
-	if err != nil {
-		return nil, err
-	}
-	defer reader.Close()
-	ids, err := reader.DocIDReaderAll()
-	if err != nil {
-		return nil, err
-	}
-	defer ids.Close()
-	var orphans []string
-	err = c.bolt.db.View(func(tx *bolt.Tx) error {
-		bucket := tx.Bucket(BucketMemories)
-		for {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			internal, err := ids.Next()
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if internal == nil {
-				return nil
-			}
-			id, err := reader.ExternalID(internal)
-			if err != nil {
-				return err
-			}
-			if bucket.Get([]byte(id)) == nil {
-				orphans = append(orphans, id)
-			}
+	docs := make([]domainDocument, 0, len(items))
+	for _, m := range items {
+		raw, err := json.Marshal(m)
+		if err != nil {
+			return err
 		}
-	})
-	return orphans, err
+		doc, err := projectedDocument("memory", m.ID, raw, s.backend == "indicis")
+		if err != nil {
+			return err
+		}
+		docs = append(docs, doc)
+	}
+	return s.apply(docs, nil)
+}
+
+func (s *domainSearch) IndexMemory(m *memory.Memory) error {
+	return s.Reindex([]*memory.Memory{m})
+}
+
+func (s *domainSearch) DeleteMemory(id string) error {
+	if err := s.repairSearchLocked(); err != nil {
+		return err
+	}
+	return s.apply(nil, []string{id})
 }

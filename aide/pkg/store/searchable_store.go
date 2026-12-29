@@ -2,17 +2,19 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/blevesearch/bleve/v2"
 	"github.com/blevesearch/bleve/v2/mapping"
-	"github.com/blevesearch/bleve/v2/search/query"
 	"github.com/oklog/ulid/v2"
 	bolt "go.etcd.io/bbolt"
 )
@@ -30,12 +32,6 @@ type searchableStoreConfig[T any] struct {
 	// StoreName is used in log messages (e.g. "findings", "survey").
 	StoreName string
 
-	// BuildIndexMapping returns the Bleve index mapping for this store.
-	BuildIndexMapping func() (mapping.IndexMapping, error)
-
-	// ToSearchDoc converts a domain entity to a Bleve search document.
-	ToSearchDoc func(*T) map[string]interface{}
-
 	// GetID returns the entity's ID.
 	GetID func(*T) string
 	// SetID sets the entity's ID.
@@ -50,28 +46,17 @@ type searchableStoreConfig[T any] struct {
 	// Optional exact-key index, maintained in the same Bolt transaction as each row.
 	SecondaryKey func(*T) []byte
 
-	// RecoverSearchReplacements records pending search work in Bolt during replacement.
-	RecoverSearchReplacements bool
-
 	// RunMigrations runs domain-specific migrations on the BoltDB.
 	RunMigrations func(*bolt.DB) error
-
-	// LegacySearchPaths are alternative search index paths to check before the default.
-	// The first path that exists on disk will be used as the search index location.
-	LegacySearchPaths []string
 }
 
-// searchableStore is a generic BoltDB+Bleve store for domain entities.
-// It encapsulates the common CRUD, search, list, replace, clear, and close patterns
-// shared by findings and survey stores.
+// The owner serializes source writes with publication of search results.
 type searchableStore[T any] struct {
-	searchDirty bool
-	writeMu     sync.RWMutex
-	db          *bolt.DB
-	idx         bleve.Index
-	dbPath      string
-	searchPath  string
-	cfg         searchableStoreConfig[T]
+	*domainSearch
+	writeMu sync.RWMutex
+	release func() error
+	dbPath  string
+	cfg     searchableStoreConfig[T]
 }
 
 // newSearchableStore opens or creates a searchable store at the given directory.
@@ -82,16 +67,10 @@ func newSearchableStore[T any](cfg searchableStoreConfig[T]) (*searchableStore[T
 
 	dbPath := filepath.Join(cfg.Dir, cfg.DBFilename)
 
-	// Determine search path: check legacy paths first, fall back to search.bleve.
-	searchPath := filepath.Join(cfg.Dir, "search.bleve")
-	for _, legacy := range cfg.LegacySearchPaths {
-		p := filepath.Join(cfg.Dir, legacy)
-		if _, statErr := os.Stat(p); statErr == nil {
-			searchPath = p
-			break
-		}
+	protect, err := protectSource(dbPath, cfg.StoreName)
+	if err != nil {
+		return nil, err
 	}
-
 	db, err := bolt.Open(dbPath, 0o600, indexerBoltOptions(1*time.Second))
 	if err != nil {
 		return nil, fmt.Errorf("failed to open %s db: %w", cfg.StoreName, err)
@@ -99,6 +78,9 @@ func newSearchableStore[T any](cfg searchableStoreConfig[T]) (*searchableStore[T
 
 	// Initialize buckets.
 	err = db.Update(func(tx *bolt.Tx) error {
+		if protect && tx.Bucket(cfg.BucketName) == nil {
+			return fmt.Errorf("missing %s source records with existing search data", cfg.StoreName)
+		}
 		buckets := [][]byte{cfg.BucketName, cfg.MetaBucketName}
 		for _, bucket := range buckets {
 			if _, err := tx.CreateBucketIfNotExists(bucket); err != nil {
@@ -119,27 +101,12 @@ func newSearchableStore[T any](cfg searchableStoreConfig[T]) (*searchableStore[T
 		}
 	}
 
-	// Open or create Bleve search index.
-	index, err := openOrCreateBleveIndex(searchPath, cfg.BuildIndexMapping, cfg.StoreName)
+	search, err := openDomainSearch(db, cfg.StoreName)
 	if err != nil {
 		db.Close()
-		return nil, fmt.Errorf("failed to create/open %s search index: %w", cfg.StoreName, err)
+		return nil, fmt.Errorf("open %s search: %w", cfg.StoreName, err)
 	}
-
-	ss := &searchableStore[T]{
-		db:         db,
-		idx:        index,
-		dbPath:     dbPath,
-		searchPath: searchPath,
-		cfg:        cfg,
-	}
-
-	if err := ss.ensureSearchMapping(searchPath); err != nil {
-		ss.Close()
-		return nil, fmt.Errorf("%s search mapping check failed: %w", cfg.StoreName, err)
-	}
-
-	return ss, nil
+	return &searchableStore[T]{domainSearch: search, dbPath: dbPath, cfg: cfg}, nil
 }
 
 // openOrCreateBleveIndex opens an existing Bleve index or creates a new one.
@@ -169,129 +136,20 @@ func createBleveIndex(path string, buildMapping func() (mapping.IndexMapping, er
 	return bleve.New(path, indexMapping)
 }
 
-var searchableIndexDirtyKey = []byte("search_rebuild_pending")
-
-// CheckSearchIndex verifies the derived documents while replacements are excluded.
 func (s *searchableStore[T]) CheckSearchIndex() error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.ensureSearchMapping(s.searchPath)
+	if s.nativeRows() {
+		return visitPrimary(context.Background(), s.idx.(primaryIndex), nil)
+	}
+	return s.check(context.Background())
 }
 
-// ensureSearchMapping rebuilds from Bolt if the mapping changed or a replacement
-// could not finish updating Bleve. The caller owns the write lock after startup.
-func (s *searchableStore[T]) ensureSearchMapping(searchPath string) error {
-	m, err := s.cfg.BuildIndexMapping()
-	if err != nil {
-		return err
-	}
-	hash := MappingHash(m)
-
-	var stored string
-	var records int
-	if err := s.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket(s.cfg.MetaBucketName)
-		if b == nil {
-			return nil
-		}
-		records = tx.Bucket(s.cfg.BucketName).Stats().KeyN
-		s.searchDirty = s.searchDirty || b.Get(searchableIndexDirtyKey) != nil
-		data := b.Get([]byte("search_mapping_hash"))
-		if data != nil {
-			stored = string(data)
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-
-	if hash == stored && !s.searchDirty && s.idx != nil {
-		docs, err := s.idx.DocCount()
-		if err != nil {
-			return fmt.Errorf("count %s search documents: %w", s.cfg.StoreName, err)
-		}
-		if docs == uint64(records) {
-			return nil
-		}
-		log.Printf("store: %s index drift (%d records, %d documents)", s.cfg.StoreName, records, docs)
-	}
-	s.searchDirty = true
-
-	if stored != "" {
-		log.Printf("store: rebuilding %s search index from Bolt", s.cfg.StoreName)
-	}
-
-	// Close current index, remove, recreate.
-	if s.idx != nil {
-		if err := s.idx.Close(); err != nil {
-			return fmt.Errorf("failed to close %s search for rebuild: %w", s.cfg.StoreName, err)
-		}
-		s.idx = nil
-	}
-	if err := os.RemoveAll(searchPath); err != nil {
-		return fmt.Errorf("failed to remove %s search for rebuild: %w", s.cfg.StoreName, err)
-	}
-
-	indexMapping, err := s.cfg.BuildIndexMapping()
-	if err != nil {
-		return err
-	}
-	index, err := bleve.New(searchPath, indexMapping)
-	if err != nil {
-		return err
-	}
-	s.idx = index
-
-	// Re-index all items from BBolt.
-	err = s.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket(s.cfg.BucketName)
-		c := b.Cursor()
-		batch := s.idx.NewBatch()
-		for k, v := c.First(); k != nil; k, v = c.Next() {
-			var item T
-			if err := json.Unmarshal(v, &item); err != nil {
-				continue
-			}
-			doc := s.cfg.ToSearchDoc(&item)
-			id := s.cfg.GetID(&item)
-			if err := batch.Index(id, doc); err != nil {
-				return err
-			}
-			if batch.Size() >= 128 {
-				if err := s.idx.Batch(batch); err != nil {
-					return err
-				}
-				batch = s.idx.NewBatch()
-			}
-		}
-		if batch.Size() > 0 {
-			return s.idx.Batch(batch)
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-
-	if err := s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(s.cfg.MetaBucketName)
-		if err := b.Put([]byte("search_mapping_hash"), []byte(hash)); err != nil {
-			return err
-		}
-		return b.Delete(searchableIndexDirtyKey)
-	}); err != nil {
-		return err
-	}
-	s.searchDirty = false
-	return nil
-}
-
-// errSearchIndexClosed returns a formatted error for when the search index is closed.
 func (s *searchableStore[T]) errSearchIndexClosed() error {
 	return fmt.Errorf("%s search index is closed", s.cfg.StoreName)
 }
 
-// Close closes both the Bleve search index and the BoltDB database.
+// Close releases the active stores before giving up the checkout lease.
 func (s *searchableStore[T]) Close() error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -306,13 +164,13 @@ func (s *searchableStore[T]) Close() error {
 			errs = append(errs, fmt.Errorf("close %s db: %w", s.cfg.StoreName, err))
 		}
 	}
-	if len(errs) == 1 {
-		return errs[0]
+	if s.release != nil {
+		if err := s.release(); err != nil {
+			errs = append(errs, err)
+		}
+		s.release = nil
 	}
-	if len(errs) > 1 {
-		return fmt.Errorf("%v; %v", errs[0], errs[1])
-	}
-	return nil
+	return errors.Join(errs...)
 }
 
 var secondaryBucket = []byte("entries_by_key")
@@ -350,6 +208,9 @@ func (s *searchableStore[T]) Add(item *T) error {
 }
 
 func (s *searchableStore[T]) addLocked(item *T) error {
+	if err := s.repairSearchLocked(); err != nil {
+		return err
+	}
 	if s.idx == nil {
 		return s.errSearchIndexClosed()
 	}
@@ -365,19 +226,65 @@ func (s *searchableStore[T]) addLocked(item *T) error {
 		return fmt.Errorf("failed to marshal %s: %w", s.cfg.StoreName, err)
 	}
 
+	return s.writeLocked(item, data)
+}
+
+func (s *searchableStore[T]) writeLocked(item *T, data []byte) error {
 	id := s.cfg.GetID(item)
-	err = s.db.Update(func(tx *bolt.Tx) error {
+	if s.nativeRows() {
+		doc, err := projectedDocument(s.domain, id, data, true)
+		if err != nil {
+			return err
+		}
+		return s.idx.(primaryIndex).CommitRows([]domainDocument{doc}, nil)
+	}
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		if err := markSearchPending(tx, s.meta); err != nil {
+			return err
+		}
 		return s.writeRow(tx, []byte(id), data, item)
 	})
 	if err != nil {
 		return err
 	}
 
-	return s.idx.Index(id, s.cfg.ToSearchDoc(item))
+	d, err := projectedDocument(s.domain, id, data, s.backend == "indicis")
+	if err != nil {
+		s.searchDirty = true
+		return err
+	}
+	return s.apply([]domainDocument{d}, nil)
 }
 
 // Get retrieves an entity by ID.
 func (s *searchableStore[T]) Get(id string) (*T, error) {
+	s.writeMu.RLock()
+	defer s.writeMu.RUnlock()
+	return s.getLocked(id)
+}
+
+func (s *searchableStore[T]) getLocked(id string) (*T, error) {
+	if s.nativeRows() {
+		data, err := s.idx.Lookup([]string{id})
+		if err != nil {
+			return nil, err
+		}
+		if len(data) != 1 {
+			return nil, errProjectionDrift
+		}
+		if data[0] == nil {
+			return nil, ErrNotFound
+		}
+		var f T
+		if err = json.Unmarshal(data[0], &f); err != nil {
+			return nil, err
+		}
+		if s.cfg.GetID(&f) != id {
+			return nil, errProjectionDrift
+		}
+		return &f, nil
+	}
+
 	var item T
 	err := s.db.View(func(tx *bolt.Tx) error {
 		data := tx.Bucket(s.cfg.BucketName).Get([]byte(id))
@@ -392,20 +299,29 @@ func (s *searchableStore[T]) Get(id string) (*T, error) {
 	return &item, nil
 }
 
-// Delete removes an entity by ID from both BoltDB and the search index.
+// Delete removes the entity and its search document.
 func (s *searchableStore[T]) Delete(id string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if err := s.repairSearchLocked(); err != nil {
+		return err
+	}
 	if s.idx == nil {
 		return s.errSearchIndexClosed()
 	}
+	if s.nativeRows() {
+		return s.idx.(primaryIndex).CommitRows(nil, []string{id})
+	}
 	err := s.db.Update(func(tx *bolt.Tx) error {
+		if err := markSearchPending(tx, s.meta); err != nil {
+			return err
+		}
 		return s.writeRow(tx, []byte(id), nil, nil)
 	})
 	if err != nil {
 		return err
 	}
-	return s.idx.Delete(id)
+	return s.apply(nil, []string{id})
 }
 
 // ClearAnalyzer removes all entities for a specific analyzer.
@@ -413,111 +329,167 @@ func (s *searchableStore[T]) ClearAnalyzer(analyzer string) (int, error) {
 	return s.replaceCount(func(item *T) bool { return s.cfg.GetAnalyzer(item) == analyzer }, nil)
 }
 
-// bleveSearchHit holds the ID and score from a Bleve search hit.
-type bleveSearchHit struct {
-	ID    string
-	Score float64
-}
-
-// search executes a Bleve search query and returns raw hits.
-// The caller builds domain-specific filter queries; this method handles
-// the common query construction and execution.
-func (s *searchableStore[T]) searchBleve(queryStr string, filters []query.Query, limit, defaultLimit int) ([]bleveSearchHit, error) {
+// Retain the same published view from ranking through payload lookup.
+// A concurrent replace or clear must not detach a returned hit.
+func (s *searchableStore[T]) search(text string, filters map[string]string, limit, defaultLimit int, emit func(*T, float64) bool) error {
 	s.writeMu.RLock()
 	if s.searchDirty {
 		s.writeMu.RUnlock()
 		s.writeMu.Lock()
 		defer s.writeMu.Unlock()
 		if err := s.repairSearchLocked(); err != nil {
-			return nil, err
+			return err
 		}
 	} else {
 		defer s.writeMu.RUnlock()
 	}
 	if s.idx == nil {
-		return nil, s.errSearchIndexClosed()
+		return s.errSearchIndexClosed()
 	}
 	if limit == 0 {
 		limit = defaultLimit
-	} else if limit < 0 {
-		limit = 100_000 // Effectively unlimited for bleve.
 	}
-
-	// Build compound query.
-	var queries []query.Query
-	if queryStr != "" {
-		queries = append(queries, bleve.NewQueryStringQuery(queryStr))
+	req := domainQuery{Text: text, Filters: filters, Limit: projectionBatch}
+	if limit > 0 {
+		req.Limit = min(limit, projectionBatch)
 	}
-	queries = append(queries, filters...)
-
-	var searchQuery query.Query
-	switch len(queries) {
-	case 0:
-		searchQuery = bleve.NewMatchAllQuery()
-	case 1:
-		searchQuery = queries[0]
-	default:
-		searchQuery = bleve.NewConjunctionQuery(queries...)
+	selected := 0
+	for {
+		hits, err := s.idx.Search(req)
+		if err != nil {
+			return err
+		}
+		ids := make([]string, len(hits))
+		for i, hit := range hits {
+			ids[i] = hit.ID
+		}
+		page, err := s.readPage(ids)
+		if err != nil {
+			return err
+		}
+		for i, item := range page {
+			if emit(item, hits[i].Score) {
+				selected++
+				if limit > 0 && selected >= limit {
+					return nil
+				}
+			}
+		}
+		if len(hits) < req.Limit {
+			return nil
+		}
+		req.Offset += len(hits)
 	}
-
-	req := bleve.NewSearchRequestOptions(searchQuery, limit, 0, false)
-	result, err := s.idx.Search(req)
-	if err != nil {
-		return nil, fmt.Errorf("%s search failed: %w", s.cfg.StoreName, err)
-	}
-
-	hits := make([]bleveSearchHit, 0, len(result.Hits))
-	for _, hit := range result.Hits {
-		hits = append(hits, bleveSearchHit{ID: hit.ID, Score: hit.Score})
-	}
-	return hits, nil
 }
 
-// list iterates over all entities in BoltDB and returns those matching the predicate.
+func (s *searchableStore[T]) nativeRows() bool {
+	return s.domain == "findings" && s.backend == "indicis" && s.db == nil
+}
+
+func (s *searchableStore[T]) readPage(ids []string) ([]*T, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	out := make([]*T, len(ids))
+	if s.nativeRows() {
+		values, err := s.idx.Lookup(ids)
+		if err != nil {
+			return nil, err
+		}
+		if len(values) != len(ids) {
+			return nil, errProjectionDrift
+		}
+		for i, raw := range values {
+			var item T
+			if raw == nil {
+				return nil, errProjectionDrift
+			}
+			if err = json.Unmarshal(raw, &item); err != nil {
+				return nil, err
+			}
+			if s.cfg.GetID(&item) != ids[i] {
+				return nil, errProjectionDrift
+			}
+			out[i] = &item
+		}
+		return out, nil
+	}
+	err := s.db.View(func(tx *bolt.Tx) error {
+		rows := tx.Bucket(s.rows)
+		for i, id := range ids {
+			raw := rows.Get([]byte(id))
+			if raw == nil {
+				return errProjectionDrift
+			}
+			var item T
+			if err := json.Unmarshal(raw, &item); err != nil {
+				return err
+			}
+			out[i] = &item
+		}
+		return nil
+	})
+	return out, err
+}
+
 func (s *searchableStore[T]) list(matchFn func(*T) bool, limit, defaultLimit int) ([]*T, error) {
+	s.writeMu.RLock()
+	defer s.writeMu.RUnlock()
+	return s.listLocked(matchFn, limit, defaultLimit)
+}
+func (s *searchableStore[T]) listLocked(matchFn func(*T) bool, limit, defaultLimit int) ([]*T, error) {
 	if limit == 0 {
 		limit = defaultLimit
-	} else if limit < 0 {
-		limit = 0 // Negative means no limit; the >0 check below will never break.
 	}
-
 	var result []*T
-	err := s.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket(s.cfg.BucketName)
-		c := b.Cursor()
+	err := s.visitLocked(func(item *T) bool {
+		if matchFn == nil || matchFn(item) {
+			result = append(result, item)
+		}
+		return limit <= 0 || len(result) < limit
+	})
+	return result, err
+}
+
+func (s *searchableStore[T]) visitMatching(matchFn func(*T) bool, visit func(*T)) error {
+	s.writeMu.RLock()
+	defer s.writeMu.RUnlock()
+	return s.visitLocked(func(item *T) bool {
+		if matchFn == nil || matchFn(item) {
+			visit(item)
+		}
+		return true
+	})
+}
+
+func (s *searchableStore[T]) visitLocked(visit func(*T) bool) error {
+	if s.nativeRows() {
+		ids, err := s.idx.(primaryIndex).SortedIDs(context.Background())
+		if err != nil {
+			return err
+		}
+		for batch := range slices.Chunk(ids, projectionBatch) {
+			items, err := s.readPage(batch)
+			if err != nil {
+				return err
+			}
+			for _, item := range items {
+				if !visit(item) {
+					return nil
+				}
+			}
+		}
+		return nil
+	}
+	return s.db.View(func(tx *bolt.Tx) error {
+		c := tx.Bucket(s.rows).Cursor()
 		for k, v := c.First(); k != nil; k, v = c.Next() {
 			var item T
 			if err := json.Unmarshal(v, &item); err != nil {
 				continue
 			}
-			if matchFn != nil && !matchFn(&item) {
-				continue
-			}
-			result = append(result, &item)
-			if limit > 0 && len(result) >= limit {
+			if !visit(&item) {
 				break
-			}
-		}
-		return nil
-	})
-	return result, err
-}
-
-// visitMatching streams matching records to a callback. The callback must not
-// retain the record; aggregate queries need not keep every decoded row alive.
-func (s *searchableStore[T]) visitMatching(matchFn func(*T) bool, visit func(*T)) error {
-	return s.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket(s.cfg.BucketName)
-		c := b.Cursor()
-		var item, zero T
-		for k, v := c.First(); k != nil; k, v = c.Next() {
-			// Reset omitted JSON fields as well as reusing the record allocation.
-			item = zero
-			if err := json.Unmarshal(v, &item); err != nil {
-				continue
-			}
-			if matchFn == nil || matchFn(&item) {
-				visit(&item)
 			}
 		}
 		return nil
@@ -525,8 +497,8 @@ func (s *searchableStore[T]) visitMatching(matchFn func(*T) bool, visit func(*T)
 }
 
 // replace atomically replaces entities matching shouldDelete with newItems.
-// It collects keys to delete and new data inside the BBolt tx, then applies
-// Bleve mutations outside so a tx rollback doesn't leave Bleve inconsistent.
+// Each backend commits all rows together. Only a Bolt store needs to
+// publish its separate search index after committing the transaction.
 func (s *searchableStore[T]) replace(shouldDelete func(*T) bool, newItems []*T) error {
 	_, err := s.replaceCount(shouldDelete, newItems)
 	return err
@@ -536,18 +508,6 @@ func (s *searchableStore[T]) replaceCount(shouldDelete func(*T) bool, newItems [
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.replaceLocked(shouldDelete, nil, newItems)
-}
-
-func (s *searchableStore[T]) repairSearchLocked() error {
-	if s.searchDirty {
-		return s.ensureSearchMapping(s.searchPath)
-	}
-	return nil
-}
-
-type pendingSearchPut struct {
-	id  string
-	doc map[string]interface{}
 }
 
 // replaceLocked runs under writeMu. Prefixes select exact groups from the
@@ -560,9 +520,44 @@ func (s *searchableStore[T]) replaceLocked(shouldDelete func(*T) bool, prefixes 
 		return 0, s.errSearchIndexClosed()
 	}
 	var deleteIDs []string
-	var puts []pendingSearchPut
-	var searchPending bool
-
+	var puts []domainDocument
+	var encoded [][]byte
+	for _, item := range newItems {
+		if s.cfg.GetID(item) == "" {
+			s.cfg.SetID(item, ulid.Make().String())
+		}
+		if s.cfg.GetCreatedAt(item).IsZero() {
+			s.cfg.SetCreatedAt(item, time.Now())
+		}
+		data, err := json.Marshal(item)
+		if err != nil {
+			return 0, fmt.Errorf("marshal %s: %w", s.cfg.StoreName, err)
+		}
+		doc, err := projectedDocument(s.domain, s.cfg.GetID(item), data, s.nativeRows())
+		if err != nil {
+			return 0, err
+		}
+		puts = append(puts, doc)
+		if !s.nativeRows() {
+			encoded = append(encoded, data)
+		}
+	}
+	if s.nativeRows() {
+		if shouldDelete != nil {
+			if err := s.visitLocked(func(item *T) bool {
+				if shouldDelete(item) {
+					deleteIDs = append(deleteIDs, s.cfg.GetID(item))
+				}
+				return true
+			}); err != nil {
+				return 0, err
+			}
+		}
+		if err := s.idx.(primaryIndex).CommitRows(puts, deleteIDs); err != nil {
+			return 0, err
+		}
+		return len(deleteIDs), nil
+	}
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(s.cfg.BucketName)
 		for _, prefix := range prefixes {
@@ -591,140 +586,62 @@ func (s *searchableStore[T]) replaceLocked(shouldDelete func(*T) bool, prefixes 
 			}
 		}
 
-		for _, item := range newItems {
-			if s.cfg.GetID(item) == "" {
-				s.cfg.SetID(item, ulid.Make().String())
-			}
-			if s.cfg.GetCreatedAt(item).IsZero() {
-				s.cfg.SetCreatedAt(item, time.Now())
-			}
-
-			data, err := json.Marshal(item)
-			if err != nil {
-				return fmt.Errorf("marshal %s: %w", s.cfg.StoreName, err)
-			}
-			id := s.cfg.GetID(item)
-			if err := s.writeRow(tx, []byte(id), data, item); err != nil {
+		for i, item := range newItems {
+			data := encoded[i]
+			if err := s.writeRow(tx, []byte(s.cfg.GetID(item)), data, item); err != nil {
 				return err
 			}
-			puts = append(puts, pendingSearchPut{id: id, doc: s.cfg.ToSearchDoc(item)})
 		}
-
-		// Bolt is authoritative. Record the need for a rebuild in the same
-		// transaction, before the old IDs needed by Bleve are lost.
-		searchPending = s.cfg.RecoverSearchReplacements && (len(deleteIDs) > 0 || len(puts) > 0)
-		if searchPending {
-			return tx.Bucket(s.cfg.MetaBucketName).Put(searchableIndexDirtyKey, []byte{1})
+		if len(deleteIDs)+len(puts) > 0 {
+			return markSearchPending(tx, s.meta)
 		}
 		return nil
 	})
 	if err != nil {
 		return 0, err
 	}
-	s.searchDirty = searchPending
-
-	if err := s.applySearchReplacement(deleteIDs, puts); err != nil {
-		return 0, err
+	if len(deleteIDs)+len(puts) == 0 {
+		return 0, nil
 	}
-
-	if s.searchDirty {
-		if err := s.db.Update(func(tx *bolt.Tx) error {
-			return tx.Bucket(s.cfg.MetaBucketName).Delete(searchableIndexDirtyKey)
-		}); err != nil {
-			return 0, err
-		}
-		s.searchDirty = false
+	if err = s.apply(puts, deleteIDs); err != nil {
+		return 0, err
 	}
 	return len(deleteIDs), nil
 }
 
-func (s *searchableStore[T]) applySearchReplacement(deleteIDs []string, puts []pendingSearchPut) error {
-	// Commit search mutations in bounded batches. Indexing every record alone
-	// repeatedly builds FST segments and merge buffers for a single replacement.
-	const batchSize = 128
-	batch := s.idx.NewBatch()
-	flush := func() error {
-		if batch.Size() == 0 {
-			return nil
-		}
-		if err := s.idx.Batch(batch); err != nil {
-			return err
-		}
-		batch = s.idx.NewBatch()
-		return nil
-	}
-	for _, id := range deleteIDs {
-		batch.Delete(id)
-		if batch.Size() >= batchSize {
-			if err := flush(); err != nil {
-				return err
-			}
-		}
-	}
-	for _, p := range puts {
-		if err := batch.Index(p.id, p.doc); err != nil {
-			return err
-		}
-		if batch.Size() >= batchSize {
-			if err := flush(); err != nil {
-				return err
-			}
-		}
-	}
-	return flush()
-}
-
-// Clear removes all entities by deleting and recreating the BoltDB bucket
-// and the Bleve search index.
+// Clear uses the same publication and recovery path as analyzer replacements.
 func (s *searchableStore[T]) Clear() error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	err := s.db.Update(func(tx *bolt.Tx) error {
-		if s.cfg.SecondaryKey != nil {
-			if err := tx.DeleteBucket(secondaryBucket); err != nil {
-				return err
-			}
-			if _, err := tx.CreateBucket(secondaryBucket); err != nil {
-				return err
-			}
-		}
-		if err := tx.DeleteBucket(s.cfg.BucketName); err != nil {
+	if s.nativeRows() {
+		p := s.idx.(primaryIndex)
+		ids, err := p.SortedIDs(context.Background())
+		if err != nil {
 			return err
 		}
-		_, err := tx.CreateBucket(s.cfg.BucketName)
-		return err
+		return p.CommitRows(nil, ids)
+	}
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		if err := markSearchPending(tx, s.meta); err != nil {
+			return err
+		}
+		buckets := [][]byte{s.rows}
+		if s.cfg.SecondaryKey != nil {
+			buckets = append(buckets, secondaryBucket)
+		}
+		for _, key := range buckets {
+			if err := tx.DeleteBucket(key); err != nil {
+				return err
+			}
+			if _, err := tx.CreateBucket(key); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return err
 	}
-
-	searchPath := s.searchPath
-	if s.idx != nil {
-		if err := s.idx.Close(); err != nil {
-			return fmt.Errorf("failed to close %s search index: %w", s.cfg.StoreName, err)
-		}
-	}
-	if err := os.RemoveAll(searchPath); err != nil {
-		// Reopen the old index so the store remains usable.
-		if idx, reopenErr := bleve.Open(searchPath); reopenErr == nil {
-			s.idx = idx
-		} else {
-			s.idx = nil
-		}
-		return fmt.Errorf("failed to remove %s search index: %w", s.cfg.StoreName, err)
-	}
-
-	indexMapping, err := s.cfg.BuildIndexMapping()
-	if err != nil {
-		s.idx = nil
-		return fmt.Errorf("failed to build %s index mapping after clear: %w", s.cfg.StoreName, err)
-	}
-	index, err := bleve.New(searchPath, indexMapping)
-	if err != nil {
-		s.idx = nil
-		return fmt.Errorf("failed to recreate %s search index after clear: %w", s.cfg.StoreName, err)
-	}
-	s.idx = index
-
-	return nil
+	s.searchDirty = true
+	return s.rebuild(context.Background(), false)
 }

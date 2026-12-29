@@ -57,6 +57,7 @@ type Config struct {
 	Memory      MemoryConfig      `koanf:"memory"`
 	Reflect     ReflectConfig     `koanf:"reflect"`
 	Cleanup     CleanupConfig     `koanf:"cleanup"`
+	Storage     StorageConfig     `koanf:"storage"`
 	Maintenance MaintenanceConfig `koanf:"maintenance"`
 	Blueprints  BlueprintsConfig  `koanf:"blueprints"`
 
@@ -84,6 +85,11 @@ type SubscriptionConfig struct {
 	Path    string `koanf:"path"`
 	Branch  string `koanf:"branch"` // git only; empty = the remote's default branch
 	Publish bool   `koanf:"publish"`
+}
+
+// StorageConfig keeps automatic storage migration opt-in for existing projects.
+type StorageConfig struct {
+	AutoMigrate bool `koanf:"auto_migrate"`
 }
 
 // MaintenanceConfig controls on-disk upkeep of the bolt stores. bbolt never
@@ -211,7 +217,7 @@ type CodeConfig struct {
 	// StoreSync makes code-store opening synchronous (default false =
 	// lazy-init in the background). AIDE_CODE_STORE_SYNC=1.
 	StoreSync bool `koanf:"store_sync"`
-	// ExperimentalBackend selects a derived code store. Empty keeps Bolt and Bleve.
+	// ExperimentalBackend selects a code store for trials. Empty follows the saved profile.
 	ExperimentalBackend string `koanf:"experimental_backend"`
 	// ExperimentalCompactRefs selects a separate checkout code database and search index.
 	ExperimentalCompactRefs bool `koanf:"experimental_compact_refs"`
@@ -530,6 +536,7 @@ var envSections = map[string]struct{}{
 	"memory":      {},
 	"reflect":     {},
 	"cleanup":     {},
+	"storage":     {},
 	"maintenance": {},
 }
 
@@ -554,6 +561,7 @@ var defaults = map[string]any{
 	"memory.scoring_enabled":      true,
 	"memory.decay_enabled":        true,
 	"cleanup.enabled":             true,
+	"storage.auto_migrate":        false,
 	"maintenance.compact_on_exit": true,
 }
 

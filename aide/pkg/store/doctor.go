@@ -30,7 +30,10 @@ func DoctorChecks(db, source string) []doctor.Check {
 			case err != nil:
 				return doctor.Result{Level: doctor.Error, Message: "Cannot resolve checkout identity", Action: "Check the working tree and checkout metadata."}
 			default:
-				loc := codeLocation(CheckoutDir(db, c), cfg.Code.ExperimentalCompactRefs, cfg.Code.ExperimentalBackend)
+				loc, err := configuredCodeLocation(CheckoutDir(db, c), cfg.Code)
+				if err != nil {
+					return doctor.Result{Level: doctor.Error, Message: err.Error()}
+				}
 				if e := loc.validate(); e != nil {
 					return doctor.Result{Level: doctor.Error, Message: e.Error()}
 				}

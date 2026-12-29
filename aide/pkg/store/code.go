@@ -73,6 +73,7 @@ type CodeStore struct {
 	externalModified bool
 	packed           packedIndex
 	searchPath       string
+	releaseProfile   func() error
 }
 
 // Writers serialize independently of the search view. A watcher with a pinned reader can
@@ -101,6 +102,14 @@ func (loc CodeLocation) Open() (*CodeStore, error) {
 	if err := loc.validate(); err != nil {
 		return nil, err
 	}
+	if loc.checkout != "" {
+		return loc.openCheckout()
+	}
+	return loc.openStore()
+}
+
+// Migration opens an isolated candidate while already holding the checkout lock.
+func (loc CodeLocation) openStore() (*CodeStore, error) {
 	dbPath, searchPath := loc.Index, loc.Search
 	// Ensure directories exist
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
@@ -376,9 +385,15 @@ func (s *CodeStore) ensureCodeSearchMapping(searchPath string) error {
 }
 
 // Close closes the code store.
-func (s *CodeStore) Close() error {
+func (s *CodeStore) Close() (err error) {
 	s.indexMu.Lock()
 	defer s.indexMu.Unlock()
+	if s.releaseProfile != nil {
+		defer func() {
+			err = errors.Join(err, s.releaseProfile())
+			s.releaseProfile = nil
+		}()
+	}
 	defer s.lockWrite()()
 	if s.packed != nil {
 		return s.packed.close()
@@ -841,6 +856,10 @@ func (s *CodeStore) GetFileReferences(filePath string) ([]*code.Reference, error
 // bodies. Nil requests all rows. An empty non-nil list requests none. The caller
 // still applies its full rules, including reference kind and file exclusions.
 func (s *CodeStore) FileReferenceCandidates(filePath string, names []string) ([]*code.Reference, error) {
+	return s.fileReferenceCandidates(filePath, names, false)
+}
+
+func (s *CodeStore) fileReferenceCandidates(filePath string, names []string, strict bool) ([]*code.Reference, error) {
 	if s.packed != nil {
 		s.viewMu.RLock()
 		defer s.viewMu.RUnlock()
@@ -878,7 +897,18 @@ func (s *CodeStore) FileReferenceCandidates(filePath string, names []string) ([]
 				if s.compactRefs {
 					return fmt.Errorf("read compact store reference %q: %w", refID, err)
 				}
+				if strict {
+					return fmt.Errorf("read store reference %q: %w", refID, err)
+				}
 				continue
+			}
+			if strict {
+				// During migration a stale covering index must not silently
+				// change a reference's ID, lookup path or survey import flag.
+				name, imp, tagged := fileReferenceName(v)
+				if string(refID) != ref.ID || ref.FilePath != filePath || name != ref.SymbolName || tagged && imp != (ref.Kind == code.RefKindImport) {
+					return fmt.Errorf("mismatched reference %q in %q", refID, filePath)
+				}
 			}
 			refs = append(refs, &ref)
 		}

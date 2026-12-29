@@ -294,3 +294,33 @@ func TestCheckoutStartupRetriesFailures(t *testing.T) {
 		t.Fatal("expected retry and watcher shutdown")
 	}
 }
+
+func TestStorageCheckoutFindingsSizes(t *testing.T) {
+	root := t.TempDir()
+	db := filepath.Join(root, ".aide", "memory", "memory.db")
+	c := checkout.Info{ID: "test", Root: root}
+	dir := filepath.Join(store.CheckoutDir(db, c), "findings")
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(dir, "findings.db"), "retained")
+	write(filepath.Join(dir, "search.bleve", "block"), "legacy")
+	if sizes := getStoreSizes(db, &c); len(sizes) != 2 || sizes[0].Name != "findings.db" || sizes[0].Size != 8 || sizes[1].Name != "findings.bleve" || sizes[1].Size != 6 {
+		t.Fatalf("legacy sizes: %+v", sizes)
+	}
+	write(filepath.Join(dir, "findings.storage.json"), `{"domain":"findings","backend":"indicis","version":1,"schema":1}`)
+	active := store.DomainSearchPath(dir, "findings")
+	if !filepath.IsAbs(active) {
+		t.Fatalf("invalid active path %q", active)
+	}
+	write(filepath.Join(active, "block"), "live")
+	if sizes := getStoreSizes(db, &c); len(sizes) != 1 || sizes[0].Name != "findings.db" || sizes[0].Size != 4 || !strings.HasSuffix(sizes[0].Path, filepath.Base(active)) {
+		t.Fatalf("combined sizes: %+v", sizes)
+	}
+}

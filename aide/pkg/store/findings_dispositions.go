@@ -1,8 +1,10 @@
 package store
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -119,10 +121,38 @@ func ArchiveLegacyFindings(dbPath string, st Store) error {
 	return archiveFindingsFile(filepath.Join(filepath.Dir(dbPath), "findings", "findings.db"), st, checkout.Info{ID: "legacy", Root: ProjectRootFromDB(dbPath)})
 }
 
-func archiveFindingsFile(path string, st Store, c checkout.Info) error {
+func archiveFindingsFile(path string, st Store, c checkout.Info) (err error) {
 	shared := localBolt(st)
 	if shared == nil {
 		return fmt.Errorf("migration requires shared database owner")
+	}
+	dir := filepath.Dir(path)
+	if _, err := os.Lstat(dir); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	release, err := lockFindings(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, release()) }()
+	p, err := readProfile(dir, "findings")
+	if err != nil {
+		return err
+	}
+	if p.Backend == "indicis" {
+		idx, err := openPrimary(dir)
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, idx.Close()) }()
+		return archiveFindingRows(shared, c, func(visit func([]byte, []byte) error) error {
+			return visitPrimary(context.Background(), idx, visit)
+		})
+	}
+	if _, err = protectSource(path, "findings"); err != nil {
+		return err
 	}
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return nil
@@ -133,41 +163,45 @@ func archiveFindingsFile(path string, st Store, c checkout.Info) error {
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer func() { err = errors.Join(err, db.Close()) }()
 	return db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketFindings)
 		if b == nil {
-			return nil
+			return fmt.Errorf("missing findings bucket in %s", path)
 		}
-		return shared.db.Update(func(dst *bolt.Tx) error {
-			archive, err := dst.CreateBucketIfNotExists(bucketFindingArchive)
+		return archiveFindingRows(shared, c, b.ForEach)
+	})
+}
+
+func archiveFindingRows(shared *BoltStore, c checkout.Info, each func(func([]byte, []byte) error) error) error {
+	return shared.db.Update(func(dst *bolt.Tx) error {
+		archive, err := dst.CreateBucketIfNotExists(bucketFindingArchive)
+		if err != nil {
+			return err
+		}
+		return each(func(k, v []byte) error {
+			var f *findings.Finding
+			if err := json.Unmarshal(v, &f); err != nil {
+				return err
+			}
+			if f == nil {
+				return fmt.Errorf("null finding %q", k)
+			}
+			// Preserve the source JSON, including any fields this binary does not know.
+			row, err := json.Marshal(ArchivedFinding{Checkout: c, Finding: json.RawMessage(v)})
 			if err != nil {
 				return err
 			}
-			return b.ForEach(func(k, v []byte) error {
-				var f *findings.Finding
-				if err := json.Unmarshal(v, &f); err != nil {
+			key := sha256.Sum256(row)
+			if archive.Get(key[:]) == nil {
+				if err := archive.Put(key[:], row); err != nil {
 					return err
 				}
-				if f == nil {
-					return fmt.Errorf("null finding %q", k)
-				}
-				// Preserve the source JSON, including any fields this binary does not know.
-				row, err := json.Marshal(ArchivedFinding{Checkout: c, Finding: json.RawMessage(v)})
-				if err != nil {
-					return err
-				}
-				key := sha256.Sum256(row)
-				if archive.Get(key[:]) == nil {
-					if err := archive.Put(key[:], row); err != nil {
-						return err
-					}
-				}
-				if !f.Accepted {
-					return nil
-				}
-				return saveDispositionTx(dst, c, f)
-			})
+			}
+			if !f.Accepted {
+				return nil
+			}
+			return saveDispositionTx(dst, c, f)
 		})
 	})
 }

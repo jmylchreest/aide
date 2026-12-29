@@ -19,7 +19,6 @@ import (
 	"github.com/blevesearch/bleve/v2/analysis/token/lowercase"
 	"github.com/blevesearch/bleve/v2/analysis/tokenizer/unicode"
 	"github.com/blevesearch/bleve/v2/mapping"
-	"github.com/blevesearch/bleve/v2/search/query"
 	"github.com/jmylchreest/aide/aide/pkg/survey"
 )
 
@@ -28,7 +27,7 @@ var (
 	BucketSurveyMeta = []byte("survey_meta")
 )
 
-// SurveyStoreImpl implements SurveyStore using BoltDB + Bleve,
+// SurveyStoreImpl implements SurveyStore using a recoverable search index,
 // backed by the generic searchableStore.
 type SurveyStoreImpl struct {
 	*searchableStore[survey.Entry]
@@ -51,18 +50,14 @@ func NewSurveyStore(dir string) (*SurveyStoreImpl, error) {
 		MetaBucketName: BucketSurveyMeta,
 		StoreName:      "survey",
 
-		BuildIndexMapping: buildSurveyIndexMapping,
-		ToSearchDoc:       surveyEntryToSearchDoc,
-
 		GetID:        func(e *survey.Entry) string { return e.ID },
 		SetID:        func(e *survey.Entry, id string) { e.ID = id },
 		GetCreatedAt: func(e *survey.Entry) time.Time { return e.CreatedAt },
 		SetCreatedAt: func(e *survey.Entry, t time.Time) { e.CreatedAt = t },
 		GetAnalyzer:  func(e *survey.Entry) string { return e.Analyzer },
 
-		RunMigrations:             RunSurveyMigrations,
-		SecondaryKey:              func(e *survey.Entry) []byte { return surveyFileKey(e.Analyzer, e.FilePath) },
-		RecoverSearchReplacements: true,
+		RunMigrations: RunSurveyMigrations,
+		SecondaryKey:  func(e *survey.Entry) []byte { return surveyFileKey(e.Analyzer, e.FilePath) },
 	})
 	if err != nil {
 		return nil, err
@@ -174,39 +169,25 @@ func (s *SurveyStoreImpl) DeleteEntry(id string) error {
 
 // SearchEntries performs full-text search on survey entries.
 func (s *SurveyStoreImpl) SearchEntries(queryStr string, opts survey.SearchOptions) ([]*survey.SearchResult, error) {
-	// Build bleve filter queries for the search-level filters.
-	var filters []query.Query
+
+	filters := map[string]string{}
 	if opts.Analyzer != "" {
-		q := bleve.NewTermQuery(opts.Analyzer)
-		q.SetField("analyzer")
-		filters = append(filters, q)
+		filters["analyzer"] = opts.Analyzer
 	}
 	if opts.Kind != "" {
-		q := bleve.NewTermQuery(opts.Kind)
-		q.SetField("kind")
-		filters = append(filters, q)
+		filters["kind"] = opts.Kind
 	}
 	if opts.FilePath != "" {
-		q := bleve.NewTermQuery(opts.FilePath)
-		q.SetField("file")
-		filters = append(filters, q)
+		filters["file"] = opts.FilePath
 	}
+	var results []*survey.SearchResult
+	err := s.search(queryStr, filters, opts.Limit, survey.DefaultSearchLimit, func(row *survey.Entry, score float64) bool {
 
-	hits, err := s.searchBleve(queryStr, filters, opts.Limit, survey.DefaultSearchLimit)
+		results = append(results, &survey.SearchResult{Entry: row, Score: score})
+		return true
+	})
 	if err != nil {
 		return nil, err
-	}
-
-	var results []*survey.SearchResult
-	for _, hit := range hits {
-		e, err := s.Get(hit.ID)
-		if err != nil {
-			continue
-		}
-		results = append(results, &survey.SearchResult{
-			Entry: e,
-			Score: hit.Score,
-		})
 	}
 	return results, nil
 }

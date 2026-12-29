@@ -79,6 +79,10 @@ func NewBoltStore(path string) (*BoltStore, error) {
 // Callers racing for the lock rather than queueing for it want a short one,
 // so that losing fails fast instead of blocking.
 func NewBoltStoreWithTimeout(path string, lockTimeout time.Duration) (*BoltStore, error) {
+	protect, err := protectSource(path, "memory")
+	if err != nil {
+		return nil, err
+	}
 	db, err := bolt.Open(path, 0o600, indexerBoltOptions(lockTimeout))
 	if err != nil {
 		return nil, err
@@ -86,6 +90,9 @@ func NewBoltStoreWithTimeout(path string, lockTimeout time.Duration) (*BoltStore
 
 	// Initialize buckets.
 	err = db.Update(func(tx *bolt.Tx) error {
+		if protect && (tx.Bucket(BucketMemories) == nil || tx.Bucket(BucketDecisions) == nil) {
+			return errors.New("incomplete project database with existing search data, restore the original database")
+		}
 		buckets := [][]byte{
 			BucketMemories,
 			BucketTasks,

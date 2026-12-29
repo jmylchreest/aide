@@ -31,6 +31,7 @@ func TestEnvToKey(t *testing.T) {
 		{"AIDE_MODE", "mode"},
 		{"AIDE_INDEX_NON_VCS", "index_non_vcs"},
 		{"AIDE_CODE_WATCH", "code.watch"},
+		{"AIDE_STORAGE_AUTO_MIGRATE", "storage.auto_migrate"},
 		{"AIDE_DISCLOSURE_MODE", "context.disclosure_mode"},
 		{"AIDE_CONTEXT_DISCLOSURE_MODE", "context.disclosure_mode"},
 		{"AIDE_CONTEXT_INJECTION_TOKEN_BUDGET", "context.injection_token_budget"},
@@ -587,4 +588,38 @@ func TestRetiredPprofSettingsDoNotArmDiagnostics(t *testing.T) {
 	if cfg.Diagnostics.AutoArm || cfg.Diagnostics.Addr != "" {
 		t.Fatalf("retired settings affected diagnostics: %+v", cfg.Diagnostics)
 	}
+}
+
+func TestStorageAutoMigrateOptIn(t *testing.T) {
+	isolateHome(t)
+	defer Set(Get())
+	const env = "AIDE_STORAGE_AUTO_MIGRATE"
+	t.Setenv(env, "")
+	if err := os.Unsetenv(env); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	check := func(want bool) {
+		t.Helper()
+		cfg, err := Load(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.Storage.AutoMigrate; got != want {
+			t.Fatalf("storage.auto_migrate = %v, want %v", got, want)
+		}
+	}
+	check(false)
+	file := FilePath(root)
+	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("{\"storage\":{\"auto_migrate\":true}}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	t.Setenv(env, "0")
+	check(false)
+	t.Setenv(env, "1")
+	check(true)
 }

@@ -210,7 +210,6 @@ func (s *Server) openCheckout(c checkout.Info) (checkoutOwner, error) {
 		return checkoutOwner{}, err
 	}
 	dir := store.CheckoutDir(s.dbPath, c)
-	location := store.CheckoutCode(dir)
 	fs, err := store.NewCheckoutFindingsStore(filepath.Join(dir, "findings"), s.store, c)
 	if err != nil {
 		return checkoutOwner{}, err
@@ -238,7 +237,7 @@ func (s *Server) openCheckout(c checkout.Info) (checkoutOwner, error) {
 	onOpen := s.checkouts.onOpen
 	startup := &checkoutStartup{open: func() (func(), error) {
 		if scoped.GetCodeStore() == nil {
-			cs, err := location.Open()
+			cs, err := store.CheckoutCode(dir).Open()
 			if err != nil {
 				return nil, err
 			}

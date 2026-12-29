@@ -137,6 +137,14 @@ func cmdStatus(dbPath string, args []string) error {
 		}
 	}
 
+	// Direct status opens stores for statistics. Leave first-use migration
+	// to a command that requested those stores.
+	if current := config.Get(); current.Storage.AutoMigrate {
+		cfg := *current
+		cfg.Storage.AutoMigrate = false
+		config.Set(&cfg)
+		defer config.Set(current)
+	}
 	root := store.ProjectRootFromDB(dbPath)
 
 	status := StatusOutput{
@@ -639,14 +647,14 @@ func getStoreStatus(dbPath string) StoreStatus {
 		status.Sizes["memory.db"] = info.Size()
 	}
 
-	// memory search.bleve — memory full-text index
-	memorySearchPath := store.GetSearchPath(dbPath)
+	// The JSON keys predate backend selection. Resolve each search path
+	// using the same selection as the owner that opens it.
+	memorySearchPath := store.DomainSearchPath(filepath.Dir(dbPath), "memory")
 	if size, err := dirSize(memorySearchPath); err == nil {
 		status.Paths["memory.bleve"] = memorySearchPath
 		status.Sizes["memory.bleve"] = size
 	}
 
-	// Keep the original status keys for all code store backends.
 	location, pathErr := getCodeLocation(dbPath)
 	if pathErr != nil {
 		return status
@@ -660,25 +668,19 @@ func getStoreStatus(dbPath string) StoreStatus {
 		status.Sizes["code.bleve"] = size
 	}
 
-	// findings.db — findings store
-	findingsDir, _ := getFindingsStorePath(dbPath)
-	findingsDBPath := filepath.Join(findingsDir, "findings.db")
-	if info, err := os.Stat(findingsDBPath); err == nil {
-		status.Paths["findings.db"] = findingsDBPath
-		status.Sizes["findings.db"] = info.Size()
-	}
-
-	// findings search index — check both search.bleve (new) and findings.idx (legacy)
-	findingsSearchPath := filepath.Join(findingsDir, "search.bleve")
-	if _, err := os.Stat(findingsSearchPath); os.IsNotExist(err) {
-		legacyFindingsSearch := filepath.Join(findingsDir, "findings.idx")
-		if _, err := os.Stat(legacyFindingsSearch); err == nil {
-			findingsSearchPath = legacyFindingsSearch
+	// The Indicis primary includes search. Count that directory only once.
+	if dir, err := getFindingsStorePath(dbPath); err == nil {
+		data := store.FindingsDataPath(dir)
+		if size, err := dirSize(data); err == nil {
+			status.Paths["findings.db"] = data
+			status.Sizes["findings.db"] = size
 		}
-	}
-	if size, err := dirSize(findingsSearchPath); err == nil {
-		status.Paths["findings.bleve"] = findingsSearchPath
-		status.Sizes["findings.bleve"] = size
+		if search := store.DomainSearchPath(dir, "findings"); search != data {
+			if size, err := dirSize(search); err == nil {
+				status.Paths["findings.bleve"] = search
+				status.Sizes["findings.bleve"] = size
+			}
+		}
 	}
 
 	// survey.db — survey store
@@ -689,8 +691,7 @@ func getStoreStatus(dbPath string) StoreStatus {
 		status.Sizes["survey.db"] = info.Size()
 	}
 
-	// survey search index
-	surveySearchPath := filepath.Join(surveyDir, "search.bleve")
+	surveySearchPath := store.DomainSearchPath(surveyDir, "survey")
 	if size, err := dirSize(surveySearchPath); err == nil {
 		status.Paths["survey.bleve"] = surveySearchPath
 		status.Sizes["survey.bleve"] = size

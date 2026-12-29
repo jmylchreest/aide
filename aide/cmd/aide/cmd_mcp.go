@@ -355,14 +355,14 @@ func (s *MCPServer) initMCPCodeStore(dbPath string, cfg *mcpConfig, grpcServer *
 		mcpLog.Printf("checkout: %v", err)
 		return nil, nil
 	}
-	location := store.CheckoutCode(dir)
 	openCodeStore := func() (*store.CodeStore, error) {
 		codeStart := time.Now()
-		cs, err := location.Open()
+		cs, err := store.CheckoutCode(dir).Open()
 		if err != nil {
 			return nil, err
 		}
-		mcpLog.Printf("code index opened in %v: %s", time.Since(codeStart), location.Index)
+		// The first open may have migrated the checkout to another layout.
+		mcpLog.Printf("code index opened in %v: %s", time.Since(codeStart), store.CheckoutCode(dir).Index)
 		return cs, nil
 	}
 

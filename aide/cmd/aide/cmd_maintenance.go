@@ -21,10 +21,15 @@ func storeCompactPaths(dbPath string) []string {
 	}
 	dir := store.CheckoutDir(dbPath, c)
 	paths := []string{dbPath}
-	if loc := store.CheckoutCode(dir); !loc.IsPacked() {
+	if loc := store.CheckoutCode(dir); !loc.IsPacked() && loc.Index != "" {
 		paths = append(paths, loc.Index)
 	}
-	return append(paths, filepath.Join(dir, "findings", "findings.db"), filepath.Join(dir, "survey", "survey.db"))
+	// The retained pre-migration files must stay untouched on exit.
+	findingsDir := filepath.Join(dir, "findings")
+	if path := store.FindingsDataPath(findingsDir); path == filepath.Join(findingsDir, "findings.db") {
+		paths = append(paths, path)
+	}
+	return append(paths, filepath.Join(dir, "survey", "survey.db"))
 }
 
 // compactStoresOnExit compacts every bolt store, reclaiming the free pages

@@ -31,6 +31,9 @@ func (s *BoltStore) AddMemory(m *memory.Memory) error {
 		if err != nil {
 			return err
 		}
+		if err := markSearchPending(tx, BucketMeta); err != nil {
+			return err
+		}
 		return b.Put([]byte(m.ID), data)
 	})
 }
@@ -67,6 +70,9 @@ func (s *BoltStore) UpdateMemory(m *memory.Memory) error {
 		if err != nil {
 			return err
 		}
+		if err := markSearchPending(tx, BucketMeta); err != nil {
+			return err
+		}
 		return b.Put([]byte(m.ID), data)
 	})
 }
@@ -83,6 +89,9 @@ func (s *BoltStore) DeleteMemory(id string) error {
 		}
 		if !existed {
 			return nil
+		}
+		if err := markSearchPending(tx, BucketMeta); err != nil {
+			return err
 		}
 		return putDeletionMarker(tx, &memory.Tombstone{
 			ID:        id,
@@ -210,7 +219,7 @@ func (s *BoltStore) ClearMemories() (int, error) {
 	err := s.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket(BucketMemories)
 		return b.ForEach(func(k, _ []byte) error {
-			keysToDelete = append(keysToDelete, k)
+			keysToDelete = append(keysToDelete, append([]byte(nil), k...))
 			return nil
 		})
 	})
@@ -221,6 +230,9 @@ func (s *BoltStore) ClearMemories() (int, error) {
 	if len(keysToDelete) > 0 {
 		err = s.db.Update(func(tx *bolt.Tx) error {
 			b := tx.Bucket(BucketMemories)
+			if err := markSearchPending(tx, BucketMeta); err != nil {
+				return err
+			}
 			for _, k := range keysToDelete {
 				if err := b.Delete(k); err != nil {
 					return err

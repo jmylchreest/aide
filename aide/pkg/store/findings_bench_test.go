@@ -79,7 +79,7 @@ func BenchmarkFindingsSearchRebuild(b *testing.B) {
 		if err := s.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(BucketFindingsMeta).Delete([]byte("search_mapping_hash")) }); err != nil {
 			b.Fatal(err)
 		}
-		if err := s.ensureSearchMapping(s.searchPath); err != nil {
+		if err := s.CheckSearchIndex(); err != nil {
 			b.Fatal(err)
 		}
 	}

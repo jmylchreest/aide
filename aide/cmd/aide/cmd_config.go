@@ -278,6 +278,9 @@ func printResolvedConfig(cfg *config.Config) {
 	fmt.Printf("  task_max_age    %s\n", emptyDash(cfg.Cleanup.TaskMaxAge))
 	fmt.Printf("  token_max_age   %s\n", emptyDash(cfg.Cleanup.TokenMaxAge))
 
+	fmt.Println("\nstorage")
+	fmt.Printf("  auto_migrate    %v\n", cfg.Storage.AutoMigrate)
+
 	fmt.Println("\nmaintenance")
 	fmt.Printf("  compact_on_exit %v\n", cfg.Maintenance.CompactOnExit)
 

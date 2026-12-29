@@ -2774,20 +2774,26 @@ func getStoreSizes(dbPath string, checkouts ...*checkout.Info) []*StatusStore {
 
 	entries := []struct{ name, path string }{
 		{"memory.db", dbPath},
-		{"memory.bleve", store.GetSearchPath(dbPath)},
+		{"memory.bleve", store.DomainSearchPath(filepath.Dir(dbPath), "memory")},
 		{"code.db", codeLocation.Index},
 		{"code.bleve", codeLocation.Search},
-		{"findings.db", filepath.Join(findingsDir, "findings.db")},
-		{"findings.bleve", findingsSearchPath(findingsDir)},
+		{"findings.db", store.FindingsDataPath(findingsDir)},
+		{"findings.bleve", store.DomainSearchPath(findingsDir, "findings")},
 		{"survey.db", filepath.Join(surveyDir, "survey.db")},
-		{"survey.bleve", filepath.Join(surveyDir, "search.bleve")},
+		{"survey.bleve", store.DomainSearchPath(surveyDir, "survey")},
 	}
 
 	// Derive relative path from project root for display
 	projectRoot := store.ProjectRootFromDB(dbPath)
 
 	var stores []*StatusStore
+	// A single Indicis directory can hold both the primary and its search.
+	seen := make(map[string]bool)
 	for _, e := range entries {
+		if e.path == "" || seen[e.path] {
+			continue
+		}
+		seen[e.path] = true
 		var size int64
 		if e.name == "code.db" {
 			size, _ = codeLocation.IndexSize()
@@ -2804,15 +2810,6 @@ func getStoreSizes(dbPath string, checkouts ...*checkout.Info) []*StatusStore {
 		}
 	}
 	return stores
-}
-
-// findingsSearchPath returns search.bleve if it exists, otherwise falls back to legacy findings.idx.
-func findingsSearchPath(dir string) string {
-	p := filepath.Join(dir, "search.bleve")
-	if _, err := os.Stat(p); err == nil {
-		return p
-	}
-	return filepath.Join(dir, "findings.idx")
 }
 
 // dirOrFileSize returns the total size of a file, or of all files in a directory tree.

@@ -193,23 +193,16 @@ attach as clients over it.
 
 ## Storage
 
-Data is stored in `.aide/memory/memory.db` using [bbolt](https://github.com/etcd-io/bbolt), a pure Go embedded key-value database.
+The default layout uses [bbolt](https://github.com/etcd-io/bbolt) for records
+and Bleve for search. Project memories and decisions live in
+`.aide/memory/memory.db`. Code, findings and survey data live under
+`.aide/memory/checkouts/<id>/`.
 
-```
-.aide/memory/
-├── memory.db             # Primary database
-├── search.bleve/         # Full-text search index
-├── code/
-│   ├── index.db          # Code symbol database
-│   └── search.bleve/     # Code full-text search index
-├── findings/
-│   ├── findings.db       # Findings database
-│   └── search.bleve/     # Findings full-text search index
-└── exports/              # Human-readable exports
-    ├── learnings.md
-    ├── decisions.md
-    └── issues.md
-```
+An Indicis-enabled build can move all four search indexes plus code and
+findings records to Indicis. Run `aide storage status` or
+`aide storage migrate --plan` to inspect the current checkout. Automatic
+migration is off by default. See the [storage migration and rollback guide](../scripts/indicis/README.md)
+for the verified build, on-disk layout and recovery steps.
 
 ## Environment Variables
 
@@ -217,6 +210,7 @@ The database path is automatically derived from the project root (`.aide/memory/
 
 | Variable                  | Default | Description                                        |
 | ------------------------- | ------- | -------------------------------------------------- |
+| `AIDE_STORAGE_AUTO_MIGRATE` | unset | Set to `1` to migrate eligible stores on first use with an Indicis build |
 | `AIDE_DEBUG`              | unset   | Set to `1` for debug logging (to `.aide/_logs/`)   |
 | `AIDE_FORCE_INIT`         | unset   | Set to `1` to initialize in non-git directories    |
 | `AIDE_CODE_WATCH`         | unset   | Set to `1` to enable file watcher for auto-reindex |

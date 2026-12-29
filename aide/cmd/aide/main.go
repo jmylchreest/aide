@@ -90,12 +90,18 @@ func main() {
 		}
 		resolved.Root, resolved.HasMarker = target, true
 	}
-	// Doctor must see missing files and invalid config before normal startup
-	// creates directories or refreshes the binary link.
-	if cmd == "doctor" {
-		if explicitRoot && override == "" {
-			resolved.Source = "invalid"
+	// Inspect storage and diagnose projects before startup can create a
+	// directory, open a store or refresh the project binary link.
+	if explicitRoot && override == "" {
+		resolved.Source = "invalid"
+	}
+	switch cmd {
+	case "storage":
+		if err := cmdStorage(resolved, args, os.Stdout); err != nil {
+			fatal("%v", err)
 		}
+		return
+	case "doctor":
 		if err := cmdDoctor(resolved, args, os.Stdout); err != nil {
 			fatal("%v", err)
 		}
@@ -279,6 +285,7 @@ Commands:
   share      Export/import decisions & memories as git-friendly markdown
   sync       Fetch subscribed peer context (decisions only, read-only layer)
   config     Inspect and edit aide configuration (show, get, set, unset, path)
+  storage    Inspect, migrate or roll back storage (status, migrate, rollback)
   maintenance Compact bolt stores to reclaim disk (compact)
   mcp        Start MCP server (for Claude Code plugin integration)
   grammar    Manage tree-sitter language grammars (list, install, remove, scan)
@@ -299,6 +306,7 @@ Environment:
   AIDE_CODE_WATCH_DELAY   Debounce delay for watcher (default: 30s)
   AIDE_INDEX_NON_VCS=1    Allow watcher/indexing in non-VCS dirs (default: refuse)
   AIDE_INDEX_WORKERS=N    Parallel parser workers for code indexing (default: NumCPU, max 32)
+  AIDE_STORAGE_AUTO_MIGRATE=1  Enable automatic storage migration (default off)
   AIDE_CODE_STORE_DISABLE=1  Disable code store entirely
   AIDE_CODE_STORE_SYNC=1  Force synchronous code store init (default: lazy)
   AIDE_DIAGNOSTICS_AUTO_ARM=1   Arm flight recording and pprof on daemon startup

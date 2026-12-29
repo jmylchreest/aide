@@ -6,7 +6,6 @@ import (
 	"os"
 	"testing"
 
-	"github.com/blevesearch/bleve/v2"
 	bolt "go.etcd.io/bbolt"
 
 	"github.com/jmylchreest/aide/aide/pkg/survey"
@@ -555,13 +554,13 @@ func BenchmarkSurveyFileReplacementWithReader(b *testing.B) {
 	}
 }
 
-type surveyTestIndex = bleve.Index
+type surveyTestIndex = domainIndex
 
 type surveyFailingBatch struct {
 	surveyTestIndex
 }
 
-func (s surveyFailingBatch) Batch(_ *bleve.Batch) error {
+func (s surveyFailingBatch) Apply(_ []domainDocument, _ []string) error {
 	return errors.New("survey search batch failed")
 }
 
@@ -606,7 +605,7 @@ func TestSurveyReplacementRepairsSearchAfterCommit(t *testing.T) {
 			if err != nil || len(hits) != 1 || hits[0].Entry.ID != next.ID {
 				t.Fatalf("expected replacement search hit, got %v (%v)", hits, err)
 			}
-			if count, err := ss.idx.DocCount(); err != nil || count != 1 {
+			if count, err := ss.idx.Count(); err != nil || count != 1 {
 				t.Fatalf("expected only the replacement document, got %d (%v)", count, err)
 			}
 		})

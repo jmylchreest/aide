@@ -41,13 +41,13 @@ func TestCheckOpenSurveySearch(t *testing.T) {
 	if err := ss.AddEntry(entry); err != nil {
 		t.Fatal(err)
 	}
-	if err := ss.idx.Delete(entry.ID); err != nil {
+	if err := ss.idx.Apply(nil, []string{entry.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if err := ss.CheckSearchIndex(); err != nil {
 		t.Fatal(err)
 	}
-	if doc, err := ss.idx.Document(entry.ID); err != nil || doc == nil {
+	if doc, err := ss.idx.Lookup([]string{entry.ID}); err != nil || len(doc) != 1 || doc[0] == nil {
 		t.Fatalf("missing entry after repair: %v", err)
 	}
 }

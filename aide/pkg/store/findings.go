@@ -13,7 +13,6 @@ import (
 	"github.com/blevesearch/bleve/v2/analysis/token/lowercase"
 	"github.com/blevesearch/bleve/v2/analysis/tokenizer/unicode"
 	"github.com/blevesearch/bleve/v2/mapping"
-	"github.com/blevesearch/bleve/v2/search/query"
 	"github.com/jmylchreest/aide/aide/pkg/aideignore"
 	"github.com/jmylchreest/aide/aide/pkg/checkout"
 	"github.com/jmylchreest/aide/aide/pkg/findings"
@@ -24,8 +23,7 @@ var (
 	BucketFindingsMeta = []byte("findings_meta")
 )
 
-// FindingsStoreImpl implements FindingsStore using BoltDB + Bleve,
-// backed by the generic searchableStore.
+// FindingsStoreImpl owns both records and search for a single checkout.
 type FindingsStoreImpl struct {
 	dispositions *BoltStore
 	checkout     checkout.Info
@@ -34,15 +32,12 @@ type FindingsStoreImpl struct {
 
 // NewFindingsStore opens or creates a findings store at the given directory.
 func NewFindingsStore(dir string) (*FindingsStoreImpl, error) {
-	ss, err := newSearchableStore(searchableStoreConfig[findings.Finding]{
+	ss, err := openFindingsStore(searchableStoreConfig[findings.Finding]{
 		Dir:            dir,
 		DBFilename:     "findings.db",
 		BucketName:     BucketFindings,
 		MetaBucketName: BucketFindingsMeta,
 		StoreName:      "findings",
-
-		BuildIndexMapping: buildFindingsIndexMapping,
-		ToSearchDoc:       findingToSearchDoc,
 
 		GetID:        func(f *findings.Finding) string { return f.ID },
 		SetID:        func(f *findings.Finding, id string) { f.ID = id },
@@ -50,8 +45,7 @@ func NewFindingsStore(dir string) (*FindingsStoreImpl, error) {
 		SetCreatedAt: func(f *findings.Finding, t time.Time) { f.CreatedAt = t },
 		GetAnalyzer:  func(f *findings.Finding) string { return f.Analyzer },
 
-		RunMigrations:     RunFindingsMigrations,
-		LegacySearchPaths: []string{"findings.idx"},
+		RunMigrations: RunFindingsMigrations,
 	})
 	if err != nil {
 		return nil, err
@@ -153,17 +147,17 @@ func (s *FindingsStoreImpl) Close() error {
 
 // AddFinding stores a finding and indexes it for search.
 func (s *FindingsStoreImpl) AddFinding(f *findings.Finding) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	if err := s.applyDispositions([]*findings.Finding{f}); err != nil {
 		return err
 	}
 	if f.Analyzer != findings.AnalyzerReview {
-		return s.Add(f)
+		return s.addLocked(f)
 	}
 	// A tool retry must preserve the original ID, timestamp and acceptance.
 	// Serialize the lookup with the write, including concurrent daemon clients.
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	matches, err := s.list(func(old *findings.Finding) bool {
+	matches, err := s.listLocked(func(old *findings.Finding) bool {
 		return old.Analyzer == f.Analyzer &&
 			old.Category == f.Category &&
 			old.FilePath == f.FilePath &&
@@ -186,10 +180,17 @@ func (s *FindingsStoreImpl) AddFinding(f *findings.Finding) error {
 
 // AddFindings persists a batch with the same disposition and ID handling as AddFinding.
 func (s *FindingsStoreImpl) AddFindings(items []*findings.Finding) error {
+	return s.replaceFindings(nil, items)
+}
+
+func (s *FindingsStoreImpl) replaceFindings(match func(*findings.Finding) bool, items []*findings.Finding) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	if err := s.applyDispositions(items); err != nil {
 		return err
 	}
-	return s.replace(nil, items)
+	_, err := s.replaceLocked(match, nil, items)
+	return err
 }
 
 // GetFinding retrieves a finding by ID.
@@ -204,47 +205,29 @@ func (s *FindingsStoreImpl) DeleteFinding(id string) error {
 
 // SearchFindings performs full-text search on findings.
 func (s *FindingsStoreImpl) SearchFindings(queryStr string, opts findings.SearchOptions) ([]*findings.SearchResult, error) {
-	// Build bleve filter queries for the search-level filters.
-	var filters []query.Query
+	filters := map[string]string{}
 	if opts.Analyzer != "" {
-		q := bleve.NewTermQuery(opts.Analyzer)
-		q.SetField("analyzer")
-		filters = append(filters, q)
+		filters["analyzer"] = opts.Analyzer
 	}
 	if opts.Severity != "" {
-		q := bleve.NewTermQuery(opts.Severity)
-		q.SetField("severity")
-		filters = append(filters, q)
-	}
-	if opts.FilePath != "" {
-		q := bleve.NewTermQuery(opts.FilePath)
-		q.SetField("file")
-		filters = append(filters, q)
+		filters["severity"] = opts.Severity
 	}
 	if opts.Category != "" {
-		q := bleve.NewTermQuery(opts.Category)
-		q.SetField("category")
-		filters = append(filters, q)
+		filters["category"] = opts.Category
 	}
-
-	hits, err := s.searchBleve(queryStr, filters, opts.Limit, findings.DefaultSearchLimit)
+	if opts.FilePath != "" {
+		filters["file"] = opts.FilePath
+	}
+	var results []*findings.SearchResult
+	err := s.search(queryStr, filters, opts.Limit, findings.DefaultSearchLimit, func(row *findings.Finding, score float64) bool {
+		if !opts.IncludeAccepted && row.Accepted {
+			return false
+		}
+		results = append(results, &findings.SearchResult{Finding: row, Score: score})
+		return true
+	})
 	if err != nil {
 		return nil, err
-	}
-
-	var results []*findings.SearchResult
-	for _, hit := range hits {
-		f, err := s.Get(hit.ID)
-		if err != nil {
-			continue
-		}
-		if !opts.IncludeAccepted && f.Accepted {
-			continue
-		}
-		results = append(results, &findings.SearchResult{
-			Finding: f,
-			Score:   hit.Score,
-		})
 	}
 	return results, nil
 }
@@ -271,9 +254,12 @@ func (s *FindingsStoreImpl) AcceptFindings(ids []string) (int, error) {
 	defer s.writeMu.Unlock()
 	accepted := 0
 	for _, id := range ids {
-		f, err := s.Get(id)
+		f, err := s.getLocked(id)
+		if err == ErrNotFound {
+			continue
+		}
 		if err != nil {
-			continue // skip missing IDs
+			return accepted, err
 		}
 		if f.Accepted {
 			continue // already accepted
@@ -284,7 +270,7 @@ func (s *FindingsStoreImpl) AcceptFindings(ids []string) (int, error) {
 			}
 		}
 		f.Accepted = true
-		if err := s.addLocked(f); err != nil {
+		if err := s.setAccepted(f); err != nil {
 			return accepted, err
 		}
 		accepted++
@@ -333,12 +319,9 @@ func (s *FindingsStoreImpl) Stats(opts findings.SearchOptions) (*findings.Stats,
 
 // ReplaceFindingsForAnalyzer atomically replaces all findings for an analyzer.
 // On success, old findings are gone and new ones are stored.
-// On error, old findings remain untouched.
+// Errors after a durable commit distinguish publication or cleanup failures.
 func (s *FindingsStoreImpl) ReplaceFindingsForAnalyzer(analyzer string, newFindings []*findings.Finding) error {
-	if err := s.applyDispositions(newFindings); err != nil {
-		return err
-	}
-	return s.replace(func(f *findings.Finding) bool {
+	return s.replaceFindings(func(f *findings.Finding) bool {
 		return f.Analyzer == analyzer
 	}, newFindings)
 }
@@ -346,10 +329,7 @@ func (s *FindingsStoreImpl) ReplaceFindingsForAnalyzer(analyzer string, newFindi
 // ReplaceFindingsForAnalyzerAndFile atomically replaces findings for an analyzer within a specific file.
 // Used for per-file incremental updates (complexity, secrets).
 func (s *FindingsStoreImpl) ReplaceFindingsForAnalyzerAndFile(analyzer, filePath string, newFindings []*findings.Finding) error {
-	if err := s.applyDispositions(newFindings); err != nil {
-		return err
-	}
-	return s.replace(func(f *findings.Finding) bool {
+	return s.replaceFindings(func(f *findings.Finding) bool {
 		return f.Analyzer == analyzer && f.FilePath == filePath
 	}, newFindings)
 }

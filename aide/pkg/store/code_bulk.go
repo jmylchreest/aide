@@ -30,6 +30,11 @@ func CheckoutSeed(dbPath, root string) (func(string, string, string) (code.FileB
 			continue
 		}
 		loc := CheckoutCode(filepath.Join(filepath.Dir(dbPath), "checkouts", entry.Name()))
+		// A seed is a read of another checkout, never a reason to migrate it.
+		loc.auto = false
+		if loc.validate() != nil {
+			continue
+		}
 		path := loc.Index
 		if _, err := os.Stat(path); err != nil {
 			continue
@@ -42,12 +47,17 @@ func CheckoutSeed(dbPath, root string) (func(string, string, string) (code.FileB
 			}
 			return source.SeedFile, func() { _ = source.Close() }
 		}
-		db, err := bolt.Open(path, 0600, &bolt.Options{ReadOnly: true, Timeout: 10 * time.Millisecond})
+		release, err := loc.lockSelection(false)
 		if err != nil {
 			continue
 		}
-		source := &CodeStore{db: db}
-		return source.SeedFile, func() { db.Close() }
+		db, err := bolt.Open(path, 0600, &bolt.Options{ReadOnly: true, Timeout: 10 * time.Millisecond})
+		if err != nil {
+			_ = release()
+			continue
+		}
+		source := &CodeStore{db: db, compactRefs: loc.compact, releaseProfile: release}
+		return source.SeedFile, func() { _ = source.Close() }
 	}
 	return nil, func() {}
 }

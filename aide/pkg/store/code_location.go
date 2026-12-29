@@ -11,17 +11,25 @@ import (
 // CodeLocation pairs the checkout's code database and derived search index.
 // The mode is captured at selection so lazy opens use the same layout.
 type CodeLocation struct {
-	Index   string
-	Search  string
-	compact bool
-	backend string
+	Index      string
+	Search     string
+	compact    bool
+	backend    string
+	checkout   string
+	profile    storageProfile
+	profileErr error
+	auto       bool
 }
 
 // CheckoutCode selects the code store of the owning process. Remote clients
 // query the daemon's store. The original layout remains the default.
 func CheckoutCode(dir string) CodeLocation {
-	cfg := config.Get().Code
-	return codeLocation(dir, cfg.ExperimentalCompactRefs, cfg.ExperimentalBackend)
+	cfg := config.Get()
+	loc, err := configuredCodeLocation(dir, cfg.Code)
+	loc.profileErr = err
+	loc.checkout = dir
+	loc.auto = cfg.Storage.AutoMigrate && hasIndicis && cfg.Code.ExperimentalBackend == "" && !codeEnvOverride()
+	return loc
 }
 
 func checkoutCode(dir string, compact bool) CodeLocation {
@@ -36,6 +44,9 @@ const (
 func (loc CodeLocation) IsPacked() bool { return loc.backend == packedIndicis }
 
 func (loc CodeLocation) validate() error {
+	if loc.profileErr != nil {
+		return loc.profileErr
+	}
 	switch loc.backend {
 	case "", "bleve":
 		return nil

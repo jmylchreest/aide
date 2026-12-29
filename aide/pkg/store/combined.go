@@ -1,11 +1,9 @@
 // Package store provides storage backends for aide.
-// This file implements a combined store that writes to both bbolt and bleve search.
-// CombinedStore implements the Store interface, delegating non-memory operations
-// to BoltStore and adding bleve full-text search for memory operations.
 package store
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strings"
 	"sync"
@@ -19,17 +17,17 @@ import (
 // Verify CombinedStore implements Store at compile time.
 var _ Store = (*CombinedStore)(nil)
 
-// CombinedStore wraps both BoltStore and SearchStore for consistent memory operations.
+// CombinedStore owns the project records and their replaceable memory index.
 // It implements the full Store interface so it can be used as a drop-in replacement
 // for BoltStore in any context that expects store.Store.
 type CombinedStore struct {
 	// Serialize memory mutations with individual rebuild batches.
 	memoryMu sync.RWMutex
 	bolt     *BoltStore
-	search   *SearchStore
+	search   *domainSearch
 }
 
-// NewCombinedStore creates a store that writes memories to both bbolt and search index.
+// NewCombinedStore opens the project database and its selected search engine.
 func NewCombinedStore(dbPath string) (*CombinedStore, error) {
 	return NewCombinedStoreWithTimeout(dbPath, DefaultBoltLockTimeout)
 }
@@ -42,26 +40,12 @@ func NewCombinedStoreWithTimeout(dbPath string, lockTimeout time.Duration) (*Com
 		return nil, err
 	}
 
-	// Search index path is alongside the bolt db
-	searchPath := GetSearchPath(dbPath)
-	search, err := NewSearchStore(SearchConfig{Path: searchPath})
+	search, err := openDomainSearch(bolt.db, "memory")
 	if err != nil {
 		bolt.Close()
 		return nil, err
 	}
-
-	cs := &CombinedStore{
-		bolt:   bolt,
-		search: search,
-	}
-
-	if err := cs.ensureSearchMapping(); err != nil {
-		search.Close()
-		bolt.Close()
-		return nil, err
-	}
-
-	return cs, nil
+	return &CombinedStore{bolt: bolt, search: search}, nil
 }
 
 // Bolt returns the underlying BoltStore. Used by code that needs direct
@@ -101,52 +85,17 @@ func (c *CombinedStore) CleanupInstinctProposals(rejectedTTL time.Duration) (int
 	return c.bolt.CleanupInstinctProposals(rejectedTTL)
 }
 
-// ensureSearchMapping checks if the search index mapping has changed and rebuilds if needed.
-func (c *CombinedStore) ensureSearchMapping() error {
-	m, err := buildIndexMapping()
-	if err != nil {
-		return err
-	}
-	hash := MappingHash(m)
-	stored, err := c.bolt.GetMeta("search_mapping_hash")
-	if err == nil && hash == stored {
-		count, err := c.bolt.memoryCount()
-		if err != nil {
-			return err
-		}
-		indexed, err := c.search.Count()
-		if err != nil {
-			return err
-		}
-		if indexed == uint64(count) {
-			orphans, err := c.orphanMemoryIDs(context.Background())
-			if err != nil {
-				return err
-			}
-			if len(orphans) == 0 {
-				return nil
-			}
-		}
-		log.Printf("store: rebuilding memory index (%d indexed, %d stored)", indexed, count)
-	} else if err == nil {
-		log.Printf("store: search mapping changed, rebuilding index")
-	}
-	if err := c.search.Clear(); err != nil {
-		return err
-	}
-	if err := c.SyncSearchIndex(); err != nil {
-		return err
-	}
-	return c.bolt.SetMeta("search_mapping_hash", hash)
-}
-
-// Close closes both stores.
+// Close releases the search reader before giving up ownership of Bolt.
 func (c *CombinedStore) Close() error {
-	c.search.Close()
-	return c.bolt.Close()
+	c.memoryMu.Lock()
+	defer c.memoryMu.Unlock()
+	var err error
+	if c.search.idx != nil {
+		err = c.search.idx.Close()
+		c.search.idx = nil
+	}
+	return errors.Join(err, c.bolt.Close())
 }
-
-// --- Memory Operations (dual-write to bolt + bleve) ---
 
 // AddMemory stores a memory in both bbolt and search index.
 func (c *CombinedStore) AddMemory(m *memory.Memory) error {
@@ -168,10 +117,6 @@ func (c *CombinedStore) UpdateMemory(m *memory.Memory) error {
 	defer c.memoryMu.Unlock()
 	if err := c.bolt.UpdateMemory(m); err != nil {
 		return err
-	}
-	// Re-index in search (delete + re-add)
-	if err := c.search.DeleteMemory(m.ID); err != nil {
-		log.Printf("store: search delete failed for memory %s: %v", m.ID, err)
 	}
 	if err := c.search.IndexMemory(m); err != nil {
 		log.Printf("store: search re-index failed for memory %s: %v", m.ID, err)
@@ -234,6 +179,9 @@ func (c *CombinedStore) SearchMemoriesWithScore(query string, limit int, exclude
 func (c *CombinedStore) SearchMemoriesInCategory(query string, limit int, exclude []string, category string) ([]SearchResult, error) {
 	c.memoryMu.RLock()
 	defer c.memoryMu.RUnlock()
+	if c.search.searchDirty || c.search.idx == nil {
+		return c.bolt.SearchMemoriesInCategory(query, limit, exclude, category)
+	}
 	if limit <= 0 {
 		limit = 10
 	}
@@ -244,7 +192,11 @@ func (c *CombinedStore) SearchMemoriesInCategory(query string, limit int, exclud
 	var out []SearchResult
 	pageSize := min(max(limit, 16), 128)
 	for offset := 0; ; offset += pageSize {
-		hits, err := c.search.searchPage(query, pageSize, offset, category)
+		q := domainQuery{Text: query, Limit: pageSize, Offset: offset}
+		if category != "" {
+			q.Filters = map[string]string{"category": category}
+		}
+		hits, err := c.search.idx.Search(q)
 		if err != nil {
 			return c.bolt.SearchMemoriesInCategory(query, limit, exclude, category)
 		}
@@ -265,8 +217,7 @@ func (c *CombinedStore) SearchMemoriesInCategory(query string, limit int, exclud
 				}
 				seenSessions[m.Content] = true
 			}
-			hit.Memory = m
-			out = append(out, hit)
+			out = append(out, SearchResult{ID: m.ID, Content: m.Content, Category: string(m.Category), Score: hit.Score, Memory: m})
 			if len(out) == limit {
 				return out, nil
 			}
@@ -290,7 +241,8 @@ func (c *CombinedStore) ClearMemories() (int, error) {
 	if err != nil {
 		return count, err
 	}
-	if err := c.search.Clear(); err != nil {
+	c.search.searchDirty = true
+	if err := c.search.rebuild(context.Background(), false); err != nil {
 		log.Printf("store: search index clear failed: %v", err)
 	}
 	return count, nil
@@ -331,45 +283,27 @@ func (c *CombinedStore) ReindexMemories(ctx context.Context) (uint64, error) {
 	}
 	c.memoryMu.Lock()
 	defer c.memoryMu.Unlock()
-	ids, err := c.orphanMemoryIDs(ctx)
-	if err != nil {
+	if err := c.search.check(ctx); err != nil {
 		return 0, err
 	}
-	for _, id := range ids {
-		if err := ctx.Err(); err != nil {
-			return 0, err
-		}
-		if err := c.search.DeleteMemory(id); err != nil {
-			return 0, err
-		}
-	}
-	return c.search.Count()
+	return c.search.idx.Count()
 }
 
-// CheckMemorySearch compares counts under the same lock as dual writes.
-// Release the lock before the existing batched repair takes it per page.
+// Inspect every key and its searchable content. A same-ID update can leave
+// an index with the expected count even when it serves stale terms.
 func (c *CombinedStore) CheckMemorySearch(ctx context.Context) error {
-	c.memoryMu.RLock()
-	stored, err := c.bolt.memoryCount()
-	if err != nil {
-		c.memoryMu.RUnlock()
-		return err
-	}
-	indexed, err := c.search.Count()
-	c.memoryMu.RUnlock()
-	if err != nil || indexed == uint64(stored) {
-		return err
-	}
-	log.Printf("store: memory index drift (%d records, %d documents)", stored, indexed)
-	_, err = c.ReindexMemories(ctx)
-	return err
+	c.memoryMu.Lock()
+	defer c.memoryMu.Unlock()
+	return c.search.check(ctx)
 }
 
-// SearchCount returns the number of documents in the search index.
 func (c *CombinedStore) SearchCount() (uint64, error) {
 	c.memoryMu.RLock()
 	defer c.memoryMu.RUnlock()
-	return c.search.Count()
+	if c.search.idx == nil {
+		return 0, errors.New("memory search is unavailable")
+	}
+	return c.search.idx.Count()
 }
 
 // --- State Operations (delegated to BoltStore) ---
@@ -500,6 +434,7 @@ func (c *CombinedStore) AcceptInstinctProposal(id, content string, supersedes []
 			ids = append(ids, strings.Split(list, ",")...)
 		}
 	}
+	var changed []*memory.Memory
 	for _, id := range ids {
 		current, err := c.bolt.GetMemory(id)
 		if err == ErrNotFound {
@@ -508,9 +443,10 @@ func (c *CombinedStore) AcceptInstinctProposal(id, content string, supersedes []
 		if err != nil {
 			return nil, err
 		}
-		if err := c.search.IndexMemory(current); err != nil {
-			return nil, err
-		}
+		changed = append(changed, current)
+	}
+	if err := c.search.Reindex(changed); err != nil {
+		return nil, err
 	}
 	return m, nil
 }

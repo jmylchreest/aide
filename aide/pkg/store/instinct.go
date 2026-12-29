@@ -311,6 +311,9 @@ func (s *BoltStore) AcceptInstinctProposal(id, content string, manual []string) 
 		}
 		p.Status = instinct.StatusAccepted
 		p.AcceptedMemoryID = m.ID
+		if err := markSearchPending(tx, BucketMeta); err != nil {
+			return err
+		}
 		return putPromotionRecord(proposals, id, &p)
 	})
 	writeguard.RecordScanError(s, writeguard.Promote, scanErr)

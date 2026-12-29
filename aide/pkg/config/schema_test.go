@@ -42,6 +42,7 @@ func TestSchemaKinds(t *testing.T) {
 		{"memory.scoring_enabled", KindBool},
 		{"cleanup.observe_max_age", KindString},
 		{"cleanup.enabled", KindBool},
+		{"storage.auto_migrate", KindBool},
 
 		// Reflect repetition nesting (struct within struct).
 		{"reflect.enabled", KindBool},
