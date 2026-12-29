@@ -279,7 +279,7 @@ Project decisions stored via `./.aide/bin/aide decision set` are:
 1. Persisted in the aide memory database
 2. Injected into future session contexts at startup
 3. Visible to swarm agents (they won't contradict decisions)
-4. Queryable via `./.aide/bin/aide decision get`, `./.aide/bin/aide decision list`, or the MCP tools `decision_get`/`decision_list`
+4. Discover topics through `decision_search` or `decision_list` with `compact=true, effective=true`. Expand a topic with `decision_get` using `effective=true` or `./.aide/bin/aide decision get TOPIC --effective`.
 
 ## When to Use This Skill
 

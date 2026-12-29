@@ -63,8 +63,12 @@ Options:
     --exclude-tags=a,b     Exclude memories with these tags (default: forget)
     --all                  Show all memories including forgotten/excluded
 
-  search:
+  list/search:
+    --compact              Show dated previews with IDs for memory get
+    --json                 Emit compact previews as JSON with --compact
     --category=TYPE        Restrict matches to this memory category
+
+  search:
     --min-score=X          Filter by minimum relevance score
 
   sessions:
@@ -259,9 +263,55 @@ func cmdReindex(dbPath string) error {
 	return nil
 }
 
+// Compact previews are browsing aids. Preserve the exact ID and leave the
+// original record intact for a subsequent memory get.
+func memoryPreview(content string) string {
+	return truncate(strings.Join(strings.Fields(content), " "), 120)
+}
+
+func formatCompactMemories(memories []*memory.Memory) string {
+	if len(memories) == 0 {
+		return "No memories found."
+	}
+	lines := make([]string, 0, len(memories))
+	for _, m := range memories {
+		lines = append(lines, fmt.Sprintf("[%s] %s %s: %s", m.Category,
+			m.CreatedAt.UTC().Format(time.DateOnly), m.ID, memoryPreview(m.Content)))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func printCompactMemories(memories []*memory.Memory, asJSON bool) error {
+	if !asJSON {
+		fmt.Println(formatCompactMemories(memories))
+		return nil
+	}
+	type preview struct {
+		ID        string          `json:"id"`
+		Category  memory.Category `json:"category"`
+		CreatedAt time.Time       `json:"createdAt"`
+		Preview   string          `json:"preview"`
+	}
+	rows := make([]preview, 0, len(memories))
+	for _, m := range memories {
+		rows = append(rows, preview{m.ID, m.Category, m.CreatedAt.UTC(), memoryPreview(m.Content)})
+	}
+	return printJSON(rows)
+}
+
+func searchResultMemories(results []SearchResult) []*memory.Memory {
+	memories := make([]*memory.Memory, 0, len(results))
+	for _, r := range results {
+		if r.Memory != nil {
+			memories = append(memories, r.Memory)
+		}
+	}
+	return memories
+}
+
 func cmdSearch(dbPath string, args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: aide memory search QUERY [--category=TYPE] [--limit=N] [--min-score=X] [--full] [--latest]")
+		return fmt.Errorf("usage: aide memory search QUERY [--category=TYPE] [--limit=N] [--min-score=X] [--full|--compact] [--latest]")
 	}
 
 	// Collect all non-flag arguments as the query (supports multi-word without quotes)
@@ -273,7 +323,7 @@ func cmdSearch(dbPath string, args []string) error {
 	}
 	query := strings.Join(queryParts, " ")
 	if query == "" {
-		return fmt.Errorf("usage: aide memory search QUERY [--category=TYPE] [--limit=N] [--min-score=X] [--full] [--latest]")
+		return fmt.Errorf("usage: aide memory search QUERY [--category=TYPE] [--limit=N] [--min-score=X] [--full|--compact] [--latest]")
 	}
 
 	limit := 10
@@ -305,24 +355,22 @@ func cmdSearch(dbPath string, args []string) error {
 		return fmt.Errorf("failed to search: %w", err)
 	}
 
-	if len(results) == 0 {
+	compact := hasFlag(args, "--compact")
+	if len(results) == 0 && !compact {
 		fmt.Println("No matching memories found")
 		return nil
 	}
 
-	// Extract memories from results for filtering
-	var memories []*memory.Memory
-	for _, r := range results {
-		if r.Memory != nil {
-			memories = append(memories, r.Memory)
-		}
-	}
+	memories := searchResultMemories(results)
 
 	// Keep only the most recent per tag group if --latest is specified
 	if latestOnly {
 		memories = keepLatestPerTagGroup(memories)
 	}
 
+	if compact {
+		return printCompactMemories(memories, wantJSON(args))
+	}
 	if showFull {
 		for _, m := range memories {
 			fmt.Printf("[%s] %s (%s):\n%s\n", m.Category, m.ID, m.CreatedAt.Format("2006-01-02 15:04:05"), m.Content)
@@ -456,6 +504,8 @@ func cmdList(dbPath string, args []string) error {
 	}
 
 	switch {
+	case hasFlag(args, "--compact"):
+		return printCompactMemories(memories, formatJSON)
 	case formatJSON:
 		return printJSON(memories)
 	case scored:

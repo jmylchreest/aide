@@ -267,12 +267,12 @@ Commands:
   anchor     Show resolved project root, provenance, and anchor chain (read-only; --json)
   session    Session lifecycle (init - single-call startup; end - teardown + metrics)
   secrets    Audit stored memories and decisions (secrets audit)
-  memory     Manage memories (add, delete, search, select, list, export, clear)
+  memory     Manage memories (add, get, delete, search, select, list, export, clear)
   code       Index and search code symbols (index, search, symbols, clear)
   findings   Query and manage static analysis findings (search, list, stats, clear)
   survey     Query and manage codebase survey data (search, list, stats, clear)
   task       Manage swarm tasks (create, claim, complete, list)
-  decision   Manage decisions (set, get, list, history) - append-only
+  decision   Manage decisions (set, get, search, list, context, history) - append-only
   message    Inter-agent messaging (send, list, ack, clear, prune)
   state      Manage session/agent state (set, get, delete, list, clear)
   blueprint  Manage and import best-practice decision blueprints
@@ -308,6 +308,7 @@ Examples:
   # Memories
   aide memory add --category=learning "Found auth middleware at src/auth.ts"
   aide memory search "auth"                           # Fuzzy/prefix/ngram search
+  aide memory list --compact                          # Preview dated records with IDs
   aide memory select "middleware"                     # Exact substring match
   aide memory delete 1234567890
 
@@ -315,6 +316,8 @@ Examples:
   aide decision set auth-strategy "JWT" --rationale="Stateless"
   aide decision set auth-strategy "Session" --rationale="Changed mind"
   aide decision get auth-strategy              # Returns "Session"
+  aide decision search "auth"                  # Find effective topics
+  aide decision list --compact --effective     # Browse rules across sources
   aide decision history auth-strategy          # Shows both decisions
 
   # Messages (with TTL, auto-prune on list)

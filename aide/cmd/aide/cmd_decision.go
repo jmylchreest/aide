@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"github.com/jmylchreest/aide/aide/internal/loom"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 	"github.com/jmylchreest/aide/aide/pkg/store"
+	"github.com/jmylchreest/aide/aide/pkg/subscription"
 )
 
 func cmdDecision(dbPath string, args []string) error {
@@ -28,6 +30,7 @@ func cmdDecision(dbPath string, args []string) error {
 
 	return dispatchSubcmd("decision", args, printDecisionUsage, []subcmd{
 		{name: "set", handler: func(a []string) error { return decisionSet(backend, a) }},
+		{name: "search", handler: func(a []string) error { return decisionSearch(backend, a) }},
 		{name: "get", handler: func(a []string) error { return decisionGet(backend, a) }},
 		{name: "context", handler: func(a []string) error { return decisionContext(backend, a) }},
 		{name: "list", handler: func(a []string) error { return decisionList(backend, a) }},
@@ -49,6 +52,7 @@ Subcommands:
   --layer=personal set     Record a personal decision through Loom (supports --tags=TAG,...)
   --layer=personal import  Import an exact AIDE Markdown decision revision
   get        Get the current decision for a topic
+  search     Find effective decision topics by keywords or paths
   list       List this store's current decisions (--origin to widen)
   context    Show assessed decisions [TOPIC] and personal context
   history    Show decision history for a topic
@@ -72,7 +76,12 @@ Options:
                        Never guess a person's identifier - omit the flag
                        instead, since the record is append-only
 
+  search QUERY:
+    --limit=N          Maximum matching topics (default 8, maximum 50)
+    --format=json      Output decision previews as JSON
+
   list:
+    --compact          Short previews. Add --effective for all applicable sources
     --format=json      Output as JSON
     --origin=KIND      Also show decisions in force from elsewhere in the
                        estate: 'parent' (anchor chain), 'peer'
@@ -81,6 +90,7 @@ Options:
                        are additive — local > parent > peer.
 
   get TOPIC:
+    --effective         Expand the topic across project, inherited and admitted personal sources
     --local             Only read the active project store
     --format=json       Output the effective ranked view when a proxy is configured
 
@@ -105,7 +115,8 @@ Examples:
   aide decision set admin-rendering "Use client-side rendering" --context='{"applicability":"Only apps/admin/."}'
   aide decision set house-style "Follow the repo" --precedence=100
   aide decision set auth-strategy "Session" --rationale="Changed mind"
-  aide decision get auth-strategy
+  aide decision search "token expiry"
+  aide decision get auth-strategy --effective
   aide decision history auth-strategy --full
   aide decision list --format=json
   aide decision adopt api-style --from=platform-team`)
@@ -186,7 +197,22 @@ func decisionGet(b *Backend, args []string) error {
 	}
 
 	topic := args[0]
-	if (loom.Enabled() && !hasFlag(args[1:], "--local")) || hasFlag(args[1:], "--effective") {
+	if hasFlag(args[1:], "--effective") {
+		if hasFlag(args[1:], "--local") || strings.TrimSpace(topic) == "" {
+			return fmt.Errorf("usage: aide decision get TOPIC --effective [--format=json]")
+		}
+		result, err := lookupDecisions(context.Background(), b.dbPath, b.ListDecisions, topic)
+		if err != nil {
+			return err
+		}
+		detail := decisionDetails(result, topic)
+		if wantJSON(args) {
+			return printJSON(detail)
+		}
+		fmt.Print(formatDecisionDetails(detail, topic))
+		return nil
+	}
+	if loom.Enabled() && !hasFlag(args[1:], "--local") {
 		return decisionContext(b, args)
 	}
 
@@ -254,7 +280,7 @@ func parseOriginFlag(args []string) (string, error) {
 }
 
 func decisionList(b *Backend, args []string) error {
-	if hasFlag(args, "--effective") {
+	if hasFlag(args, "--effective") && !hasFlag(args, "--compact") {
 		return decisionContext(b, args)
 	}
 	origin, err := parseOriginFlag(args)
@@ -262,47 +288,24 @@ func decisionList(b *Backend, args []string) error {
 		return err
 	}
 
+	if hasFlag(args, "--compact") {
+		previews, err := compactDecisionList(context.Background(), b.dbPath, b.ListDecisions, hasFlag(args, "--effective"), origin)
+		if err != nil {
+			return err
+		}
+		if wantJSON(args) {
+			return printJSON(previews)
+		}
+		fmt.Print(formatDecisionPreviews(previews))
+		return nil
+	}
+
 	decisions, err := b.ListDecisions()
 	if err != nil {
 		return fmt.Errorf("failed to list decisions: %w", err)
 	}
 
-	// Group by topic, show latest.
-	latest := make(map[string]*memory.Decision)
-	for _, d := range decisions {
-		if existing, ok := latest[d.Topic]; !ok || d.CreatedAt.After(existing.CreatedAt) {
-			latest[d.Topic] = d
-		}
-	}
-
-	// Local first, then the estate rings in precedence order, so a topic
-	// decided nearer always wins — same layering as session init.
-	rows := make([]SessionDecision, 0, len(latest))
-	seenTopics := make(map[string]bool, len(latest))
-	localTopics := make([]string, 0, len(latest))
-	for t := range latest {
-		localTopics = append(localTopics, t)
-	}
-	// Topic-sorted like the cascade rings: map order made this output
-	// differ run to run, which is noise in diffs and in agent context.
-	sort.Strings(localTopics)
-	for _, t := range localTopics {
-		d := latest[t]
-		seenTopics[d.Topic] = true
-		rows = append(rows, SessionDecision{
-			DecisionContext: d.DecisionContext,
-			Topic:           d.Topic,
-			Value:           d.Decision,
-			Rationale:       d.Rationale,
-			CreatedAt:       d.CreatedAt.Format(time.RFC3339),
-		})
-	}
-	if origin == "parent" || origin == "all" {
-		rows = append(rows, cascadeDecisions(b.dbPath, seenTopics)...)
-	}
-	if origin == "peer" || origin == "all" {
-		rows = append(rows, peerDecisions(b.dbPath, seenTopics)...)
-	}
+	rows := listedDecisions(b.dbPath, decisions, origin, false)
 
 	if wantJSON(args) {
 		return printJSON(rows)
@@ -340,6 +343,48 @@ func decisionList(b *Backend, args []string) error {
 		fmt.Fprintf(w, "%s\t%s\t%s\n", date, r.Topic, r.Applicability.Prefix()+truncate(r.Value, 60))
 	}
 	return w.Flush()
+}
+
+func listedDecisions(dbPath string, decisions []*memory.Decision, origin string, compact bool) []SessionDecision {
+	latest := latestDecisionsByTopic(decisions)
+	// Local first, then the estate rings in precedence order, so a topic
+	// decided nearer always wins — same layering as session init.
+	rows := make([]SessionDecision, 0, len(latest))
+	seenTopics := make(map[string]bool, len(latest))
+	localTopics := make([]string, 0, len(latest))
+	for t := range latest {
+		localTopics = append(localTopics, t)
+	}
+	// Topic-sorted like the cascade rings: map order made this output
+	// differ run to run, which is noise in diffs and in agent context.
+	sort.Strings(localTopics)
+	for _, t := range localTopics {
+		d := latest[t]
+		seenTopics[d.Topic] = true
+		if compact {
+			rows = append(rows, sessionDecision(d))
+			continue
+		}
+		rows = append(rows, SessionDecision{
+			DecisionContext: d.DecisionContext,
+			Topic:           d.Topic,
+			Value:           d.Decision,
+			Rationale:       d.Rationale,
+			CreatedAt:       d.CreatedAt.Format(time.RFC3339),
+		})
+	}
+	if origin == "parent" || origin == "all" {
+		rows = append(rows, cascadeDecisions(dbPath, seenTopics)...)
+	}
+	if origin == "peer" || origin == "all" {
+		if compact {
+			rows = append(rows, collectPeerDecisions(dbPath, seenTopics, subscription.CachedRoot)...)
+		} else {
+			rows = append(rows, peerDecisions(dbPath, seenTopics)...)
+		}
+	}
+
+	return rows
 }
 
 // originLabel renders a decision's provenance as "local", "parent:<name>" or

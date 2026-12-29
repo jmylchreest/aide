@@ -8,6 +8,9 @@ AIDE exposes tools for project knowledge, analysis and coordination. The tables 
 | --------------- | ---------------------------------------------- |
 | `memory_search` | Full-text fuzzy search across memories         |
 | `memory_list`   | List memories, optionally filtered by category |
+| `memory_get`    | Read one project memory by ID |
+
+Pass `compact=true` to search or list for dated previews with a category and ID. Browsing previews leaves access counts unchanged. Open a relevant record with `memory_get` and its exact `id` for the full content, timestamps and tags. This excludes forgotten records. A memory describes past experience, even when its category is `decision`. Check current decisions and code before relying on it.
 
 ### memory_search
 
@@ -22,7 +25,7 @@ Searches stored memories using Bleve full-text search with:
 
 ### memory_list
 
-Returns all memories, optionally filtered by category. Results include timestamps. Prefer most recent when values conflict.
+Browse stored memories, optionally filtered by category.
 
 **Parameters:** `category` (optional: learning, decision, issue, discovery, blocker), `limit` (optional, default 50)
 
@@ -31,18 +34,23 @@ Returns all memories, optionally filtered by category. Results include timestamp
 | Tool               | Purpose                                |
 | ------------------ | -------------------------------------- |
 | `decision_get`     | Get the current decision for a topic   |
+| `decision_search`  | Find governing topics by keyword, symbol or path |
 | `decision_list`    | List recorded decisions (`origin` to widen) |
 | `decision_history` | Full chronological history for a topic |
 
+### decision_search
+
+Pass a `query` and optionally a `limit` (default 8 topics, maximum 50). AIDE matches whole terms in the effective decision set. It favours exact topics, then matches in topic names, scope, tags, rules and supporting text. The limit keeps variants of a matching topic together. A search miss says nothing about applicability. Ranking never changes precedence or supersession.
+
 ### decision_get
 
-Returns the latest (current) decision for a topic. Decisions are append-only. The most recent entry supersedes all previous versions.
+Pass `effective=true` with a known topic for its full rule, rationale, details, references and source information in this checkout. This includes inherited rules and admitted personal defaults. Use `local=true` separately to restrict the lookup to the current store. Use `decision_history` for prior versions.
 
 **Parameters:** `topic` (string, kebab-case)
 
 ### decision_list
 
-Returns a summary of this project's decision topics with their current values. Call this first to discover what topics exist.
+Use `compact=true` for previews. Combine it with `effective=true` to browse the same effective topics as session startup. Expand relevant topics with `decision_get` before acting on a preview. Choose either `origin` or `effective` for a compact list.
 
 **Parameters:** `origin` (string, optional), `parent`, `peer`, or `all`
 
