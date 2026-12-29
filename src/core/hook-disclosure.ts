@@ -21,6 +21,7 @@ import {
 } from "./session-init.js";
 import { hookCommandTimeout } from "../lib/hook-budget.js";
 import { injectionBatchEvent } from "./read-tracking.js";
+import { reportContextFailure } from "./context-fetch.js";
 import type { MemoryInjection } from "./types.js";
 import { debug } from "../lib/logger.js";
 
@@ -41,7 +42,7 @@ export class HookDisclosure {
   constructor(
     private readonly root: string,
     private readonly host: string,
-    sessionId: string,
+    private readonly sessionId: string,
     actorId?: string,
   ) {
     const scope = contextScope({
@@ -191,16 +192,17 @@ export class HookDisclosure {
   }
 
   /** A single bounded read for hosts without a file-guidance refresh on this event. */
-  refresh(binary: string, prompt: string, adjacent = "") {
+  refresh(binary: string, cwd: string, prompt: string, adjacent = "") {
     const context = readSessionContext(
       binary,
-      this.root,
+      cwd,
       "",
       0,
-      undefined,
-      undefined,
-      hookCommandTimeout(800),
-      "decisions",
+      {
+        timeoutMs: hookCommandTimeout(800),
+        refresh: "decisions",
+        onFailure: reportContextFailure(binary, this.root, this.sessionId, "prompt"),
+      },
     );
     return this.prepare(context, prompt, adjacent);
   }

@@ -155,6 +155,35 @@ describe("loadConfig", () => {
     expect(configuredContextBudget(projectDir)).toBe(8000);
   });
 
+  it("distinguishes timeouts, broken responses and unchanged context without logging payloads", async () => {
+    const { readSessionContext, runSessionInit } = await import("../core/session-init.js");
+    vi.mocked(execFileSync).mockImplementationOnce(() => {
+      throw Object.assign(new Error("private stderr"), { code: "ETIMEDOUT" });
+    });
+    const start = runSessionInit("aide", projectDir, "project", 2);
+    expect(start.fetchFailure).toEqual({
+      command: "init", reason: "timeout", timeoutMs: 15000, elapsedMs: expect.any(Number),
+    });
+    const onFailure = vi.fn();
+    const refresh = () => readSessionContext("aide", projectDir, "project", 0, { timeoutMs: 800, onFailure });
+    for (const [output, reason] of [["", "empty_output"], ["private data", "invalid_response"], ["{}", "invalid_response"]]) {
+      vi.mocked(execFileSync).mockReturnValueOnce(output);
+      expect(refresh()).toBeNull();
+      expect(onFailure).toHaveBeenLastCalledWith({
+        command: "context", reason, timeoutMs: 800, elapsedMs: expect.any(Number),
+      });
+    }
+    vi.mocked(execFileSync).mockImplementationOnce(() => { throw new Error("private stderr"); });
+    expect(refresh()).toBeNull();
+    expect(onFailure).toHaveBeenLastCalledWith(expect.objectContaining({ reason: "command_failed" }));
+    onFailure.mockClear();
+    vi.mocked(execFileSync).mockReturnValueOnce('{"not_modified":true}');
+    expect(refresh()).toBeNull();
+    vi.mocked(execFileSync).mockReturnValueOnce('{"global_memories":[],"project_memories":[],"recent_sessions":[],"decisions":[]}');
+    expect(refresh()?.static.decisions).toEqual([]);
+    expect(onFailure).not.toHaveBeenCalled();
+  });
+
   it("gates session and child lookups together and can omit only the map", async () => {
     const { progressiveConfigured, readSessionContext, runSessionInit } =
       await import("../core/session-init.js");

@@ -60,6 +60,7 @@ import {
 } from "../core/session-init.js";
 import { claudeInstructions, isFileGuidance } from "./claude-instructions.js";
 import { HookDisclosure } from "../core/hook-disclosure.js";
+import { contextFetchFailureEvent } from "../core/context-fetch.js";
 import { bytes, joinContext, remainingBytes } from "../core/context-budget.js";
 import { syncMcpServers } from "../core/mcp-sync.js";
 import type {
@@ -225,12 +226,12 @@ function initializeSession(
  * Run session init with logging — wraps core function
  */
 function runSessionInit(
-  cwd: string,
+  ctx: StartupContext,
   projectName: string,
   sessionLimit: number,
-  log: Logger,
   config?: AideConfig,
 ): MemoryInjection {
+  const { cwd, launchedCwd, log } = ctx;
   log.start("sessionInit");
 
   const binary = findAideBinary(cwd);
@@ -250,7 +251,7 @@ function runSessionInit(
 
   const result = coreRunSessionInit(
     binary,
-    cwd,
+    launchedCwd,
     projectName,
     sessionLimit,
     config,
@@ -258,6 +259,7 @@ function runSessionInit(
 
   for (const diagnostic of result.personalContextDiagnostics ?? []) debugLog(diagnostic);
   log.end("sessionInit", {
+    ...(result.fetchFailure && { fetchFailure: result.fetchFailure.reason }),
     globalCount: result.static.global.length,
     projectCount: result.static.project.length,
     decisionCount: result.static.decisions.length,
@@ -413,7 +415,7 @@ function initializeSessionContext(ctx: StartupContext) {
   // Reset state, clean up agents and fetch memories in one binary call.
   const projectName = getProjectName(cwd);
   debugLog("sessionInit starting...");
-  const memories = runSessionInit(cwd, projectName, 2, log, config);
+  const memories = runSessionInit(ctx, projectName, 2, config);
   debugLog(`sessionInit complete (${Date.now() - hookStart}ms)`);
 
   if (detectPlatform() === "claude-code" && !data.agent_id) {
@@ -549,6 +551,9 @@ function observeSessionStart(
           ...(Number.isFinite(start.limit) && { budget_bytes: String(start.limit) }),
         },
       });
+    }
+    if (binary && start.welcome.fetchFailure) {
+      observeBatch.push(contextFetchFailureEvent(start.welcome.fetchFailure, sessionId, "startup"));
     }
     if (binary && context && start.sources) {
       for (const [index, src] of start.sources.entries()) {

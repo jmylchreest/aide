@@ -809,12 +809,13 @@ describe("OpenCode v2 specifics", () => {
       drivers.push(first);
       await first.start("ses_first", "hello");
       expect(runSessionInit).toHaveBeenCalledOnce();
+      expect(vi.mocked(runSessionInit).mock.calls[0][1]).toBe(firstDir);
 
       vi.mocked(getState).mockImplementation((_binary, _cwd, key) => key === "mode" ? "swarm" : null);
       const second = await v2Driver({ directory: secondDir, project: { directory: root } });
       drivers.push(second);
       await second.start("ses_second", "hello");
-      expect(readSessionContext).toHaveBeenCalledWith("aide", expect.stringContaining("aide-opencode-locations-"), "test", 2);
+      expect(readSessionContext).toHaveBeenCalledWith("aide", secondDir, "test", 2, expect.any(Object));
       expect(runSessionInit).toHaveBeenCalledOnce();
       expect(await first.toolAllowed("ses_first", "architect")).toBe(false);
       await expect(second.writeCall("ses_second", "location-only.ts")).rejects.toThrow("already exists");

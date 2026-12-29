@@ -75,6 +75,8 @@ When available, the brief includes up to four module hubs, one recent session pr
 
 Claude Code, Codex and Antigravity receive the welcome context at session start. OpenCode keeps orientation in the stable system prefix and delivers the initial decisions and memories with the first prompt, then sends changes. OpenCode V2 requires assembled messages in `session.context` for those updates.
 
+Linked worktrees share project guidance and use the launching checkout's stored survey while its code index rebuilds. If a session context read fails, look for a `context-fetch` injection event with `delivery_outcome=failed`. It records the reason, elapsed time and timeout without storing the response or error text. A successful empty or unchanged result produces no failure event.
+
 ### Context budget
 
 Run `aide config set context.injection_token_budget 4000` to set a project budget of 4,000 estimated tokens. Use `aide config set --global context.injection_token_budget 4000` to change your user default. Harness limits still apply even when the budget is zero.

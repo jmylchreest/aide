@@ -104,6 +104,7 @@ import { debug } from "../../lib/logger.js";
 
 import { inMemoryClaims, planSkillInjection, type SkillClaim } from "../../core/skill-injection.js";
 import { PrefixMonitor, type Delivery, type InjectionChannel } from "../../core/injection.js";
+import { reportContextFailure } from "../../core/context-fetch.js";
 
 const SOURCE = "opencode-engine";
 
@@ -215,7 +216,7 @@ export async function createEngine(opts: EngineOptions): Promise<AideEngine> {
   const state: AideState = {
     binary: null,
     cwd: opts.cwd,
-    toolCwd: opts.toolCwd ?? opts.cwd,
+    toolCwd: opts.toolCwd && opts.toolCwd !== "/" ? opts.toolCwd : opts.cwd,
     worktree: opts.worktree,
     pluginRoot: opts.pluginRoot || null,
     skipInit: opts.skipInit ?? false,
@@ -381,7 +382,9 @@ function initializeAide(state: AideState): void {
 
     // A new location can attach to the same store while another is in a mode.
     if (state.attachToProject && state.binary && getState(state.binary, state.cwd, "mode")) {
-      state.memories = readSessionContext(state.binary, state.cwd, getProjectName(state.cwd), 2);
+      state.memories = readSessionContext(state.binary, state.toolCwd, getProjectName(state.cwd), 2, {
+        onFailure: reportContextFailure(state.binary, state.cwd, undefined, "startup"),
+      });
       return;
     }
 
@@ -390,7 +393,7 @@ function initializeAide(state: AideState): void {
     if (state.binary) {
       state.memories = runSessionInit(
         state.binary,
-        state.cwd,
+        state.toolCwd,
         getProjectName(state.cwd),
         2,
         loadConfig(state.cwd),
@@ -494,6 +497,9 @@ async function handleSessionCreated(
   }
 
   if (state.memories) {
+    if (state.binary && state.memories.fetchFailure) {
+      reportContextFailure(state.binary, state.cwd, sessionId, "startup")(state.memories.fetchFailure);
+    }
     session.memories = state.memories;
     const startup = startupSnapshot(state.memories);
     // Freeze the prefix once. Later budget changes affect only the tail.
@@ -616,7 +622,7 @@ async function handleUserPrompt(
     sources?: MemoryInjection["sources"];
     attrs?: Record<string, string>;
   }[] = [];
-  const context = currentContext(state, session);
+  const context = currentContext(state, session, sessionId, "prompt");
   const limit = contextByteLimit(context?.injectionTokenBudget, "opencode", state.cwd);
   const room = session.delivery ? limit : remainingBytes(limit, session.welcome ?? "");
   const update = context && (session.delivery ??= new ContextDelivery()).prepare(context, command ? "" : prompt, room);
@@ -1021,7 +1027,7 @@ function createCompactionHandler(
     }
 
     if (session) {
-      session.memories = currentContext(state, session);
+      session.memories = currentContext(state, session, input.sessionID, "compaction");
       session.delivery = undefined;
       session.skillClaim = undefined;
       session.swarm = false;
@@ -1046,9 +1052,13 @@ function createCompactionHandler(
 
 // The Loom hash excludes local decisions and memories. Refresh on submission,
 // never on each inference step, and keep the prior snapshot on a failed read.
-function currentContext(state: AideState, session: OpenCodeSessionState): MemoryInjection | undefined {
+function currentContext(
+  state: AideState, session: OpenCodeSessionState, sessionId: string, channel: InjectionChannel,
+): MemoryInjection | undefined {
   if (!state.binary || !session.startup) return session.memories;
-  const context = readSessionContext(state.binary, state.cwd, getProjectName(state.cwd), 2);
+  const context = readSessionContext(state.binary, state.toolCwd, getProjectName(state.cwd), 2, {
+    onFailure: reportContextFailure(state.binary, state.cwd, sessionId, channel),
+  });
   if (!context) return session.memories;
   for (const diagnostic of context.personalContextDiagnostics ?? []) debug(SOURCE, diagnostic);
   return context;

@@ -18,6 +18,7 @@ import (
 
 	"github.com/jmylchreest/aide/aide/internal/loom"
 	"github.com/jmylchreest/aide/aide/pkg/anchor"
+	"github.com/jmylchreest/aide/aide/pkg/checkout"
 	"github.com/jmylchreest/aide/aide/pkg/code"
 	"github.com/jmylchreest/aide/aide/pkg/config"
 	"github.com/jmylchreest/aide/aide/pkg/contextshare"
@@ -1083,7 +1084,7 @@ func sessionFetchCodebaseMap(backend *Backend, result *SessionInitResult) {
 
 	if runCommit := survey.RunCommitForEntries(entries); runCommit != "" {
 		note := fmt.Sprintf("as of %.8s", runCommit)
-		if f, ferr := survey.ComputeFreshness(store.ProjectRootFromDB(backend.dbPath), runCommit); ferr == nil && f != nil && (f.Behind > 0 || !f.Found) {
+		if f, ferr := survey.ComputeFreshness(store.CheckoutRoot(backend.dbPath), runCommit); ferr == nil && f != nil && (f.Behind > 0 || !f.Found) {
 			note += fmt.Sprintf(" — %s; run survey_run to refresh", f)
 		}
 		result.CodebaseMapNote = note
@@ -1148,24 +1149,16 @@ func scoreAndSort(mems []*memory.Memory, now time.Time, cfg memory.ScoringConfig
 	return scored
 }
 
-// validateProjectRoot checks that the current working directory is inside
-// the resolved project root. Returns true if valid. When invalid (e.g.,
-// ~/.aide/ was incorrectly resolved as project root), it logs a warning
-// and returns false — the caller should skip memory injection but still
-// allow the session to start.
+// validateProjectRoot permits injection inside the shared project root or a
+// linked worktree registered by that project, including a sibling checkout.
 func validateProjectRoot(dbPath string) bool {
 	root := store.ProjectRootFromDB(dbPath)
 	cwd, err := os.Getwd()
 	if err != nil {
-		return true // can't validate, assume OK
+		fmt.Fprintf(os.Stderr, "warning: cannot validate cwd: %v — skipping memory injection\n", err)
+		return false
 	}
-	// anchor.Contains resolves symlinks on both sides before comparing, so the
-	// two spellings of one tree (a ~/src symlink onto a data volume, a Windows
-	// junction) agree instead of one looking "outside" the other. It compares
-	// by path segment rather than string prefix, so a sibling whose name merely
-	// extends the root — "/src/aide-web" under "/src/aide" — is correctly
-	// outside, and it folds case on Windows where the filesystem does.
-	if !anchor.Contains(root, cwd) {
+	if !anchor.Contains(root, cwd) && !checkout.InLinkedWorktree(root, cwd) {
 		fmt.Fprintf(os.Stderr, "warning: cwd %q is not inside project root %q — skipping memory injection\n", cwd, root)
 		return false
 	}

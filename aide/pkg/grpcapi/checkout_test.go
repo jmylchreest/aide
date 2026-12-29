@@ -15,6 +15,8 @@ import (
 	"github.com/jmylchreest/aide/aide/pkg/checkout"
 	"github.com/jmylchreest/aide/aide/pkg/code"
 	"github.com/jmylchreest/aide/aide/pkg/findings"
+	"github.com/jmylchreest/aide/aide/pkg/store"
+	"github.com/jmylchreest/aide/aide/pkg/survey"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -150,6 +152,56 @@ func TestStoredFindingsAvailableDuringCheckoutStartup(t *testing.T) {
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("started %d reconciliations", calls.Load())
+	}
+}
+
+func TestStoredSurveyAvailableDuringCheckoutStartup(t *testing.T) {
+	root, wt := checkoutRoots(t)
+	for _, tc := range []struct{ name, primary, requested string }{
+		{"worktree requests main", wt, root},
+		{"main requests worktree", root, wt},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newCodeServiceFixture(t, root).server
+			// Session startup can be the first request for this checkout after
+			// a daemon restart. Its previous survey is already on disk.
+			info, err := store.CheckoutInfo(srv.dbPath, tc.requested)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ss, err := store.NewSurveyStore(filepath.Join(store.CheckoutDir(srv.dbPath, info), "survey"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = ss.AddEntry(&survey.Entry{Analyzer: survey.AnalyzerModules, Kind: survey.KindModule, Name: "stored module"})
+			if closeErr := ss.Close(); err != nil || closeErr != nil {
+				t.Fatalf("seed survey: %v, close: %v", err, closeErr)
+			}
+
+			unblock := make(chan struct{})
+			if err := srv.EnableCheckouts(tc.primary, func(*Server, checkout.Info) (func(), error) {
+				<-unblock
+				return nil, nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			defer srv.closeCheckouts()
+			defer close(unblock)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			routed := metadata.NewIncomingContext(ctx, metadata.Pairs(checkoutRootKey, tc.requested))
+			list, err := (&surveyServiceImpl{server: srv}).List(routed, &SurveyListRequest{Analyzer: survey.AnalyzerModules, Limit: 1000})
+			if err != nil || len(list.GetEntries()) != 1 || list.Entries[0].Name != "stored module" {
+				t.Fatalf("survey during startup: %v, %v", list, err)
+			}
+			cancel()
+			if _, release, err := srv.AcquireCheckout(ctx, tc.requested); err == nil {
+				release()
+				t.Fatal("code checkout became available before reconciliation")
+			} else if !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

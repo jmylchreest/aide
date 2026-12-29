@@ -6,7 +6,7 @@ export interface Delivery {
   channel: InjectionChannel;
   reason: string;
   /** Adapter evidence only. A harness can still alter the emitted message. */
-  outcome?: "emitted" | "appended";
+  outcome?: "emitted" | "appended" | "failed";
   recordIds?: string[];
   deferredCount?: number;
   budgetBytes?: number;

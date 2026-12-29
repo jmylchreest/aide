@@ -166,6 +166,99 @@ func TestSessionCodebaseMapSetting(t *testing.T) {
 	check(0)
 }
 
+func TestSessionLinkedCheckout(t *testing.T) {
+	isolateHome(t)
+	db := newSessionTestDB(t)
+	root := store.ProjectRootFromDB(db)
+	wt := newLinkedCheckout(t, root)
+	subdir := filepath.Join(wt, "src")
+	if err := os.Mkdir(subdir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AIDE_PROJECT_ROOT", "")
+	t.Setenv("AIDE_CONTEXT_DISCLOSURE_MODE", "")
+	t.Setenv("AIDE_DISCLOSURE_MODE", "")
+	t.Setenv("AIDE_CONTEXT_INJECTION_ENABLED", "true")
+	t.Setenv("AIDE_CONTEXT_INCLUDE_CODEBASE_MAP", "true")
+	prior := config.Get()
+	t.Cleanup(func() { config.Set(prior) })
+	t.Chdir(root)
+	if err := cmdConfigSet(db, []string{"context.disclosure_mode", "progressive"}); err != nil {
+		t.Fatal(err)
+	}
+	backend, err := NewBackend(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = backend.SetDecision("shared", "Shared guidance", "", "", "test", nil, nil)
+	backend.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{root, subdir} {
+		t.Chdir(dir)
+		ss, err := store.NewSurveyStore(testSurveyStorePath(t, db))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = ss.AddEntry(&survey.Entry{Analyzer: survey.AnalyzerModules, Kind: "module", Name: filepath.Base(dir)})
+		closeErr := ss.Close()
+		if err != nil || closeErr != nil {
+			t.Fatalf("seed survey: %v, close: %v", err, closeErr)
+		}
+	}
+	// Running in a subdirectory of the sibling checkout should load the
+	// shared project configuration and decisions, but only the local map.
+	a := resolveAnchor("")
+	if a.DBPath != db {
+		t.Fatalf("expected shared db %q, got %q", db, a.DBPath)
+	}
+	mustLoad(t, a.Root)
+	for _, args := range [][]string{{"init"}, {"context"}, {"context", "--decisions-only"}} {
+		text := captureStdout(t, func() {
+			if err := cmdSession(a.DBPath, args); err != nil {
+				t.Fatal(err)
+			}
+		})
+		var got SessionInitResult
+		if err := json.Unmarshal([]byte(text), &got); err != nil {
+			t.Fatal(err)
+		}
+		if !got.Brief || len(got.Decisions) != 1 || got.Decisions[0].Topic != "shared" {
+			t.Errorf("%v missing shared progressive context: %s", args, text)
+		}
+		if !hasFlag(args, "--decisions-only") && (len(got.CodebaseMap) != 1 || got.CodebaseMap[0].Name != "src") {
+			t.Errorf("%v wrong checkout map: %v", args, got.CodebaseMap)
+		}
+	}
+}
+
+func TestSessionRejectsUnregisteredCheckout(t *testing.T) {
+	db, root := newConfigProject(t)
+	wt := newLinkedCheckout(t, root)
+	pointer, err := os.ReadFile(filepath.Join(wt, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AIDE_PROJECT_ROOT", root)
+	t.Chdir(newLinkedCheckout(t, t.TempDir()))
+	if a := resolveAnchor(""); a.DBPath != db || validateProjectRoot(a.DBPath) {
+		t.Fatalf("expected rejected override for another project's linked checkout: %+v", a)
+	}
+	for _, marker := range []string{"", "gitdir: " + filepath.Join(root, ".git"), string(pointer)} {
+		dir := t.TempDir()
+		if marker != "" {
+			if err := os.WriteFile(filepath.Join(dir, ".git"), []byte(marker), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Chdir(dir)
+		if validateProjectRoot(db) {
+			t.Errorf("accepted unrelated project override with .git pointer %q", marker)
+		}
+	}
+}
+
 func TestBriefDecisionRevision(t *testing.T) {
 	project := func(details string) SessionDecision {
 		return sessionBrief(SessionInitResult{Decisions: []SessionDecision{{

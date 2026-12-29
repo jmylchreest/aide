@@ -75,6 +75,7 @@ import {
   recordObserveEventsBatch,
 } from "../core/read-tracking.js";
 import { checkSearchEnrichment } from "../core/search-enrichment.js";
+import { reportContextFailure } from "../core/context-fetch.js";
 import {
   formatLoomGuidance,
   getProjectName,
@@ -577,8 +578,10 @@ function drainAdvisories(
 function buildSubagentPrimingContext(
   binary: string,
   cwd: string,
+  sessionId: string,
 ): string | null {
   const memories = fetchSubagentMemories(binary, cwd, undefined, {
+    sessionId,
     timeoutMs: hookCommandTimeout(2500),
   });
   if (!hasSubagentMemories(memories)) {
@@ -612,12 +615,14 @@ function refreshLoomContext(
     const disclosure = new HookDisclosure(root, "antigravity", sessionId);
     const context = readSessionContext(
       binary,
-      root,
+      cwd,
       getProjectName(root),
       0,
-      state.contextHash(),
-      [],
-      undefined, disclosure.shouldRefresh() ? "with-guidance" : undefined,
+      {
+        loomContextHash: state.contextHash(),
+        refresh: disclosure.shouldRefresh() ? "with-guidance" : undefined,
+        onFailure: reportContextFailure(binary, root, sessionId, "prompt"),
+      },
     );
     const update = disclosure.prepare(context, prompt, adjacent);
     const limit = update?.limit ?? contextByteLimit(context?.injectionTokenBudget, "antigravity", root);
@@ -800,7 +805,7 @@ function handlePreInvocation(
         // A rewind can happen between steps of a single turn. Restore rules
         // before that inference instead of waiting for another user prompt.
         if (normalized.invocation_num !== 0 && disclosure.shouldRefresh()) {
-          const update = disclosure.refresh(binary, "", sections.join("\n\n"));
+          const update = disclosure.refresh(binary, cwd, "", sections.join("\n\n"));
           if (update?.text) {
             sections.push(update.text);
             recordObserveEventsBatch(binary, root, [update.event(sessionId)]);
@@ -1133,7 +1138,7 @@ function handlePreToolUse(
     typeof normalized.raw_tool_args?.Prompt === "string" &&
     !normalized.raw_tool_args.Prompt.includes("<aide-subagent-context>")
   ) {
-    const subagentContext = buildSubagentPrimingContext(binary, cwd);
+    const subagentContext = buildSubagentPrimingContext(binary, cwd, sessionId);
     const agentType =
       (normalized.raw_tool_args.TypeName as string) ||
       (normalized.raw_tool_args.Role as string) ||

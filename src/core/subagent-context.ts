@@ -12,6 +12,7 @@ import {
   type ContextualDecision,
 } from "./decision-context.js";
 import { contextSettings } from "./context-config.js";
+import { reportContextFailure } from "./context-fetch.js";
 import { DECISION_PRECEDENCE_OVERRIDE } from "./types.js";
 import {
   getProjectName,
@@ -48,6 +49,7 @@ export function fetchSubagentMemories(
   projectName?: string,
   opts: {
     timeoutMs?: number;
+    sessionId?: string;
     onError?: (
       section: "global" | "project" | "decisions",
       err: unknown,
@@ -76,9 +78,10 @@ export function fetchSubagentMemories(
       cwd,
       projectName,
       0,
-      undefined,
-      undefined,
-      timeout,
+      {
+        timeoutMs: timeout,
+        onFailure: reportContextFailure(binary, cwd, opts.sessionId, "subagent"),
+      },
     );
     if (!snapshot) {
       opts.onError?.("decisions", new Error("Failed to read subagent context"));

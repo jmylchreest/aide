@@ -37,6 +37,18 @@ func RootFor(project, cwd string) string {
 	return project
 }
 
+// InLinkedWorktree checks whether path is inside a worktree registered by
+// project. A .git pointer alone can be copied into an unrelated directory.
+// Check the reciprocal link without scanning other checkouts or creating IDs.
+func InLinkedWorktree(project, path string) bool {
+	wt, admin, common, err := locate(path)
+	if err != nil || filepath.Dir(admin) != filepath.Join(common, "worktrees") || !anchor.Contains(wt, path) {
+		return false
+	}
+	root, expected := mainCheckout(project)
+	return expected != "" && common == expected && wt != root && registeredRoot(admin) == wt
+}
+
 // Resolve validates repository membership and persists an opaque identity in
 // per-worktree Git metadata. The file survives moves and branch changes, and
 // disappears with Git's registration on removal. Non-Git projects use .aide.
@@ -287,11 +299,34 @@ func identity(path string) (string, error) {
 	return readIdentity(path)
 }
 
+func mainCheckout(project string) (root, gitdir string) {
+	root, admin, common, err := locate(project)
+	if err != nil || root != canonical(project) || admin != common {
+		return "", ""
+	}
+	return root, common
+}
+
+func registeredRoot(gitdir string) string {
+	data, err := os.ReadFile(filepath.Join(gitdir, "gitdir"))
+	if err != nil {
+		return ""
+	}
+	marker := strings.TrimSpace(string(data))
+	if filepath.Base(marker) != ".git" {
+		return ""
+	}
+	if !filepath.IsAbs(marker) {
+		marker = filepath.Join(gitdir, marker)
+	}
+	return canonical(filepath.Dir(marker))
+}
+
 // Linked returns live Git worktrees without creating AIDE identities or
 // opening indexes. Verify both sides of the Git link before exposing a root.
 func Linked(project string) []Info {
-	root, admin, common, err := locate(project)
-	if err != nil || root != canonical(project) || admin != common {
+	root, common := mainCheckout(project)
+	if common == "" {
 		return nil
 	}
 	dir := filepath.Join(common, "worktrees")
@@ -305,17 +340,12 @@ func Linked(project string) []Info {
 			continue
 		}
 		gitdir := filepath.Join(dir, entry.Name())
-		data, err := os.ReadFile(filepath.Join(gitdir, "gitdir"))
-		if err != nil {
+		path := registeredRoot(gitdir)
+		if path == "" {
 			continue
 		}
-		marker := strings.TrimSpace(string(data))
-		if !filepath.IsAbs(marker) {
-			marker = filepath.Join(gitdir, marker)
-		}
-		path := filepath.Dir(marker)
 		wt, actual, parent, err := locate(path)
-		if err != nil || parent != common || actual != gitdir || wt != canonical(path) || wt == root {
+		if err != nil || parent != common || actual != gitdir || wt != path || wt == root {
 			continue
 		}
 		id, _ := readIdentity(filepath.Join(actual, "aide-checkout-id"))

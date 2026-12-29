@@ -204,7 +204,15 @@ export interface InjectedSource {
   ranking?: LoomMemoryRank;
 }
 
+export interface ContextFetchFailure {
+  command: "init" | "context";
+  reason: "timeout" | "command_failed" | "empty_output" | "invalid_response";
+  timeoutMs: number;
+  elapsedMs: number;
+}
+
 export interface MemoryInjection {
+  fetchFailure?: ContextFetchFailure;
   injectionTokenBudget?: number;
   incompleteDecisionLayers?: SessionInitResult["incomplete_decision_layers"];
   decisionsOnly?: boolean;

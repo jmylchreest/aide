@@ -6,6 +6,7 @@ import { bytes, contextByteLimit, remainingBytes } from "../core/context-budget.
 import { formatLoomGuidance, getProjectName, readSessionContext } from "../core/session-init.js";
 import { injectionBatchEvent, loomPreviewPrivate, loomProvenance, recordObserveEventsBatch } from "../core/read-tracking.js";
 import type { MemoryInjection } from "../core/types.js";
+import { reportContextFailure } from "../core/context-fetch.js";
 import { debug, setDebugCwd } from "../lib/logger.js";
 import { emitHookResult, findAideBinary, readStdin } from "../lib/hook-utils.js";
 import { findProjectRoot } from "../lib/project-root.js";
@@ -85,8 +86,12 @@ async function main(): Promise<void> {
     if (!binary) return;
     const disclosure = new HookDisclosure(root, "claude-code", event.session_id ?? "", event.agent_id);
     const context = readSessionContext(
-      binary, root, getProjectName(root), 0, state.contextHash(), state.loadedPaths(),
-      undefined, disclosure.shouldRefresh() ? "with-guidance" : undefined,
+      binary, event.cwd, getProjectName(root), 0, {
+        loomContextHash: state.contextHash(),
+        alreadyInjectedPaths: state.loadedPaths(),
+        refresh: disclosure.shouldRefresh() ? "with-guidance" : undefined,
+        onFailure: reportContextFailure(binary, root, event.session_id, "prompt"),
+      },
     );
     const update = disclosure.prepare(context, event.prompt ?? "");
     for (const diagnostic of context?.personalContextDiagnostics ?? []) debug(SOURCE, diagnostic);

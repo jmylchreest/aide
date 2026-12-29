@@ -25,6 +25,7 @@ import { execFileSync } from "child_process";
 import { homedir } from "os";
 import type {
   AideConfig,
+  ContextFetchFailure,
   SessionState,
   SessionInitResult,
   MemoryInjection,
@@ -325,16 +326,21 @@ export const PROJECT_BRIEF_GUIDE = [
   "CLI `./.aide/bin/aide` accepts `decision get TOPIC --effective` or `memory get ID`.",
 ].join("\n");
 
+interface ContextReadOptions {
+  loomContextHash?: string;
+  alreadyInjectedPaths?: readonly string[];
+  timeoutMs?: number;
+  refresh?: "decisions" | "with-guidance";
+  onFailure?: (failure: ContextFetchFailure) => void;
+}
+
 /** Refresh context without startup side effects. Keep cached context on failure. */
 export function readSessionContext(
   binary: string,
   cwd: string,
   projectName: string,
   sessionLimit: number,
-  loomContextHash?: string,
-  alreadyInjectedPaths?: readonly string[],
-  timeoutMs?: number,
-  refresh?: "decisions" | "with-guidance",
+  options: ContextReadOptions = {},
 ): MemoryInjection | null {
   return loadSessionContext(
     binary,
@@ -345,10 +351,7 @@ export function readSessionContext(
     contextSettings(cwd),
     false,
     false,
-    loomContextHash,
-    alreadyInjectedPaths,
-    timeoutMs,
-    refresh,
+    options,
   );
 }
 
@@ -368,14 +371,22 @@ function loadSessionContext(
   settings: ReturnType<typeof contextSettings>,
   shareImport = false,
   preserveMode = false,
-  loomContextHash?: string,
-  alreadyInjectedPaths?: readonly string[],
-  timeoutMs = 15000,
-  refresh?: "decisions" | "with-guidance",
+  options: ContextReadOptions = {},
 ): MemoryInjection | null {
   const result = emptyMemoryInjection();
   if (!settings.injectionEnabled) return result;
 
+  const { loomContextHash, alreadyInjectedPaths, timeoutMs = 15000, refresh } = options;
+  const started = performance.now();
+  const failed = (reason: ContextFetchFailure["reason"]) => {
+    const failure = { command, reason, timeoutMs, elapsedMs: Math.round(performance.now() - started) };
+    // Errors can contain stderr, paths and private guidance. Only report metadata.
+    debug("session-context", `${command} failed (${reason}, ${failure.elapsedMs}ms)`);
+    if (command === "init") return { ...emptyMemoryInjection(), fetchFailure: failure };
+    options.onFailure?.(failure);
+    return null;
+  };
+  let received = false;
   try {
     const args = [
       "session",
@@ -404,8 +415,9 @@ function loadSessionContext(
       timeout: timeoutMs,
     }).trim();
 
-    if (!output) return null;
+    if (!output) return failed("empty_output");
 
+    received = true;
     const data: SessionInitResult = JSON.parse(output);
     if (data.not_modified) return null;
     for (const record of data.suppressed_guidance ?? []) {
@@ -569,9 +581,10 @@ function loadSessionContext(
     }
     result.sources = sources;
     return result;
-  } catch {
+  } catch (error) {
     // Older binaries lack the read-only command. Never fall back to init.
-    return null;
+    if (received) return failed("invalid_response");
+    return failed((error as NodeJS.ErrnoException)?.code === "ETIMEDOUT" ? "timeout" : "command_failed");
   }
 }
 

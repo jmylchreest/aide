@@ -212,7 +212,7 @@ async function main(): Promise<void> {
         if (disclosure.shouldRefresh()) {
           binary ??= findAideBinary(cwd, sessionId);
           if (binary) {
-            update = disclosure.refresh(binary, prompt);
+            update = disclosure.refresh(binary, cwd, prompt);
           }
         }
       } catch (error) {

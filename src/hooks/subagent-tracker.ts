@@ -106,6 +106,7 @@ function fetchSubagentMemories(
   }
 
   return fetchSharedSubagentMemories(binary, cwd, undefined, {
+    sessionId,
     timeoutMs: 3000,
     onError: (section, err) => {
       log?.debug(
