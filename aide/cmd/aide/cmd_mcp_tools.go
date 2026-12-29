@@ -507,10 +507,10 @@ func (s *MCPServer) handleDecisionList(ctx context.Context, _ *mcp.CallToolReque
 	}
 	var estate []SessionDecision
 	if input.Origin == "parent" || input.Origin == "all" {
-		estate = append(estate, cascadeDecisions(s.dbPath, seenTopics)...)
+		estate = append(estate, cascadeDecisions(s.dbPath, seenTopics, nil)...)
 	}
 	if input.Origin == "peer" || input.Origin == "all" {
-		estate = append(estate, peerDecisions(s.dbPath, seenTopics)...)
+		estate = append(estate, peerDecisions(s.dbPath, seenTopics, nil)...)
 	}
 
 	mcpLog.Printf("  found: %d decisions (+%d estate)", len(decisions), len(estate))

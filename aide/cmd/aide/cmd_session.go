@@ -32,7 +32,10 @@ import (
 
 // SessionInitResult is the JSON output of `aide session init`.
 type SessionInitResult struct {
-	Brief bool `json:"brief,omitempty"`
+	Brief                    bool     `json:"brief,omitempty"`
+	DecisionsOnly            bool     `json:"decisions_only,omitempty"`
+	DecisionsUnavailable     bool     `json:"decisions_unavailable,omitempty"`
+	IncompleteDecisionLayers []string `json:"incomplete_decision_layers,omitempty"`
 	// State cleanup results
 	StateKeysDeleted   int `json:"state_keys_deleted"`
 	StaleAgentsCleaned int `json:"stale_agents_cleaned"`
@@ -105,7 +108,8 @@ type SessionMemory struct {
 // SessionDecision is a decision entry for JSON output. Origin fields
 // identify estate decisions, or mark a row containing personal defaults only.
 type SessionDecision struct {
-	Expandable bool `json:"expandable,omitempty"`
+	Expandable bool   `json:"expandable,omitempty"`
+	Revision   string `json:"revision,omitempty"`
 	memory.DecisionMetadata
 	Details     string                     `json:"details,omitempty"`
 	DecidedBy   string                     `json:"decided_by,omitempty"`
@@ -149,6 +153,7 @@ Subcommands:
 Options:
   init and context:
     --brief              Seed rules, memory previews and a short project overview
+    --full               Return complete context even with progressive disclosure enabled
     --project=NAME       Project name for memory filtering
     --session-limit=N    Number of recent sessions to include (default: 3)
   init only:
@@ -157,6 +162,8 @@ Options:
     --share-import       Import shared data from .aide/shared/ on session start
     --format=json        Output as JSON (default)
   context:
+    --decisions-only     Refresh progressive rules without loading project memories or surveys
+    --refresh-decisions  Refresh progressive rules even when the supplied Loom hash matches
     --project=NAME       Project name for memory filtering
     --session-limit=N    Number of recent sessions to include (default: 3)
     --if-loom-unchanged=HASH  Return only an unchanged marker when Loom inputs match
@@ -167,6 +174,7 @@ Options:
 
 Environment:
   AIDE_SHARE_AUTO_IMPORT=1   Enable auto-import of shared data on session init
+  AIDE_DISCLOSURE_MODE       Override context.disclosure_mode (complete or progressive)
 
 Examples:
   aide session init --project=myapp
@@ -357,10 +365,16 @@ func sessionInit(dbPath string, args []string) error {
 	return writeSessionContext(backend, args, sessionLimit, true, &result)
 }
 
+// Explicit flags only change this request, leaving the project's setting intact.
+func sessionDisclosureEnabled(args []string) bool {
+	return !hasFlag(args, "--full") &&
+		(hasFlag(args, "--brief") || config.Get().Context.DisclosureMode == config.DisclosureProgressive)
+}
+
 func writeSessionContext(backend *Backend, args []string, sessionLimit int, refreshPeers bool, result *SessionInitResult) error {
 	if validateProjectRoot(backend.dbPath) {
 		sessionFetchContext(backend, parseFlag(args, "--project="), sessionLimit, refreshPeers, result)
-		if hasFlag(args, "--brief") {
+		if sessionDisclosureEnabled(args) {
 			*result = sessionBrief(*result)
 		}
 	}
@@ -376,6 +390,12 @@ func writeSessionContext(backend *Backend, args []string, sessionLimit int, refr
 
 // sessionContext refreshes model context without resetting an active session or importing data.
 func sessionContext(dbPath string, args []string) error {
+	if hasFlag(args, "--decisions-only") {
+		if !sessionDisclosureEnabled(args) {
+			return skipSessionDecisions()
+		}
+		return sessionDecisionContext(dbPath, readSessionLoom())
+	}
 	project := parseFlag(args, "--project=")
 	sessionLimit, err := parseIntFlag(args, "--session-limit=", DefaultSessionLimit)
 	if err != nil {
@@ -390,6 +410,10 @@ func sessionContext(dbPath string, args []string) error {
 		}
 	}
 	if previous := parseFlag(args, "--if-loom-unchanged="); previous != "" && previous == loomInputs.Hash {
+		// The Loom hash cannot detect changes to project or inherited rules.
+		if hasFlag(args, "--refresh-decisions") && sessionDisclosureEnabled(args) {
+			return sessionDecisionContext(dbPath, loomInputs)
+		}
 		return printJSON(struct {
 			NotModified bool `json:"not_modified"`
 		}{true})
@@ -402,7 +426,7 @@ func sessionContext(dbPath string, args []string) error {
 		}
 		defer backend.Close()
 		fetchSessionContext(backend, project, sessionLimit, false, &result, loomInputs)
-		if hasFlag(args, "--brief") {
+		if sessionDisclosureEnabled(args) {
 			result = sessionBrief(result)
 		}
 	}
@@ -613,7 +637,9 @@ func fetchSessionContext(backend *Backend, project string, sessionLimit int, ref
 		result.GlobalMemories = append(result.GlobalMemories, memoryToSession(sm.Memory, sm.Score))
 	}
 
-	result.Decisions, _ = projectDecisionRows(backend.dbPath, backend.ListDecisions, refreshPeers)
+	rows, err := collectProjectDecisionRows(backend.dbPath, backend.ListDecisions, refreshPeers, result)
+	result.Decisions = rows
+	result.DecisionsUnavailable = err != nil
 	var contextRecords []personalcontext.Record
 	if !loomInputs.Disabled {
 		assessed, records := rankProjectContext(backend.dbPath, "", result.Decisions, loomInputs.Read, loomInputs.Teams)
@@ -788,6 +814,18 @@ func sessionProjectDecisions(backend *Backend) ([]SessionDecision, error) {
 }
 
 func projectDecisionRows(dbPath string, list func() ([]*memory.Decision, error), refreshPeers bool) ([]SessionDecision, error) {
+	return collectProjectDecisionRows(dbPath, list, refreshPeers, nil)
+}
+
+// A failed optional layer cannot revoke previous decisions from that layer.
+// Plain list and search callers do not reconcile a previous session snapshot.
+func (r *SessionInitResult) incompleteDecisionLayer(layer string) {
+	if r != nil && !slices.Contains(r.IncompleteDecisionLayers, layer) {
+		r.IncompleteDecisionLayers = append(r.IncompleteDecisionLayers, layer)
+	}
+}
+
+func collectProjectDecisionRows(dbPath string, list func() ([]*memory.Decision, error), refreshPeers bool, result *SessionInitResult) ([]SessionDecision, error) {
 	var rows []SessionDecision
 	// Own decisions first (latest per topic), then the estate cascade.
 	seenTopics := make(map[string]bool)
@@ -808,11 +846,11 @@ func projectDecisionRows(dbPath string, list func() ([]*memory.Decision, error),
 			rows = append(rows, sessionDecision(d))
 		}
 	}
-	rows = append(rows, cascadeDecisions(dbPath, seenTopics)...)
+	rows = append(rows, cascadeDecisions(dbPath, seenTopics, result)...)
 	if refreshPeers {
-		rows = append(rows, peerDecisions(dbPath, seenTopics)...)
+		rows = append(rows, peerDecisions(dbPath, seenTopics, result)...)
 	} else {
-		rows = append(rows, collectPeerDecisions(dbPath, seenTopics, subscription.CachedRoot)...)
+		rows = append(rows, collectPeerDecisions(dbPath, seenTopics, subscription.CachedRoot, result)...)
 	}
 
 	// Highest precedence first so guardrails lead the injected block; the
@@ -854,14 +892,18 @@ func latestDecisionsByTopic(decisions []*memory.Decision) map[string]*memory.Dec
 // seenTopics is read and updated so callers can layer rings in precedence
 // order (local > ancestors > peers); shared by session init and
 // `aide decision list --origin`.
-func cascadeDecisions(dbPath string, seenTopics map[string]bool) []SessionDecision {
+func cascadeDecisions(dbPath string, seenTopics map[string]bool, result *SessionInitResult) []SessionDecision {
 	if v := os.Getenv("AIDE_CASCADE_DISABLED"); v == "1" || strings.EqualFold(v, "true") {
 		return nil
 	}
 	var out []SessionDecision
 	a := resolveAnchor(store.ProjectRootFromDB(dbPath))
 	for _, link := range a.Chain[1:] {
-		parentDecisions := fetchAncestorDecisions(link.Root)
+		parentDecisions, err := readStoreDecisions(computeDBPath(link.Root))
+		// A VCS ancestor need not have an AIDE store.
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			result.incompleteDecisionLayer("parent")
+		}
 		if len(parentDecisions) == 0 {
 			continue
 		}
@@ -899,15 +941,15 @@ const peerSyncMaxAge = time.Hour
 //
 // seenTopics is read and updated so callers can layer rings in precedence
 // order; shared by session init and `aide decision list --origin`.
-func peerDecisions(dbPath string, seenTopics map[string]bool) []SessionDecision {
+func peerDecisions(dbPath string, seenTopics map[string]bool, result *SessionInitResult) []SessionDecision {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return collectPeerDecisions(dbPath, seenTopics, func(root string, sub config.SubscriptionConfig) (string, error) {
 		return subscription.EnsureFresh(ctx, root, sub, peerSyncMaxAge)
-	})
+	}, result)
 }
 
-func collectPeerDecisions(dbPath string, seenTopics map[string]bool, shareRootFor func(string, config.SubscriptionConfig) (string, error)) []SessionDecision {
+func collectPeerDecisions(dbPath string, seenTopics map[string]bool, shareRootFor func(string, config.SubscriptionConfig) (string, error), result *SessionInitResult) []SessionDecision {
 	if v := os.Getenv("AIDE_CASCADE_DISABLED"); v == "1" || strings.EqualFold(v, "true") {
 		return nil
 	}
@@ -920,10 +962,12 @@ func collectPeerDecisions(dbPath string, seenTopics map[string]bool, shareRootFo
 	for _, sub := range subs {
 		shareRoot, err := shareRootFor(root, sub)
 		if err != nil {
+			result.incompleteDecisionLayer("peer")
 			continue
 		}
 		latest, err := subscription.ReadDecisions(shareRoot)
 		if err != nil {
+			result.incompleteDecisionLayer("peer")
 			continue
 		}
 		topics := make([]string, 0, len(latest))
@@ -945,39 +989,30 @@ func collectPeerDecisions(dbPath string, seenTopics map[string]bool, shareRootFo
 	return out
 }
 
-// fetchAncestorDecisions reads an ancestor store's decisions through the
-// access ladder: its live daemon socket when one exists; a short-timeout
-// READ-ONLY direct open when none does (never a writable open — that
-// would create buckets and contend for the write lock); skipped entirely
-// when the socket exists but is unreachable, since the daemon behind it
-// holds the store locks.
-func fetchAncestorDecisions(root string) []*memory.Decision {
-	dbPath := computeDBPath(root)
+// Keep prompt-time reads off the writable database and search index. The
+// caller decides whether a failed read can be treated as an absent source.
+func readStoreDecisions(dbPath string) ([]*memory.Decision, error) {
 	if grpcapi.SocketExistsForDB(dbPath) {
 		client, err := grpcapi.NewClientForDB(dbPath)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		defer client.Close()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		resp, err := client.Decision.List(ctx, &grpcapi.DecisionListRequest{})
 		if err != nil {
-			return nil
+			return nil, err
 		}
-		return adapter.ProtoToDecisions(resp.Decisions)
+		return adapter.ProtoToDecisions(resp.Decisions), nil
 	}
 
 	st, err := store.NewReadOnlyBoltStore(dbPath)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer st.Close()
-	ds, err := st.ListDecisions()
-	if err != nil {
-		return nil
-	}
-	return ds
+	return st.ListDecisions()
 }
 
 // sessionFetchEstate assembles the estate picture: parents from the anchor

@@ -31,6 +31,7 @@ func TestEnvToKey(t *testing.T) {
 		{"AIDE_MODE", "mode"},
 		{"AIDE_INDEX_NON_VCS", "index_non_vcs"},
 		{"AIDE_CODE_WATCH", "code.watch"},
+		{"AIDE_DISCLOSURE_MODE", "context.disclosure_mode"},
 		{"AIDE_CODE_WATCH_PATHS", "code.watch_paths"},
 		{"AIDE_CODE_WATCH_DELAY", "code.watch_delay"},
 		{"AIDE_CODE_STORE_DISABLE", "code.store_disable"},
@@ -418,6 +419,52 @@ func TestLoad_GlobalLayerPrecedence(t *testing.T) {
 	}
 	if cfg.Mode != "env-mode" {
 		t.Errorf("env over files: Mode = %q, want env-mode", cfg.Mode)
+	}
+}
+
+func TestDisclosurePrecedence(t *testing.T) {
+	isolateHome(t)
+	root := t.TempDir()
+	t.Setenv("AIDE_DISCLOSURE_MODE", "")
+	t.Setenv("AIDE_CONTEXT_MODE", "")
+	check := func(want string) {
+		t.Helper()
+		cfg, err := Load(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.Context.DisclosureMode; got != want {
+			t.Fatalf("got disclosure %q, want %q", got, want)
+		}
+	}
+	check("complete")
+	writeGlobalConfig(t, `{"context":{"disclosure_mode":"progressive"}}`)
+	check("progressive")
+	writeProjectConfig(t, root, `{"context":{"disclosure_mode":"complete"}}`)
+	check("complete")
+	t.Setenv("AIDE_CONTEXT_MODE", "brief")
+	check("progressive")
+	t.Setenv("AIDE_DISCLOSURE_MODE", "complete")
+	check("complete")
+	t.Setenv("AIDE_CONTEXT_MODE", "full")
+	t.Setenv("AIDE_DISCLOSURE_MODE", "progressive")
+	check("progressive")
+	t.Setenv("AIDE_DISCLOSURE_MODE", "")
+	check("complete")
+}
+
+func TestDisclosureInvalidKeepsOtherSettings(t *testing.T) {
+	isolateHome(t)
+	root := t.TempDir()
+	t.Setenv("AIDE_DISCLOSURE_MODE", "")
+	t.Setenv("AIDE_CONTEXT_MODE", "")
+	writeProjectConfig(t, root, `{"context":{"disclosure_mode":"brief"},"mode":"plan"}`)
+	cfg, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Context.DisclosureMode != "complete" || cfg.Mode != "plan" {
+		t.Fatalf("invalid disclosure affected settings: context=%+v mode=%q", cfg.Context, cfg.Mode)
 	}
 }
 

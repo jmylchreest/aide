@@ -464,6 +464,43 @@ func TestConfigPathGlobalPrintsGlobal(t *testing.T) {
 	}
 }
 
+func TestConfigDisclosure(t *testing.T) {
+	db, root := newConfigProject(t)
+	t.Setenv("AIDE_DISCLOSURE_MODE", "")
+	t.Setenv("AIDE_CONTEXT_MODE", "")
+	prior := config.Get()
+	t.Cleanup(func() { config.Set(prior) })
+	const key = "context.disclosure_mode"
+	if err := cmdConfigSet(db, []string{key, "brief"}); err == nil {
+		t.Fatal("accepted invalid disclosure mode")
+	}
+	if err := cmdConfigSet(db, []string{"--global", key, "progressive"}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(source string) {
+		t.Helper()
+		views, err := buildConfigKeyViews(root, mustLoad(t, root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, view := range views {
+			if view.Key != key {
+				continue
+			}
+			if view.Default != "complete" || view.Value != "progressive" || view.Source != source {
+				t.Fatalf("disclosure key under %s: %+v", source, view)
+			}
+			return
+		}
+		t.Fatal("missing disclosure key")
+	}
+	check("global")
+	t.Setenv("AIDE_CONTEXT_MODE", "brief")
+	check("env (AIDE_CONTEXT_MODE)")
+	t.Setenv("AIDE_DISCLOSURE_MODE", "progressive")
+	check("env (AIDE_DISCLOSURE_MODE)")
+}
+
 // TestConfigShowAllSourceLayers exercises the four source labels in their
 // resolution-precedence order: env > project file > global file > default.
 func TestConfigShowAllSourceLayers(t *testing.T) {

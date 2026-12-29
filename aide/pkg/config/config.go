@@ -48,6 +48,7 @@ type Config struct {
 	IndexWorkers int `koanf:"index_workers"`
 
 	Code        CodeConfig        `koanf:"code"`
+	Context     ContextConfig     `koanf:"context"`
 	Diagnostics DiagnosticsConfig `koanf:"diagnostics"`
 	Grammar     GrammarConfig     `koanf:"grammar"`
 	Share       ShareConfig       `koanf:"share"`
@@ -353,6 +354,32 @@ func (c ShareConfig) MemoryImportFilter() ShareFilter {
 	return resolveFilter(c.Memories.ImportFilter, memoryDefaults)
 }
 
+// ContextConfig selects how the harness receives project knowledge.
+type ContextConfig struct {
+	DisclosureMode string `koanf:"disclosure_mode"`
+}
+
+const (
+	DisclosureModeKey     = "context.disclosure_mode"
+	DisclosureComplete    = "complete"
+	DisclosureProgressive = "progressive"
+)
+
+// DisclosureModeEnv also supplies the source shown by config show --all.
+// Resolve aliases explicitly so their precedence never depends on env order.
+func DisclosureModeEnv() (name, mode string) {
+	if value := strings.TrimSpace(os.Getenv("AIDE_DISCLOSURE_MODE")); value != "" {
+		return "AIDE_DISCLOSURE_MODE", value
+	}
+	switch os.Getenv("AIDE_CONTEXT_MODE") {
+	case "brief":
+		return "AIDE_CONTEXT_MODE", DisclosureProgressive
+	case "full":
+		return "AIDE_CONTEXT_MODE", DisclosureComplete
+	}
+	return "", ""
+}
+
 // MemoryConfig groups memory-scoring tunables (AIDE_MEMORY_*).
 type MemoryConfig struct {
 	// ScoringEnabled defaults to true. AIDE_MEMORY_SCORING_ENABLED=0 (or
@@ -431,11 +458,12 @@ var envSections = map[string]struct{}{
 	"maintenance": {},
 }
 
-// envBareKey maps AIDE_<NAME> (no underscore tail) to a non-default koanf
-// key when the section name on its own should pin a specific scalar field.
+// envBareKey maps AIDE_<NAME> to a non-default koanf key.
 // Used for ergonomic shortcuts: AIDE_REFLECT=1 means reflect.enabled=true.
 var envBareKey = map[string]string{
-	"reflect": "reflect.enabled",
+	"reflect":         "reflect.enabled",
+	"disclosure_mode": DisclosureModeKey,
+	"context_mode":    DisclosureModeKey,
 }
 
 // defaults are loaded as the lowest-precedence koanf source so that
@@ -444,6 +472,7 @@ var envBareKey = map[string]string{
 // them. Without this, Go's zero-value bool (false) would silently
 // disable features users expect on by default.
 var defaults = map[string]any{
+	DisclosureModeKey:               DisclosureComplete,
 	"code.store_enabled":            true,
 	"code.watch":                    true,
 	"memory.scoring_enabled":        true,
@@ -548,6 +577,15 @@ func loadJSONFile(k *koanf.Koanf, path string) error {
 	return nil
 }
 
+// Defaults returns an isolated tree for the default column of config show.
+func Defaults() (*koanf.Koanf, error) {
+	k := koanf.New(".")
+	if err := k.Load(confmap.Provider(defaults, "."), nil); err != nil {
+		return nil, fmt.Errorf("loading defaults: %w", err)
+	}
+	return k, nil
+}
+
 // buildKoanf layers the four configuration sources (hard-coded defaults →
 // optional ~/.aide/config/aide.json global file → optional project
 // .aide/config/aide.json → AIDE_* environment variables) into a koanf instance
@@ -556,10 +594,9 @@ func loadJSONFile(k *koanf.Koanf, path string) error {
 // `aide config` command resolve values through this single helper so the two
 // never drift apart.
 func buildKoanf(projectRoot string) (*koanf.Koanf, error) {
-	k := koanf.New(".")
-
-	if err := k.Load(confmap.Provider(defaults, "."), nil); err != nil {
-		return nil, fmt.Errorf("loading defaults: %w", err)
+	k, err := Defaults()
+	if err != nil {
+		return nil, err
 	}
 
 	// Global user config sits above the defaults and below the project file, so
@@ -586,6 +623,12 @@ func buildKoanf(projectRoot string) (*koanf.Koanf, error) {
 				return key, !truthy(value)
 			}
 			key := envToKey(name)
+			if key == DisclosureModeKey {
+				if selected, mode := DisclosureModeEnv(); selected == name {
+					return key, mode
+				}
+				return "", nil
+			}
 			if key == "" {
 				return "", nil
 			}
@@ -595,6 +638,16 @@ func buildKoanf(projectRoot string) (*koanf.Koanf, error) {
 		return nil, fmt.Errorf("loading env vars: %w", err)
 	}
 
+	// A bad disclosure preference should never suppress guidance or discard
+	// unrelated project settings.
+	switch k.Get(DisclosureModeKey) {
+	case DisclosureComplete, DisclosureProgressive:
+	default:
+		fmt.Fprintln(os.Stderr, "AIDE: context.disclosure_mode must be complete or progressive. Using complete.")
+		if err := k.Set(DisclosureModeKey, DisclosureComplete); err != nil {
+			return nil, err
+		}
+	}
 	return k, nil
 }
 

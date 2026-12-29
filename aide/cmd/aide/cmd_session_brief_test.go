@@ -2,12 +2,16 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/jmylchreest/aide/aide/pkg/config"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
+	"github.com/jmylchreest/aide/aide/pkg/store"
 )
 
 func TestBriefProjection(t *testing.T) {
@@ -54,7 +58,11 @@ func TestBriefProjection(t *testing.T) {
 func TestBriefSessionCLI(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
-	t.Setenv("HOME", t.TempDir())
+	isolateHome(t)
+	t.Setenv("AIDE_DISCLOSURE_MODE", "")
+	t.Setenv("AIDE_CONTEXT_MODE", "")
+	prior := config.Get()
+	t.Cleanup(func() { config.Set(prior) })
 	db := computeDBPath(root)
 	if err := os.MkdirAll(filepath.Dir(db), 0700); err != nil {
 		t.Fatal(err)
@@ -68,9 +76,11 @@ func TestBriefSessionCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range [][]string{{"context", "--brief"}, {"init", "--brief"}, {"context"}} {
+	check := func(brief bool, args ...string) {
+		t.Helper()
+		mustLoad(t, root)
 		text := captureStdout(t, func() {
-			if err := cmdSession(db, tc); err != nil {
+			if err := cmdSession(db, args); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -78,9 +88,197 @@ func TestBriefSessionCLI(t *testing.T) {
 		if err := json.Unmarshal([]byte(text), &result); err != nil {
 			t.Fatal(err)
 		}
-		brief := len(tc) > 1
 		if result.Brief != brief || !strings.Contains(text, "Portable paths") || strings.Contains(text, "Past failures") == brief {
-			t.Fatalf("%v unexpected %s", tc, text)
+			t.Fatalf("%v unexpected %s", args, text)
 		}
+	}
+	check(false, "context")
+	check(true, "context", "--brief")
+	check(true, "init", "--brief")
+	if err := cmdConfigSet(db, []string{"context.disclosure_mode", "progressive"}); err != nil {
+		t.Fatal(err)
+	}
+	check(true, "context")
+	check(true, "init")
+	check(false, "context", "--full")
+	check(false, "init", "--full")
+	t.Setenv("AIDE_DISCLOSURE_MODE", "complete")
+	check(false, "context")
+	check(true, "context", "--brief")
+}
+
+func TestBriefDecisionRevision(t *testing.T) {
+	project := func(details string) SessionDecision {
+		return sessionBrief(SessionInitResult{Decisions: []SessionDecision{{
+			Topic: "os", Value: "Portable paths", Details: details,
+		}}}).Decisions[0]
+	}
+	before, after := project("old details"), project("new details")
+	if before.Revision == "" || before.Revision != project("old details").Revision || before.Revision == after.Revision {
+		t.Fatalf("unstable or stale revisions: %+v, %+v", before, after)
+	}
+	before.Revision, after.Revision = "", ""
+	if before.Details != "" || !reflect.DeepEqual(before, after) {
+		t.Fatal("a deferred edit should only change the revision")
+	}
+}
+
+func TestSessionDecisionLayers(t *testing.T) {
+	parent, child := cascadeFixture(t)
+	isolateHome(t)
+	t.Chdir(child)
+	prior := config.Get()
+	t.Cleanup(func() { config.Set(prior) })
+	config.Set(&config.Config{Subscriptions: []config.SubscriptionConfig{{Name: "unavailable", Path: filepath.Join(child, "missing")}}})
+	check := func(expected []string, flags ...string) {
+		t.Helper()
+		out := captureStdout(t, func() {
+			if err := cmdSession(computeDBPath(child), append([]string{"context", "--brief"}, flags...)); err != nil {
+				t.Error(err)
+			}
+		})
+		var result SessionInitResult
+		if err := json.Unmarshal([]byte(out), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.DecisionsUnavailable || decisionByTopic(result.Decisions, "child-only") == nil ||
+			!reflect.DeepEqual(result.IncompleteDecisionLayers, expected) {
+			t.Fatalf("expected local rules with incomplete layers %v, got %s", expected, out)
+		}
+	}
+	db := computeDBPath(parent)
+	if err := os.Rename(db, db+".backup"); err != nil {
+		t.Fatal(err)
+	}
+	check([]string{"peer"}, "--decisions-only")
+	if err := os.WriteFile(db, []byte("invalid database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check([]string{"parent", "peer"}, "--decisions-only")
+	check([]string{"parent", "peer"})
+	partial := sessionBrief(SessionInitResult{PersonalContextDiagnostics: []string{"source unavailable"}})
+	if !reflect.DeepEqual(partial.IncompleteDecisionLayers, []string{"personal"}) {
+		t.Fatalf("missing personal diagnostics: %+v", partial)
+	}
+}
+
+func TestSessionDecisionsOnly(t *testing.T) {
+	_, child := cascadeFixture(t)
+	t.Chdir(child)
+	isolateHome(t)
+	t.Setenv("AIDE_MEMORY_INJECT", "1")
+	t.Setenv("AIDE_DISCLOSURE_MODE", "progressive")
+	prior := config.Get()
+	t.Cleanup(func() { config.Set(prior) })
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(config.GlobalFilePath(), `{"loom":{"enabled":true,"includes":[{"provider":"file","id":"guide","kind":"guidance","path":"guide.md"}]}}`)
+	write(filepath.Join(home, "guide.md"), "User guidance.")
+	write(filepath.Join(home, ".aide", "personal", "decisions", "style", "revision.md"), "---\ntopic: style\ndecision: Use complete sentences.\ncreated_at: 2026-01-01T00:00:00Z\n---\n\n# style\n")
+	mustLoad(t, child)
+	db := computeDBPath(child)
+	st, err := store.NewBoltStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = st.AddMemory(&memory.Memory{Content: "Observe paths", Category: "learning", Tags: []string{"project:child"}})
+	st.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := readSessionLoom().Hash
+	if hash == "" {
+		t.Fatal("fixture needs a real Loom hash")
+	}
+	read := func(args ...string) SessionInitResult {
+		t.Helper()
+		out := captureStdout(t, func() {
+			if err := cmdSession(db, append([]string{"context", "--project=child"}, args...)); err != nil {
+				t.Error(err)
+			}
+		})
+		var got SessionInitResult
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	matched := "--if-loom-unchanged=" + hash
+	narrow := read("--decisions-only", matched)
+	if !narrow.Brief || !narrow.DecisionsOnly || narrow.DecisionsUnavailable ||
+		len(narrow.Decisions) != 4 || decisionByTopic(narrow.Decisions, "style") == nil ||
+		decisionByTopic(narrow.Decisions, "parent-only") == nil {
+		t.Fatalf("narrow read lost effective rules: %+v", narrow)
+	}
+	if len(narrow.ProjectMemories)+len(narrow.GlobalMemories)+len(narrow.PersonalContext)+len(narrow.RecentSessions)+len(narrow.CodebaseMap) != 0 || narrow.Estate != nil {
+		t.Fatalf("unexpected narrow context: %+v", narrow)
+	}
+	if got := read("--refresh-decisions", matched); !reflect.DeepEqual(narrow, got) {
+		t.Fatalf("unchanged Loom inputs skipped the decision refresh: %+v", got)
+	}
+	for _, path := range []string{store.GetSearchPath(db), filepath.Join(child, ".aide", "survey")} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("narrow read opened %s: %v", path, err)
+		}
+	}
+	if got := read("--decisions-only", "--full"); got.Brief || got.DecisionsOnly || got.Decisions == nil || len(got.Decisions) > 0 {
+		t.Fatalf("complete mode should opt out: %+v", got)
+	}
+	for _, args := range [][]string{{matched}, {"--full", "--refresh-decisions", matched}} {
+		if got := read(args...); got.Decisions != nil {
+			t.Fatalf("expected unchanged Loom marker: %+v", got)
+		}
+	}
+	regular := read("--refresh-decisions", "--if-loom-unchanged=stale")
+	if regular.DecisionsOnly || len(regular.PersonalContext) != 1 || len(regular.ProjectMemories) != 1 || !reflect.DeepEqual(narrow.Decisions, regular.Decisions) {
+		t.Fatalf("changed Loom inputs should return the full brief: %+v", regular)
+	}
+}
+
+type failingDecisionStore struct{ store.Store }
+
+func (failingDecisionStore) ListDecisions() ([]*memory.Decision, error) {
+	return nil, errors.New("unavailable decision source")
+}
+
+func TestSessionDecisionReadFailures(t *testing.T) {
+	isolateHome(t)
+	db := newSessionTestDB(t)
+	read := func() error { return cmdSession(db, []string{"context", "--brief", "--decisions-only"}) }
+	t.Chdir(store.ProjectRootFromDB(db))
+	if err := read(); err == nil {
+		t.Fatal("missing database appeared to have zero rules")
+	}
+	db = startDaemonWithStore(t, func(path string) (store.Store, error) {
+		st, err := store.NewBoltStore(path)
+		return failingDecisionStore{st}, err
+	})
+	t.Chdir(store.ProjectRootFromDB(db))
+	if err := read(); err == nil || !strings.Contains(err.Error(), "unavailable decision source") {
+		t.Fatalf("expected daemon decision read failure, got %v", err)
+	}
+	out := captureStdout(t, func() {
+		if err := cmdSession(db, []string{"context", "--brief"}); err != nil {
+			t.Error(err)
+		}
+	})
+	var result SessionInitResult
+	if err := json.Unmarshal([]byte(out), &result); err != nil || !result.DecisionsUnavailable {
+		t.Fatalf("a failed decision lookup must not revoke prior guidance: %s, %v", out, err)
+	}
+	t.Chdir(t.TempDir())
+	if err := read(); err == nil || !strings.Contains(err.Error(), "outside the project root") {
+		t.Fatalf("expected invalid project root, got %v", err)
 	}
 }

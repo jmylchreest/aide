@@ -374,13 +374,13 @@ func listedDecisions(dbPath string, decisions []*memory.Decision, origin string,
 		})
 	}
 	if origin == "parent" || origin == "all" {
-		rows = append(rows, cascadeDecisions(dbPath, seenTopics)...)
+		rows = append(rows, cascadeDecisions(dbPath, seenTopics, nil)...)
 	}
 	if origin == "peer" || origin == "all" {
 		if compact {
-			rows = append(rows, collectPeerDecisions(dbPath, seenTopics, subscription.CachedRoot)...)
+			rows = append(rows, collectPeerDecisions(dbPath, seenTopics, subscription.CachedRoot, nil)...)
 		} else {
-			rows = append(rows, peerDecisions(dbPath, seenTopics)...)
+			rows = append(rows, peerDecisions(dbPath, seenTopics, nil)...)
 		}
 	}
 

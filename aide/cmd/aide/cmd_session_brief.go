@@ -1,10 +1,58 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/jmylchreest/aide/aide/pkg/memory"
+	"github.com/jmylchreest/aide/aide/pkg/personalcontext"
 )
+
+// Explicit false markers distinguish opt-out from an empty set of rules.
+func skipSessionDecisions() error {
+	var result SessionInitResult
+	sessionInitDefaults(&result)
+	return printJSON(struct {
+		SessionInitResult
+		Brief         bool `json:"brief"`
+		DecisionsOnly bool `json:"decisions_only"`
+	}{SessionInitResult: result})
+}
+
+// sessionDecisionContext refreshes rules on prompt submission. Only an
+// authoritative read can tell a harness that a previously known rule is gone.
+func sessionDecisionContext(dbPath string, inputs sessionLoom) error {
+	if !validateProjectRoot(dbPath) {
+		return errors.New("cannot refresh decisions outside the project root")
+	}
+	var result SessionInitResult
+	rows, err := collectProjectDecisionRows(dbPath, func() ([]*memory.Decision, error) {
+		return readStoreDecisions(dbPath)
+	}, false, &result)
+	if err != nil {
+		return fmt.Errorf("refresh decisions: %w", err)
+	}
+	if !inputs.Disabled {
+		// Loom shares a snapshot across kinds. Omit observations before
+		// admission so this path never scores personal memories.
+		var rules []personalcontext.Record
+		for _, record := range inputs.Read.Records {
+			if record.Kind == "decision" {
+				rules = append(rules, record)
+			}
+		}
+		inputs.Read.Records = rules
+		assessed, _ := rankProjectContext(dbPath, "", rows, inputs.Read, inputs.Teams)
+		rows = assessed.Decisions
+		result.PersonalContextDiagnostics = assessed.Diagnostics
+	}
+	result.Decisions = rows
+	result.DecisionsOnly = true
+	result = sessionBrief(result)
+	sessionInitDefaults(&result)
+	return printJSON(result)
+}
 
 // Project only an already resolved snapshot. Never rank instructions against
 // memories or infer that an unmatched rule does not apply.
@@ -13,9 +61,14 @@ func sessionBrief(full SessionInitResult) SessionInitResult {
 	const maxModules = 4
 	result := full
 	result.Brief = true
+	if len(result.PersonalContextDiagnostics) > 0 {
+		result.incompleteDecisionLayer("personal")
+	}
 	result.Decisions = slices.Clone(full.Decisions)
 	for i := range result.Decisions {
 		d := &result.Decisions[i]
+		// A rationale or reference can change even if the visible rule did not.
+		d.Revision = personalcontext.HashJSON(d)
 		// Compound assessments can contain qualifications, alternatives and
 		// personal defaults. Leave them intact, even if they are long.
 		plain := d.Assessment == "" || d.Assessment == projectDecisionText(*d)

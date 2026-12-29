@@ -71,6 +71,7 @@ Examples:
   aide config show --json
   aide config get share.decisions.export
   aide config set share.decisions.export false
+  aide config set context.disclosure_mode progressive
   aide config set --global cleanup.observe_max_age 720h
   aide config set share.memories.export_filter.exclude scope:global session:*
   aide config set share.memories.export_filter.exclude scope:global,session:*
@@ -189,8 +190,14 @@ func buildConfigKeyViews(root string, cfg *config.Config) ([]configKeyView, erro
 	}
 	fileKeys := fileKeySet(config.FilePath(root))
 	globalKeys := fileKeySet(config.GlobalFilePath())
-	defCfg := defaultConfig()
-	defK := defaultKoanf()
+	defK, err := config.Defaults()
+	if err != nil {
+		return nil, err
+	}
+	defCfg := new(config.Config)
+	if err := defK.Unmarshal("", defCfg); err != nil {
+		return nil, err
+	}
 
 	schema := config.Schema()
 	views := make([]configKeyView, 0, len(schema))
@@ -236,6 +243,9 @@ func printResolvedConfig(cfg *config.Config) {
 	fmt.Printf("  %-17s %v\n", "store_sync", cfg.Code.StoreSync)
 	fmt.Printf("  %-17s %v\n", "experimental_compact_refs", cfg.Code.ExperimentalCompactRefs)
 	fmt.Printf("  %-17s %v\n", "respect_gitignore", cfg.Code.RespectGitignoreEnabled())
+
+	fmt.Println("\ncontext")
+	fmt.Printf("  disclosure_mode %s\n", cfg.Context.DisclosureMode)
 
 	fmt.Println("\ndiagnostics")
 	fmt.Printf("  auto_arm        %v\n", cfg.Diagnostics.AutoArm)
@@ -381,6 +391,9 @@ func coerce(fi config.FieldInfo, values []string) (any, error) {
 		v, err := singleValue(fi.Key, values)
 		if err != nil {
 			return nil, err
+		}
+		if fi.Key == config.DisclosureModeKey && v != config.DisclosureComplete && v != config.DisclosureProgressive {
+			return nil, fmt.Errorf("context.disclosure_mode must be complete or progressive")
 		}
 		return v, nil
 	default:
@@ -657,36 +670,15 @@ func keySource(key string, fileKeys, globalKeys map[string]bool) string {
 // the loader uses (envToKey), so the reverse is the dotted key upper-cased with
 // dots turned into underscores and the AIDE_ prefix prepended.
 func envOverride(key string) (string, bool) {
+	if key == config.DisclosureModeKey {
+		name, _ := config.DisclosureModeEnv()
+		return name, name != ""
+	}
 	name := config.EnvPrefix + strings.ToUpper(strings.ReplaceAll(key, ".", "_"))
 	if _, ok := os.LookupEnv(name); ok {
 		return name, true
 	}
 	return "", false
-}
-
-// --- default snapshots ---
-
-// defaultConfig builds a Config from defaults only (no file, no env) so the
-// --all view can show each key's bare default alongside its resolved value. The
-// env is not cleared here — callers that need a pristine default call this with
-// no AIDE_* set; in practice the only defaulted *bool values come from the
-// accessor methods, which read the zero-value struct, so env can't perturb them.
-func defaultConfig() *config.Config {
-	k := defaultKoanf()
-	cfg := &config.Config{}
-	_ = k.Unmarshal("", cfg)
-	return cfg
-}
-
-// defaultKoanf resolves the defaults-only tree (empty project root means no
-// file is read; the env layer still applies but defaults are what we read for
-// the `default` column via keys the env doesn't set).
-func defaultKoanf() *koanf.Koanf {
-	k, err := config.Resolve("")
-	if err != nil {
-		return koanf.New(".")
-	}
-	return k
 }
 
 // --- arg helpers ---
