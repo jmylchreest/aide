@@ -26,9 +26,29 @@ A blueprint is a JSON file containing a list of decisions with topic, rationale,
 
 1. Resolves the blueprint (local override, embedded, or remote registry)
 2. Follows the `includes` chain (e.g., `go` includes `general`)
-3. Imports each decision into your project's decision store
-4. Skips user-set decisions; upgrades blueprint-set decisions if the version is newer and content changed
+3. Imports project decisions by default and includes personal decisions only with an explicit store selection
+4. Skips user-set decisions and upgrades blueprint-set decisions if the version is newer and content changed
 5. Sets `decided_by: "blueprint:<name>@<version>"` for provenance tracking
+
+### Personal decisions
+
+Schema 3 blueprints can set `default_layer` for a blueprint and override it with
+`layer` on individual decisions. The default is `project`. Run
+`aide blueprint show NAME` to see the destination of each decision.
+
+Personal decisions can affect other projects. Review the source, including
+local overrides and included blueprints, before selecting a Loom store.
+
+```bash
+aide blueprint import --dry-run --personal-store=personal ./preferences.json
+aide blueprint import --personal-store=personal ./preferences.json
+```
+
+Use `personal` for the built-in store or the ID of a configured store.
+`--force` alone still skips personal decisions. Auto-detection always imports
+only project decisions. Explicit imports report team decisions as errors
+because they require a team source. If some entries fail, you can retry
+after fixing them. Unchanged decisions keep their original revision.
 
 ## Testing
 
@@ -626,7 +646,8 @@ aide blueprint import go    # uses your local override
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `schema_version` | Yes | Always `1` for now |
+| `schema_version` | Yes | `1` for legacy blueprints, `2` for explicit applicability or `3` for destination layers |
+| `default_layer` | No | Schema 3 destination, one of `project` (default), `personal` or `team` |
 | `name` | Yes | Identifier used in `aide blueprint import <name>` |
 | `display_name` | Yes | Human-readable name for `--list` output |
 | `description` | Yes | One-line description |
@@ -641,6 +662,7 @@ aide blueprint import go    # uses your local override
 | Field | Required | Description |
 |-------|----------|-------------|
 | `topic` | Yes | Unique key in the decision store |
+| `layer` | No | Overrides the schema 3 blueprint's `default_layer` for this decision |
 | `decision` | Yes | What you decided |
 | `rationale` | Yes | Why you decided it |
 | `details` | No | How to apply the decision |
@@ -686,9 +708,9 @@ demote it out of the overriding block. Pass `--precedence=0` to demote deliberat
 
 ## Import Semantics
 
-- **Skip on conflict** (default): If a topic already exists and was set by the user (or a different blueprint), it is skipped.
+- **Existing decisions** keep their original revision when content is identical. User-owned decisions are skipped by default. Conflicting definitions from another blueprint fail import.
 - **Version-aware upgrade**: If a topic was previously imported from the same blueprint, and the blueprint version is newer with changed content, a new decision version is appended that supersedes the old one. The old version is preserved in history (`aide decision history <topic>`). A change to `precedence` alone counts as changed content, so re-weighting a decision is a real upgrade rather than a silent no-op.
-- **Force overwrite** (`--force`): Overwrites all existing decisions regardless of source or version.
+- **Force overwrite** (`--force`) permits replacing a user decision or downgrading a decision owned by the same blueprint. Personal changes still require `--personal-store=ID`.
 - **Provenance**: Imported decisions have `decided_by: "blueprint:<name>@<version>"` for traceability (e.g., `blueprint:go@0.1.0`).
 - **Includes**: Resolved recursively with cycle detection. Included blueprints are imported before the parent.
 

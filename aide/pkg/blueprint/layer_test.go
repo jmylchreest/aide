@@ -66,3 +66,23 @@ func TestValidateBundleRejectsConflictingLayers(t *testing.T) {
 		t.Fatal("expected conflicting layers for the same topic to fail")
 	}
 }
+
+func TestValidateBundlePersonalSupersession(t *testing.T) {
+	rule := func(topic, target string) *Blueprint {
+		return &Blueprint{
+			SchemaVersion: 3, Name: topic, DefaultLayer: memory.DecisionScopePersonal,
+			DefaultApplicability: &memory.Applicability{Kind: "project"},
+			Decisions: []BlueprintDecision{{
+				Topic: topic, DecisionContext: memory.DecisionContext{Supersedes: []string{target}},
+			}},
+		}
+	}
+	a, b := rule("a", "b"), rule("b", "a")
+	if err := ValidateBundle([]*Blueprint{a, b}); err == nil {
+		t.Fatal("accepted a cycle across two personal blueprints")
+	}
+	b.Decisions[0].Layer = memory.DecisionScopeProject
+	if err := ValidateBundle([]*Blueprint{a, b}); err != nil {
+		t.Fatalf("merged unrelated destination graphs: %v", err)
+	}
+}

@@ -7,7 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,7 +48,6 @@ type blueprintImportOptions struct {
 	dryRun          bool
 	detect          bool
 	personalStoreID string
-	personalWriter  func(personalcontext.ApplyInput) (personalcontext.ApplyResponse, error)
 }
 
 func parseBlueprintPersonalStoreFlag(args []string) (string, error) {
@@ -82,7 +81,6 @@ func blueprintImport(dbPath string, args []string) error {
 		dryRun:          hasFlag(args, "--dry-run"),
 		detect:          hasFlag(args, "--detect"),
 		personalStoreID: personalStoreID,
-		personalWriter:  loom.Apply,
 	}
 	registryFlag := parseFlag(args, "--registry=")
 
@@ -122,7 +120,6 @@ func blueprintImport(dbPath string, args []string) error {
 	}
 	defer backend.Close()
 
-	var allResults []blueprint.ImportResult
 	var bundle []*blueprint.Blueprint
 	imported := make(map[string]bool) // deduplicate across includes
 
@@ -168,16 +165,13 @@ func blueprintImport(dbPath string, args []string) error {
 	if err := validateBlueprintImport(backend, bundle, opts.force); err != nil {
 		return err
 	}
-	var importErrs []error
-	for _, bp := range bundle {
-		result, err := importBlueprintWithOptions(backend, bp, opts)
-		allResults = append(allResults, result)
-		if err != nil {
-			importErrs = append(importErrs, err)
-		}
+	personal, err := preparePersonalBlueprintImport(bundle, opts)
+	if err != nil {
+		return err
 	}
+	allResults, err := importBlueprintWithOptions(backend, bundle, opts, personal)
 	printImportSummary(allResults, opts.dryRun)
-	return errors.Join(importErrs...)
+	return err
 }
 
 func validateBlueprintImport(backend *Backend, bundle []*blueprint.Blueprint, force bool) error {
@@ -220,57 +214,135 @@ func validateBlueprintImport(backend *Backend, bundle []*blueprint.Blueprint, fo
 	return nil
 }
 
-func importPersonalBlueprintDecision(bp *blueprint.Blueprint, d blueprint.BlueprintDecision, provenance string, opts blueprintImportOptions, result *blueprint.ImportResult) error {
-	if opts.detect {
-		result.PersonalSkipped++
-		result.PersonalTopics = append(result.PersonalTopics, d.Topic)
+// A retained user edit or newer revision can complete a cycle that the
+// standalone bundle does not contain. Return the initial records so each
+// successful write can advance the same view even during a dry run.
+func preparePersonalBlueprintImport(bundle []*blueprint.Blueprint, opts blueprintImportOptions) (map[string]*memory.Decision, error) {
+	if opts.detect || opts.personalStoreID == "" {
+		return nil, nil
+	}
+	var current map[string]*memory.Decision
+	var updates []*memory.Decision
+	for _, bp := range bundle {
+		for _, d := range bp.Decisions {
+			if bp.EffectiveLayer(d) != memory.DecisionScopePersonal {
+				continue
+			}
+			if current == nil {
+				var err error
+				current, err = loom.StoreDecisions(opts.personalStoreID)
+				if err != nil {
+					return nil, err
+				}
+			}
+			record := bp.DecisionRecord(d)
+			write, err := shouldImportBlueprintDecision(bp, current[d.Topic], record, opts.force)
+			if err != nil {
+				return nil, err
+			}
+			if write {
+				updates = append(updates, record)
+			}
+		}
+	}
+	return current, validatePersonalSupersession(current, updates...)
+}
+
+func validatePersonalSupersession(current map[string]*memory.Decision, updates ...*memory.Decision) error {
+	if !slices.ContainsFunc(updates, func(d *memory.Decision) bool { return len(d.Supersedes) > 0 }) {
 		return nil
+	}
+	contexts := make(map[string]memory.DecisionContext, len(current)+len(updates))
+	for topic, d := range current {
+		contexts[topic] = d.DecisionContext
+	}
+	for _, d := range updates {
+		contexts[d.Topic] = d.DecisionContext
+	}
+	return memory.ValidateSupersession(contexts)
+}
+
+// Both destinations preserve user edits and only upgrade earlier versions
+// of the same blueprint. Identical content never needs another revision.
+func shouldImportBlueprintDecision(bp *blueprint.Blueprint, existing, desired *memory.Decision, force bool) (bool, error) {
+	if existing == nil {
+		return true, nil
+	}
+	if blueprint.SameContent(existing, desired) {
+		return false, nil
+	}
+	if !blueprintOwns(existing, bp.Name) {
+		if strings.HasPrefix(existing.DecidedBy, "blueprint:") {
+			return false, fmt.Errorf("topic %q conflicts with %s; use distinct topics and explicit supersedes", desired.Topic, existing.DecidedBy)
+		}
+		return force, nil
+	}
+	if force {
+		return true, nil
+	}
+	version, ok := strings.CutPrefix(existing.DecidedBy, "blueprint:"+bp.Name+"@")
+	if !ok {
+		version = "0.0.0" // legacy unversioned import
+	}
+	comparison, err := compareVersions(bp.Version, version)
+	if err != nil {
+		return false, fmt.Errorf("compare blueprint versions: %w", err)
+	}
+	return comparison > 0, nil
+}
+
+func importPersonalBlueprintDecision(record, existing *memory.Decision, opts blueprintImportOptions) error {
+	// A portable record's front matter must retain the exact topic checked
+	// for ownership, including when the blueprint came from a repository.
+	if strings.TrimSpace(record.Topic) != record.Topic || strings.ContainsAny(record.Topic+record.Decision+record.DecidedBy, "\r\n") ||
+		slices.ContainsFunc(record.References, func(ref string) bool { return strings.ContainsAny(ref, "\r\n") }) {
+		return errors.New("personal blueprint decisions require a single-line topic, decision, byline and references")
+	}
+	record.Scope = memory.DecisionScopePersonal
+	record.CreatedAt = time.Now()
+	if existing != nil && !record.CreatedAt.After(existing.CreatedAt) {
+		record.CreatedAt = existing.CreatedAt.Add(time.Nanosecond)
 	}
 	if opts.dryRun {
-		result.PersonalImported++
-		result.PersonalTopics = append(result.PersonalTopics, d.Topic)
 		return nil
 	}
-	writer := opts.personalWriter
-	if writer == nil {
-		writer = loom.Apply
-	}
-	record := bp.DecisionRecord(d)
-	record.DecidedBy = provenance
-	record.CreatedAt = time.Now()
-	res, err := writer(personalcontext.ApplyInput{
+	_, err := loom.Apply(personalcontext.ApplyInput{
 		StoreID:  opts.personalStoreID,
 		Markdown: string(contextshare.MarshalDecision(record)),
 		Import:   true,
 	})
-	if err != nil {
-		result.FailedTopics = append(result.FailedTopics, d.Topic)
-		return fmt.Errorf("import personal decision %s: %w", d.Topic, err)
-	}
-	if res.Status == "exists" {
-		result.Skipped++
-		result.SkippedTopics = append(result.SkippedTopics, d.Topic)
-		return nil
-	}
-	result.PersonalImported++
-	result.PersonalTopics = append(result.PersonalTopics, d.Topic)
-	result.SucceededTopics = append(result.SucceededTopics, d.Topic)
-	return nil
+	return err
 }
 
-func importBlueprintWithOptions(backend *Backend, bp *blueprint.Blueprint, opts blueprintImportOptions) (blueprint.ImportResult, error) {
-	result := blueprint.ImportResult{BlueprintName: bp.Name}
-	provenance := "blueprint:" + bp.Name + "@" + bp.Version
-	provenancePrefix := "blueprint:" + bp.Name + "@"
+func importBlueprintWithOptions(backend *Backend, bundle []*blueprint.Blueprint, opts blueprintImportOptions, personal map[string]*memory.Decision) ([]blueprint.ImportResult, error) {
+	type entry struct{ owner, index int }
+	results := make([]blueprint.ImportResult, len(bundle))
+	var pending []entry
+	for i, bp := range bundle {
+		results[i].BlueprintName = bp.Name
+		for j := range bp.Decisions {
+			pending = append(pending, entry{i, j})
+		}
+	}
+	waiting := 0
 	var errs []error
 
-	for _, d := range bp.Decisions {
-		switch bp.EffectiveLayer(d) {
+	for len(pending) > 0 {
+		item := pending[0]
+		pending = pending[1:]
+		bp, result := bundle[item.owner], &results[item.owner]
+		d := bp.Decisions[item.index]
+		provenance := "blueprint:" + bp.Name + "@" + bp.Version
+		layer := bp.EffectiveLayer(d)
+		var existing *memory.Decision
+		switch layer {
 		case memory.DecisionScopePersonal:
-			if err := importPersonalBlueprintDecision(bp, d, provenance, opts, &result); err != nil {
-				errs = append(errs, err)
+			if personal == nil {
+				result.PersonalSkipped++
+				result.PersonalTopics = append(result.PersonalTopics, d.Topic)
+				continue
 			}
-			continue
+			existing = personal[d.Topic]
 
 		case memory.DecisionScopeTeam:
 			result.TeamSkipped++
@@ -282,86 +354,64 @@ func importBlueprintWithOptions(backend *Backend, bp *blueprint.Blueprint, opts 
 			continue
 
 		case memory.DecisionScopeProject:
-		}
-
-		context := bp.EffectiveContext(d)
-		existing, err := backend.GetDecision(d.Topic)
-		if err != nil && err != store.ErrNotFound {
-			result.FailedTopics = append(result.FailedTopics, d.Topic)
-			errs = append(errs, fmt.Errorf("check existing decision %s: %w", d.Topic, err))
-			continue
-		}
-
-		if err == nil && existing != nil && blueprint.SameContent(existing, bp.DecisionRecord(d)) {
-			result.Skipped++
-			result.SkippedTopics = append(result.SkippedTopics, d.Topic)
-			continue
-		}
-		if err == nil && existing != nil && !opts.force {
-			legacyProvenance := "blueprint:" + bp.Name
-			fromThisBlueprint := strings.HasPrefix(existing.DecidedBy, provenancePrefix) ||
-				existing.DecidedBy == legacyProvenance
-
-			if fromThisBlueprint {
-				// Precedence participates: a blueprint that only re-weights a
-				// decision must still be able to upgrade an earlier import.
-				contentChanged := existing.Decision != d.Decision ||
-					existing.Rationale != d.Rationale ||
-					existing.Details != d.Details ||
-					existing.Precedence != bp.EffectivePrecedence(d) ||
-					!reflect.DeepEqual(existing.DecisionContext, context) || !reflect.DeepEqual(existing.References, d.References)
-
-				// Extract existing version; legacy (unversioned) is always superseded.
-				existingVer := "0.0.0"
-				if strings.HasPrefix(existing.DecidedBy, provenancePrefix) {
-					existingVer = strings.TrimPrefix(existing.DecidedBy, provenancePrefix)
-				}
-
-				comparison, err := compareVersions(bp.Version, existingVer)
-				if err != nil {
-					result.FailedTopics = append(result.FailedTopics, d.Topic)
-					errs = append(errs, fmt.Errorf("compare blueprint versions: %w", err))
-					continue
-				}
-				if comparison > 0 && contentChanged {
-					// Newer blueprint version with changed content — supersede.
-					if !opts.dryRun {
-						precedence := bp.EffectivePrecedence(d)
-						_, err = backend.SetDecision(d.Topic, d.Decision, d.Rationale, d.Details, provenance, d.References, &precedence, &context)
-						if err != nil {
-							result.FailedTopics = append(result.FailedTopics, d.Topic)
-							errs = append(errs, fmt.Errorf("update decision %s: %w", d.Topic, err))
-							continue
-						}
-						result.SucceededTopics = append(result.SucceededTopics, d.Topic)
-					}
-					result.Updated++
-					continue
-				}
+			var err error
+			existing, err = backend.GetDecision(d.Topic)
+			if err != nil && err != store.ErrNotFound {
+				result.FailedTopics = append(result.FailedTopics, d.Topic)
+				errs = append(errs, fmt.Errorf("check existing decision %s: %w", d.Topic, err))
+				continue
 			}
-			// User-set decision or same version/content — skip.
+		}
+
+		record := bp.DecisionRecord(d)
+		record.DecidedBy = provenance
+		write, err := shouldImportBlueprintDecision(bp, existing, record, opts.force)
+		if err != nil {
+			result.FailedTopics = append(result.FailedTopics, d.Topic)
+			errs = append(errs, err)
+			continue
+		}
+		if !write {
 			result.Skipped++
 			result.SkippedTopics = append(result.SkippedTopics, d.Topic)
 			continue
 		}
 
-		if opts.dryRun {
-			result.Imported++
-			continue
+		if layer == memory.DecisionScopePersonal {
+			// Another record can remove the old edge later in the bundle.
+			// Stop deferring after a full pass without a successful change.
+			if err = validatePersonalSupersession(personal, record); err == nil {
+				err = importPersonalBlueprintDecision(record, existing, opts)
+			} else if waiting < len(pending) {
+				pending = append(pending, item)
+				waiting++
+				continue
+			}
+		} else if !opts.dryRun {
+			_, err = backend.SetDecision(d.Topic, d.Decision, d.Rationale, d.Details, provenance, d.References, &record.Precedence, &record.DecisionContext)
 		}
-
-		precedence := bp.EffectivePrecedence(d)
-		_, err = backend.SetDecision(d.Topic, d.Decision, d.Rationale, d.Details, provenance, d.References, &precedence, &context)
 		if err != nil {
 			result.FailedTopics = append(result.FailedTopics, d.Topic)
 			errs = append(errs, fmt.Errorf("set decision %s: %w", d.Topic, err))
 			continue
 		}
-		result.Imported++
-		result.SucceededTopics = append(result.SucceededTopics, d.Topic)
+		switch {
+		case layer == memory.DecisionScopePersonal:
+			personal[d.Topic] = record
+			waiting = 0
+			result.PersonalImported++
+			result.PersonalTopics = append(result.PersonalTopics, d.Topic)
+		case existing != nil && !opts.force:
+			result.Updated++
+		default:
+			result.Imported++
+		}
+		if !opts.dryRun {
+			result.SucceededTopics = append(result.SucceededTopics, d.Topic)
+		}
 	}
 
-	return result, errors.Join(errs...)
+	return results, errors.Join(errs...)
 }
 
 func printImportSummary(results []blueprint.ImportResult, dryRun bool) {
@@ -421,7 +471,7 @@ func printImportSummary(results []blueprint.ImportResult, dryRun bool) {
 		}
 	}
 	if totalPersonalSkipped > 0 {
-		fmt.Printf("%d personal skipped during auto-detect\n", totalPersonalSkipped)
+		fmt.Printf("%d personal skipped (use --personal-store=ID on an explicit import)\n", totalPersonalSkipped)
 	}
 	if totalTeamSkipped > 0 {
 		fmt.Printf("%d team skipped (requires a team source)\n", totalTeamSkipped)
@@ -525,7 +575,7 @@ func blueprintShow(name, dbPath string) error {
 	fmt.Printf("Decisions: %d\n\n", len(bp.Decisions))
 
 	for _, d := range bp.Decisions {
-		fmt.Printf("  %s\n", d.Topic)
+		fmt.Printf("  %s [%s]\n", d.Topic, bp.EffectiveLayer(d))
 		fmt.Printf("    %s\n", d.Decision)
 		if d.Rationale != "" {
 			fmt.Printf("    Why: %s\n", truncate(d.Rationale, 120))
@@ -666,7 +716,7 @@ Usage:
   aide blueprint <subcommand> [arguments]
 
 Subcommands:
-  import     Import blueprint decisions into the project
+  import     Import project decisions and optionally personal decisions
   migrate    Annotate unchanged installed blueprint decisions [--dry-run]
   list       List embedded blueprints
   show       Preview a blueprint's decisions
@@ -680,7 +730,8 @@ Import:
     https://example.com/bp.json  Fetch from URL
 
   Flags:
-    --detect          Auto-detect blueprints from project markers
+    --detect          Auto-detect blueprints from project markers (project decisions only)
+    --personal-store=ID  Include personal decisions in this store on explicit imports
     --force           Overwrite user decisions; conflicting blueprint definitions still fail
     --dry-run         Show what would happen without writing
     --registry=URL    Try this registry before configured registries
