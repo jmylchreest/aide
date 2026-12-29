@@ -144,6 +144,7 @@ export interface SessionInitResult {
   project_memory_overflow?: boolean;
   decisions: Array<{
     revision?: string;
+    project_revision?: string;
     expandable?: boolean;
     applicability?: DecisionApplicability;
     supersedes?: string[];
@@ -190,6 +191,7 @@ export interface SessionInitResult {
 export interface InjectedSource {
   origin?: "local" | "parent" | "peer" | "personal";
   revision?: string;
+  projectRevision?: string;
   applicability?: DecisionApplicability;
   kind: "memory" | "decision" | "session_memory" | "module" | "guidance" | "reference";
   scope: "global" | "project" | "session";

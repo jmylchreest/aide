@@ -322,6 +322,13 @@ func TestBriefDecisionRevision(t *testing.T) {
 		}}}).Decisions[0]
 	}
 	before, after := project("old details"), project("new details")
+	mixed := sessionBrief(SessionInitResult{Decisions: []SessionDecision{{
+		Topic: "os", Value: "Portable paths", Details: "old details",
+		Assessment: "Portable paths with a personal default", LoomOrigins: []loomOrigin{{SourceID: "work"}},
+	}}}).Decisions[0]
+	if mixed.ProjectRevision != before.Revision || mixed.Revision == before.Revision || before.ProjectRevision != "" {
+		t.Fatal("a mixed decision must identify its unchanged project component separately")
+	}
 	if before.Revision == "" || before.Revision != project("old details").Revision || before.Revision == after.Revision {
 		t.Fatalf("unstable or stale revisions: %+v, %+v", before, after)
 	}

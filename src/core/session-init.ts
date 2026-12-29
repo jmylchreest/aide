@@ -505,7 +505,7 @@ function loadSessionContext(
         id: d.topic,
         name: d.topic,
         ...(data.brief ? {
-          revision: d.revision, applicability: d.applicability,
+          revision: d.revision, projectRevision: d.project_revision, applicability: d.applicability,
           origin: d.origin_kind === "parent" || d.origin_kind === "peer" || d.origin_kind === "personal"
             ? d.origin_kind : "local",
         } : {}),

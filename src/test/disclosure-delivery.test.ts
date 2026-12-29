@@ -129,6 +129,32 @@ it.each(["parent", "peer"] as const)("keeps %s authority when a partial read ret
   expect(confirmed.text).toContain("Personal default.");
 });
 
+it("preserves a combined assessment through a personal outage without delaying project edits", () => {
+  const mixed = snapshot("combined-v1");
+  Object.assign(mixed.sources![0], { origin: "local", projectRevision: "project-v1" });
+  mixed.static.decisions = ["Local paths under src. Personal default elsewhere."];
+  const initial = new ContextDelivery();
+  initial.prepare(mixed).acknowledge();
+  const delivery = new ContextDelivery(JSON.parse(JSON.stringify(initial.snapshot())));
+  const local = snapshot("project-v1");
+  local.sources![0].origin = "local";
+  local.incompleteDecisionLayers = ["personal"];
+  const partial = delivery.prepare(local);
+  expect(partial.text).toBe("");
+  partial.acknowledge();
+  const older = structuredClone(mixed);
+  older.sources![0].revision = "combined-v0";
+  older.incompleteDecisionLayers = ["personal"];
+  expect(delivery.prepare(older).text).toBe("");
+  expect(delivery.prepare(mixed).text).toBe("");
+  const changed = structuredClone(local);
+  changed.sources![0].revision = "project-v2";
+  changed.static.decisions = ["Updated project rule"];
+  expect(delivery.prepare(changed).text).toContain("Updated project rule");
+  local.incompleteDecisionLayers = [];
+  expect(delivery.prepare(local).text).toContain("Use portable paths.");
+});
+
 it("persists fingerprints and depth only after emission, and invalidates expanded details", () => {
   const d = new ContextDelivery();
   const first = d.prepare(snapshot());

@@ -102,6 +102,7 @@ function entries(context: MemoryInjection) {
 interface DeliveryRecord {
   origin?: InjectedSource["origin"];
   revision: string;
+  projectRevision?: string;
   kind: "decision" | "preview" | "other";
   depth: "rule" | "preview" | "full";
   firstAt: number;
@@ -259,6 +260,15 @@ export class ContextDelivery {
       const revision = fingerprint(
         JSON.stringify([entry.text, source?.revision]),
       );
+      // An incomplete personal source can drop part of a combined assessment
+      // or return an older revision. Project edits still take effect immediately.
+      const projectRevision = prior[id]?.projectRevision;
+      if (
+        projectRevision &&
+        incomplete.includes("personal") &&
+        projectRevision === (source?.projectRevision ?? source?.revision)
+      )
+        continue;
       // Partial reads cannot promote a different rule. They may finish an
       // identical, previously selected revision left out by the last budget.
       if (
@@ -311,6 +321,7 @@ export class ContextDelivery {
       const record: DeliveryRecord = {
         origin: source?.origin,
         revision,
+        ...(source?.projectRevision && { projectRevision: source.projectRevision }),
         kind: decision ? "decision" : preview ? "preview" : "other",
         depth:
           decision && context.brief ? "rule" : preview ? "preview" : "full",

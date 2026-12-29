@@ -110,8 +110,9 @@ type SessionMemory struct {
 // SessionDecision is a decision entry for JSON output. Origin fields
 // identify estate decisions, or mark a row containing personal defaults only.
 type SessionDecision struct {
-	Expandable bool   `json:"expandable,omitempty"`
-	Revision   string `json:"revision,omitempty"`
+	Expandable      bool   `json:"expandable,omitempty"`
+	Revision        string `json:"revision,omitempty"`
+	ProjectRevision string `json:"project_revision,omitempty"`
 	memory.DecisionMetadata
 	Details     string                     `json:"details,omitempty"`
 	DecidedBy   string                     `json:"decided_by,omitempty"`

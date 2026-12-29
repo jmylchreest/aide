@@ -78,6 +78,13 @@ func sessionBrief(full SessionInitResult) SessionInitResult {
 		d := &result.Decisions[i]
 		// A rationale or reference can change even if the visible rule did not.
 		d.Revision = personalcontext.HashJSON(d)
+		if d.OriginKind != "personal" && len(d.LoomOrigins) > 0 {
+			// Keep the project component comparable to a project-only read
+			// when a personal source is temporarily unavailable.
+			project := full.Decisions[i]
+			project.Assessment, project.LoomOrigins = "", nil
+			d.ProjectRevision = personalcontext.HashJSON(project)
+		}
 		// Compound assessments can contain qualifications, alternatives and
 		// personal defaults. Leave them intact, even if they are long.
 		plain := d.Assessment == "" || d.Assessment == projectDecisionText(*d)
