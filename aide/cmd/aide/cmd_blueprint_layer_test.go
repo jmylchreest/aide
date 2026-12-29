@@ -31,7 +31,7 @@ func newTestBlueprintBackend(t *testing.T) *Backend {
 }
 
 func importTestBlueprint(backend *Backend, bp *blueprint.Blueprint, opts blueprintImportOptions) (blueprint.ImportResult, error) {
-	current, err := preparePersonalBlueprintImport([]*blueprint.Blueprint{bp}, opts)
+	current, err := prepareBlueprintImport(backend, []*blueprint.Blueprint{bp}, opts)
 	if err != nil {
 		return blueprint.ImportResult{}, err
 	}
@@ -66,6 +66,15 @@ func TestBlueprintImportRoutesLayersAndRetriesIdempotently(t *testing.T) {
 	// Exercise the real Loom revision store, including a failed first import.
 	bp.Decisions[2].Details = strings.Repeat("x", personalcontext.MaxDecisionMarkdown)
 	opts := blueprintImportOptions{personalStoreID: "work"}
+	preview := opts
+	preview.dryRun = true
+	simulated, err := importTestBlueprint(backend, bp, preview)
+	if err == nil || !strings.Contains(err.Error(), "size limit") || !slices.Equal(simulated.FailedTopics, []string{"pers-flaky"}) {
+		t.Fatalf("dry run missed an oversized decision: %+v, %v", simulated, err)
+	}
+	if records, err := loom.StoreDecisions("work"); err != nil || len(records) != 0 {
+		t.Fatalf("dry run wrote personal decisions: %+v, %v", records, err)
+	}
 	res1, err := importTestBlueprint(backend, bp, opts)
 	if err == nil {
 		t.Fatal("expected partial failure error on pers-flaky")
@@ -229,6 +238,55 @@ func TestBlueprintImportRejectsExplicitTeamLayer(t *testing.T) {
 	}
 	if res.TeamSkipped != 1 || !slices.Equal(res.FailedTopics, []string{"org-policy"}) {
 		t.Fatalf("unexpected result: %+v", res)
+	}
+}
+
+func TestBlueprintProjectReversesSupersession(t *testing.T) {
+	dbPath, root := newConfigProject(t)
+	loadBlueprintConfig(t, root)
+	scope := &memory.Applicability{Kind: "project"}
+	backend, err := NewBackend(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = backend.SetDecision("b", "Older rule", "", "", "owner", nil, nil,
+		&memory.DecisionContext{Applicability: scope, Supersedes: []string{"a"}})
+	backend.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bp := registryBlueprint("a", "New rule")
+	bp.SchemaVersion = 3
+	bp.DefaultApplicability = scope
+	bp.Decisions[0].Supersedes = []string{"b"}
+	bp.Decisions = append(bp.Decisions, blueprint.BlueprintDecision{
+		Topic: "b", Decision: "Replacement", Rationale: "Remove the old edge",
+	})
+	path := filepath.Join(root, "replacement.json")
+	data, err := json.Marshal(bp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, flags := range [][]string{{path, "--force", "--dry-run"}, {path, "--force"}} {
+		if err := blueprintImport(dbPath, flags); err != nil {
+			t.Fatalf("valid project replacement failed with %v: %v", flags, err)
+		}
+	}
+	backend, err = NewBackend(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	a, err := backend.GetDecision("a")
+	if err != nil || !slices.Equal(a.Supersedes, []string{"b"}) {
+		t.Fatalf("wrong replacement rule: %+v, %v", a, err)
+	}
+	b, err := backend.GetDecision("b")
+	if err != nil || len(b.Supersedes) != 0 {
+		t.Fatalf("old edge remains: %+v, %v", b, err)
 	}
 }
 

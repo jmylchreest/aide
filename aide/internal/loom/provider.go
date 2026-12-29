@@ -58,6 +58,17 @@ func Apply(input personalcontext.ApplyInput) (personalcontext.ApplyResponse, err
 	return applyDecision(home, &input)
 }
 
+// CheckImport runs the same record and write guard checks as publication
+// without creating directories or publishing a revision.
+func CheckImport(storeID, markdown string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	_, err = applyStoreDecision(home, &personalcontext.ApplyInput{StoreID: storeID, Markdown: markdown, Import: true}, true)
+	return err
+}
+
 // StoreDecisions reads the latest revision per topic from a single write
 // destination, even when session injection is disabled. Imports need a
 // complete, fresh view of ownership before appending any revisions.
