@@ -103,6 +103,7 @@ interface Driver {
 
 interface V2Driver extends Driver {
   dispose(): Promise<void>;
+  compacted(sessionId: string, data?: Record<string, unknown>): Promise<void>;
   writeResult(sessionId: string, status?: "failed" | "empty"): Promise<string>;
   writeCall(sessionId: string, path: string, content?: string): Promise<void>;
   commandPrompt(): Parameters<V2Context["session"]["prompt"]>[0] | undefined;
@@ -326,6 +327,7 @@ async function v2Driver(location?: V2Context["location"], beforeAdmission?: (tex
   });
   return {
     dispose,
+    compacted: (sid, data) => emit("session.compaction.ended", sid, data),
     async writeResult(sid, status) {
       if (status === "failed") {
         await call("tool.execute.after", { sessionID: sid, id: "write", tool: "write", input: {}, status: "error", error: new Error("failed") });
@@ -784,6 +786,50 @@ describe("OpenCode v2 specifics", () => {
     expect(synthetic).toHaveBeenCalledExactlyOnceWith({ sessionID: "ses_unknown", text: "", delivery: "queue" });
   });
 
+  it.each([true, false])("restores guidance on the first checkpoint inference before a prompt (brief=%s)", async (brief) => {
+    const d = await v2Driver();
+    const sid = "ses_checkpoint";
+    const context = {
+      brief,
+      static: { decisions: ["current rule"], project: [], global: [] },
+      dynamic: { sessions: [] },
+    };
+    try {
+      const original = await d.runCommand(sid, "aide:magic", "before compaction");
+      expect(original).toContain("SKILLBODY");
+      const prefix = await d.system(sid);
+      vi.mocked(readSessionContext).mockReturnValueOnce(context);
+      await d.compaction(sid);
+      const assembled = () => [
+        { id: "checkpoint", role: "user", content: [{ type: "text", text: "<conversation-checkpoint>summary" }] },
+        { role: "system", content: [{ type: "text", text: "catalog update" }] },
+        { id: "shell", role: "user", content: [{ type: "text", text: "shell result" }] },
+      ];
+      const first = assembled();
+      await d.compacted(sid, { status: "failed" });
+      await d.contextCall(sid, first);
+      expect(first).toEqual(assembled());
+      vi.mocked(readSessionContext).mockReturnValueOnce(context);
+      await d.compaction(sid);
+      await d.compacted(sid);
+      const reads = vi.mocked(readSessionContext).mock.calls.length;
+      await d.contextCall(sid, []);
+      expect(await d.modelText(sid)).toBe(original);
+      await d.contextCall(sid, first);
+      expect(first[0].content.map(p => p.text).join("")).toContain("current rule");
+      expect(first.slice(1)).toEqual(assembled().slice(1));
+      const next = assembled();
+      await d.contextCall(sid, [...next, { role: "assistant", content: "more work" }]);
+      expect(next).toEqual(first);
+      expect(await d.system(sid)).toEqual(prefix);
+      expect(vi.mocked(readSessionContext).mock.calls.length).toBe(reads);
+      vi.mocked(readSessionContext).mockReturnValueOnce(context);
+      expect(await d.start(sid, "continue")).toBe("continue");
+    } finally {
+      await d.dispose();
+    }
+  });
+
   it("replays progressive guidance at its original message without changing the prefix or visible prompts", async () => {
     const d = await v2Driver();
     try {
@@ -806,9 +852,11 @@ describe("OpenCode v2 specifics", () => {
       expect(await d.modelText("ses_delta", firstId)).toEqual(first);
       expect(await d.system("ses_delta")).toEqual(prefix);
       await d.compaction("ses_delta");
+      await d.compacted("ses_delta");
       const restored = await submit("resume", ["initial rule", "edit advice"]);
       expect(restored).toContain("initial rule");
       expect(restored).toContain("edit advice");
+      expect(await d.modelText("ses_delta", firstId)).toEqual(first);
       expect(await d.system("ses_delta")).toEqual(prefix);
     } finally {
       await d.dispose();

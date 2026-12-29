@@ -26,8 +26,8 @@ export interface HiddenContext {
   available(): boolean;
   /** Record whether the host assembles messages, from a context hook payload. */
   observe(messages: V2Message[] | undefined): void;
-  /** Text to append after a user message's own content. */
-  attachMessage(sessionId: string, messageId: string, text: string): void;
+  /** Return false if a replay already owns the message. */
+  attachMessage(sessionId: string, messageId: string, text: string): boolean;
   /** Record how aide changed one tool result's text for the model. */
   attachTool(sessionId: string, callId: string, original: string, final: string): void;
   /** Reapply both kinds of attachment to one assembled message list. */
@@ -78,10 +78,11 @@ export function createHiddenContext(): HiddenContext {
       messages.set(sessionId, known);
       // A retried or concurrent admission must not rewrite an existing block:
       // only the first successful admission reaches the model.
-      if (known.has(messageId)) return;
+      if (known.has(messageId)) return false;
       // Kept for the whole session: the first message carries the complete
       // context set that later deltas edit, so nothing may age out early.
       known.set(messageId, text);
+      return true;
     },
     attachTool: (sessionId, callId, original, final) => {
       if (final === original) return;

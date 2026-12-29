@@ -191,6 +191,14 @@ export async function wireV2(
         await engine.systemTransform({ sessionID: e.sessionID, turnId: meter.current(e.sessionID) }, { system });
         for (const text of system) e.system.push({ type: "text", text });
         hidden.observe(e.messages);
+        // A background result can resume the model directly. Anchor the
+        // restored rules to the checkpoint so later steps replay them in place.
+        const checkpoint = e.messages?.[0];
+        if (checkpoint?.role === "user" && checkpoint.id &&
+            (typeof checkpoint.content === "string" || Array.isArray(checkpoint.content))) {
+          const id = checkpoint.id;
+          engine.restoreCheckpoint(e.sessionID, id, text => hidden.attachMessage(e.sessionID, id, text));
+        }
         const hiddenApplied = hidden.replay(e.sessionID, e.messages);
         if (!e.messages) {
           debug(SOURCE, "hook session.context: host sent no assembled messages; nothing can be replayed");
@@ -394,6 +402,7 @@ async function onEvent(engine: AideEngine, started: Set<string>, meter: OpenCode
       engine.sessionStopped(sessionId);
       break;
     case "session.compaction.ended":
+      if (data.error || data.status === "failed") break;
       debug(SOURCE, `event ${ev.type} session=${sessionId.slice(0, 12)}`);
       engine.compacted(sessionId);
       break;

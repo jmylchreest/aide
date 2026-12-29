@@ -114,6 +114,7 @@ interface OpenCodeSessionState {
   startup?: SessionState;
   memories?: MemoryInjection;
   delivery?: ContextDelivery;
+  restorePending?: boolean;
   welcome?: string;
   skillClaim?: SkillClaim;
   swarm?: boolean;
@@ -185,6 +186,8 @@ export interface AideEngine {
   sessionEnded(sessionId: string): Promise<void>;
   /** Compaction completed. */
   compacted(sessionId: string): void;
+  /** V2 can run a model step from a checkpoint before admitting another prompt. */
+  restoreCheckpoint(sessionId: string, messageId: string, append: (text: string) => boolean): void;
   /** Record already-built observe events (e.g. model usage). */
   recordObserve(events: ObserveBatchEvent[]): void;
   toolBefore: Handler<
@@ -257,6 +260,8 @@ export async function createEngine(opts: EngineOptions): Promise<AideEngine> {
     sessionStopped: (sessionId) => handleSessionStopped(state, sessionId),
     sessionEnded: (sessionId) => handleSessionDeleted(state, sessionId),
     compacted: (sessionId) => handleCompacted(state, sessionId),
+    restoreCheckpoint: (sessionId, messageId, append) =>
+      restoreCheckpoint(state, sessionId, messageId, append),
     recordObserve: (events) => {
       if (state.binary && events.length > 0)
         recordObserveEventsBatch(state.binary, state.cwd, events);
@@ -440,6 +445,7 @@ function handleCompacted(state: AideState, session: string): void {
   const active = state.sessions.get(session);
   if (active) {
     active.delivery = undefined;
+    active.restorePending = true;
     active.skillClaim = undefined;
   }
   if (state.binary)
@@ -449,6 +455,28 @@ function handleCompacted(state: AideState, session: string): void {
       { host: "opencode", sessionId: session, actorId: session },
       "compact",
     );
+}
+
+function restoreCheckpoint(
+  state: AideState,
+  sessionId: string,
+  messageId: string,
+  append: (text: string) => boolean,
+): void {
+  const session = state.sessions.get(sessionId);
+  if (!session?.restorePending || !session.memories || session.processedPrompts.has(messageId)) return;
+  // Compaction already refreshed the snapshot. Reuse its budget and record
+  // the delivered IDs so the next real prompt only carries changes.
+  const limit = contextByteLimit(session.memories.injectionTokenBudget, "opencode", state.cwd);
+  const delivery = session.delivery ??= new ContextDelivery();
+  const update = delivery.prepare(session.memories, "", limit);
+  if (update.text && !append(update.text)) return;
+  update.acknowledge();
+  session.restorePending = false;
+  if (update.text) recordPreparedContext(state, "prompt", sessionId, [update.text], {
+    turnId: messageId, reason: "guidance-update", sources: update.sources,
+    delivery: { ...update.delivery, outcome: "appended" },
+  });
 }
 
 function sessionState(state: AideState, sessionId: string): OpenCodeSessionState {
@@ -687,6 +715,7 @@ async function handleUserPrompt(
   }
   if (additions.length) append(additions.map(item => item.text).join("\n\n"));
   update?.acknowledge();
+  session.restorePending = false;
   session.memories = context;
   seen.add(partId);
   if (seen.size > 1000) seen.delete(seen.values().next().value!);
