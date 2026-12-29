@@ -22,6 +22,10 @@ import (
 )
 
 func applyDecision(home string, input *personalcontext.ApplyInput) (personalcontext.ApplyResponse, error) {
+	return applyStoreDecision(home, input, false)
+}
+
+func applyStoreDecision(home string, input *personalcontext.ApplyInput, dryRun bool) (personalcontext.ApplyResponse, error) {
 	result := personalcontext.ApplyResponse{Version: personalcontext.ApplyVersion}
 	if input == nil || len(input.Markdown) > personalcontext.MaxDecisionMarkdown || (!utf8.ValidString(input.Markdown) || strings.ContainsRune(input.Markdown, 0)) {
 		return result, errors.New("expected one UTF-8 AIDE decision Markdown record within the size limit")
@@ -79,6 +83,9 @@ func applyDecision(home string, input *personalcontext.ApplyInput) (personalcont
 		return result, err
 	}
 	result.Topic = decision.Topic
+	if dryRun {
+		return result, nil
+	}
 	result.Status, err = publishStoreMarkdown(personal, contextshare.DecisionPath(".", decision), data)
 	return result, err
 }

@@ -4,11 +4,10 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  realpathSync,
   rmSync,
 } from "fs";
-import { isAbsolute, join, resolve } from "path";
-import { sameLocalFile, writeSetting } from "./dev-settings.js";
+import { join, resolve } from "path";
+import { checkDevOwner, sameLocalFile, writeSetting } from "./dev-settings.js";
 import * as TOML from "smol-toml";
 import { generateHooksJson, isAideHookCommand } from "./codex-config.js";
 
@@ -143,21 +142,7 @@ function snapshotPath(paths: CodexDevPaths): string {
 function readSnapshot(paths: CodexDevPaths): Snapshot | null {
   const state = readJson<Snapshot | null>(snapshotPath(paths), null);
   if (!state) return null;
-  if (!isAbsolute(state.repo))
-    throw new Error("Invalid Codex dev snapshot path");
-  // Only a missing owner releases this configuration. Surface permission and I/O failures.
-  let owner: string;
-  try {
-    owner = realpathSync(state.repo);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return state;
-    throw error;
-  }
-  if (owner !== realpathSync(paths.repo)) {
-    throw new Error(
-      `Codex dev mode belongs to ${state.repo}; run its prod toggle first`,
-    );
-  }
+  checkDevOwner("Codex", state.repo, paths.repo);
   return state;
 }
 
@@ -279,10 +264,11 @@ export function switchCodexDev(
           isLocalHook(hook.command, paths)
             ? {
                 ...hook,
-                command: hook.command.replace(
-                  /^.*?\s+hook(?=\s|$)/,
-                  "bunx -y @jmylchreest/aide-plugin hook",
-                ),
+                // With no saved release, bunx may still serve a cached 0.4.3.
+                // Both that release and the current dispatcher accept the alias.
+                command: hook.command
+                  .replace(/^.*?\s+hook(?=\s|$)/, "bunx -y @jmylchreest/aide-plugin hook")
+                  .replace(/ hook post-tool-tracker$/, " hook hud-updater"),
               }
             : hook,
         );
@@ -372,7 +358,9 @@ export function switchCodexDev(
       JSON.stringify(
         mergeHooks(
           hooks,
-          hookPolicy === "inherit" ? { hooks: {} } : generateHooksJson(prefix),
+          hookPolicy === "inherit"
+            ? { hooks: {} }
+            : generateHooksJson(prefix, paths.repo),
         ),
         null,
         2,

@@ -147,6 +147,8 @@ Skills are markdown workflows triggered by keywords. Type naturally — trigger 
 
 ## Configuration
 
+Use [`context.*` settings](docs/manual/getting-started/configuration.md#context-settings) for automatic context delivery. Run `aide config show --all` to inspect the settings and their sources. Existing settings and environment variables still work.
+
 | Variable                         | Description                                      |
 | -------------------------------- | ------------------------------------------------ |
 | `AIDE_DEBUG=1`                   | Enable debug logging (logs to `.aide/_logs/`)    |
@@ -155,7 +157,10 @@ Skills are markdown workflows triggered by keywords. Type naturally — trigger 
 | `AIDE_CODE_WATCH_DELAY=30s`      | Delay before re-indexing after file changes      |
 | `AIDE_INDEX_NON_VCS=1`           | Allow watcher/indexing in non-VCS dirs (default: refuse) |
 | `AIDE_INDEX_WORKERS=N`           | Parallel parser workers for code indexing (default: NumCPU, capped at 32) |
-| `AIDE_MEMORY_INJECT=0`           | Disable memory injection                         |
+| `AIDE_CONTEXT_INJECTION_ENABLED=0` | Stop adding project knowledge to sessions and subagents automatically. |
+| `AIDE_CONTEXT_DISCLOSURE_MODE=progressive` | Start with a project brief and receive updates on later prompts. |
+| `AIDE_CONTEXT_INJECTION_TOKEN_BUDGET=4000` | Limit injected context to an estimated 4,000 tokens. |
+| `AIDE_CONTEXT_INCLUDE_CODEBASE_MAP=0` | Omit the codebase map from injected context. |
 | `AIDE_MEMORY_SCORING_DISABLED=1` | Disable memory scoring (use chronological order) |
 | `AIDE_MEMORY_DECAY_DISABLED=1`   | Disable recency decay in memory scoring          |
 | `AIDE_SHARE_AUTO_IMPORT=1`       | Auto-import shared decisions/memories on start   |

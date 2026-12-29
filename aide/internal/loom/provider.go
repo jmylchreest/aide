@@ -1,9 +1,11 @@
 package loom
 
 import (
+	"fmt"
 	"os"
 	"slices"
 
+	"github.com/jmylchreest/aide/aide/pkg/memory"
 	"github.com/jmylchreest/aide/aide/pkg/personalcontext"
 )
 
@@ -54,6 +56,36 @@ func Apply(input personalcontext.ApplyInput) (personalcontext.ApplyResponse, err
 		return personalcontext.ApplyResponse{}, err
 	}
 	return applyDecision(home, &input)
+}
+
+// CheckImport runs the same record and write guard checks as publication
+// without creating directories or publishing a revision.
+func CheckImport(storeID, markdown string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	_, err = applyStoreDecision(home, &personalcontext.ApplyInput{StoreID: storeID, Markdown: markdown, Import: true}, true)
+	return err
+}
+
+// StoreDecisions reads the latest revision per topic from a single write
+// destination, even when session injection is disabled. Imports need a
+// complete, fresh view of ownership before appending any revisions.
+func StoreDecisions(id string) (map[string]*memory.Decision, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	id, path, err := personalStoreDestination(home, id)
+	if err != nil {
+		return nil, err
+	}
+	latest, diagnostics := latestPersonalDecisions(observeDecisionSources(path), decisionSourceID(id))
+	if len(diagnostics) > 0 {
+		return nil, fmt.Errorf("cannot verify ownership in personal store %q: %s", id, diagnostics[0])
+	}
+	return latest, nil
 }
 
 // CheckStore verifies a selector without opening a project database.

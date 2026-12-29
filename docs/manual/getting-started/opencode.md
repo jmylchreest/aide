@@ -90,6 +90,11 @@ AIDE package pins so you can restore them even if the checkout disappears.
 Switching back preserves newer published pins and custom MCP commands.
 Restart OpenCode after switching.
 
+When moving between worktrees, run `./aide-dev-toggle.sh status` to find the
+checkout that owns the saved settings. Run `./aide-dev-toggle.sh prod` there,
+then `./aide-dev-toggle.sh dev` in the new worktree. If another checkout still
+owns dev mode, the toggle prints both commands and leaves the settings alone.
+
 ## Debugging
 
 Set `AIDE_DEBUG=1` (or `touch .aide/.debug` in the project) and every OpenCode

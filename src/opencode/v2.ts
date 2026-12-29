@@ -6,8 +6,12 @@
  * V2 replaces most V1 lifecycle events. Equivalents (verified live, see
  * scripts/opencode-probe/FINDINGS.md):
  *   first session.prompt hook   → sessionStarted (lazy, per session)
- *   session.prompt hook         → userPrompt
- *   session.context hook        → systemTransform (fires every step)
+ *   session.prompt hook         → userPrompt (records what to add; the prompt
+ *                                 text itself is never edited, so the user's
+ *                                 chat window stays clean)
+ *   session.context hook        → systemTransform (fires every step) plus the
+ *                                 replay of that recorded context onto the
+ *                                 messages assembled for this model call
  *   session.compaction hook     → compaction
  *   session.experimental.idle   → persistence via session.synthetic (keeps the
  *                                 same execution going: preventive, not re-prompt)
@@ -15,6 +19,10 @@
  *   session.compaction.ended    → compacted
  *   session.step.ended          → model usage (per step; usage.updated is cumulative)
  *   session.deleted / cleanup   → sessionEnded
+ *
+ * V2 persists and renders prompt edits, tool results and synthetic messages, so
+ * everything aide adds for the model is recorded here and replayed through the
+ * context hook instead. See ./hidden.ts.
  */
 
 import type { AideEngine } from "./core/engine.js";
@@ -22,6 +30,7 @@ import { createEngine } from "./core/engine.js";
 import type { HostLogLevel, HostPort } from "./core/host.js";
 import { resolveRootFrom } from "./resolve-root.js";
 import { OpenCodeMeter } from "./meter.js";
+import { createHiddenContext, type HiddenContext } from "./hidden.js";
 import { drainObservations } from "../lib/background-observability.js";
 import { debug, debugScope } from "../lib/logger.js";
 import type { OpenCodeToolResult } from "./types.js";
@@ -35,15 +44,39 @@ import type {
 const SOURCE = "opencode-v2";
 const SKILL_COMMAND = "aide.skill-command";
 
-export function createV2Host(ctx: V2Context): HostPort {
+export interface V2HostPort extends HostPort {
+  /** Shared with wireV2, so continuations ride the same hidden channel. */
+  readonly hidden: HiddenContext;
+}
+
+/** Message ID of an admitted synthetic continuation, when the host reports one. */
+function admittedId(value: unknown): string | undefined {
+  const id = (value as { id?: unknown } | null | undefined)?.id;
+  return typeof id === "string" && id.length > 0 ? id : undefined;
+}
+
+export function createV2Host(ctx: V2Context, hidden: HiddenContext = createHiddenContext()): V2HostPort {
+  // A synthetic message without an ID cannot carry a hidden continuation.
+  let continuationIds = true;
   return {
+    hidden,
     // V2 gives plugins no log API; aide's debug log is the sink.
     async log(level: HostLogLevel, message: string): Promise<void> {
       debug(SOURCE, `[${level}] ${message}`);
     },
     async continueSession(sessionId: string, text: string): Promise<boolean> {
       try {
-        await ctx.session.synthetic({ sessionID: sessionId, text, delivery: "queue" });
+        if (!hidden.available() || !continuationIds) return false;
+        // Only the empty message is persisted. The context hook adds the
+        // reason to the model's copy using the admitted message ID.
+        const admitted = await ctx.session.synthetic({ sessionID: sessionId, text: "", delivery: "queue" });
+        const messageId = admittedId(admitted);
+        if (!messageId) {
+          continuationIds = false;
+          debug(SOURCE, "session.synthetic reported no message id; disabling hidden continuations");
+          return false;
+        }
+        hidden.attachMessage(sessionId, messageId, text);
         return true;
       } catch (err) {
         debug(SOURCE, `session.synthetic failed: ${err}`);
@@ -93,6 +126,16 @@ export async function wireV2(
   const started = new Set<string>();
   const ac = new AbortController();
 
+  /**
+   * V2 persists and renders prompt-hook edits, tool results and synthetic
+   * messages, so anything aide writes there appears in the user's chat window.
+   * The context hook instead receives the messages assembled for a single model
+   * call, and its edits are never persisted. Everything aide adds for the model
+   * goes through this store and is replayed there.
+   */
+  const hidden = (engine.host as Partial<V2HostPort>).hidden ?? createHiddenContext();
+  const commands = engine.skillCommands();
+
   const register = async (what: string, fn: () => Promise<V2Disposable>) => {
     try {
       regs.push(await fn());
@@ -123,10 +166,18 @@ export async function wireV2(
         debug(SOURCE, `hook session.prompt session=${e.sessionID.slice(0, 12)} len=${e.prompt?.text?.length ?? 0}`);
         meter.prompt(e.sessionID, e.messageID);
         await ensureStarted(e.sessionID);
+        const skill = e.metadata?.[SKILL_COMMAND];
+        const command = typeof skill === "string" && commands.some(c => c.skill === skill);
+        const additions: string[] = [];
+        if (command) {
+          const instruction = await engine.activateSkill(e.sessionID, skill, e.prompt.text.trim());
+          if (instruction) additions.push(instruction);
+        }
         await engine.userPrompt(
-          e.sessionID, e.prompt.text, e.messageID, e.metadata?.[SKILL_COMMAND] === true,
-          addition => { e.prompt.text += "\n\n" + addition; },
+          e.sessionID, e.prompt.text, e.messageID, command,
+          addition => { additions.push(addition); },
         );
+        if (additions.length) hidden.attachMessage(e.sessionID, e.messageID, additions.join("\n\n"));
       }),
     ),
   );
@@ -139,7 +190,23 @@ export async function wireV2(
         const system: string[] = [];
         await engine.systemTransform({ sessionID: e.sessionID, turnId: meter.current(e.sessionID) }, { system });
         for (const text of system) e.system.push({ type: "text", text });
-        debug(SOURCE, `hook session.context session=${e.sessionID.slice(0, 12)} injected=${system.length}`);
+        hidden.observe(e.messages);
+        // A background result can resume the model directly. Anchor the
+        // restored rules to the checkpoint so later steps replay them in place.
+        const checkpoint = e.messages?.[0];
+        if (checkpoint?.role === "user" && checkpoint.id &&
+            (typeof checkpoint.content === "string" || Array.isArray(checkpoint.content))) {
+          const id = checkpoint.id;
+          engine.restoreCheckpoint(e.sessionID, id, text => hidden.attachMessage(e.sessionID, id, text));
+        }
+        const hiddenApplied = hidden.replay(e.sessionID, e.messages);
+        if (!e.messages) {
+          debug(SOURCE, "hook session.context: host sent no assembled messages; nothing can be replayed");
+        }
+        debug(
+          SOURCE,
+          `hook session.context session=${e.sessionID.slice(0, 12)} injected=${system.length} hidden=${hiddenApplied.messages}+${hiddenApplied.tools}`,
+        );
       }),
     ),
   );
@@ -199,7 +266,7 @@ export async function wireV2(
     ctx.tool.hook("execute.after", (e) =>
       guard("tool.execute.after", async () => {
         debug(SOURCE, `hook tool.execute.after ${e.tool} call=${e.id} status=${e.status}`);
-        await toolAfter(engine, e, meter.endCall(e.sessionID, e.id));
+        await toolAfter(engine, hidden, e, meter.endCall(e.sessionID, e.id));
       }),
     ),
   );
@@ -229,7 +296,6 @@ export async function wireV2(
   );
 
   // ---------------------------------------------------------------- commands / skills
-  const commands = engine.skillCommands();
   await register("command.transform", () =>
     ctx.command.transform((ed) => inLocation(() => {
       for (const cmd of commands) {
@@ -240,15 +306,18 @@ export async function wireV2(
             guard(`command ${cmd.name}`, async () => {
               await ensureStarted(inv.sessionID);
               const args = inv.prompt.text;
-              const instruction = await engine.activateSkill(inv.sessionID, cmd.skill, args.trim());
-              if (!instruction) return;
               await ctx.session.prompt({
                 ...inv.prompt,
                 sessionID: inv.sessionID,
-                // Append to keep the original attachment mention offsets valid.
-                text: args ? `${args}\n\n${instruction}` : instruction,
+                // Submit the user's own text unchanged, so attachment mention
+                // offsets stay valid and the chat window shows only what was
+                // typed. The prompt hook attaches the instructions to the
+                // admitted message's outgoing model call.
+                text: args,
                 delivery: inv.delivery,
-                metadata: { [SKILL_COMMAND]: true },
+                // Admissions can be reordered or rejected. Resolve the body
+                // only for the registered skill on this admitted prompt.
+                metadata: { [SKILL_COMMAND]: cmd.skill },
               });
             }, true),
         });
@@ -288,6 +357,12 @@ export async function wireV2(
   const loop = inLocation(async () => {
     try {
       for await (const ev of ctx.event.subscribe({ signal: ac.signal })) {
+        if (ev?.type === "session.deleted") {
+          const sessionId = typeof ev.data?.sessionID === "string" ? ev.data.sessionID : "";
+          if (sessionId) {
+            hidden.forget(sessionId);
+          }
+        }
         await guard(`event ${ev?.type}`, () => onEvent(engine, started, meter, ev));
       }
     } catch (err) {
@@ -309,6 +384,7 @@ export async function wireV2(
     // (Claude Code's SessionEnd): run the same teardown.
     for (const sessionId of started) await engine.sessionEnded(sessionId);
     started.clear();
+    hidden.clear();
     await Promise.race([loop, new Promise((r) => setTimeout(r, 100))]);
   });
 }
@@ -326,6 +402,7 @@ async function onEvent(engine: AideEngine, started: Set<string>, meter: OpenCode
       engine.sessionStopped(sessionId);
       break;
     case "session.compaction.ended":
+      if (data.error || data.status === "failed") break;
       debug(SOURCE, `event ${ev.type} session=${sessionId.slice(0, 12)}`);
       engine.compacted(sessionId);
       break;
@@ -351,7 +428,12 @@ async function onEvent(engine: AideEngine, started: Set<string>, meter: OpenCode
   }
 }
 
-async function toolAfter(engine: AideEngine, e: V2ToolAfter, turnId?: string): Promise<void> {
+async function toolAfter(
+  engine: AideEngine,
+  hidden: HiddenContext,
+  e: V2ToolAfter,
+  turnId?: string,
+): Promise<void> {
   const input = { tool: e.tool, sessionID: e.sessionID, callID: e.id, turnId, args: asRecord(e.input) };
   if (e.status === "error") {
     // error.message is non-enumerable on V2's Tool.Error: read it explicitly.
@@ -370,9 +452,11 @@ async function toolAfter(engine: AideEngine, e: V2ToolAfter, turnId?: string): P
     ...(textOnly ? {} : { content }),
   };
   await engine.toolAfter(input, result);
-  // Pruning / hints / comment warnings edit the rendered text; write it back.
-  if (textOnly && typeof result.output === "string" && result.output !== original) {
-    e.result.content = [{ type: "text", text: result.output }];
+  // Pruning, hints and comment warnings change what the model should read. The
+  // host persists and renders tool results, so leave this result as the host
+  // produced it and replay the change onto the assembled messages instead.
+  if (textOnly && typeof result.output === "string" && typeof original === "string") {
+    hidden.attachTool(e.sessionID, e.id, original, result.output);
   }
 }
 

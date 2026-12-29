@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   existsSync,
   lstatSync,
@@ -146,6 +146,41 @@ describe("Codex dev toggle", () => {
       expect(readConfig().features.hooks).toBe(false);
     },
   );
+
+  it("refreshes the dev checkout's context limit and restores published handlers", () => {
+    vi.stubEnv("AIDE_CONTEXT_INJECTION_TOKEN_BUDGET", undefined);
+    vi.stubEnv("AIDE_MEMORY_INJECTION_TOKEN_BUDGET", undefined);
+    try {
+      const dir = join(paths.repo, ".aide", "config");
+      mkdirSync(dir, { recursive: true });
+      writeConfig({ plugins: { "aide@aide": { enabled: true } } });
+      const original = {
+        type: "command",
+        command: "aide-plugin hook session-start",
+        additionalContextLimit: 4000,
+      };
+      writeHooks({
+        hooks: { SessionStart: [{ matcher: "*", hooks: [original] }] },
+      });
+      for (const [section, budget] of [
+        ["memory", 3500],
+        ["context", 7000],
+      ] as const) {
+        writeFileSync(
+          join(dir, "aide.json"),
+          JSON.stringify({ [section]: { injection_token_budget: budget } }),
+        );
+        switchCodexDev(paths, "dev");
+        expect(
+          readHooks().hooks.SessionStart[0].hooks[0].additionalContextLimit,
+        ).toBe(budget);
+      }
+      switchCodexDev(paths, "prod");
+      expect(readHooks().hooks.SessionStart[0].hooks[0]).toEqual(original);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it("refreshes missing child and compaction hooks in an existing dev install", () => {
     writeConfig({ plugins: { "aide@aide": { enabled: true } } });
@@ -627,6 +662,17 @@ describe("Codex dev toggle", () => {
       });
       writeHooks({
         hooks: {
+          PostToolUse: [
+            {
+              matcher: "*",
+              hooks: [
+                {
+                  type: "command",
+                  command: `bun ${join(paths.repo, "src", "cli", "index.ts")} hook post-tool-tracker`,
+                },
+              ],
+            },
+          ],
           Stop: [
             {
               matcher: "*",
@@ -650,6 +696,7 @@ describe("Codex dev toggle", () => {
         env: { CUSTOM: "keep" },
       });
       expect(commands()).toEqual([
+        "bunx -y @jmylchreest/aide-plugin hook hud-updater",
         "bunx -y @jmylchreest/aide-plugin hook persistence",
       ]);
     },

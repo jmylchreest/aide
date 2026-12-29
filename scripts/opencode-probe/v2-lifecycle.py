@@ -25,7 +25,7 @@ def main(opencode, aide):
     project = Path.cwd()
     password = secrets.token_urlsafe(24)
     token = base64.b64encode(f"opencode:{password}".encode()).decode()
-    env = {**os.environ, "OPENCODE_PASSWORD": password}
+    env = {**os.environ, "OPENCODE_PASSWORD": password, "AIDE_MCP_SYNC": "1"}
     url_file = Path(os.environ["OUT"]) / f"server-{os.environ['LABEL']}.log"
     with url_file.open("w+") as log, subprocess.Popen(
         [opencode, "serve", "--hostname", "127.0.0.1", "--port", "0"],
@@ -129,12 +129,21 @@ def main(opencode, aide):
 
             attachment = project / "probe-attachment.txt"
             attachment.write_text("Aide lifecycle probe attachment\n")
+            command_text = "Check how the command preserves attachments."
             call("POST", route + "/command", {
                 "name": "aide:debug",
-                "text": "Check how the command preserves attachments.",
+                "text": command_text,
                 "files": [{"uri": attachment.as_uri()}],
             })
             call("POST", wait_route)
+            command_messages = [
+                str(message["content"]) for messages in model_requests() for message in messages
+                if message["role"] == "user" and command_text in str(message.get("content"))
+            ]
+            assert command_messages and all(
+                content.count("<aide-instructions>") == 1 and "### debug" in content
+                for content in command_messages
+            ), "the model must receive the requested skill once per command message"
             config_path = Path(os.environ["XDG_CONFIG_HOME"]) / "opencode" / "opencode.json"
             mcp = json.loads(config_path.read_text())["mcp"]
             assert mcp["timeout"] == {"catalog": 10000}, "MCP sync lost native defaults"
@@ -160,8 +169,12 @@ def main(opencode, aide):
                     "SELECT data FROM session_message WHERE session_id = ? AND type = 'user' ORDER BY seq DESC LIMIT 1",
                     (session,),
                 ).fetchone()
-                assert prompt and "<aide-instructions>" in prompt[0], "skill command did not submit instructions"
-                assert attachment.name in prompt[0], "skill command lost its attachment"
+                assert prompt and "<aide-instructions>" not in prompt[0], "skill instructions leaked into the saved prompt"
+                saved = json.loads(prompt[0])
+                assert saved["text"] == command_text, "skill command changed the original prompt"
+                assert any(f["source"]["uri"] == attachment.as_uri() for f in saved["files"]), (
+                    "skill command lost its attachment"
+                )
 
                 subprocess.run([aide, "state", "set", "mode", "swarm"], check=True)
                 nested = project / "nested"
@@ -183,6 +196,17 @@ def main(opencode, aide):
                     (session,),
                 ).fetchone()
                 assert compacted, "compaction did not persist a completed checkpoint"
+                resumed = [
+                    messages for messages in model_requests()
+                    if any("<conversation-checkpoint>" in str(m.get("content"))
+                           for m in messages if m["role"] == "user")
+                ]
+                assert resumed, "the model did not resume from its checkpoint"
+                assert all(
+                    sum(str(m.get("content")).count("PROBE-UPDATED-RULE")
+                        for m in messages if m["role"] == "user") == 1
+                    for messages in resumed
+                ), "the first model step after compaction must include the current rule exactly once"
 
             def state(key, agent=None):
                 args = [aide, "state", "get", key]

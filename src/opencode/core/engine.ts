@@ -40,6 +40,7 @@ import {
   runSessionInit,
   readSessionContext,
   buildWelcomeContext,
+  PROJECT_BRIEF_GUIDE,
 } from "../../core/session-init.js";
 import { syncMcpServers } from "../../core/mcp-sync.js";
 import {
@@ -50,6 +51,8 @@ import { enqueueObservation } from "../../lib/background-observability.js";
 import { isToolDenied } from "../../core/tool-enforcement.js";
 import { checkPersistence, getActiveMode } from "../../core/persistence-logic.js";
 import { ContextDelivery, startupSnapshot } from "../../core/context-delivery.js";
+import { bytes, contextByteLimit, remainingBytes } from "../../core/context-budget.js";
+import { disclosedLookup } from "../../core/disclosure-lookup.js";
 import { prepareDependencyAdvisory } from "../../core/dependency-advisory.js";
 import { checkWriteGuard } from "../../core/write-guard.js";
 import {
@@ -101,7 +104,8 @@ import { canonicalOpenCodeToolName, normaliseTool } from "./tools.js";
 import { debug } from "../../lib/logger.js";
 
 import { inMemoryClaims, planSkillInjection, type SkillClaim } from "../../core/skill-injection.js";
-import { PrefixMonitor, type InjectionChannel } from "../../core/injection.js";
+import { PrefixMonitor, type Delivery, type InjectionChannel } from "../../core/injection.js";
+import { reportContextFailure } from "../../core/context-fetch.js";
 
 const SOURCE = "opencode-engine";
 
@@ -110,6 +114,7 @@ interface OpenCodeSessionState {
   startup?: SessionState;
   memories?: MemoryInjection;
   delivery?: ContextDelivery;
+  restorePending?: boolean;
   welcome?: string;
   skillClaim?: SkillClaim;
   swarm?: boolean;
@@ -181,6 +186,8 @@ export interface AideEngine {
   sessionEnded(sessionId: string): Promise<void>;
   /** Compaction completed. */
   compacted(sessionId: string): void;
+  /** V2 can run a model step from a checkpoint before admitting another prompt. */
+  restoreCheckpoint(sessionId: string, messageId: string, append: (text: string) => boolean): void;
   /** Record already-built observe events (e.g. model usage). */
   recordObserve(events: ObserveBatchEvent[]): void;
   toolBefore: Handler<
@@ -213,7 +220,7 @@ export async function createEngine(opts: EngineOptions): Promise<AideEngine> {
   const state: AideState = {
     binary: null,
     cwd: opts.cwd,
-    toolCwd: opts.toolCwd ?? opts.cwd,
+    toolCwd: opts.toolCwd && opts.toolCwd !== "/" ? opts.toolCwd : opts.cwd,
     worktree: opts.worktree,
     pluginRoot: opts.pluginRoot || null,
     skipInit: opts.skipInit ?? false,
@@ -253,6 +260,8 @@ export async function createEngine(opts: EngineOptions): Promise<AideEngine> {
     sessionStopped: (sessionId) => handleSessionStopped(state, sessionId),
     sessionEnded: (sessionId) => handleSessionDeleted(state, sessionId),
     compacted: (sessionId) => handleCompacted(state, sessionId),
+    restoreCheckpoint: (sessionId, messageId, append) =>
+      restoreCheckpoint(state, sessionId, messageId, append),
     recordObserve: (events) => {
       if (state.binary && events.length > 0)
         recordObserveEventsBatch(state.binary, state.cwd, events);
@@ -379,7 +388,9 @@ function initializeAide(state: AideState): void {
 
     // A new location can attach to the same store while another is in a mode.
     if (state.attachToProject && state.binary && getState(state.binary, state.cwd, "mode")) {
-      state.memories = readSessionContext(state.binary, state.cwd, getProjectName(state.cwd), 2);
+      state.memories = readSessionContext(state.binary, state.toolCwd, getProjectName(state.cwd), 2, {
+        onFailure: reportContextFailure(state.binary, state.cwd, undefined, "startup"),
+      });
       return;
     }
 
@@ -388,7 +399,7 @@ function initializeAide(state: AideState): void {
     if (state.binary) {
       state.memories = runSessionInit(
         state.binary,
-        state.cwd,
+        state.toolCwd,
         getProjectName(state.cwd),
         2,
         loadConfig(state.cwd),
@@ -434,6 +445,7 @@ function handleCompacted(state: AideState, session: string): void {
   const active = state.sessions.get(session);
   if (active) {
     active.delivery = undefined;
+    active.restorePending = true;
     active.skillClaim = undefined;
   }
   if (state.binary)
@@ -443,6 +455,28 @@ function handleCompacted(state: AideState, session: string): void {
       { host: "opencode", sessionId: session, actorId: session },
       "compact",
     );
+}
+
+function restoreCheckpoint(
+  state: AideState,
+  sessionId: string,
+  messageId: string,
+  append: (text: string) => boolean,
+): void {
+  const session = state.sessions.get(sessionId);
+  if (!session?.restorePending || !session.memories || session.processedPrompts.has(messageId)) return;
+  // Compaction already refreshed the snapshot. Reuse its budget and record
+  // the delivered IDs so the next real prompt only carries changes.
+  const limit = contextByteLimit(session.memories.injectionTokenBudget, "opencode", state.cwd);
+  const delivery = session.delivery ??= new ContextDelivery();
+  const update = delivery.prepare(session.memories, "", limit);
+  if (update.text && !append(update.text)) return;
+  update.acknowledge();
+  session.restorePending = false;
+  if (update.text) recordPreparedContext(state, "prompt", sessionId, [update.text], {
+    turnId: messageId, reason: "guidance-update", sources: update.sources,
+    delivery: { ...update.delivery, outcome: "appended" },
+  });
 }
 
 function sessionState(state: AideState, sessionId: string): OpenCodeSessionState {
@@ -492,10 +526,17 @@ async function handleSessionCreated(
   }
 
   if (state.memories) {
+    if (state.binary && state.memories.fetchFailure) {
+      reportContextFailure(state.binary, state.cwd, sessionId, "startup")(state.memories.fetchFailure);
+    }
     session.memories = state.memories;
     const startup = startupSnapshot(state.memories);
-    session.welcomeSources = startup.sources;
-    session.welcome = buildWelcomeContext(session.startup, startup);
+    // The first prompt can still make room for rules before the prefix is used.
+    const welcome = buildWelcomeContext(session.startup, startup);
+    if (bytes(welcome) <= contextByteLimit(startup.injectionTokenBudget, "opencode", state.cwd)) {
+      session.welcomeSources = startup.sources;
+      session.welcome = welcome;
+    }
   }
 
   // Log startup info
@@ -571,6 +612,37 @@ async function handleSessionDeleted(
   state.pruningTrackers.complete(sessionId);
 }
 
+function preparePromptContext(
+  session: OpenCodeSessionState,
+  context: MemoryInjection | undefined,
+  prompt: string,
+  limit: number,
+) {
+  // A prior system transform or prompt fixes the prefix, even across compaction.
+  const first = !session.prefix && !session.processedPrompts.size;
+  let room = first ? remainingBytes(limit, session.welcome ?? "") : limit;
+  if (!context) return { room };
+  const delivery = (session.delivery ??= new ContextDelivery());
+  let update = delivery.prepare(context, prompt, room);
+  if (room < limit && update.delivery.deferredCount) {
+    // Reclaim history only when it displaces rules or their recovery notice.
+    const { decisions, overridingDecisions } = context.static;
+    const rules = delivery.prepare({
+      ...context,
+      static: { global: [], project: [], decisions, overridingDecisions },
+      personalContext: [],
+    }, "", limit);
+    if (bytes(rules.text) > room) {
+      session.welcomeSources = [];
+      session.welcome = context.brief && bytes(PROJECT_BRIEF_GUIDE) <= remainingBytes(limit, rules.text)
+        ? PROJECT_BRIEF_GUIDE : undefined;
+      room = remainingBytes(limit, session.welcome ?? "");
+      update = delivery.prepare(context, prompt, room);
+    }
+  }
+  return { room, update };
+}
+
 async function handleUserPrompt(
   state: AideState,
   sessionId: string,
@@ -606,12 +678,18 @@ async function handleUserPrompt(
   const additions: {
     reason: string;
     text: string;
+    delivery?: Partial<Delivery>;
     sources?: MemoryInjection["sources"];
     attrs?: Record<string, string>;
   }[] = [];
-  const context = currentContext(state, session);
-  const update = context && (session.delivery ??= new ContextDelivery()).prepare(context);
-  if (update?.text) additions.push({ reason: "guidance-update", text: update.text, sources: update.sources });
+  const context = currentContext(state, session, sessionId, "prompt");
+  const limit = contextByteLimit(context?.injectionTokenBudget, "opencode", state.cwd);
+  const { room, update } = preparePromptContext(session, context, command ? "" : prompt, limit);
+  if (update?.text) additions.push({
+    reason: update.isReminder ? "decision-reminder" : "guidance-update",
+    text: update.text, sources: update.sources,
+    delivery: { ...update.delivery, outcome: "appended" },
+  });
 
   // Missing after hooks, failures and protocol results have no writable text channel.
   for (const claim of session.dependencyAdvisories?.values() ?? []) {
@@ -626,21 +704,23 @@ async function handleUserPrompt(
     const skills = discoverSkills(state.cwd, state.pluginRoot ?? undefined);
     const { matched, delivery, text, reused } = planSkillInjection(
       prompt, skills, "opencode", () => session.skillClaim ??= inMemoryClaims(),
+      () => remainingBytes(room, additions.map(item => item.text).join("\n\n")),
     );
-    if (matched.length) {
+    if (text) {
       additions.push({
-        reason: delivery.reason, text, attrs: { suppressed_skill_count: String(reused.length) },
+        delivery, reason: delivery.reason, text, attrs: { suppressed_skill_count: String(reused.length) },
       });
       matchLog = "Matched " + matched.length + " skills: " + matched.map(s => s.name).join(", ");
     }
   }
   if (additions.length) append(additions.map(item => item.text).join("\n\n"));
   update?.acknowledge();
+  session.restorePending = false;
   session.memories = context;
   seen.add(partId);
   if (seen.size > 1000) seen.delete(seen.values().next().value!);
-  for (const { reason, text, sources, attrs } of additions) {
-    recordPreparedContext(state, "prompt", sessionId, [text], { turnId: partId, reason, sources, attrs });
+  for (const { reason, text, sources, attrs, delivery } of additions) {
+    recordPreparedContext(state, "prompt", sessionId, [text], { turnId: partId, reason, sources, attrs, delivery });
   }
   if (matchLog) await state.host.log("info", matchLog);
 }
@@ -825,6 +905,10 @@ function createToolAfterHandler(state: AideState): (
     }
 
     const session = sessionState(state, input.sessionID);
+    if (!failed && session.memories?.brief && session.delivery) {
+      const lookup = disclosedLookup(input.tool, toolArgs, _output);
+      if (lookup) session.delivery.noteLookup(lookup);
+    }
     // Existing mutations apply only to the rendered-string contract. Never
     // invent an output property on a protocol result or count that as a change.
     if (failed || typeof _output.output !== "string") return;
@@ -1003,7 +1087,7 @@ function createCompactionHandler(
     }
 
     if (session) {
-      session.memories = currentContext(state, session);
+      session.memories = currentContext(state, session, input.sessionID, "compaction");
       session.delivery = undefined;
       session.skillClaim = undefined;
       session.swarm = false;
@@ -1011,10 +1095,16 @@ function createCompactionHandler(
     }
 
     if (session?.startup && session.memories) {
-      const summary = buildWelcomeContext(session.startup, session.memories);
+      let summary = buildWelcomeContext(session.startup, session.memories);
+      const limit = contextByteLimit(session.memories.injectionTokenBudget, "opencode", state.cwd);
+      const fallback = bytes(summary) > limit
+        ? new ContextDelivery().prepare(session.memories, "", limit) : undefined;
+      if (fallback) summary = fallback.text;
+      if (!summary) return;
       output.context.push(summary);
       recordPreparedContext(state, "compaction", input.sessionID, [summary], {
-        sources: session.memories.sources,
+        sources: fallback?.sources ?? session.memories.sources,
+        delivery: { ...fallback?.delivery, outcome: "appended" },
       });
     }
   };
@@ -1022,9 +1112,13 @@ function createCompactionHandler(
 
 // The Loom hash excludes local decisions and memories. Refresh on submission,
 // never on each inference step, and keep the prior snapshot on a failed read.
-function currentContext(state: AideState, session: OpenCodeSessionState): MemoryInjection | undefined {
+function currentContext(
+  state: AideState, session: OpenCodeSessionState, sessionId: string, channel: InjectionChannel,
+): MemoryInjection | undefined {
   if (!state.binary || !session.startup) return session.memories;
-  const context = readSessionContext(state.binary, state.cwd, getProjectName(state.cwd), 2);
+  const context = readSessionContext(state.binary, state.toolCwd, getProjectName(state.cwd), 2, {
+    onFailure: reportContextFailure(state.binary, state.cwd, sessionId, channel),
+  });
   if (!context) return session.memories;
   for (const diagnostic of context.personalContextDiagnostics ?? []) debug(SOURCE, diagnostic);
   return context;
@@ -1040,6 +1134,7 @@ function recordPreparedContext(
   options: {
     turnId?: string;
     reason?: string;
+    delivery?: Partial<Delivery>;
     attrs?: Record<string, string>;
     sources?: MemoryInjection["sources"];
   } = {},
@@ -1058,13 +1153,13 @@ function recordPreparedContext(
       const sources = options.sources ?? (source === "system" ? session?.welcomeSources : undefined) ?? [];
       const provenance = sources.map(loomProvenance).filter((item) => item !== undefined);
       return injectionBatchEvent({
-        delivery: { channel: source === "command" ? "prompt" : source, reason },
+        delivery: { ...options.delivery, channel: source === "command" ? "prompt" : source, reason },
         source: `opencode-${source}`,
         subtype: "context",
         sessionId,
         content,
         contentBoundary: "appended_text",
-        redactPreview: reason === "guidance-update" || sources.some(loomPreviewPrivate),
+        redactPreview: reason === "guidance-update" || reason === "decision-reminder" || sources.some(loomPreviewPrivate),
         attrs: {
           host: "opencode",
           ...prefix,

@@ -98,12 +98,14 @@ func TestMCPReadOnlyToolAnnotations(t *testing.T) {
 	}
 
 	wantReadOnly := map[string]bool{
-		// Read-only tools (29)
+		// Read-only tools
 		"memory_search":           true,
 		"memory_list":             true,
+		"memory_get":              true,
 		"state_get":               true,
 		"state_list":              true,
 		"decision_get":            true,
+		"decision_search":         true,
 		"decision_history":        true,
 		"decision_list":           true,
 		"message_list":            true,

@@ -10,6 +10,15 @@ vi.mock("../core/context-window.js", () => ({ contextWindow: vi.fn() }));
 
 const skill = { name: "deploy", path: "deploy.md", triggers: ["deploy"], content: "Deploy carefully.".repeat(100) };
 const window = { version: 1, id: "one", status: "active", continuity: "new", reason: "startup" } as const;
+it("does not claim a skill when only its lookup hint fits beside a decision", () => {
+  const claims = inMemoryClaims();
+  const plan = (room: number) =>
+    planSkillInjection("deploy", [skill], "codex", () => claims, () => room);
+  expect(plan(100).text).toContain(skill.path);
+  expect(plan(10).text).toBe("");
+  expect(plan(4000).text).toContain(skill.content);
+  expect(plan(4000).reused).toEqual([skill]);
+});
 let home: string;
 afterEach(() => {
   vi.unstubAllEnvs();

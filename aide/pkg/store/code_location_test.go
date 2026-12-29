@@ -9,8 +9,49 @@ import (
 
 	"github.com/jmylchreest/aide/aide/pkg/code"
 	"github.com/jmylchreest/aide/aide/pkg/config"
+	"github.com/jmylchreest/aide/aide/pkg/doctor"
 	bolt "go.etcd.io/bbolt"
 )
+
+func TestDoctorIndexUsesResolvedProfile(t *testing.T) {
+	root := t.TempDir()
+	db := filepath.Join(root, ".aide", "memory", "memory.db")
+	c, err := CheckoutInfo(db, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := CheckoutDir(db, c)
+	regular := filepath.Join(dir, "code", "index.db")
+	if err := os.MkdirAll(filepath.Dir(regular), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(regular, []byte("present"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Doctor runs before the project config is installed globally.
+	prior := config.Get()
+	t.Cleanup(func() { config.Set(prior) })
+	config.Set(&config.Config{})
+	cfg := &config.Config{}
+	cfg.Code.StoreEnabled = true
+	in := doctor.Inputs{"config": {Evidence: cfg}}
+	for _, check := range DoctorChecks(db, root) {
+		if check.ID != "index" {
+			continue
+		}
+		if got := check.Run(t.Context(), in); got.Level != doctor.OK || got.Fields["path"] != regular {
+			t.Fatalf("regular index: %+v", got)
+		}
+		cfg.Code.ExperimentalCompactRefs = true
+		compact := filepath.Join(dir, "code-compact-v1", "index.db")
+		if got := check.Run(t.Context(), in); got.Level != doctor.Warning || got.Fields["path"] != compact {
+			t.Fatalf("missing compact index: %+v", got)
+		}
+		return
+	}
+	t.Fatal("missing index check")
+}
 
 func TestCodeProfileIsolation(t *testing.T) {
 	root := t.TempDir()

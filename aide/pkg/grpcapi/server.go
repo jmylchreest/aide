@@ -2354,7 +2354,8 @@ func (s *surveyServiceImpl) Search(ctx context.Context, req *SurveySearchRequest
 }
 
 func (s *surveyServiceImpl) List(ctx context.Context, req *SurveyListRequest) (*SurveySearchResponse, error) {
-	scoped, release, routeErr := s.server.checkoutFor(ctx)
+	// Session startup reads the last stored survey while the code index rebuilds.
+	scoped, release, routeErr := s.server.routeCheckout(ctx, false)
 	if routeErr != nil {
 		return nil, routeErr
 	}

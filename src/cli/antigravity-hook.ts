@@ -75,6 +75,7 @@ import {
   recordObserveEventsBatch,
 } from "../core/read-tracking.js";
 import { checkSearchEnrichment } from "../core/search-enrichment.js";
+import { reportContextFailure } from "../core/context-fetch.js";
 import {
   formatLoomGuidance,
   getProjectName,
@@ -93,6 +94,8 @@ import { recordToolEvent } from "../core/tool-observe.js";
 import { trackToolUse, updateToolStats } from "../core/tool-tracking.js";
 import { catchUpTranscriptUsage } from "../core/transcript-usage.js";
 import { pendingGuidance } from "../hooks/claude-instructions.js";
+import { HookDisclosure } from "../core/hook-disclosure.js";
+import { bytes, contextByteLimit, remainingBytes } from "../core/context-budget.js";
 import type { ToolUseInfo } from "../core/types.js";
 import { checkWriteGuard } from "../core/write-guard.js";
 import { getAnchoredRoot, setSessionContext } from "../lib/anchor.js";
@@ -101,7 +104,6 @@ import {
   emitHookResult,
   findAideBinary,
   installHookSafetyNet,
-  isFalsy,
   readStdin,
   reflectEnabled,
 } from "../lib/hook-utils.js";
@@ -576,9 +578,10 @@ function drainAdvisories(
 function buildSubagentPrimingContext(
   binary: string,
   cwd: string,
+  sessionId: string,
 ): string | null {
-  if (isFalsy(process.env.AIDE_MEMORY_INJECT)) return null;
-  const memories = fetchSubagentMemories(binary, cwd, getProjectName(cwd), {
+  const memories = fetchSubagentMemories(binary, cwd, undefined, {
+    sessionId,
     timeoutMs: hookCommandTimeout(2500),
   });
   if (!hasSubagentMemories(memories)) {
@@ -595,6 +598,8 @@ function refreshLoomContext(
   binary: string,
   cwd: string,
   sessionId: string,
+  prompt: string,
+  adjacent: string,
 ): string | null {
   if (!sessionId || sessionId === "unknown" || !isAbsolute(cwd)) return null;
   try {
@@ -607,17 +612,28 @@ function refreshLoomContext(
       sessionId,
       cwd: root,
     });
+    const disclosure = new HookDisclosure(root, "antigravity", sessionId);
     const context = readSessionContext(
       binary,
-      root,
+      cwd,
       getProjectName(root),
       0,
-      state.contextHash(),
-      [],
+      {
+        loomContextHash: state.contextHash(),
+        refresh: disclosure.shouldRefresh() ? "with-guidance" : undefined,
+        onFailure: reportContextFailure(binary, root, sessionId, "prompt"),
+      },
     );
-    const records = pendingGuidance(state, context?.personalContext ?? []);
-    if (context?.loomContextHash) state.saveContextHash(context.loomContextHash);
-    if (records.length === 0) return null;
+    const update = disclosure.prepare(context, prompt, adjacent);
+    const limit = update?.limit ?? contextByteLimit(context?.injectionTokenBudget, "antigravity", root);
+    const guidance = pendingGuidance(state, context,
+      remainingBytes(remainingBytes(limit, adjacent), update?.text ?? ""));
+    const { records } = guidance;
+    if (!records.length && !update?.text) {
+      guidance.acknowledge();
+      update?.acknowledge();
+      return null;
+    }
 
     const events = records.map((record, index) => {
       const src = context?.sources?.find((c) => c.id === record.hash);
@@ -638,8 +654,12 @@ function refreshLoomContext(
         },
       });
     });
+    if (update?.text) events.push(update.event(sessionId));
     recordObserveEventsBatch(binary, root, events);
-    return formatLoomGuidance(records);
+    const section = [update?.text, records.length ? formatLoomGuidance(records) : ""].filter(Boolean).join("\n\n");
+    guidance.acknowledge();
+    update?.acknowledge();
+    return section;
   } catch (err) {
     debug(SOURCE, `Loom refresh skipped: ${err}`);
     return null;
@@ -779,6 +799,19 @@ function handlePreInvocation(
           normalized,
           "compact",
         );
+        const { root } = getAnchoredRoot({ sessionId, cwd });
+        const disclosure = new HookDisclosure(root, "antigravity", sessionId);
+        disclosure.reset(window?.id);
+        // A rewind can happen between steps of a single turn. Restore rules
+        // before that inference instead of waiting for another user prompt.
+        if (normalized.invocation_num !== 0 && disclosure.shouldRefresh()) {
+          const update = disclosure.refresh(binary, cwd, "", sections.join("\n\n"));
+          if (update?.text) {
+            sections.push(update.text);
+            recordObserveEventsBatch(binary, root, [update.event(sessionId)]);
+            update.acknowledge();
+          }
+        }
         recordObserveEvent(binary, cwd, {
           kind: "session",
           name: "post-compact",
@@ -793,7 +826,7 @@ function handlePreInvocation(
           },
         });
         const resume = buildResumeContext(binary, cwd, sessionId, "compact");
-        if (resume) {
+        if (resume && bytes(resume) <= remainingBytes(contextByteLimit(undefined, "antigravity", cwd), sections.join("\n\n"))) {
           sections.unshift(resume);
           emitInjectionEvent(binary, cwd, {
             source: "resume-checkpoint",
@@ -844,6 +877,10 @@ function handlePreInvocation(
       }
     }
 
+    if (binary) {
+      const loomText = refreshLoomContext(binary, cwd, sessionId, prompt, sections.join("\n\n"));
+      if (loomText) sections.push(loomText);
+    }
     if (prompt) {
       try {
         const pluginRoot = resolvePluginRoot();
@@ -856,8 +893,9 @@ function handlePreInvocation(
             binary
               ? hookSkillClaims(binary, cwd, "antigravity", sessionId)
               : undefined,
+          () => remainingBytes(contextByteLimit(undefined, "antigravity", cwd), sections.join("\n\n")),
         );
-        if (plan.matched.length > 0 && plan.text) {
+        if (plan.text) {
           sections.push(plan.text);
           if (binary) {
             try {
@@ -897,9 +935,6 @@ function handlePreInvocation(
     }
 
     if (binary) {
-      const loomText = refreshLoomContext(binary, cwd, sessionId);
-      if (loomText) sections.push(loomText);
-
       if (sessionId !== "unknown") {
         try {
           catchUpTranscriptUsage(
@@ -1103,7 +1138,7 @@ function handlePreToolUse(
     typeof normalized.raw_tool_args?.Prompt === "string" &&
     !normalized.raw_tool_args.Prompt.includes("<aide-subagent-context>")
   ) {
-    const subagentContext = buildSubagentPrimingContext(binary, cwd);
+    const subagentContext = buildSubagentPrimingContext(binary, cwd, sessionId);
     const agentType =
       (normalized.raw_tool_args.TypeName as string) ||
       (normalized.raw_tool_args.Role as string) ||

@@ -22,7 +22,7 @@ func sessionSelectionFixture(t testing.TB) (*store.BoltStore, string) {
 	original := config.Get()
 	cfg := *original
 	cfg.Memory.ScoringEnabled = true
-	cfg.Memory.InjectionTokenBudget = 512
+	cfg.Context.InjectionTokenBudget = 512
 	config.Set(&cfg)
 	t.Cleanup(func() { config.Set(original) })
 	db := computeDBPath(t.TempDir())

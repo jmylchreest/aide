@@ -5,6 +5,23 @@ import { needsCodexHook } from "../cli/hook.js";
 import { prepareHookInput } from "../lib/hook-utils.js";
 
 describe("Codex hook routing", () => {
+  it.each(["mcp__aide__decision_get", "Bash", "Read", "Grep", "WRITE", "Edit", "MultiEdit", "NotebookEdit", "mcp__other__write"])(
+    "only starts handlers that can process %s",
+    (tool) => {
+      const { hooks } = generateHooksJson("aide-plugin hook");
+      const groups = [...hooks.PreToolUse, ...hooks.PostToolUse];
+      const names = (group: typeof groups[number]) =>
+        group.hooks.map((hook) => hook.command.split(" ").at(-1)!);
+      const started = groups.filter(({ matcher }) =>
+        matcher === "*" || new RegExp(matcher).test(tool),
+      ).flatMap(names);
+      expect(started).toEqual(groups.flatMap(names).filter((name) => needsCodexHook(name, tool)));
+      if (tool.startsWith("mcp__")) {
+        expect(started).toEqual(["tool-tracker", "pre-tool-enforcer", "tool-observe", "post-tool-tracker"]);
+      }
+    },
+  );
+
   it("keeps enforcement and tracking for shell commands", () => {
     const { toolName } = prepareHookInput('{"toolName":"Bash"}');
     const { hooks } = generateHooksJson("aide-plugin hook");

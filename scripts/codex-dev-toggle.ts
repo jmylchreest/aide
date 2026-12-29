@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from "fs";
 import { homedir } from "os";
 import { join, resolve } from "path";
+import { describeDevMode, DevModeConflict } from "../src/cli/dev-settings.js";
 import {
   codexAideHookRegistrations,
   codexDevMode,
@@ -53,11 +54,12 @@ try {
   } else {
     // Hooks from global and project settings accumulate. When global aide is
     // installed, it owns development hooks; retain project MCP configuration.
-    const inheritGlobalHooks = codexDevMode(scopes[0]) !== "not-installed";
+    const inheritGlobalHooks =
+      action !== "status" && codexDevMode(scopes[0]) !== "not-installed";
     for (const [index, paths] of scopes.entries()) {
       const status =
         action === "status"
-          ? codexDevMode(paths)
+          ? describeDevMode(() => codexDevMode(paths))
           : switchCodexDev(
               paths,
               action as "dev" | "prod",
@@ -76,6 +78,10 @@ try {
     }
   }
 } catch (error) {
-  console.error(`Codex: ${error instanceof Error ? error.message : error}`);
+  console.error(
+    error instanceof DevModeConflict
+      ? error.message
+      : `Codex: ${error instanceof Error ? error.message : error}`,
+  );
   process.exit(1);
 }

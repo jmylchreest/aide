@@ -1,4 +1,7 @@
 {
+  "context": {
+    "disclosure_mode": "progressive"
+  },
   "findings": {
     "complexity": {
       "threshold": 20

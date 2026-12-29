@@ -44,7 +44,7 @@ function recorded() {
 }
 
 describe("OpenCode prepared context observations", () => {
-  it("measures the context appended to compaction without including existing context", async () => {
+  it("reports an empty compaction read separately from the cached context actually appended", async () => {
     const hooks = await createHooks("/tmp", "/tmp", {} as OpenCodeClient);
     await hooks.event!({
       event: { type: "session.created", properties: { info: { id: "s" } } },
@@ -53,8 +53,19 @@ describe("OpenCode prepared context observations", () => {
     const output = { context: ["existing context"] };
     await hooks["experimental.session.compacting"]!({ sessionID: "s" }, output);
     const events = recorded();
-    expect(events).toHaveLength(1);
+    expect(events).toHaveLength(2);
     expect(events[0]).toMatchObject({
+      name: "context-fetch",
+      session: "s",
+      tokens: 0,
+      attrs: {
+        delivery_outcome: "failed",
+        injection_channel: "compaction",
+        fetch_reason: "empty_output",
+      },
+    });
+    expect(events[0].attrs).not.toHaveProperty("content_preview");
+    expect(events[1]).toMatchObject({
       name: "opencode-compaction",
       session: "s",
       attrs: {

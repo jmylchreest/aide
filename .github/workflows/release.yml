@@ -280,15 +280,13 @@ jobs:
             goarch: arm64
             runner: lab-ubuntu-24.04
             zig_target: aarch64-linux-gnu
-          # macOS - cross-compiled with zig
+          # Both Darwin targets need the Apple SDK for the external CGO link.
           - goos: darwin
             goarch: amd64
-            runner: lab-ubuntu-24.04
-            zig_target: x86_64-macos
+            runner: macos-15-intel
           - goos: darwin
             goarch: arm64
-            runner: lab-ubuntu-24.04
-            zig_target: aarch64-macos
+            runner: macos-15-intel
           # Windows
           - goos: windows
             goarch: amd64
@@ -321,8 +319,11 @@ jobs:
         run: |
           cd aide
 
-          # Set zig cross-compiler for Linux/Windows builds
-          if [[ -n "${{ matrix.zig_target }}" ]]; then
+          if [[ "$GOOS" == darwin ]]; then
+            arch=${GOARCH/amd64/x86_64}
+            export CC="clang -arch $arch"
+            export CXX="clang++ -arch $arch"
+          else
             export CC="zig cc -target ${{ matrix.zig_target }}"
             export CXX="zig c++ -target ${{ matrix.zig_target }}"
           fi
@@ -384,12 +385,10 @@ jobs:
             zig_target: aarch64-linux-gnu
           - goos: darwin
             goarch: amd64
-            runner: lab-ubuntu-24.04
-            zig_target: x86_64-macos
+            runner: macos-15-intel
           - goos: darwin
             goarch: arm64
-            runner: lab-ubuntu-24.04
-            zig_target: aarch64-macos
+            runner: macos-15-intel
           - goos: windows
             goarch: amd64
             runner: lab-ubuntu-24.04
@@ -425,8 +424,11 @@ jobs:
         run: |
           cd aide-web
 
-          # Set zig cross-compiler for Linux/Windows builds
-          if [[ -n "${{ matrix.zig_target }}" ]]; then
+          if [[ "$GOOS" == darwin ]]; then
+            arch=${GOARCH/amd64/x86_64}
+            export CC="clang -arch $arch"
+            export CXX="clang++ -arch $arch"
+          else
             export CC="zig cc -target ${{ matrix.zig_target }}"
             export CXX="zig c++ -target ${{ matrix.zig_target }}"
           fi
@@ -484,14 +486,12 @@ jobs:
             zig_target: aarch64-linux-gnu
           - os_name: darwin
             arch: amd64
-            runner: lab-ubuntu-24.04
+            runner: macos-15-intel
             ext: .dylib
-            zig_target: x86_64-macos
           - os_name: darwin
             arch: arm64
-            runner: lab-ubuntu-24.04
+            runner: macos-15-intel
             ext: .dylib
-            zig_target: aarch64-macos
           - os_name: windows
             arch: amd64
             runner: lab-ubuntu-24.04
@@ -524,7 +524,7 @@ jobs:
         id: grammar-compiler
         shell: bash
         run: |
-          if command -v zig >/dev/null 2>&1; then
+          if [[ -n "${{ matrix.zig_target }}" ]]; then
             compiler=$(zig version)
           else
             compiler=$(clang --version)

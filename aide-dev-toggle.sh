@@ -94,8 +94,12 @@ web_validate() {
         if [[ "$selected" == /*/bin/aide-web && ! -e "${selected%/bin/aide-web}" ]]; then
             return 0
         fi
-        if [[ "$selected" != "$REPO_ROOT_PHYS/bin/aide-web" && "$selected" != "$REPO_ROOT/bin/aide-web" ]]; then
-            err "Dashboard dev mode belongs to $selected; switch that checkout to prod first"
+        if [[ "$selected" != "$REPO_ROOT_PHYS/bin/aide-web" && "$selected" != "$REPO_ROOT/bin/aide-web" && ! "$selected" -ef "$REPO_ROOT/bin/aide-web" ]]; then
+            printf 'Dashboard dev mode belongs to %s.\n' "$selected" >&2
+            if [[ "$selected" == /*/bin/aide-web ]]; then
+                printf 'To switch checkouts, run\n  %q prod &&\n  %q dev\n' \
+                    "${selected%/bin/aide-web}/aide-dev-toggle.sh" "$REPO_ROOT/aide-dev-toggle.sh" >&2
+            fi
             return 1
         fi
     fi
@@ -121,7 +125,7 @@ oc_run() {
 }
 
 oc_detect_mode() {
-    oc_run status "$1"
+    oc_run mode "$1"
 }
 
 # --------------------------------------------------------------------------
@@ -241,6 +245,37 @@ build_binary() {
     fi
     ln -s "$REPO_ROOT/bin/aide" "$cli"
     ok "Symlinked .aide/bin/aide -> bin/aide"
+}
+
+# OpenCode V2 looks inside the copied package first. Keep any downloaded CLI
+# for the return to prod, and release only a link that points at this build.
+PKG_BINARY="$REPO_ROOT/packages/opencode-plugin/bin/aide"
+PKG_BINARY_BAK="$PKG_BINARY.prod-bak"
+
+link_dev_binary() {
+    if [[ -L "$PKG_BINARY" && "$PKG_BINARY" -ef "$REPO_ROOT/bin/aide" ]]; then
+        return 0
+    fi
+    if [[ -e "$PKG_BINARY" || -L "$PKG_BINARY" ]]; then
+        if [[ -e "$PKG_BINARY_BAK" || -L "$PKG_BINARY_BAK" ]]; then
+            err "Cannot back up $PKG_BINARY because $PKG_BINARY_BAK already exists"
+            return 1
+        fi
+        mv "$PKG_BINARY" "$PKG_BINARY_BAK"
+    fi
+    if ! ln -s "$REPO_ROOT_PHYS/bin/aide" "$PKG_BINARY"; then
+        restore_prod_binary
+        return 1
+    fi
+}
+
+restore_prod_binary() {
+    if [[ -L "$PKG_BINARY" && "$(readlink "$PKG_BINARY")" == "$REPO_ROOT_PHYS/bin/aide" ]]; then
+        unlink "$PKG_BINARY"
+    fi
+    if [[ ! -e "$PKG_BINARY" && ! -L "$PKG_BINARY" && ( -e "$PKG_BINARY_BAK" || -L "$PKG_BINARY_BAK" ) ]]; then
+        mv "$PKG_BINARY_BAK" "$PKG_BINARY"
+    fi
 }
 
 # --------------------------------------------------------------------------
@@ -517,9 +552,10 @@ show_status() {
         fi
 
         local mode
-        mode=$(oc_detect_mode "$cfg_path")
+        mode=$(oc_run status "$cfg_path")
         case "$mode" in
             dev)  echo -e "    $label: ${GREEN}dev${NC}" ;;
+            "dev (owned by "*) printf '    %s: %s\n' "$label" "$mode" ;;
             prod) echo -e "    $label: ${CYAN}prod${NC}" ;;
             *)    echo -e "    $label: ${YELLOW}unknown${NC}" ;;
         esac
@@ -663,7 +699,10 @@ echo -e "${BOLD}OpenCode${NC}"
 if [[ "$TARGET" == "dev" ]]; then
     # OpenCode v2 loads the built package directory. Legacy hosts read the source file.
     (cd "$REPO_ROOT/packages/opencode-plugin" && bun run copy-src)
-    if [[ "$(opencode --version 2>/dev/null || true)" =~ ^v?2\. ]]; then
+    link_dev_binary
+    # OpenCode also reports the version as "opencode v2.6.7".
+    oc_version="$(opencode --version 2>/dev/null || true)"
+    if [[ "$oc_version" =~ (^|[^0-9.])v?2\.[0-9] ]]; then
         export AIDE_TOGGLE_V2=1
     fi
 fi
@@ -691,6 +730,7 @@ web_patch "$TARGET"
 
 # Clean up .aide/bin/aide symlink when going to prod
 if [[ "$TARGET" == "prod" ]]; then
+    restore_prod_binary
     if [[ -L "$REPO_ROOT/.aide/bin/aide" ]]; then
         local_target=$(readlink "$REPO_ROOT/.aide/bin/aide" 2>/dev/null || echo "")
         if [[ "$local_target" == "$REPO_ROOT/bin/aide" ]]; then

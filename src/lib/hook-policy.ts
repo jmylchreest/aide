@@ -9,3 +9,17 @@ export const BACKGROUND_HOOKS = new Set([
 ]);
 
 export const BACKGROUND_HOOK_TIMEOUT_SECONDS = 15;
+
+// Codex consumes a regex string without JS flags. Keep the dispatcher's
+// case-insensitive checks identical for older wildcard registrations.
+function toolNames(...names: string[]): RegExp {
+  const alternatives = names.join("|").replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`);
+  return new RegExp(`^(${alternatives})$`);
+}
+
+export const CODEX_TOOL_MATCHERS = new Map([
+  ["write-guard", toolNames("write")],
+  ["context-guard", toolNames("read")],
+  ["search-enrichment", toolNames("grep")],
+  ["comment-checker", toolNames("write", "edit", "multiedit", "notebookedit")],
+]);

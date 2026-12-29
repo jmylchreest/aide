@@ -26,13 +26,15 @@ Search stored memories and decisions to answer questions about past learnings, a
 |------|---------|
 | `memory_search` | Full-text search (fuzzy, prefix, substring matching) |
 | `memory_list` | List memories, optionally filtered by category |
+| `memory_get` | Read a project memory by exact ID |
 
 ### Get Decisions
 
 | Tool | Purpose |
 |------|---------|
-| `decision_get` | Get specific decision by topic |
-| `decision_list` | List all decisions |
+| `decision_get` | Expand a topic with `effective=true` to include inherited rules and admitted personal defaults |
+| `decision_search` | Find governing topics by keyword, symbol or path |
+| `decision_list` | Browse governing topics with `compact=true, effective=true` |
 | `decision_history` | Get all versions of a decision |
 
 ## Personal preferences
@@ -45,20 +47,18 @@ For a user-specific fact, preference or observation, use `aide memory --layer=pe
 
 ## Workflow
 
-1. **Parse the question** - Extract key terms
-2. **Search both sources:**
-   - Use `memory_search` with relevant keywords
-   - Use `decision_get` with the topic, or `decision_list`
-3. **Analyze timestamps** - Prefer most recent (ULIDs are time-ordered)
-4. **Answer** - Combine relevant context from both sources
+1. Identify whether the question concerns a rule, a past observation or both.
+2. For rules, expand a known topic directly. Search for likely terms or browse the effective list when the topic is unknown. Read the full decision before relying on a preview.
+3. For observations, search or list with `compact=true`, then open relevant IDs with `memory_get`. Compare dates and verify against the current code.
+4. Keep rules and experience distinct. Decision scope, precedence and supersession govern even when a newer memory describes a different practice.
 
 ## Instructions
 
 When the user asks about previous context:
 
 1. **For architectural/design questions** (testing, auth, database, etc.):
-   - Use `decision_get` with topic (e.g., "testing")
-   - If unsure of topic name, use `decision_list`
+   - Use `decision_get` with topic (e.g., "testing") and `effective=true`
+   - If unsure of the topic, use `decision_search` or browse `decision_list`
 
 2. **For learnings/patterns/gotchas:**
    - Use `memory_search` with query (e.g., "ESM imports")
@@ -71,7 +71,7 @@ When the user asks about previous context:
 ## Examples
 
 **User:** "What testing framework did we decide on?"
-→ Use `decision_get` with topic="testing"
+→ Use `decision_get` with topic="testing" and effective=true
 → Answer with the decision and rationale
 
 **User:** "What was the issue with ESM imports?"
@@ -79,7 +79,7 @@ When the user asks about previous context:
 → Answer with the learning
 
 **User:** "What approach did we take for auth?"
-→ Use both `decision_get` (topic="auth") and `memory_search` (query="auth")
+→ Use both `decision_get` (topic="auth", effective=true) and `memory_search` (query="auth")
 → Combine both sources in answer
 
 ## Failure Handling
@@ -87,7 +87,7 @@ When the user asks about previous context:
 If no results found:
 
 1. **Try alternative terms** - search with synonyms or related keywords
-2. **Broaden the search** - use `memory_list` to browse all memories
+2. **Broaden the search** - browse `decision_list` for rules or `memory_list` for history
 3. **Report clearly**: "No memories or decisions found for '<topic>'. This may not have been recorded previously."
 
 ## Notes

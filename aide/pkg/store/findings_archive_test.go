@@ -12,6 +12,22 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
+func visitArchivedFindings(s *BoltStore, visit func(ArchivedFinding) error) error {
+	return s.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketFindingArchive)
+		if b == nil {
+			return nil
+		}
+		return b.ForEach(func(_, v []byte) error {
+			var row ArchivedFinding
+			if err := json.Unmarshal(v, &row); err != nil {
+				return err
+			}
+			return visit(row)
+		})
+	})
+}
+
 func TestRetireFindings(t *testing.T) {
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "memory.db")
@@ -58,7 +74,7 @@ func TestRetireFindings(t *testing.T) {
 	}
 	defer st.Close()
 	seen := map[string]int{}
-	err = st.VisitArchivedFindings(func(row ArchivedFinding) error {
+	err = visitArchivedFindings(st, func(row ArchivedFinding) error {
 		var f findings.Finding
 		if err := json.Unmarshal(row.Finding, &f); err != nil {
 			return err
@@ -122,7 +138,7 @@ func TestArchiveFailureKeepsCheckout(t *testing.T) {
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.VisitArchivedFindings(func(ArchivedFinding) error { t.Fatal("partial archive"); return nil }); err != nil {
+	if err := visitArchivedFindings(st, func(ArchivedFinding) error { t.Fatal("partial archive"); return nil }); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -1,2 +1,4 @@
 // Compatibility for older Claude manifests that reference the script directly.
-import "./post-tool-tracker.js";
+import { runHook } from "./post-tool-tracker.js";
+
+void runHook();

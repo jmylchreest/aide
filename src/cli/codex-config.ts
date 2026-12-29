@@ -13,11 +13,16 @@ import {
 } from "fs";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
-import { getCodexGlobalConfigDir } from "../lib/codex-home.js";
+import { getCodexGlobalConfigDir, isAideHookCommand } from "../lib/codex-home.js";
+import { getRunningPluginVersion } from "../lib/plugin-version.js";
 import { homedir } from "os";
 import * as TOML from "smol-toml";
 import whichSync from "which";
-import { BACKGROUND_HOOKS, BACKGROUND_HOOK_TIMEOUT_SECONDS } from "../lib/hook-policy.js";
+import { BACKGROUND_HOOKS, BACKGROUND_HOOK_TIMEOUT_SECONDS, CODEX_TOOL_MATCHERS } from "../lib/hook-policy.js";
+import {
+  configuredContextBudget,
+  DEFAULT_CONTEXT_BUDGET,
+} from "../core/context-budget.js";
 import {
   commandIsRunnable,
   isPackageRunnerShim,
@@ -30,10 +35,38 @@ import {
 const MCP_SERVER_NAME = "aide";
 const AIDE_PLUGIN_BIN_NAME = "aide-plugin";
 
-/** Check if a hook command belongs to aide (matches both global install and local dev paths). */
-export function isAideHookCommand(command?: string): boolean {
-  if (!command) return false;
-  return command.includes(AIDE_PLUGIN_BIN_NAME) || /index\.ts["']? hook/.test(command);
+// A bare bunx cache can outlive the installer and lack new hooks or MCP tools.
+// The explicit package-and-binary form identifies pins we own on the next
+// upgrade. Keep users' direct @version commands pinned to their chosen version.
+const MANAGED_HOOK = /^bunx --bun --package @jmylchreest\/aide-plugin@\d+\.\d+\.\d+ aide-plugin hook /;
+const BARE_HOOK = /^bunx (?:-y )?@jmylchreest\/aide-plugin hook /;
+
+function managedPackageLauncher() {
+  const version = getRunningPluginVersion();
+  if (version && /^\d+\.\d+\.\d+$/.test(version)) {
+    const args = ["--bun", "--package", `@jmylchreest/aide-plugin@${version}`, AIDE_PLUGIN_BIN_NAME];
+    return { hookPrefix: `bunx ${args.join(" ")} hook`, mcpArgs: [...args, "mcp"] };
+  }
+}
+
+// Match argv boundaries exactly. Arguments following "mcp" belong to the user.
+function refreshPackageMcp(server: Record<string, unknown>, next: string[]): boolean {
+  const args = server.args;
+  if (server.command !== "bunx" || !Array.isArray(args)) return false;
+  const offset = args[0] === "-y" ? 1 : 0;
+  if (args[offset] === "@jmylchreest/aide-plugin" && args[offset + 1] === "mcp") {
+    server.args = [...next, ...args.slice(offset + 2)];
+    return true;
+  }
+  if (
+    args[0] === "--bun" && args[1] === "--package" &&
+    typeof args[2] === "string" && /^@jmylchreest\/aide-plugin@\d+\.\d+\.\d+$/.test(args[2]) &&
+    args[3] === AIDE_PLUGIN_BIN_NAME && args[4] === "mcp" && args[2] !== next[2]
+  ) {
+    args[2] = next[2];
+    return true;
+  }
+  return false;
 }
 
 /** Runnability check for a hooks.json command string (space-separated). */
@@ -48,19 +81,13 @@ function isHookCommandRunnable(command: string): boolean {
  * Use bunx for package-runner shims and the executable for global installs.
  * Otherwise fall back to `bun <path-to-cli>` for local dev.
  */
-function resolvePluginCommand(): { bin: string; hookPrefix: string; mcpCommand: string; mcpArgs: string[]; wrapperEnv?: Record<string, string> } {
+function resolvePluginCommand(launcher: ReturnType<typeof managedPackageLauncher>): { bin: string; hookPrefix: string; mcpCommand: string; mcpArgs: string[]; wrapperEnv?: Record<string, string> } {
   try {
     const resolved = whichSync.sync(AIDE_PLUGIN_BIN_NAME, { nothrow: true });
-    if (resolved && isPackageRunnerShim(resolved)) {
-      const args = ["-y", "@jmylchreest/aide-plugin"];
-      return {
-        bin: "bunx",
-        hookPrefix: `bunx ${args.join(" ")} hook`,
-        mcpCommand: "bunx",
-        mcpArgs: [...args, "mcp"],
-      };
+    if (resolved && isPackageRunnerShim(resolved) && launcher) {
+      return { bin: "bunx", mcpCommand: "bunx", ...launcher };
     }
-    if (resolved) {
+    if (resolved && !isPackageRunnerShim(resolved)) {
       return {
         bin: AIDE_PLUGIN_BIN_NAME,
         hookPrefix: `${AIDE_PLUGIN_BIN_NAME} hook`,
@@ -89,7 +116,7 @@ function resolvePluginCommand(): { bin: string; hookPrefix: string; mcpCommand: 
 // Config paths
 // =============================================================================
 
-export { getCodexGlobalConfigDir };
+export { getCodexGlobalConfigDir, isAideHookCommand };
 
 export function getCodexProjectConfigDir(cwd?: string): string {
   return join(cwd || process.cwd(), ".codex");
@@ -161,6 +188,7 @@ function writeCodexToml(path: string, config: CodexTomlConfig): void {
 interface CodexHookEntry {
   type: string;
   command: string;
+  additionalContextLimit?: number;
   timeout?: number;
   async?: boolean;
   statusMessage?: string;
@@ -220,7 +248,50 @@ function removeAideHooks(config: CodexHooksJson): boolean {
   return changed;
 }
 
-export function generateHooksJson(hookPrefix: string): CodexHooksJson {
+// Compare installed commands without changing a working launcher or package pin.
+function policyCommand(command: string, prefix: string): string {
+  if (MANAGED_HOOK.test(command)) return command.replace(MANAGED_HOOK, () => prefix + " ");
+  return command?.replace(
+    /^bunx (?:-y )?@jmylchreest\/aide-plugin(?:@\S+)? hook /,
+    () => prefix + " ",
+  );
+}
+
+// Split only AIDE's wildcard registrations. Keep the order of commands in
+// shared groups, as well as any user-assigned matchers or timeout overrides.
+function narrowToolHooks(config: CodexHooksJson, prefix: string): boolean {
+  let changed = false;
+  for (const event of ["PreToolUse", "PostToolUse"]) {
+    const groups = config.hooks[event];
+    if (!groups) continue;
+    config.hooks[event] = groups.flatMap((group) => {
+      if (group.matcher !== "*" || !group.hooks.length) return [group];
+      const split: CodexHookMatcher[] = [];
+      for (const hook of group.hooks) {
+        const command = policyCommand(hook.command, prefix);
+        const name = command?.startsWith(prefix + " ") ? command.slice(prefix.length + 1) : "";
+        // 0.4.3 ran this synchronous no-op on every tool completion.
+        if (event === "PostToolUse" && hook.type === "command" && name === "context-pruning") {
+          changed = true;
+          continue;
+        }
+        const matcher = CODEX_TOOL_MATCHERS.get(name)?.source ?? "*";
+        if (matcher !== "*") changed = true;
+        const last = split.at(-1);
+        if (last?.matcher === matcher) last.hooks.push(hook);
+        else split.push({ ...group, matcher, hooks: [hook] });
+      }
+      return split;
+    });
+  }
+  return changed;
+}
+
+export function generateHooksJson(hookPrefix: string, cwd?: string): CodexHooksJson {
+  // Codex applies this per command. Zero disables its safety limit entirely,
+  // so keep a finite ceiling even when memory selection is unbounded.
+  const additionalContextLimit =
+    configuredContextBudget(cwd) || DEFAULT_CONTEXT_BUDGET;
   const config: CodexHooksJson = {
     hooks: {
       SessionStart: [
@@ -230,6 +301,7 @@ export function generateHooksJson(hookPrefix: string): CodexHooksJson {
             {
               type: "command",
               command: `${hookPrefix} session-start`,
+              additionalContextLimit,
               timeout: 60,
               statusMessage: "Initializing aide session",
             },
@@ -248,6 +320,7 @@ export function generateHooksJson(hookPrefix: string): CodexHooksJson {
             {
               type: "command",
               command: `${hookPrefix} subagent-tracker`,
+              additionalContextLimit,
               timeout: 30,
               statusMessage: "Initializing aide subagent",
             },
@@ -285,6 +358,7 @@ export function generateHooksJson(hookPrefix: string): CodexHooksJson {
             {
               type: "command",
               command: `${hookPrefix} skill-injector`,
+              additionalContextLimit,
               timeout: 5,
               statusMessage: "Matching aide skills",
             },
@@ -308,21 +382,25 @@ export function generateHooksJson(hookPrefix: string): CodexHooksJson {
             {
               type: "command",
               command: `${hookPrefix} write-guard`,
+              additionalContextLimit,
               timeout: 3,
             },
             {
               type: "command",
               command: `${hookPrefix} pre-tool-enforcer`,
+              additionalContextLimit,
               timeout: 3,
             },
             {
               type: "command",
               command: `${hookPrefix} context-guard`,
+              additionalContextLimit,
               timeout: 2,
             },
             {
               type: "command",
               command: `${hookPrefix} search-enrichment`,
+              additionalContextLimit,
               timeout: 3,
             },
           ],
@@ -345,6 +423,7 @@ export function generateHooksJson(hookPrefix: string): CodexHooksJson {
             {
               type: "command",
               command: `${hookPrefix} comment-checker`,
+              additionalContextLimit,
               timeout: 3,
             },
           ],
@@ -404,6 +483,7 @@ export function generateHooksJson(hookPrefix: string): CodexHooksJson {
       }
     }
   }
+  narrowToolHooks(config, hookPrefix);
   return config;
 }
 
@@ -478,7 +558,9 @@ export function installCodex(scope: "user" | "project"): {
   let hooksWritten = false;
 
   const config = readCodexToml(configPath);
-  const resolved = resolvePluginCommand();
+  const launcher = managedPackageLauncher();
+  const packagePrefix = launcher?.hookPrefix;
+  const resolved = resolvePluginCommand(launcher);
   let configChanged = false;
 
   // Enable hooks feature flag (required for Codex to process hooks.json).
@@ -519,6 +601,9 @@ export function installCodex(scope: "user" | "project"): {
       }
       configChanged = true;
     }
+  } else if (existingMcp && launcher && refreshPackageMcp(existingMcp, launcher.mcpArgs)) {
+    mcpRepaired = true;
+    configChanged = true;
   } else {
     const existingMcpRunnable =
       existingMcp &&
@@ -574,27 +659,50 @@ export function installCodex(scope: "user" | "project"): {
     existingHooks.hooks[event]?.some((m) =>
       m.hooks?.some((h) => isAideHookCommand(h.command)),
     ) ?? false;
-  const missingEvents = Object.entries(
-    generateHooksJson(resolved.hookPrefix).hooks,
-  ).filter(([event]) => !hasAideHook(event));
+  const generated = generateHooksJson(
+    resolved.hookPrefix,
+    scope === "project" ? process.cwd() : undefined,
+  ).hooks;
+  let policyChanged = narrowToolHooks(existingHooks, resolved.hookPrefix);
+  const missingEvents = Object.entries(generated).filter(
+    ([event]) => !hasAideHook(event),
+  );
 
-  // Existing installations already have these events, so merely adding missing
-  // groups leaves their observation handlers blocking forever. Upgrade only
-  // aide's observation entries and preserve commands, matchers and user hooks.
-  let backgroundHooksChanged = false;
-  for (const matchers of Object.values(existingHooks.hooks)) {
+  // Refresh policies in place so user commands, matchers and timeouts survive.
+  for (const [event, matchers] of Object.entries(existingHooks.hooks)) {
+    const handlers = generated[event]?.flatMap((group) => group.hooks);
     for (const matcher of matchers) {
       for (const hook of matcher.hooks ?? []) {
-        if (hook.command === `${resolved.hookPrefix} hud-updater`) {
-          hook.command = hook.command.replace(/hud-updater$/, "post-tool-tracker");
-          hooksRepaired = true;
+        const current = policyCommand(hook.command, resolved.hookPrefix);
+        const command = current === `${resolved.hookPrefix} hud-updater`
+          ? `${resolved.hookPrefix} post-tool-tracker`
+          : current;
+        const handler = handlers?.find((entry) => entry.command === command);
+        const limit = handler?.additionalContextLimit;
+        if (
+          hook.type === "command" &&
+          limit !== undefined &&
+          hook.additionalContextLimit !== limit
+        ) {
+          hook.additionalContextLimit = limit;
+          policyChanged = true;
+        }
+        if (hook.type === "command" && handler) {
+          const managed = MANAGED_HOOK.test(hook.command) || BARE_HOOK.test(hook.command);
+          const next = managed && packagePrefix
+            ? packagePrefix + command.slice(resolved.hookPrefix.length)
+            : hook.command === current ? command : hook.command;
+          if (next !== hook.command) {
+            hook.command = next;
+            hooksRepaired = true;
+          }
         }
         const name = hook.command?.trim().split(/\s+/).at(-1) ?? "";
         if (!isAideHookCommand(hook.command) || !BACKGROUND_HOOKS.has(name)) continue;
         if (hook.async !== true || (hook.timeout ?? 0) < BACKGROUND_HOOK_TIMEOUT_SECONDS) {
           hook.async = true;
           hook.timeout = Math.max(hook.timeout ?? 0, BACKGROUND_HOOK_TIMEOUT_SECONDS);
-          backgroundHooksChanged = true;
+          policyChanged = true;
         }
       }
     }
@@ -605,7 +713,7 @@ export function installCodex(scope: "user" | "project"): {
     configWritten = true;
   }
 
-  if (missingEvents.length > 0 || backgroundHooksChanged || hooksRepaired) {
+  if (missingEvents.length > 0 || policyChanged || hooksRepaired) {
     const dir = dirname(hooksPath);
     mkdirSync(dir, { recursive: true });
 

@@ -26,6 +26,8 @@ Remove the retired `pprof.enable`, `pprof.addr`, `AIDE_PPROF_ENABLE`, and `AIDE_
 ```bash
 aide memory add --category=learning --tags=testing "Prefers vitest"
 aide memory search "authentication"
+aide memory search "authentication" --compact
+aide memory get <id>
 aide memory list --category=learning
 aide memory delete <id>
 aide memory reindex                      # Rebuild search index
@@ -37,9 +39,12 @@ aide memory export --format=markdown     # Export to markdown
 | `memory add`     | Store a new memory with category and tags |
 | `memory search`  | Full-text search across memories          |
 | `memory list`    | List memories, optionally by category     |
+| `memory get`     | Read a project memory by exact ID         |
 | `memory delete`  | Delete a memory by ID                     |
 | `memory reindex` | Rebuild the Bleve search index            |
 | `memory export`  | Export memories to markdown               |
+
+Use `--compact` with `memory list` or `memory search` for dated previews and IDs. Add `--format=json` for structured output. Project memories are observations. Consult effective decisions for governing rules.
 
 
 Use `aide memory --layer=personal add CONTENT` to write a user-owned fact or observation. It accepts `--category=TYPE`, `--tags=a,b`, and `--personal-store=ID`. Read it back with `aide memory --layer=personal list --format=json`. See [Loom personal memories](../features/loom.md#write-personal-memories).
@@ -49,6 +54,9 @@ Use `aide memory --layer=personal add CONTENT` to write a user-owned fact or obs
 ```bash
 aide decision set auth-strategy "JWT with refresh tokens" --rationale="Stateless"
 aide decision get auth-strategy
+aide decision search "token expiry" --limit=5
+aide decision list --compact --effective
+aide decision get auth-strategy --effective
 aide decision list
 aide decision list --origin=all
 aide decision history auth-strategy
@@ -59,10 +67,13 @@ aide decision delete auth-strategy
 | ------------------ | -------------------------------------------------- |
 | `decision set`     | Record a decision for a topic (appends to history) |
 | `decision get`     | Get the current (latest) decision                  |
+| `decision search`  | Rank effective topics by keyword or path (default 8, maximum 50). Use `decision list` with `--layer` to restrict discovery to one layer. |
 | `decision list`    | List this store's decision topics (`--origin` to widen) |
 | `decision history` | Show full history for a topic                      |
 | `decision delete`  | Delete a decision topic                            |
 | `decision adopt`   | Promote a subscribed peer's decision into this store (see Sync & Subscriptions) |
+
+Use `decision list --compact --effective` to browse the governing topics or `decision search QUERY` to find likely matches. A preview can omit qualifications. Expand a topic with `decision get TOPIC --effective` to see its rationale, supporting details and any competing sources. These commands support `--format=json`. Discovery uses cached peer snapshots.
 
 Use `aide decision --layer=personal set TOPIC DECISION` to write a standing personal instruction, or `aide decision --layer=personal import FILE` to import an exact decision revision. Pass `--personal-store=ID` to select a named destination. Personal `get` and `list` also accept `--personal-store=ID` and `--project=NAME` for explicit project-tag matches. See [Loom personal stores and decisions](../features/loom.md#personal-stores-and-decisions).
 
@@ -619,6 +630,8 @@ aide dashboard upgrade                 # Update the dashboard
 
 ```bash
 aide session init                        # Initialize session
+aide session context --brief             # Preview a brief without startup maintenance
+aide session context --full              # Request complete context for one read
 aide session end --session=ID            # End session (teardown + metrics)
 aide upgrade                             # Self-upgrade binary
 aide mcp                                 # Start MCP server (and gRPC primary)
@@ -628,8 +641,13 @@ aide version                             # Show version
 | Command        | Description                                                                                                       |
 | -------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `session init` | Initialize a new session                                                                                          |
+| `session context` | Read the current snapshot without startup cleanup or shared import |
 | `session end`  | End a session: broadcast the end message, clear transient state, record metrics (`--session=ID [--duration=MS]`) |
 | `upgrade`      | Self-upgrade the aide binary                                                                                      |
 | `daemon`       | Start the gRPC daemon                                                                                             |
 | `mcp`          | Start the MCP server (stdio)                                                                                      |
 | `version`      | Show the installed version                                                                                        |
+
+`session init` and `session context` accept `--brief` or `--full` to override [context disclosure](../getting-started/configuration.md#project-brief) for one request. Set `context.disclosure_mode` to `progressive` or `complete` for a persistent choice.
+
+Prompt adapters use `session context --decisions-only` to refresh progressive decisions without querying project memories or surveys. When the adapter also refreshes Loom guidance, `--refresh-decisions` requests a decision snapshot even if `--if-loom-unchanged` matches. A matching Loom hash alone cannot establish that project rules are unchanged.

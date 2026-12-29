@@ -7,7 +7,7 @@ import {
   readAntigravityMcpConfig,
   type AntigravityNamedHookBundle,
 } from "./antigravity-config.js";
-import { sameLocalFile, writeSetting } from "./dev-settings.js";
+import { checkDevOwner, sameLocalFile, writeSetting } from "./dev-settings.js";
 
 export interface AntigravityDevPaths {
   repo: string;
@@ -36,6 +36,14 @@ function quoteArg(value: string): string {
 
 function snapshotFile(paths: AntigravityDevPaths): string {
   return join(paths.configDir, STATE_DIR, "antigravity-prod.json");
+}
+
+function readSnapshot(paths: AntigravityDevPaths): Snapshot | undefined {
+  const file = snapshotFile(paths);
+  if (!existsSync(file)) return;
+  const snap = JSON.parse(readFileSync(file, "utf8")) as Snapshot;
+  checkDevOwner("Antigravity", snap.repo, paths.repo);
+  return snap;
 }
 
 function pluginDir(paths: AntigravityDevPaths): string {
@@ -82,7 +90,7 @@ function isLocalHookBundle(
 export function antigravityDevMode(
   paths: AntigravityDevPaths,
 ): "dev" | "prod" | "not-installed" {
-  if (existsSync(snapshotFile(paths))) return "dev";
+  if (readSnapshot(paths)) return "dev";
 
   if (hasPlugin(paths)) {
     const pDir = pluginDir(paths);
@@ -130,7 +138,11 @@ export function switchAntigravityDev(
     const hooks = readAntigravityHooksJson(hooksPath);
     const mcp = paths.isUserScope ? readAntigravityMcpConfig(mcpPath) : {};
 
-    if (!existsSync(snapPath)) {
+    const saved = readSnapshot(paths);
+    if (saved && !existsSync(saved.repo)) {
+      saved.repo = paths.repo;
+      writeSetting(snapPath, JSON.stringify(saved, null, 2) + "\n");
+    } else if (!saved) {
       const snap: Snapshot = {
         version: 1,
         repo: paths.repo,
@@ -194,11 +206,11 @@ export function switchAntigravityDev(
   }
 
   // target === "prod"
-  if (!existsSync(snapPath)) {
+  const snap = readSnapshot(paths);
+  if (!snap) {
     return antigravityDevMode(paths);
   }
 
-  const snap = JSON.parse(readFileSync(snapPath, "utf8")) as Snapshot;
   if (snap.hadPluginDir && pluginPresent) {
     if (snap.pluginMcpRaw !== undefined) {
       writeSetting(join(pDir, "mcp_config.json"), snap.pluginMcpRaw);

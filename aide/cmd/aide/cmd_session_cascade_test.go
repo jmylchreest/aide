@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -123,11 +124,10 @@ func TestSessionCascadeKillSwitch(t *testing.T) {
 	}
 }
 
-// TestFetchAncestorDecisionsMissingStore: a parent without a store yields
-// nothing, never an error surface.
+// A parent without a store is a normal, distinguishable absence.
 func TestFetchAncestorDecisionsMissingStore(t *testing.T) {
 	tmp := t.TempDir()
-	if ds := fetchAncestorDecisions(tmp); len(ds) != 0 {
-		t.Errorf("expected no decisions from storeless root, got %d", len(ds))
+	if ds, err := readStoreDecisions(computeDBPath(tmp)); len(ds) != 0 || !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("expected a missing store, got %d decisions and %v", len(ds), err)
 	}
 }

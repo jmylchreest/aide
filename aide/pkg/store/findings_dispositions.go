@@ -181,21 +181,3 @@ type ArchivedFinding struct {
 	Checkout checkout.Info   `json:"checkout"`
 	Finding  json.RawMessage `json:"finding"`
 }
-
-// VisitArchivedFindings streams historical evidence. The callback must not
-// start a write transaction on this database while the read snapshot is open.
-func (s *BoltStore) VisitArchivedFindings(visit func(ArchivedFinding) error) error {
-	return s.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketFindingArchive)
-		if b == nil {
-			return nil
-		}
-		return b.ForEach(func(_, v []byte) error {
-			var row ArchivedFinding
-			if err := json.Unmarshal(v, &row); err != nil {
-				return err
-			}
-			return visit(row)
-		})
-	})
-}

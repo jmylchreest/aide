@@ -38,11 +38,13 @@ export type HookResult = object;
  * decision) pass it explicitly: the output decision stays with the caller, this
  * helper only guarantees a single, always-valid line.
  */
-export function emitHookResult(result: HookResult = { continue: true }): void {
+export function emitHookResult(result: HookResult = { continue: true }): boolean {
   try {
     console.log(JSON.stringify(result));
+    return true;
   } catch {
     console.log('{"continue":true}');
+    return false;
   }
 }
 

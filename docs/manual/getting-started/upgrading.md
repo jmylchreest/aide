@@ -368,7 +368,14 @@ publishing credentials. Check `~/.codex/hooks.json` for the actual command and
 time limit. Development hooks can point directly at a checkout even when the
 marketplace plugin comes from a different version.
 
-Observation-only handlers (tool tracking, tool recording, HUD updates, usage
+Codex uses [tool name matchers](https://developers.openai.com/codex/hooks/) to
+start the write, read, search and comment checks only for tools they handle.
+For a decision lookup, only `pre-tool-enforcer` runs synchronously. Refresh
+existing wildcard registrations with `aide-plugin install --platform codex`
+or `./aide-dev-toggle.sh dev` for a development checkout, then restart Codex.
+The installer preserves custom matchers and timeout overrides on these checks.
+
+Observation-only handlers (tool tracking, tool recording, usage
 catch-up, session summaries, and reflection) run in the background. Both
 [Codex](https://learn.chatgpt.com/docs/hooks) and
 [Claude Code](https://code.claude.com/docs/en/hooks) support `async: true` command

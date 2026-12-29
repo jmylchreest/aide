@@ -21,10 +21,16 @@ import {
 } from "fs";
 import { delimiter, join } from "path";
 import { tmpdir } from "os";
+import * as TOML from "smol-toml";
 
 vi.mock("fs", () => isolatedTmpFs());
 
 let tempHome = "";
+let installerVersion = "0.4.4";
+
+vi.mock("../lib/plugin-version.js", () => ({
+  getRunningPluginVersion: () => installerVersion,
+}));
 
 vi.mock("os", () => ({
   ...actualOs(),
@@ -285,6 +291,7 @@ describe("Codex config generator", () => {
 
   beforeEach(() => {
     vi.stubEnv("CODEX_HOME", undefined);
+    installerVersion = "0.4.4";
     projectDir = mkdtempSync(join(tmpdir(), "aide-codex-gen-"));
     tempHome = mkdtempSync(join(tmpdir(), "aide-codex-gen-home-"));
     resetModules();
@@ -310,6 +317,71 @@ describe("Codex config generator", () => {
       ]),
     );
     expect(listHooks()).toEqual(expect.arrayContaining(generated));
+  });
+
+  it("sets the default limit only on handlers that emit additional context", async () => {
+    vi.stubEnv("AIDE_CONTEXT_INJECTION_TOKEN_BUDGET", undefined);
+    vi.stubEnv("AIDE_MEMORY_INJECTION_TOKEN_BUDGET", undefined);
+    const { generateHooksJson } = await import("../cli/codex-config.js");
+    const { hooks } = generateHooksJson("aide-plugin hook");
+    const emitters = new Set([
+      "session-start",
+      "subagent-tracker",
+      "skill-injector",
+      "write-guard",
+      "pre-tool-enforcer",
+      "context-guard",
+      "search-enrichment",
+      "comment-checker",
+    ]);
+    for (const group of Object.values(hooks).flat()) {
+      for (const hook of group.hooks) {
+        const name = hook.command.split(" ").at(-1)!;
+        if (emitters.delete(name)) {
+          expect(hook.additionalContextLimit).toBe(8000);
+        } else {
+          expect(hook).not.toHaveProperty("additionalContextLimit");
+        }
+      }
+    }
+    expect(emitters.size).toBe(0);
+    vi.stubEnv("AIDE_MEMORY_INJECTION_TOKEN_BUDGET", "0");
+    const unbounded = generateHooksJson("aide-plugin hook");
+    expect(unbounded.hooks.SessionStart[0].hooks[0].additionalContextLimit).toBe(8000);
+    vi.stubEnv("AIDE_CONTEXT_INJECTION_TOKEN_BUDGET", "3600");
+    const canonical = generateHooksJson("aide-plugin hook");
+    expect(canonical.hooks.SessionStart[0].hooks[0].additionalContextLimit).toBe(3600);
+  });
+
+  it("updates installed context limits in place and preserves other handlers", async () => {
+    vi.stubEnv("AIDE_CONTEXT_INJECTION_TOKEN_BUDGET", undefined);
+    const { installCodex, getCodexHooksJsonPath } =
+      await import("../cli/codex-config.js");
+    installCodex("user");
+    const path = getCodexHooksJsonPath("user");
+    const initial = readJson(path);
+    const handlers = initial.hooks.SessionStart[0].hooks;
+    delete handlers[0].additionalContextLimit;
+    handlers[0].command =
+      "bunx -y @jmylchreest/aide-plugin@0.4.3 hook session-start";
+    handlers[0].timeout = 75;
+    const other = {
+      type: "command",
+      command: "echo aide-plugin hook session-start",
+    };
+    handlers.push(other);
+    writeFileSync(path, JSON.stringify(initial));
+
+    vi.stubEnv("AIDE_MEMORY_INJECTION_TOKEN_BUDGET", "4290");
+    expect(installCodex("user").hooksWritten).toBe(true);
+    const { hooks } = readJson(path);
+    expect(hooks.SessionStart[0].hooks).toEqual([
+      { ...handlers[0], additionalContextLimit: 4290 },
+      handlers[1],
+      other,
+    ]);
+    expect(hooks.UserPromptSubmit[0].hooks[0].additionalContextLimit).toBe(4290);
+    expect(installCodex("user").hooksWritten).toBe(false);
   });
 
   it("installs MCP config and hooks for Codex", async () => {
@@ -377,9 +449,15 @@ describe("Codex config generator", () => {
       const configPath = getCodexConfigTomlPath("user");
       const hooks = readJson(hooksPath);
       const hook = hooks.hooks.PreCompact[0].hooks[0];
-      const expected = "bunx -y @jmylchreest/aide-plugin hook pre-compact";
+      const prefix = "bunx --bun --package @jmylchreest/aide-plugin@0.4.4 aide-plugin hook ";
+      const expected = prefix + "pre-compact";
       expect(hook.command).toBe(expected);
-      expect(readFileSync(configPath, "utf8")).toContain('command = "bunx"');
+      expect(TOML.parse(readFileSync(configPath, "utf8"))).toMatchObject({
+        mcp_servers: { aide: {
+          command: "bunx",
+          args: ["--bun", "--package", "@jmylchreest/aide-plugin@0.4.4", "aide-plugin", "mcp"],
+        } },
+      });
 
       hook.command = "aide-plugin hook pre-compact";
       hook.timeout = 77;
@@ -391,13 +469,86 @@ describe("Codex config generator", () => {
       const repaired = readJson(hooksPath);
       expect(repaired.hooks.PreCompact[0].hooks[0]).toEqual({ ...hook, command: expected });
       expect(repaired.hooks.PostCompact[0].hooks[0].command).toBe(
-        "bunx -y @jmylchreest/aide-plugin hook post-compact",
+        prefix + "post-compact",
       );
       process.env.PATH = path;
       expect(installCodex("user")).toMatchObject({ hooksWritten: false, configWritten: false });
     } finally {
       process.env.PATH = path;
     }
+  });
+
+  it.each([{ flags: ["-y"] }, { flags: [] }])("updates bare MCP launcher flags $flags and later managed pins without losing server settings", async ({ flags }) => {
+    const { installCodex, getCodexConfigTomlPath } = await import("../cli/codex-config.js");
+    const path = getCodexConfigTomlPath("user");
+    mkdirSync(join(tempHome, ".codex"));
+    const extra = ["--project-root", "my project"];
+    const server = {
+      command: "bunx",
+      args: [...flags, "@jmylchreest/aide-plugin", "mcp", ...extra],
+      env: { AIDE_CODE_WATCH: "0" },
+      startup_timeout_sec: 45,
+      enabled: false,
+    };
+    writeFileSync(path, TOML.stringify({ mcp_servers: { aide: server } }));
+    for (const version of ["0.4.4", "0.4.5"]) {
+      installerVersion = version;
+      expect(installCodex("user")).toMatchObject({ configWritten: true, mcpRepaired: true });
+      expect(TOML.parse(readFileSync(path, "utf8"))).toMatchObject({
+        mcp_servers: { aide: {
+          ...server,
+          args: ["--bun", "--package", `@jmylchreest/aide-plugin@${version}`, "aide-plugin", "mcp", ...extra],
+        } },
+      });
+      expect(installCodex("user")).toMatchObject({ configWritten: false, mcpRepaired: false });
+    }
+  });
+
+  it("leaves custom MCP launchers and direct package pins alone", async () => {
+    const { installCodex, getCodexConfigTomlPath } = await import("../cli/codex-config.js");
+    const path = getCodexConfigTomlPath("user");
+    mkdirSync(join(tempHome, ".codex"));
+    for (const args of [
+      ["-y", "@jmylchreest/aide-plugin@0.4.3", "mcp"],
+      ["-y", "@jmylchreest/aide-plugin@latest", "mcp"],
+      ["--bun", "--package", "@jmylchreest/aide-plugin@0.4.3", "my-wrapper", "mcp"],
+      ["--bun", "--package", "@other/aide-plugin@0.4.3", "aide-plugin", "mcp"],
+      ["@jmylchreest/aide-plugin", "other", "mcp"],
+    ]) {
+      const config = TOML.stringify({
+        features: { hooks: true },
+        mcp_servers: { aide: { command: "bunx", args } },
+      });
+      writeFileSync(path, config);
+      expect(installCodex("user")).toMatchObject({ configWritten: false, mcpRepaired: false });
+      expect(readFileSync(path, "utf8")).toBe(config);
+    }
+  });
+
+  it("refreshes managed hook versions across upgrades without moving an explicit pin", async () => {
+    const { installCodex, getCodexHooksJsonPath } = await import("../cli/codex-config.js");
+    const bin = join(projectDir, "node_modules", ".bin");
+    mkdirSync(bin, { recursive: true });
+    const exe = process.platform === "win32" ? "aide-plugin.cmd" : "aide-plugin";
+    writeFileSync(join(bin, exe), "", { mode: 0o755 });
+    vi.stubEnv("PATH", bin + delimiter + process.env.PATH);
+    installCodex("user");
+    const path = getCodexHooksJsonPath("user");
+    const initial = readJson(path);
+    const pinned = "bunx -y @jmylchreest/aide-plugin@0.4.3 hook session-start";
+    initial.hooks.SessionStart[0].hooks[0].command = pinned;
+    initial.hooks.UserPromptSubmit[0].hooks[0].command =
+      "bunx @jmylchreest/aide-plugin hook skill-injector";
+    writeFileSync(path, JSON.stringify(initial));
+
+    installerVersion = "0.4.5";
+    expect(installCodex("user").hooksWritten).toBe(true);
+    const { hooks } = readJson(path);
+    const prefix = "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook ";
+    expect(hooks.SessionStart[0].hooks[0].command).toBe(pinned);
+    expect(hooks.UserPromptSubmit[0].hooks[0].command).toBe(prefix + "skill-injector");
+    expect(hooks.PostToolUse[0].hooks[1].command).toBe(prefix + "post-tool-tracker");
+    expect(installCodex("user").hooksWritten).toBe(false);
   });
 
   it("does not overwrite existing config on reinstall", async () => {
@@ -431,6 +582,59 @@ describe("Codex config generator", () => {
     writeFileSync(path, JSON.stringify(before));
     expect(installCodex("user").hooksWritten).toBe(true);
     expect(readJson(path)).toEqual(JSON.parse(expected));
+    expect(installCodex("user").hooksWritten).toBe(false);
+  });
+
+  it("drops the 0.4.3 wildcard pruning command without touching custom hooks", async () => {
+    const { installCodex, getCodexHooksJsonPath } = await import("../cli/codex-config.js");
+    installCodex("user");
+    const path = getCodexHooksJsonPath("user");
+    const config = readJson(path);
+    const legacy = "bunx -y @jmylchreest/aide-plugin hook ";
+    const obsolete = { type: "command", command: legacy + "context-pruning", timeout: 3 };
+    const other = { ...obsolete, command: "echo aide-plugin hook context-pruning" };
+    const custom = { matcher: "CustomTool", hooks: [obsolete] };
+    config.hooks.PostToolUse = [{
+      matcher: "*",
+      hooks: [
+        { type: "command", command: legacy + "tool-observe", timeout: 15, async: true },
+        { type: "command", command: legacy + "hud-updater", timeout: 15, async: true },
+        { type: "command", command: legacy + "comment-checker", timeout: 3 },
+        obsolete,
+        other,
+      ],
+    }, custom];
+    writeFileSync(path, JSON.stringify(config));
+    expect(installCodex("user").hooksWritten).toBe(true);
+    const groups = readJson(path).hooks.PostToolUse;
+    expect(groups.at(-1)).toEqual(custom);
+    const wildcard = groups.filter((g: { matcher: string }) => g.matcher === "*")
+      .flatMap((g: { hooks: { command: string }[] }) => g.hooks.map((h) => h.command));
+    const prefix = "bunx --bun --package @jmylchreest/aide-plugin@0.4.4 aide-plugin hook ";
+    expect(wildcard).toEqual([prefix + "tool-observe", prefix + "post-tool-tracker", other.command]);
+    expect(installCodex("user").hooksWritten).toBe(false);
+  });
+
+  it("narrows old wildcard handlers without changing custom matchers or unrelated commands", async () => {
+    const { installCodex, getCodexHooksJsonPath } = await import("../cli/codex-config.js");
+    installCodex("user");
+    const path = getCodexHooksJsonPath("user");
+    const before = readJson(path);
+    const all = before.hooks.PreToolUse.flatMap((group: { hooks: {command: string}[] }) => group.hooks);
+    const guard = all.find((hook: {command: string}) => hook.command.endsWith(" write-guard"));
+    guard.timeout = 6;
+    const user = { type: "command", command: "echo aide-plugin hook write-guard" };
+    const custom = { matcher: "CustomTool", hooks: [guard] };
+    before.hooks.PreToolUse = [{ matcher: "*", hooks: [...all, user] }, custom];
+    writeFileSync(path, JSON.stringify(before));
+    expect(installCodex("user").hooksWritten).toBe(true);
+    const after = readJson(path).hooks.PreToolUse;
+    expect(after.at(-1)).toEqual(custom);
+    const wildcard = after.filter((group: {matcher: string}) => group.matcher === "*").flatMap((group: {hooks: object[]}) => group.hooks);
+    expect(wildcard).toContainEqual(user);
+    expect(wildcard).not.toContainEqual(guard);
+    expect(after.filter((group: {matcher: string}) => group.matcher !== "*" && new RegExp(group.matcher).test("Write")))
+      .toEqual([{ matcher: expect.any(String), hooks: [guard] }]);
     expect(installCodex("user").hooksWritten).toBe(false);
   });
 
