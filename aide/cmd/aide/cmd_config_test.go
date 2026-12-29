@@ -464,6 +464,55 @@ func TestConfigPathGlobalPrintsGlobal(t *testing.T) {
 	}
 }
 
+func TestConfigInjectionTokenBudget(t *testing.T) {
+	db, root := newConfigProject(t)
+	prior := config.Get()
+	t.Cleanup(func() { config.Set(prior) })
+	const key = "memory.injection_token_budget"
+	const env = "AIDE_MEMORY_INJECTION_TOKEN_BUDGET"
+	t.Setenv(env, "")
+	check := func(want, source string) {
+		t.Helper()
+		out := captureStdout(t, func() {
+			if err := cmdConfigGet(db, []string{key}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if strings.TrimSpace(out) != want {
+			t.Fatalf("get under %s = %q, want %s", source, out, want)
+		}
+		views, err := buildConfigKeyViews(root, mustLoad(t, root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, view := range views {
+			if view.Key == key {
+				if view.Source != source || view.Default != 8000 || formatValue(view.Value) != want {
+					t.Fatalf("budget under %s: %+v", source, view)
+				}
+				return
+			}
+		}
+		t.Fatal("missing memory budget key")
+	}
+	check("8000", "default")
+	if err := cmdConfigSet(db, []string{"--global", key, "3200"}); err != nil {
+		t.Fatal(err)
+	}
+	check("3200", "global")
+	if err := cmdConfigSet(db, []string{key, "0"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"-1", "0.5", "none", "9007199254740992"} {
+		if err := cmdConfigSet(db, []string{key, bad}); err == nil {
+			t.Fatalf("accepted budget %q", bad)
+		}
+	}
+	check("0", "file")
+	t.Setenv(env, "6000")
+	check("6000", "env ("+env+")")
+}
+
 func TestConfigDisclosure(t *testing.T) {
 	db, root := newConfigProject(t)
 	t.Setenv("AIDE_DISCLOSURE_MODE", "")

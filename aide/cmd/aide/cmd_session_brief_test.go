@@ -61,6 +61,7 @@ func TestBriefSessionCLI(t *testing.T) {
 	isolateHome(t)
 	t.Setenv("AIDE_DISCLOSURE_MODE", "")
 	t.Setenv("AIDE_CONTEXT_MODE", "")
+	t.Setenv("AIDE_MEMORY_INJECTION_TOKEN_BUDGET", "0")
 	prior := config.Get()
 	t.Cleanup(func() { config.Set(prior) })
 	db := computeDBPath(root)
@@ -84,12 +85,15 @@ func TestBriefSessionCLI(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
-		var result SessionInitResult
+		result := SessionInitResult{InjectionTokenBudget: -1}
 		if err := json.Unmarshal([]byte(text), &result); err != nil {
 			t.Fatal(err)
 		}
 		if result.Brief != brief || !strings.Contains(text, "Portable paths") || strings.Contains(text, "Past failures") == brief {
 			t.Fatalf("%v unexpected %s", args, text)
+		}
+		if result.InjectionTokenBudget != 0 {
+			t.Fatalf("%v must send an explicit disabled budget: %s", args, text)
 		}
 	}
 	check(false, "context")
@@ -168,6 +172,7 @@ func TestSessionDecisionsOnly(t *testing.T) {
 	isolateHome(t)
 	t.Setenv("AIDE_MEMORY_INJECT", "1")
 	t.Setenv("AIDE_DISCLOSURE_MODE", "progressive")
+	t.Setenv("AIDE_MEMORY_INJECTION_TOKEN_BUDGET", "4200")
 	prior := config.Get()
 	t.Cleanup(func() { config.Set(prior) })
 	write := func(path, content string) {
@@ -216,6 +221,9 @@ func TestSessionDecisionsOnly(t *testing.T) {
 	}
 	matched := "--if-loom-unchanged=" + hash
 	narrow := read("--decisions-only", matched)
+	if narrow.InjectionTokenBudget != 4200 {
+		t.Fatalf("decision refresh has budget %d, want 4200", narrow.InjectionTokenBudget)
+	}
 	if !narrow.Brief || !narrow.DecisionsOnly || narrow.DecisionsUnavailable ||
 		len(narrow.Decisions) != 4 || decisionByTopic(narrow.Decisions, "style") == nil ||
 		decisionByTopic(narrow.Decisions, "parent-only") == nil {

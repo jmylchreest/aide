@@ -258,6 +258,7 @@ func printResolvedConfig(cfg *config.Config) {
 	fmt.Println("\nmemory")
 	fmt.Printf("  scoring_enabled %v\n", cfg.Memory.ScoringEnabled)
 	fmt.Printf("  decay_enabled   %v\n", cfg.Memory.DecayEnabled)
+	fmt.Printf("  injection_token_budget %d\n", cfg.Memory.InjectionTokenBudget)
 
 	fmt.Println("\nreflect")
 	fmt.Printf("  enabled         %v\n", cfg.Reflect.Enabled)
@@ -381,6 +382,9 @@ func coerce(fi config.FieldInfo, values []string) (any, error) {
 		v, err := singleValue(fi.Key, values)
 		if err != nil {
 			return nil, err
+		}
+		if fi.Key == config.InjectionTokenBudgetKey {
+			return config.ParseInjectionTokenBudget(v)
 		}
 		n, err := strconv.Atoi(v)
 		if err != nil {
@@ -675,6 +679,9 @@ func envOverride(key string) (string, bool) {
 		return name, name != ""
 	}
 	name := config.EnvPrefix + strings.ToUpper(strings.ReplaceAll(key, ".", "_"))
+	if key == config.InjectionTokenBudgetKey && strings.TrimSpace(os.Getenv(name)) == "" {
+		return "", false
+	}
 	if _, ok := os.LookupEnv(name); ok {
 		return name, true
 	}

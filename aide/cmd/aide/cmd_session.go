@@ -32,6 +32,7 @@ import (
 
 // SessionInitResult is the JSON output of `aide session init`.
 type SessionInitResult struct {
+	InjectionTokenBudget     int      `json:"injection_token_budget"`
 	Brief                    bool     `json:"brief,omitempty"`
 	DecisionsOnly            bool     `json:"decisions_only,omitempty"`
 	DecisionsUnavailable     bool     `json:"decisions_unavailable,omitempty"`
@@ -1272,8 +1273,10 @@ func (c recentSessionCollector) latest(limit int) []*SessionGroup {
 	return groups
 }
 
-// sessionInitDefaults ensures nil slices become empty arrays in JSON output.
+// All snapshot paths, including narrow prompt refreshes, need the resolved
+// budget. A zero value explicitly disables AIDE's cap and must survive JSON.
 func sessionInitDefaults(result *SessionInitResult) {
+	result.InjectionTokenBudget = config.Get().Memory.InjectionTokenBudget
 	if result.GlobalMemories == nil {
 		result.GlobalMemories = []SessionMemory{}
 	}

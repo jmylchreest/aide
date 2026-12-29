@@ -453,6 +453,32 @@ func TestDisclosurePrecedence(t *testing.T) {
 	check("complete")
 }
 
+func TestInvalidInjectionTokenBudget(t *testing.T) {
+	isolateHome(t)
+	root := t.TempDir()
+	const env = "AIDE_MEMORY_INJECTION_TOKEN_BUDGET"
+	t.Setenv(env, "")
+	check := func() {
+		t.Helper()
+		cfg, err := Load(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Memory.InjectionTokenBudget != 8000 || cfg.Mode != "plan" {
+			t.Fatalf("budget = %d, mode = %q", cfg.Memory.InjectionTokenBudget, cfg.Mode)
+		}
+	}
+	for _, bad := range []string{"-1", "0.5", "false", `"250"`, "9007199254740992"} {
+		writeProjectConfig(t, root, `{"memory":{"injection_token_budget":`+bad+`},"mode":"plan"}`)
+		check()
+	}
+	writeProjectConfig(t, root, `{"memory":{"injection_token_budget":1500},"mode":"plan"}`)
+	for _, bad := range []string{"-1", "invalid"} {
+		t.Setenv(env, bad)
+		check()
+	}
+}
+
 func TestDisclosureInvalidKeepsOtherSettings(t *testing.T) {
 	isolateHome(t)
 	root := t.TempDir()

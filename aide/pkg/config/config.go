@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -380,6 +381,32 @@ func DisclosureModeEnv() (name, mode string) {
 	return "", ""
 }
 
+const (
+	InjectionTokenBudgetKey     = "memory.injection_token_budget"
+	DefaultInjectionTokenBudget = 8000
+	// The hook receives this count as a JavaScript number.
+	budgetBits = min(53, strconv.IntSize-1)
+)
+
+// ParseInjectionTokenBudget accepts decimal CLI and environment values.
+func ParseInjectionTokenBudget(value string) (int, error) {
+	n, err := strconv.ParseUint(strings.TrimSpace(value), 10, budgetBits)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be a nonnegative integer up to %d", InjectionTokenBudgetKey, (1<<budgetBits)-1)
+	}
+	return int(n), nil
+}
+
+func validInjectionTokenBudget(raw any) bool {
+	switch value := raw.(type) {
+	case int: // default or parsed environment override
+		return value >= 0 && value <= (1<<budgetBits)-1
+	case float64: // JSON number
+		return value >= 0 && value <= (1<<budgetBits)-1 && float64(int(value)) == value
+	}
+	return false
+}
+
 // MemoryConfig groups memory-scoring tunables (AIDE_MEMORY_*).
 type MemoryConfig struct {
 	// ScoringEnabled defaults to true. AIDE_MEMORY_SCORING_ENABLED=0 (or
@@ -390,11 +417,8 @@ type MemoryConfig struct {
 	// the legacy AIDE_MEMORY_DECAY_DISABLED=1, inverted) leaves scoring
 	// running but pins the recency factor at 1.0 regardless of age.
 	DecayEnabled bool `koanf:"decay_enabled"`
-	// InjectionTokenBudget caps the estimated tokens of memory content
-	// injected at session start. Memories are taken in score order (highest
-	// first) until the budget is reached; lower-ranked memories beyond it are
-	// dropped whole — never truncated mid-memory. 0 disables the budget (inject
-	// all, prior behaviour). Set via AIDE_MEMORY_INJECTION_TOKEN_BUDGET.
+	// InjectionTokenBudget guides memory selection and the harness's final
+	// context rendering. Zero disables AIDE's budget. Host limits still apply.
 	InjectionTokenBudget int `koanf:"injection_token_budget"`
 }
 
@@ -472,14 +496,14 @@ var envBareKey = map[string]string{
 // them. Without this, Go's zero-value bool (false) would silently
 // disable features users expect on by default.
 var defaults = map[string]any{
-	DisclosureModeKey:               DisclosureComplete,
-	"code.store_enabled":            true,
-	"code.watch":                    true,
-	"memory.scoring_enabled":        true,
-	"memory.decay_enabled":          true,
-	"memory.injection_token_budget": 8000,
-	"cleanup.enabled":               true,
-	"maintenance.compact_on_exit":   true,
+	DisclosureModeKey:             DisclosureComplete,
+	"code.store_enabled":          true,
+	"code.watch":                  true,
+	"memory.scoring_enabled":      true,
+	"memory.decay_enabled":        true,
+	InjectionTokenBudgetKey:       DefaultInjectionTokenBudget,
+	"cleanup.enabled":             true,
+	"maintenance.compact_on_exit": true,
 }
 
 // legacyDisabledVars maps each AIDE_*_DISABLED / AIDE_CODE_STORE_DISABLE
@@ -623,6 +647,16 @@ func buildKoanf(projectRoot string) (*koanf.Koanf, error) {
 				return key, !truthy(value)
 			}
 			key := envToKey(name)
+			if key == InjectionTokenBudgetKey {
+				if strings.TrimSpace(value) == "" {
+					return "", nil
+				}
+				if budget, err := ParseInjectionTokenBudget(value); err == nil {
+					return key, budget
+				}
+				// Leave malformed values as strings for validation below.
+				return key, value
+			}
 			if key == DisclosureModeKey {
 				if selected, mode := DisclosureModeEnv(); selected == name {
 					return key, mode
@@ -645,6 +679,13 @@ func buildKoanf(projectRoot string) (*koanf.Koanf, error) {
 	default:
 		fmt.Fprintln(os.Stderr, "AIDE: context.disclosure_mode must be complete or progressive. Using complete.")
 		if err := k.Set(DisclosureModeKey, DisclosureComplete); err != nil {
+			return nil, err
+		}
+	}
+	// Weak number coercion can turn invalid input into zero, disabling the cap.
+	if !validInjectionTokenBudget(k.Get(InjectionTokenBudgetKey)) {
+		fmt.Fprintf(os.Stderr, "AIDE: %s must be a nonnegative integer. Using %d.\n", InjectionTokenBudgetKey, DefaultInjectionTokenBudget)
+		if err := k.Set(InjectionTokenBudgetKey, DefaultInjectionTokenBudget); err != nil {
 			return nil, err
 		}
 	}
