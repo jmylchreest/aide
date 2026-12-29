@@ -298,8 +298,7 @@ export function SurveyGraphView({ project, modules }: Props) {
       .catch(() => setTopSymbols([]));
   }, [project]);
 
-  // Fuzzy autocomplete against the symbol index, debounced. Bleve handles
-  // the fuzziness server-side; we just rank exact-prefix hits first.
+  // Prefer exact prefixes within the daemon’s ranked suggestions.
   useEffect(() => {
     const q = symbolInput.trim();
     if (q.length < 2 || q === rootName) {

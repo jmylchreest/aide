@@ -4,21 +4,12 @@ import { RefreshCw } from "lucide-react";
 import { FilterBar } from "../shared/FilterBar";
 import { Inspector } from "../shared/Inspector";
 import { SymbolFlow } from "./SymbolFlow";
-import { matchFields } from "@/lib/review";
-import type { SurveyCallGraph } from "@/lib/types";
+import { matchFields, mergeSymbolHits, symbolKey } from "@/lib/review";
+import type { CodeSymbolHit as CodeSymbol, SurveyCallGraph } from "@/lib/types";
 import { Badge } from "../shared/ExpandableCard";
 import { CodeViewer } from "../shared/CodeViewer";
 
 import { api } from "../../lib/api";
-
-interface CodeSymbol {
-  name: string;
-  kind: string;
-  language: string;
-  file: string;
-  line: number;
-  signature: string;
-}
 
 export function CodePage() {
   const { project } = useParams<{ project: string }>();
@@ -107,42 +98,34 @@ export function CodePage() {
   );
   const [matches, setMatches] = useState<CodeSymbol[]>([]);
   const term = filter.trim();
+  const [searchError, setSearchError] = useState(false);
   useEffect(() => {
     setMatches([]);
-    if (file || !term || filtered.length || !project) return;
+    setSearchError(false);
+    if (file || !term || !project) return;
+    // The browse preview may contain a partial match while the exact definition
+    // is elsewhere in the index. Always ask the project owner for ranked hits.
     let active = true;
-    const timer = setTimeout(
-      () =>
-        api
-          .codeSearchSymbols(project, term.split(/\s+/)[0])
-          .then((rows) => {
-            if (active)
-              setMatches(
-                rows.filter(
-                  (s) =>
-                    (!kind || kind === s.kind) &&
-                    (!lang || s.language === lang) &&
-                    matchFields(term, [
-                      s.name,
-                      s.file,
-                      s.kind,
-                      s.language,
-                      s.signature,
-                    ]),
-                ),
-              );
-          })
-          .catch(() => {
-            if (active) setIndexError("Symbol search failed.");
-          }),
-      180,
-    );
+    const [word, ...extra] = term.split(/\s+/);
+    const timer = setTimeout(() => {
+      api.codeSearchSymbols(project, word, kind, lang)
+        .then((rows) => {
+          if (!active) return;
+          const rest = extra.join(" ");
+          setMatches(rest ? rows.filter((row) => matchFields(rest, [
+            row.name, row.file, row.kind, row.language, row.signature,
+          ])) : rows);
+        })
+        .catch(() => {
+          if (active) setSearchError(true);
+        });
+    }, 180);
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [term, filtered, file, project, kind, lang]);
-  const shown = filtered.length ? filtered : matches;
+  }, [term, file, project, kind, lang, allSymbols]);
+  const shown = useMemo(() => mergeSymbolHits(matches, filtered), [matches, filtered]);
   const [limit, more] = useState(120);
   return (
     <div>
@@ -150,7 +133,7 @@ export function CodePage() {
         Symbols
         {!loading && (
           <span className="text-xs font-normal text-aide-text-dim ml-2">
-            {allSymbols.length} symbols
+            {allSymbols.length} symbols loaded
           </span>
         )}
       </h2>
@@ -210,6 +193,9 @@ export function CodePage() {
         </div>
       )}
 
+      {searchError && (
+        <p role="alert">Index search failed. Only loaded symbols are available.</p>
+      )}
       {indexError && (
         <div className="mb-3 px-3 py-2 rounded border border-red-500/30 bg-red-500/5 text-xs text-red-400">
           {indexError}
@@ -225,7 +211,7 @@ export function CodePage() {
           <Inspector
             name="Symbols"
             items={shown.slice(0, limit)}
-            id={(r) => JSON.stringify([r.name, r.kind, r.file, r.line])}
+            id={symbolKey}
             label={(r) => (
               <>
                 <b>{r.name}</b>
@@ -243,7 +229,7 @@ export function CodePage() {
               />
             )}
           />
-          {!shown.length && (
+          {!shown.length && !indexError && !searchError && (
             <p>
               {allSymbols.length
                 ? "No matching symbols."

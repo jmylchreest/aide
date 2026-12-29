@@ -4,6 +4,7 @@ import {
   readBundle,
   activityFor,
   matchFields,
+  mergeSymbolHits,
   neighbors,
 } from "./review";
 const rule = {
@@ -73,4 +74,15 @@ it("separates incoming and outgoing edges", () => {
     { from: "a", to: "c" },
   ];
   expect(neighbors("b", edges)).toEqual({ incoming: ["a"], outgoing: ["c"] });
+});
+
+it("keeps the exact indexed symbol ahead of partial matches in the preview", () => {
+  const exact = {
+    name: "Orchard", file: "late.go", line: 5, kind: "function", language: "go", signature: "",
+  };
+  const partial = { ...exact, name: "OtherOrchard" };
+  const other = { ...exact, file: "early.go" };
+  expect(mergeSymbolHits([exact, other], [partial, { ...other }])).toEqual([
+    exact, other, partial,
+  ]);
 });

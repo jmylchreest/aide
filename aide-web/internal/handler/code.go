@@ -41,13 +41,12 @@ func (h *Handler) CodeSearchJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	client := inst.Client()
 	if client == nil {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"symbols":[]}`)
+		http.Error(w, "Instance not connected", http.StatusServiceUnavailable)
 		return
 	}
 	limit := int32(100)
 	if query == "*" {
-		limit = 10000 // return all symbols for browsing
+		limit = 10000 // Browsing is a preview. Text queries search the full index.
 	}
 	var symbols []*grpcapi.Symbol
 	if file := r.URL.Query().Get("file"); file != "" {
@@ -63,10 +62,12 @@ func (h *Handler) CodeSearchJSON(w http.ResponseWriter, r *http.Request) {
 		}
 		symbols = resp.Symbols
 	} else {
-		resp, err := client.Code.Search(r.Context(), &grpcapi.CodeSearchRequest{Query: query, Limit: limit})
+		resp, err := client.Code.Search(r.Context(), &grpcapi.CodeSearchRequest{
+			Query: query, Limit: limit,
+			Kind: r.URL.Query().Get("kind"), Language: r.URL.Query().Get("language"),
+		})
 		if err != nil {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"symbols":[]}`)
+			http.Error(w, "Symbol search unavailable", http.StatusBadGateway)
 			return
 		}
 		symbols = resp.Symbols

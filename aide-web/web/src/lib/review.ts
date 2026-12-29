@@ -1,4 +1,4 @@
-import type { DecisionItem, ObserveEventItem, SurveyGraphEdge } from "./types";
+import type { CodeSymbolHit, DecisionItem, ObserveEventItem, SurveyGraphEdge } from "./types";
 
 type Rule = Omit<DecisionItem, "created_at">;
 function portable({
@@ -85,6 +85,17 @@ export function matchFields(q: string, fields: unknown[]) {
     .split(/\s+/)
     .every((word) => values.includes(word));
 }
+export function symbolKey(row: CodeSymbolHit) {
+  return JSON.stringify([row.name, row.kind, row.file, row.line]);
+}
+
+// Keep backend relevance order and append extra matches from the browse preview.
+export function mergeSymbolHits(ranked: CodeSymbolHit[], preview: CodeSymbolHit[]) {
+  if (!ranked.length) return preview;
+  const seen = new Set(ranked.map(symbolKey));
+  return [...ranked, ...preview.filter((row) => !seen.has(symbolKey(row)))];
+}
+
 export function neighbors(
   root: string,
   edges: Pick<SurveyGraphEdge, "from" | "to">[],

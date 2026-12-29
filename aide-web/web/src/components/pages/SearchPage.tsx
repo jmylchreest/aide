@@ -11,17 +11,23 @@ export function SearchPage() {
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
 
+  const [notice, setNotice] = useState("");
   const handleSearch = async () => {
-    if (!query.trim()) return;
+    if (loading || !query.trim()) return;
     setLoading(true);
     setSearched(true);
     try {
       const r = await api.search(query);
-      setResults(r);
+      setResults(r.results ?? []);
+      setNotice(
+        !r.connected ? "No projects are connected. Start an AIDE daemon to search." :
+        r.unavailable?.length ? "Incomplete results. Could not search " + r.unavailable.join(", ") + "." : ""
+      );
       choose("");
       limit("");
-    } catch (e) {
-      console.error(e);
+    } catch {
+      setResults([]);
+      setNotice("Search failed. Check the connection and try again.");
     } finally {
       setLoading(false);
     }
@@ -88,7 +94,8 @@ export function SearchPage() {
               ))}
             </select>
           </div>
-          {!indexedResults.length && <p>No results found.</p>}
+          {notice && <p role="status">{notice}</p>}
+          {!indexedResults.length && !notice && <p>No results found.</p>}
           <Inspector
             name="Results"
             items={indexedResults}

@@ -22,6 +22,9 @@ export function SurveyPage() {
       : "overview"
   ) as View;
   const [query, setQuery] = useState(() => searchParams.get("q") ?? "");
+  const entryID = view === "list" && /^[0-7][0-9a-hjkmnp-tv-z]{25}$/i.test(query)
+    ? query.toUpperCase()
+    : undefined;
   const [kindFilter, setKindFilter] = useState("");
   const [analyzerFilter, setAnalyzerFilter] = useState("");
 
@@ -30,7 +33,10 @@ export function SurveyPage() {
     refresh,
     loading,
     error,
-  } = useApi(() => api.listSurvey(project!), [project]);
+  } = useApi(
+    () => api.listSurvey(project!, { id: entryID }),
+    [project, entryID],
+  );
 
   const entries = snapshot?.entries;
   const [running, setRunning] = useState(false);
@@ -77,13 +83,11 @@ export function SurveyPage() {
     return unique.map((a) => ({ value: a, label: a }));
   }, [entries]);
 
-  const ULID_RE = /^[0-9A-Z]{26}$/;
   const filtered = useMemo(() => {
     if (!entries) return [];
     const q = query.toLowerCase();
-    const isId = ULID_RE.test(query.toUpperCase());
+    if (entryID) return entries;
     return entries.filter((e) => {
-      if (isId) return e.id.toUpperCase() === query.toUpperCase();
       if (kindFilter && e.kind !== kindFilter) return false;
       if (analyzerFilter && e.analyzer !== analyzerFilter) return false;
       if (
@@ -97,7 +101,7 @@ export function SurveyPage() {
         return false;
       return true;
     });
-  }, [entries, query, kindFilter, analyzerFilter]);
+  }, [entries, query, entryID, kindFilter, analyzerFilter]);
 
   return (
     <div>
@@ -122,7 +126,7 @@ export function SurveyPage() {
       </div>
 
       <div className="flex flex-wrap items-center gap-3 mb-3 text-sm text-aide-text-muted">
-        {snapshot &&
+        {snapshot && !entryID &&
           ["entrypoints", "topology", "modules", "churn"].map((name) => {
             const rows = snapshot.entries.filter((e) => e.analyzer === name);
             const commit = rows[0]?.metadata?.run_commit;

@@ -2,9 +2,11 @@ package handler
 
 import (
 	"context"
+	"errors"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/jmylchreest/aide/aide/pkg/grpcapi"
+	"github.com/jmylchreest/aide/aide/pkg/store"
 	"github.com/jmylchreest/aide/aide/pkg/survey"
 	"github.com/jmylchreest/aide/aide/pkg/surveyrun"
 )
@@ -31,9 +33,29 @@ type ListSurveyOutput struct {
 	}
 }
 
+// A global search hit can fall outside the first page of the list.
+func surveyRows(owner store.SurveyStore, id string, opts survey.SearchOptions) ([]*survey.Entry, error) {
+	if id == "" {
+		return owner.ListEntries(opts)
+	}
+	row, err := owner.GetEntry(id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if opts.Analyzer != "" && opts.Analyzer != row.Analyzer ||
+		opts.Kind != "" && opts.Kind != row.Kind {
+		return nil, nil
+	}
+	return []*survey.Entry{row}, nil
+}
+
 // APIListSurvey returns survey entries for an instance as JSON.
 func (h *Handler) APIListSurvey(ctx context.Context, input *struct {
 	Project  string `path:"project"`
+	ID       string `query:"id"`
 	Analyzer string `query:"analyzer"`
 	Kind     string `query:"kind"`
 	Limit    int    `query:"limit" minimum:"1" maximum:"5000" default:"100"`
@@ -48,7 +70,7 @@ func (h *Handler) APIListSurvey(ctx context.Context, input *struct {
 		return nil, huma.Error503ServiceUnavailable("instance not connected")
 	}
 
-	entries, err := ss.ListEntries(survey.SearchOptions{
+	entries, err := surveyRows(ss, input.ID, survey.SearchOptions{
 		Analyzer: input.Analyzer,
 		Kind:     input.Kind,
 		Limit:    input.Limit,

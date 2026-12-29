@@ -332,9 +332,7 @@ export function StatusPage() {
                         {s.name}
                       </td>
                       <td className="px-2.5 py-1.5 text-aide-text-dim">
-                        <code className="bg-transparent px-0">
-                          .aide/{s.path}
-                        </code>
+                        <code className="bg-transparent px-0">{s.path}</code>
                       </td>
                       <td className="px-2.5 py-1.5 text-aide-text-muted tabular-nums">
                         {formatSize(s.size)}

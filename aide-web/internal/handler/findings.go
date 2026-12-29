@@ -2,9 +2,11 @@ package handler
 
 import (
 	"context"
+	"errors"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/jmylchreest/aide/aide/pkg/findings"
+	"github.com/jmylchreest/aide/aide/pkg/store"
 )
 
 // FindingItem is the JSON representation of a finding.
@@ -28,9 +30,29 @@ type ListFindingsOutput struct {
 	}
 }
 
+// A global search hit can fall outside the first page of the list.
+func findingRows(owner store.FindingsStore, id string, opts findings.SearchOptions) ([]*findings.Finding, error) {
+	if id == "" {
+		return owner.ListFindings(opts)
+	}
+	row, err := owner.GetFinding(id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if opts.Analyzer != "" && opts.Analyzer != row.Analyzer ||
+		!opts.IncludeAccepted && row.Accepted || opts.Severity != "" && opts.Severity != row.Severity {
+		return nil, nil
+	}
+	return []*findings.Finding{row}, nil
+}
+
 // APIListFindings returns findings for an instance as JSON.
 func (h *Handler) APIListFindings(ctx context.Context, input *struct {
 	Project         string `path:"project"`
+	ID              string `query:"id"`
 	IncludeAccepted bool   `query:"include_accepted"`
 	Analyzer        string `query:"analyzer"`
 	Severity        string `query:"severity"`
@@ -46,7 +68,7 @@ func (h *Handler) APIListFindings(ctx context.Context, input *struct {
 		return nil, huma.Error503ServiceUnavailable("instance not connected")
 	}
 
-	findingsList, err := fs.ListFindings(findings.SearchOptions{
+	findingsList, err := findingRows(fs, input.ID, findings.SearchOptions{
 		IncludeAccepted: input.IncludeAccepted,
 		Analyzer:        input.Analyzer,
 		Severity:        input.Severity,

@@ -5,6 +5,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/jmylchreest/aide/aide/pkg/grpcapi"
+	"github.com/jmylchreest/aide/aide/pkg/store"
 )
 
 // StatusOutput is the response body for APIGetStatus.
@@ -175,7 +176,7 @@ func (h *Handler) APIGetDetailedStatus(ctx context.Context, input *struct {
 	// Stores (from gRPC)
 	for _, s := range resp.Stores {
 		out.Body.Stores = append(out.Body.Stores, StoreInfo{
-			Name: s.Name,
+			Name: store.StorageDisplayName(s.Name, s.Path),
 			Path: s.Path,
 			Size: s.Size,
 		})

@@ -51,6 +51,7 @@ export function FindingsPage() {
   const { project } = useParams<{ project: string }>();
   const [searchParams] = useSearchParams();
   const [query, setQuery] = useState(() => searchParams.get("q") ?? "");
+  const findingID = /^[0-7][0-9a-hjkmnp-tv-z]{25}$/i.test(query) ? query.toUpperCase() : undefined;
   const [severityFilter, setSeverityFilter] = useState("");
   const [analyzerFilter, setAnalyzerFilter] = useState("");
   const [showAccepted, setShowAccepted] = useState(false);
@@ -70,8 +71,9 @@ export function FindingsPage() {
         analyzerFilter || undefined,
         severityFilter || undefined,
         showAccepted,
+        findingID,
       ),
-    [project, analyzerFilter, severityFilter, showAccepted],
+    [project, analyzerFilter, severityFilter, showAccepted, findingID],
   );
 
   const [acceptError, setAcceptError] = useState("");
@@ -213,13 +215,11 @@ export function FindingsPage() {
       .map((a) => ({ value: a, label: a === "review" ? "Review" : a }));
   }, [findings, analyzerFilter]);
 
-  const ULID_RE = /^[0-9A-Z]{26}$/;
   const filtered = useMemo(() => {
     if (!findings) return [];
     const q = query.toLowerCase();
-    const isId = ULID_RE.test(query.toUpperCase());
+    if (findingID) return findings;
     return findings.filter((f) => {
-      if (isId) return f.id.toUpperCase() === query.toUpperCase();
       if (!showAccepted && f.accepted) return false;
       if (severityFilter && f.severity !== severityFilter) return false;
       if (analyzerFilter && f.analyzer !== analyzerFilter) return false;
@@ -236,7 +236,7 @@ export function FindingsPage() {
         return false;
       return true;
     });
-  }, [findings, query, severityFilter, analyzerFilter, showAccepted]);
+  }, [findings, query, findingID, severityFilter, analyzerFilter, showAccepted]);
 
   return (
     <div>

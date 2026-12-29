@@ -48,16 +48,42 @@ type SubprojectInfo struct {
 	HasStore bool   `json:"has_store,omitempty"`
 }
 
-// instanceSubprojects lists an instance's surveyed child scopes: through
-// the live survey adapter when connected, else straight from the bolt
-// file so idle nodes keep their estate shape visible. Best-effort — an
-// unreadable or unsurveyed store yields none.
+// Resolve the registered instance independently of the web server's cwd.
+// Older installations have no checkout identities and one project survey.
+// Never substitute that survey for a missing or unreadable checkout store.
+func idleSurveyDir(dbPath, root string) string {
+	project := store.ProjectRootFromDB(dbPath)
+	primary := anchor.RealPath(root) == anchor.RealPath(project)
+	if !primary && !checkout.InLinkedWorktree(project, root) {
+		return ""
+	}
+	c, err := checkout.Lookup(project, root)
+	if err == nil {
+		return filepath.Join(store.CheckoutDir(dbPath, c), "survey")
+	}
+	if os.IsNotExist(err) && primary {
+		base := filepath.Dir(dbPath)
+		if _, err := os.Lstat(filepath.Join(base, "checkouts")); os.IsNotExist(err) {
+			return filepath.Join(base, "survey")
+		}
+	}
+	return ""
+}
+
+// Keep surveyed children visible in the estate map while the daemon is
+// idle. An unavailable store contributes no entries.
 func instanceSubprojects(inst *instance.Instance) []SubprojectInfo {
 	var entries []*survey.Entry
+	var err error
 	if ss := inst.SurveyStore(); ss != nil {
-		entries, _ = ss.ListEntries(survey.SearchOptions{Kind: survey.KindSubproject, Limit: 100})
+		entries, err = ss.ListEntries(survey.SearchOptions{Kind: survey.KindSubproject, Limit: 100})
 	} else if dbPath := inst.DBPath(); dbPath != "" {
-		entries, _ = store.ReadSurveyEntriesRO(filepath.Join(filepath.Dir(dbPath), "survey"), survey.KindSubproject, 100)
+		if dir := idleSurveyDir(dbPath, inst.ProjectRoot()); dir != "" {
+			entries, err = store.ReadSurveyEntriesRO(dir, survey.KindSubproject, 100)
+		}
+	}
+	if err != nil {
+		return nil
 	}
 	subs := make([]SubprojectInfo, 0, len(entries))
 	for _, e := range entries {
@@ -143,6 +169,21 @@ type WorktreeInfo struct {
 	Indexed bool   `json:"indexed"`
 }
 
+// The daemon may own the index. Inspect only the selected profile without
+// opening a writer, scanning the tree or starting a first-use migration.
+func checkoutIndexed(dir string) bool {
+	location := store.CheckoutCode(dir)
+	info, err := os.Stat(location.Index)
+	if err != nil {
+		return false
+	}
+	if location.IsPacked() {
+		_, err = os.Stat(location.Index + ".incomplete")
+		return info.IsDir() && os.IsNotExist(err)
+	}
+	return info.Mode().IsRegular() && info.Size() > 0
+}
+
 func linkedWorktrees(inst *instance.Instance) []WorktreeInfo {
 	if inst.Status() != instance.StatusConnected {
 		return nil
@@ -155,8 +196,7 @@ func linkedWorktrees(inst *instance.Instance) []WorktreeInfo {
 			row.Ref = "detached " + c.Commit[:8]
 		}
 		if c.ID != "" {
-			_, err := os.Stat(filepath.Join(store.CheckoutDir(inst.DBPath(), c), "code", "index.db"))
-			row.Indexed = err == nil
+			row.Indexed = checkoutIndexed(store.CheckoutDir(inst.DBPath(), c))
 		}
 		out = append(out, row)
 	}

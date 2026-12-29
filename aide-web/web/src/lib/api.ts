@@ -148,10 +148,10 @@ export const api = {
   acceptFindings: (project: string, ids: string[]) =>
     post(`${BASE}/instances/${encodeURIComponent(project)}/findings/accept`, { ids }),
 
-  listFindings: (project: string, analyzer?: string, severity?: string, includeAccepted = false) =>
+  listFindings: (project: string, analyzer?: string, severity?: string, includeAccepted = false, id?: string) =>
     get<{ findings: FindingItem[] }>(
       `${BASE}/instances/${encodeURIComponent(project)}/findings`,
-      { ...(analyzer && { analyzer }), ...(severity && { severity }), ...(includeAccepted && { include_accepted: "true" }) }
+      { ...(id && { id }), ...(analyzer && { analyzer }), ...(severity && { severity }), ...(includeAccepted && { include_accepted: "true" }) }
     ).then((r) => r.findings ?? []),
 
   codeTopReferences: (project: string, limit = 10, kind = "function") =>
@@ -160,16 +160,12 @@ export const api = {
       { limit: String(limit), kind }
     ).then((r) => r.symbols ?? []),
 
-  // search.json lives outside /api (plain chi route) and is already fuzzy —
-  // bleve handles typos, prefixes, and substrings server-side.
-  codeSearchSymbols: (project: string, q: string) =>
-    fetch(
-      `/instances/${encodeURIComponent(project)}/code/search.json?q=${encodeURIComponent(q)}`
-    )
-      .then((r) => (r.ok ? r.json() : { symbols: [] }))
-      .then(
-        (r: { symbols: CodeSymbolHit[] }) => r.symbols ?? []
-      ),
+  // Send filters with the query so the daemon applies them before ranking.
+  codeSearchSymbols: (project: string, q: string, kind = "", language = "") =>
+    get<{ symbols: CodeSymbolHit[] }>(
+      `/instances/${encodeURIComponent(project)}/code/search.json`,
+      { q, kind, language }
+    ).then((r) => r.symbols ?? []),
 
   surveyGraph: (
     project: string,
@@ -192,10 +188,12 @@ export const api = {
 
   refreshSurvey: (project: string) =>
     postJson<{ ref: string }>(`${BASE}/instances/${encodeURIComponent(project)}/survey/refresh`),
-  listSurvey: (project: string, analyzer?: string, kind?: string, limit = 5000) =>
+  listSurvey: (project: string, {
+    analyzer, kind, limit = 5000, id,
+  }: { analyzer?: string; kind?: string; limit?: number; id?: string } = {}) =>
     get<{ entries: SurveyItem[]; head: string }>(
       `${BASE}/instances/${encodeURIComponent(project)}/survey`,
-      { limit: String(limit), ...(analyzer && { analyzer }), ...(kind && { kind }) }
+      { limit: String(limit), ...(id && { id }), ...(analyzer && { analyzer }), ...(kind && { kind }) }
     ).then((r) => ({ head: r.head, entries: r.entries ?? [] })),
 
   getTokenStats: (project: string, session?: string, since?: string, until?: string) =>
@@ -300,8 +298,8 @@ export const api = {
   },
 
   search: (query: string) =>
-    get<{ results: SearchResult[] }>(`${BASE}/search`, { q: query }).then(
-      (r) => r.results ?? []
+    get<{ results: SearchResult[] | null; connected: number; unavailable?: string[] }>(
+      `${BASE}/search`, { q: query }
     ),
 
   readFile: (project: string, path: string) =>
