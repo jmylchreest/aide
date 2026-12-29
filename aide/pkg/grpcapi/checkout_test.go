@@ -324,3 +324,33 @@ func TestStorageCheckoutFindingsSizes(t *testing.T) {
 		t.Fatalf("combined sizes: %+v", sizes)
 	}
 }
+
+func TestStorageCheckoutSurveySizes(t *testing.T) {
+	root := t.TempDir()
+	db := filepath.Join(root, ".aide", "memory", "memory.db")
+	c := checkout.Info{ID: "test", Root: root}
+	dir := filepath.Join(store.CheckoutDir(db, c), "survey")
+	for rel, data := range map[string]string{
+		"survey.db":              "old",
+		"search.indicis-v1/part": "search",
+		"search.indicis-v2/part": "combined",
+		"survey.storage.json":    `{"version":1,"domain":"survey","backend":"indicis","schema":1}`,
+	} {
+		path := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sizes := getStoreSizes(db, &c); len(sizes) != 2 || sizes[0].Name != "survey.db" || sizes[0].Size != 3 || sizes[1].Name != "survey.bleve" || sizes[1].Size != 6 {
+		t.Fatalf("search-only survey: %+v", sizes)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "survey.storage.json"), []byte(`{"version":1,"domain":"survey","backend":"indicis","schema":2}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if sizes := getStoreSizes(db, &c); len(sizes) != 1 || sizes[0].Name != "survey.db" || sizes[0].Size != 8 || !strings.HasSuffix(sizes[0].Path, "search.indicis-v2") {
+		t.Fatalf("combined survey: %+v", sizes)
+	}
+}

@@ -98,9 +98,14 @@ func planDomain(dir, domain, target string) (StoragePlan, error) {
 		}
 		r.Path = filepath.Dir(loc.Index)
 	} else {
-		r.Path = domainPath(dir, domain, r.Current)
+		r.Path = selectedDomainPath(dir, domain, p)
+		if p.surveySearchOnly() {
+			r.Current = boltIndicis
+		}
 	}
-	if r.Target == r.Current {
+	if p.surveySearchOnly() && target == "indicis" {
+		r.Action = "move records"
+	} else if r.Target == r.Current {
 		r.Action = "verify"
 	}
 	err = filepath.WalkDir(r.Path, func(path string, entry fs.DirEntry, err error) error {
@@ -188,16 +193,15 @@ func MigrateStorage(ctx context.Context, dbPath, root string, domains []string, 
 		if e = os.MkdirAll(dir, 0700); e != nil {
 			return rows[:i], e
 		}
-		if r.Domain == "code" {
+		switch r.Domain {
+		case "code":
 			e = migrateCodeProfile(ctx, dir, target)
-		} else if r.Domain == "findings" {
-			e = migrateFindings(ctx, dir, target)
-		} else {
-			path := dbPath
-			if r.Domain != "memory" {
-				path = filepath.Join(dir, r.Domain+".db")
-			}
-			e = migrateDomain(ctx, path, r.Domain, target)
+		case "findings":
+			e = findingRecords.migrate(ctx, dir, target)
+		case "survey":
+			e = surveyRecords.migrate(ctx, dir, target)
+		case "memory":
+			e = migrateDomain(ctx, dbPath, r.Domain, target)
 		}
 		if e != nil {
 			return rows[:i], fmt.Errorf("migrate %s after %d completed domains: %w", r.Domain, i, e)
@@ -283,7 +287,13 @@ func migrateDomain(ctx context.Context, path, domain, target string) (err error)
 		if _, e := os.Stat(s.searchPath); e == nil {
 			s.idx, err = s.open(s.searchPath, false)
 			if err == nil {
-				return s.verify(ctx, true)
+				if err := s.verify(ctx, true); err != nil {
+					return err
+				}
+				if target == "indicis" {
+					retireLegacySearch(dir, domain)
+				}
+				return nil
 			}
 		}
 	}

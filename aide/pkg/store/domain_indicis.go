@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"maps"
 	"os"
 	"slices"
@@ -93,14 +94,38 @@ func openIndicisDomain(dir, domain string) (domainIndex, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open %s writer: %w", domain, err)
 	}
-	r, err := indicis.Open(ctx, dir, indicis.OpenOptions{
+	r, err := openDomainReader(dir, domain)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	r.writer = db
+	return r, nil
+}
+
+// Observers pin a generation without opening a writer or initializing a new
+// collection. Refreshing the owner cannot change a page under these readers.
+func openSurveyReader(path string) (primaryIndex, error) {
+	if info, err := os.Lstat(path); err != nil {
+		return nil, err
+	} else if !info.IsDir() {
+		return nil, fmt.Errorf("expected a survey collection directory at %s", path)
+	}
+	r, err := openDomainReader(path, "survey")
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func openDomainReader(dir, domain string) (*indicisDomain, error) {
+	r, err := indicis.Open(context.Background(), dir, indicis.OpenOptions{
 		ReadOnly: true, Residency: indicis.ResidencyBudgeted, Budget: 8 << 20, Workspace: 16 << 20,
 	})
 	if err != nil {
-		db.Close()
 		return nil, fmt.Errorf("open %s reader: %w", domain, err)
 	}
-	return &indicisDomain{domain: domain, writer: db, reader: r}, nil
+	return &indicisDomain{domain: domain, reader: r}, nil
 }
 
 func (d *indicisDomain) Close() error {
@@ -150,6 +175,9 @@ func (d *indicisDomain) record(doc domainDocument) indicis.Record {
 func (d *indicisDomain) newWriter() (*indicis.BulkWriter, error) {
 	if d.reader == nil {
 		return nil, indicis.ErrClosed
+	}
+	if d.writer == nil {
+		return nil, os.ErrPermission
 	}
 	gen, err := d.reader.Generation(context.Background())
 	if err != nil {
@@ -216,18 +244,21 @@ func (d *indicisDomain) Apply(puts []domainDocument, deletes []string) error {
 	return d.publish(w)
 }
 
-// CommitRows replaces primary findings in one v4 commit. Unlike a derived
+// CommitRows replaces primary rows in one v4 commit. Unlike a derived
 // index, a primary must never expose a prefix of a failed replacement, even
 // when it exceeds the SDK's bulk thresholds. The native frame limit applies
 // to the entire change set and an oversized request fails before publication.
 func (d *indicisDomain) CommitRows(puts []domainDocument, deletes []string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.domain != "findings" {
+	if d.domain != "findings" && d.domain != "survey" {
 		return indicis.ErrInvalid
 	}
 	if d.reader == nil {
 		return indicis.ErrClosed
+	}
+	if d.writer == nil {
+		return os.ErrPermission
 	}
 	if d.bulk != nil {
 		return indicis.ErrBusy
@@ -270,10 +301,10 @@ func (d *indicisDomain) CommitRows(puts []domainDocument, deletes []string) erro
 		if errors.Is(err, indicis.ErrAmbiguous) || errors.Is(err, indicis.ErrStaleGeneration) {
 			d.invalidate()
 		}
-		return fmt.Errorf("commit findings: %w", err)
+		return fmt.Errorf("commit %s: %w", d.domain, err)
 	}
 	if err := d.finishCommit(st.Generation); err != nil {
-		return fmt.Errorf("findings committed at generation %d: %w", st.Generation, err)
+		return fmt.Errorf("%s committed at generation %d: %w", d.domain, st.Generation, err)
 	}
 	return nil
 }
@@ -324,12 +355,49 @@ func (d *indicisDomain) finishCommit(gen uint64) error {
 	return nil
 }
 
-// SortedIDs enumerates a single pinned generation, independent of ranking
-// order. Never use a truncated or duplicate page to drive a replacement.
 func (d *indicisDomain) SortedIDs(ctx context.Context) ([]string, error) {
+	return d.FilteredIDs(ctx, nil)
+}
+
+func (d *indicisDomain) FilteredIDs(ctx context.Context, filters map[string]string) ([]string, error) {
+	req := d.query(domainQuery{Filters: filters})
+	return d.collectIDs(ctx, slices.Values([]indicis.Query{req}))
+}
+
+func (d *indicisDomain) FileIDs(ctx context.Context, analyzer string, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, ctx.Err()
+	}
+	// Indicis 0.3 permits 128 predicate nodes per query. Reserve three for
+	// All, analyzer equality, and Any. Deduplicate before splitting so the
+	// same row cannot occur in two batches.
+	const perQuery = 128 - 3
+	keys := slices.Clone(paths)
+	slices.Sort(keys)
+	keys = slices.Compact(keys)
+	return d.collectIDs(ctx, func(yield func(indicis.Query) bool) {
+		for batch := range slices.Chunk(keys, perQuery) {
+			files := make([]any, len(batch))
+			for i, path := range batch {
+				files[i] = map[string]any{"eq": []string{"file", path}}
+			}
+			filter := map[string]any{"all": []any{
+				map[string]any{"eq": []string{"analyzer", analyzer}},
+				map[string]any{"any": files},
+			}}
+			if !yield(indicis.Query{Namespaces: []string{d.domain}, Filter: filter}) {
+				return
+			}
+		}
+	})
+}
+
+// Pin one generation for every batch and page. Never drive a replacement
+// from a truncated or duplicated set of IDs, regardless of ranking order.
+func (d *indicisDomain) collectIDs(ctx context.Context, queries iter.Seq[indicis.Query]) ([]string, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	if d.domain != "findings" {
+	if d.domain != "findings" && d.domain != "survey" {
 		return nil, indicis.ErrInvalid
 	}
 	if d.reader == nil {
@@ -342,37 +410,39 @@ func (d *indicisDomain) SortedIDs(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	req := indicis.Query{Namespaces: []string{d.domain}, Limit: 4096}
 	var ids []string
-	var total int
-	for {
-		page, st, err := d.reader.Search(ctx, req)
-		if err != nil {
-			return nil, err
-		}
-		if st.Generation != gen {
-			return nil, indicis.ErrStaleGeneration
-		}
-		if req.Offset == 0 {
-			total = page.Total
-		}
-		if page.Total != total || len(page.Hits) != min(req.Limit, total-req.Offset) {
-			return nil, fmt.Errorf("incomplete findings page at offset %d: %w", req.Offset, errProjectionDrift)
-		}
-		for _, h := range page.Hits {
-			if h.Namespace != d.domain || h.ID == "" {
-				return nil, errProjectionDrift
+	for req := range queries {
+		req.Limit = 4096
+		var total int
+		for {
+			page, st, err := d.reader.Search(ctx, req)
+			if err != nil {
+				return nil, err
 			}
-			ids = append(ids, h.ID)
+			if st.Generation != gen {
+				return nil, indicis.ErrStaleGeneration
+			}
+			if req.Offset == 0 {
+				total = page.Total
+			}
+			if page.Total != total || len(page.Hits) != min(req.Limit, total-req.Offset) {
+				return nil, fmt.Errorf("incomplete %s page at offset %d: %w", d.domain, req.Offset, errProjectionDrift)
+			}
+			for _, h := range page.Hits {
+				if h.Namespace != d.domain || h.ID == "" {
+					return nil, errProjectionDrift
+				}
+				ids = append(ids, h.ID)
+			}
+			req.Offset += len(page.Hits)
+			if req.Offset == total {
+				break
+			}
 		}
-		if len(ids) == total {
-			break
-		}
-		req.Offset = len(ids)
 	}
 	slices.Sort(ids)
-	if len(slices.Compact(ids)) != total {
-		return nil, fmt.Errorf("duplicate findings ID during enumeration: %w", errProjectionDrift)
+	if len(slices.Compact(ids)) != len(ids) {
+		return nil, fmt.Errorf("duplicate %s ID during enumeration: %w", d.domain, errProjectionDrift)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

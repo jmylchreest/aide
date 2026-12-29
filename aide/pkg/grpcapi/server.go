@@ -2779,7 +2779,7 @@ func getStoreSizes(dbPath string, checkouts ...*checkout.Info) []*StatusStore {
 		{"code.bleve", codeLocation.Search},
 		{"findings.db", store.FindingsDataPath(findingsDir)},
 		{"findings.bleve", store.DomainSearchPath(findingsDir, "findings")},
-		{"survey.db", filepath.Join(surveyDir, "survey.db")},
+		{"survey.db", store.SurveyDataPath(surveyDir)},
 		{"survey.bleve", store.DomainSearchPath(surveyDir, "survey")},
 	}
 

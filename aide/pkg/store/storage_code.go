@@ -235,7 +235,19 @@ func migrateCodeLocked(ctx context.Context, dir string, src, dst CodeLocation) (
 		}
 		return err
 	}
-	defer func() { err = errors.Join(err, from.Close()) }()
+	err = installCodeProfile(ctx, dir, from, dst, publish)
+	if err != nil || src.IsPacked() || !dst.IsPacked() {
+		return errors.Join(err, from.Close())
+	}
+	// Rollback copies the latest packed rows. It never reads the old Bolt
+	// snapshot. Only retire the pair that supplied this verified copy.
+	if e := retireCodeSource(dir, src, info, from); e != nil {
+		log.Printf("store: code migration published, cleanup incomplete for %s and %s: %v", src.Index, src.Search, e)
+	}
+	return nil
+}
+
+func installCodeProfile(ctx context.Context, dir string, from *CodeStore, dst CodeLocation, publish func() error) (err error) {
 	staging, err := os.MkdirTemp(dir, ".aide-code-")
 	if err != nil {
 		return err
@@ -297,8 +309,8 @@ func lockInactiveCode(loc CodeLocation) (func() error, error) {
 	return db.Close, nil
 }
 
-// A Bolt migration reads only the primary. Leave the old search directory
-// and schema untouched, including when the migration is interrupted.
+// Copy only the Bolt primary. Do not open the old search directory or
+// upgrade the source schema during the build.
 func codeMigrationReader(loc CodeLocation) (*CodeStore, error) {
 	if loc.IsPacked() {
 		return loc.openStore()

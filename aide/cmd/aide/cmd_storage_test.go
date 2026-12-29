@@ -139,3 +139,33 @@ func TestStorageStatusResolvesSearchProfiles(t *testing.T) {
 		}
 	}
 }
+
+func TestStorageSurveyPathsAndMaintenance(t *testing.T) {
+	db, root := newConfigProject(t)
+	defer config.Set(config.Get())
+	config.Set(&config.Config{})
+	dir, err := analysisDir(db, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir = filepath.Join(dir, "survey")
+	bolt := filepath.Join(dir, "survey.db")
+	profile := filepath.Join(dir, "survey.storage.json")
+	v1 := filepath.Join(dir, "search.indicis-v1")
+	v2 := filepath.Join(dir, "search.indicis-v2")
+	doctorWrite(t, bolt, "old")
+	doctorWrite(t, filepath.Join(v1, "block"), "search")
+	doctorWrite(t, filepath.Join(v2, "block"), "combined")
+	doctorWrite(t, profile, `{"version":1,"domain":"survey","backend":"indicis","schema":1}`)
+	if got := getStoreStatus(db); got.Paths["survey.db"] != bolt || got.Sizes["survey.db"] != 3 || got.Paths["survey.bleve"] != v1 || got.Sizes["survey.bleve"] != 6 || !slices.Contains(storeCompactPaths(db), bolt) {
+		t.Fatalf("search-only survey: %+v", got)
+	}
+	doctorWrite(t, profile, `{"version":1,"domain":"survey","backend":"indicis","schema":2}`)
+	if got := getStoreStatus(db); got.Paths["survey.db"] != v2 || got.Sizes["survey.db"] != 8 || got.Paths["survey.bleve"] != "" || slices.Contains(storeCompactPaths(db), bolt) {
+		t.Fatalf("combined survey: %+v", got)
+	}
+	doctorWrite(t, profile, `{"version":1,"domain":"survey","backend":"indicis","schema":42}`)
+	if got := getStoreStatus(db); got.Paths["survey.db"] != "" || got.Paths["survey.bleve"] != "" || slices.Contains(storeCompactPaths(db), bolt) {
+		t.Fatalf("unknown survey fell back to retired data: %+v", got)
+	}
+}

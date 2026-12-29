@@ -12,6 +12,19 @@ import (
 	"strings"
 )
 
+// StorageDisplayName preserves the original JSON and RPC keys for clients
+// while identifying the active engine in human-readable status views.
+func StorageDisplayName(key, path string) string {
+	switch filepath.Base(path) {
+	case "search.indicis-v1", "search.indicis-v2":
+		domain, _, ok := strings.Cut(key, ".")
+		if ok {
+			return domain + ".indicis"
+		}
+	}
+	return key
+}
+
 // Paths are derived from verified enum values. A profile can never name
 // an arbitrary destination for a rebuild or cleanup.
 type storageProfile struct {
@@ -40,7 +53,8 @@ func readProfile(dir, domain string) (storageProfile, error) {
 	}
 	validBackend := p.Backend == "bleve" || p.Backend == "indicis" || domain == "code" && p.Backend == boltIndicis
 	invalidOptions := domain != "code" && (p.Compact || p.Previous != "" || p.PreviousCompact)
-	if p.Domain != domain || p.Version != 1 || p.Schema != 1 || !validBackend || invalidOptions {
+	validSchema := p.Schema == 1 || (domain == "survey" && p.Backend == "indicis" && p.Schema == surveyPrimarySchema)
+	if p.Domain != domain || p.Version != 1 || !validSchema || !validBackend || invalidOptions {
 		return p, fmt.Errorf("unsupported %s storage profile, use a compatible AIDE binary", domain)
 	}
 	return p, nil
@@ -84,7 +98,26 @@ func syncStorageDir(dir string) error {
 	return errors.Join(f.Sync(), f.Close())
 }
 
+// Existing survey profiles used Indicis only for search. A separate
+// collection lets the old owner keep its digest index until every record
+// has been compared with the candidate and the new profile is durable.
+const surveyPrimarySchema = 2
+
+func (p storageProfile) surveySearchOnly() bool {
+	return p.Domain == "survey" && p.Backend == "indicis" && p.Schema == 1
+}
+
+func selectedDomainPath(dir, domain string, p storageProfile) string {
+	if p.surveySearchOnly() {
+		return filepath.Join(dir, "search.indicis-v1")
+	}
+	return domainPath(dir, domain, p.Backend)
+}
+
 func domainPath(dir, domain, backend string) string {
+	if domain == "survey" && backend == "indicis" {
+		return filepath.Join(dir, "search.indicis-v2")
+	}
 	if backend == "indicis" {
 		return filepath.Join(dir, "search.indicis-v1")
 	}
@@ -104,7 +137,7 @@ func DomainSearchPath(dir, domain string) string {
 	if err != nil {
 		return ""
 	}
-	return domainPath(dir, domain, p.Backend)
+	return selectedDomainPath(dir, domain, p)
 }
 
 func requireLocalDir(path string) error {
@@ -185,7 +218,11 @@ var blevePart = regexp.MustCompile("^[a-f0-9]+[.]zap$")
 // always stay outside this cleanup.
 func managedDerived(dir string) bool {
 	base := filepath.Base(dir)
-	raw, err := os.ReadFile(filepath.Join(dir, derivedMarker))
+	marker := filepath.Join(dir, derivedMarker)
+	if info, err := os.Lstat(marker); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	raw, err := os.ReadFile(marker)
 	if err != nil {
 		return false
 	}
@@ -195,6 +232,13 @@ func managedDerived(dir string) bool {
 	}
 	native := base == "search.indicis-v1" && domain != "findings"
 	if !native && base != "search.bleve" && base != "findings.idx" {
+		return false
+	}
+	return knownSearchLayout(dir, native)
+}
+
+func knownSearchLayout(dir string, native bool) bool {
+	if err := requireLocalDir(dir); err != nil {
 		return false
 	}
 	entries, err := os.ReadDir(dir)

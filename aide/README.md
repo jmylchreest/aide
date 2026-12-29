@@ -198,10 +198,13 @@ and Bleve for search. Project memories and decisions live in
 `.aide/memory/memory.db`. Code, findings and survey data live under
 `.aide/memory/checkouts/<id>/`.
 
-An Indicis-enabled build can move all four search indexes plus code and
-findings records to Indicis. Run `aide storage status` or
-`aide storage migrate --plan` to inspect the current checkout. Automatic
-migration is off by default. See the [storage migration and rollback guide](../scripts/indicis/README.md)
+An Indicis-enabled build can move all four search indexes plus code,
+survey and findings records to Indicis. After verification AIDE removes
+the replaced code and survey Bolt files and obsolete Bleve indexes. It
+keeps the project database and a recovery snapshot of the original findings.
+Run `aide storage status` or `aide storage migrate --plan` to inspect the
+current checkout. Automatic migration is off by default. See the
+[storage migration and rollback guide](../scripts/indicis/README.md)
 for the verified build, on-disk layout and recovery steps.
 
 ## Environment Variables

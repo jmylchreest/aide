@@ -24,14 +24,16 @@ const storageUsage = `Usage:
 Choose memory, findings, survey, code or all (the default) with --domain.
 The global --store flag selects a project in the anchor chain.
 
-Memory and survey keep their Bolt records and move search to Indicis.
-Code and findings move both records and search to Indicis. Memory applies
-to the project. The other domains apply to the selected checkout.
+Project memory keeps its Bolt records and moves search to Indicis.
+Code, findings and survey move both records and search to Indicis for
+the selected checkout.
 
 Status and plans are read-only. Both migrate and rollback preview changes
 by default. Stop the AIDE daemon and any MCP store owner before --apply.
 Use an Indicis-enabled build to migrate and to roll back before downgrading.
-Domains switch independently. Older files remain on disk after a switch.
+After verification AIDE removes the old code and survey Bolt files and
+obsolete Bleve indexes. It keeps memory.db and a findings recovery snapshot.
+Rollback rebuilds the previous layout from current records.
 
 Set storage.auto_migrate=true or AIDE_STORAGE_AUTO_MIGRATE=1 to opt in to
 automatic migration on first use. Explicit storage commands ignore this setting.

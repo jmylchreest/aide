@@ -2,11 +2,14 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,8 +30,7 @@ var (
 	BucketSurveyMeta = []byte("survey_meta")
 )
 
-// SurveyStoreImpl implements SurveyStore using a recoverable search index,
-// backed by the generic searchableStore.
+// SurveyStoreImpl owns the entries and search for one checkout.
 type SurveyStoreImpl struct {
 	*searchableStore[survey.Entry]
 	entrypointRun sync.Mutex
@@ -43,7 +45,7 @@ func (s *SurveyStoreImpl) LockEntrypointRun() func() {
 
 // NewSurveyStore opens or creates a survey store at the given directory.
 func NewSurveyStore(dir string) (*SurveyStoreImpl, error) {
-	ss, err := newSearchableStore(searchableStoreConfig[survey.Entry]{
+	ss, err := openRecordStore(surveyRecords, searchableStoreConfig[survey.Entry]{
 		Dir:            dir,
 		DBFilename:     "survey.db",
 		BucketName:     BucketSurvey,
@@ -204,6 +206,9 @@ func (s *SurveyStoreImpl) GetFileEntries(filePath string) ([]*survey.Entry, erro
 
 // ClearAnalyzer removes all survey entries for a specific analyzer.
 func (s *SurveyStoreImpl) ClearAnalyzer(analyzer string) (int, error) {
+	if s.nativeRows() {
+		return s.replaceAnalyzer(analyzer, nil)
+	}
 	return s.searchableStore.ClearAnalyzer(analyzer)
 }
 
@@ -226,8 +231,11 @@ func (s *SurveyStoreImpl) Stats(opts survey.SearchOptions) (*survey.Stats, error
 
 // ReplaceEntriesForAnalyzer atomically replaces all entries for an analyzer.
 // On success, old entries are gone and new ones are stored.
-// On error, old entries remain untouched.
 func (s *SurveyStoreImpl) ReplaceEntriesForAnalyzer(analyzer string, newEntries []*survey.Entry) error {
+	if s.nativeRows() {
+		_, err := s.replaceAnalyzer(analyzer, newEntries)
+		return err
+	}
 	return s.replace(func(e *survey.Entry) bool {
 		return e.Analyzer == analyzer
 	}, newEntries)
@@ -235,9 +243,31 @@ func (s *SurveyStoreImpl) ReplaceEntriesForAnalyzer(analyzer string, newEntries 
 
 // ReplaceEntriesForAnalyzerAndFile atomically replaces entries for an analyzer within a specific file.
 func (s *SurveyStoreImpl) ReplaceEntriesForAnalyzerAndFile(analyzer, filePath string, newEntries []*survey.Entry) error {
-	return s.replace(func(e *survey.Entry) bool {
-		return e.Analyzer == analyzer && e.FilePath == filePath
-	}, newEntries)
+	return s.ReplaceEntriesForFiles(analyzer, map[string]bool{filePath: true}, newEntries)
+}
+
+func (s *SurveyStoreImpl) replaceAnalyzer(analyzer string, entries []*survey.Entry) (int, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	idx := s.idx.(primaryIndex)
+	ids, err := idx.FilteredIDs(context.Background(), map[string]string{"analyzer": analyzer})
+	if err != nil {
+		return 0, err
+	}
+	if err = s.commitEntries(ids, entries); err != nil {
+		return 0, err
+	}
+	return len(ids), nil
+}
+
+// The caller holds writeMu from ID selection through the single data commit.
+// A failed encoding or filter cannot leave an analyzer partially replaced.
+func (s *SurveyStoreImpl) commitEntries(ids []string, entries []*survey.Entry) error {
+	puts, _, err := s.prepareRows(entries)
+	if err != nil {
+		return err
+	}
+	return s.idx.(primaryIndex).CommitRows(puts, ids)
 }
 
 // RepairSearch completes a deferred index rebuild, including when a refresh
@@ -250,6 +280,11 @@ func (s *SurveyStoreImpl) RepairSearch() error {
 
 // EntriesForAnalyzerAndFile reads the authoritative rows for one exact group.
 func (s *SurveyStoreImpl) EntriesForAnalyzerAndFile(analyzer, path string) ([]*survey.Entry, error) {
+	s.writeMu.RLock()
+	defer s.writeMu.RUnlock()
+	if s.nativeRows() {
+		return nativeSurveyEntries(s.idx.(primaryIndex), map[string]string{"analyzer": analyzer, "file": path}, 0)
+	}
 	prefix := surveyFileKey(analyzer, path)
 	var entries []*survey.Entry
 	err := s.db.View(func(tx *bolt.Tx) error {
@@ -267,12 +302,19 @@ func (s *SurveyStoreImpl) EntriesForAnalyzerAndFile(analyzer, path string) ([]*s
 	return entries, err
 }
 
-// ReplaceEntriesForFiles commits one incremental analyzer batch in a single
-// Bolt transaction and search-index update. A selected path with no rows
-// removes its previous entries.
+// ReplaceEntriesForFiles publishes one incremental analyzer batch.
+// A selected path with no new rows removes its previous entries.
 func (s *SurveyStoreImpl) ReplaceEntriesForFiles(analyzer string, paths map[string]bool, entries []*survey.Entry) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if s.nativeRows() {
+		idx := s.idx.(primaryIndex)
+		ids, err := idx.FileIDs(context.Background(), analyzer, slices.Collect(maps.Keys(paths)))
+		if err != nil {
+			return err
+		}
+		return s.commitEntries(ids, entries)
+	}
 	prefixes := make([][]byte, 0, len(paths))
 	for path := range paths {
 		prefixes = append(prefixes, surveyFileKey(analyzer, path))
@@ -307,12 +349,51 @@ func (s *SurveyStoreImpl) Clear() error {
 	return s.searchableStore.Clear()
 }
 
-// ReadSurveyEntriesRO reads survey entries of one kind straight from the
-// bolt file in a survey store directory, without opening the bleve index
-// (which holds a process lock) or taking a writable bolt lock. For
-// observers like aide-web inspecting a project whose daemon is not
-// running. kind "" matches all; limit 0 means no cap.
+func nativeSurveyEntries(idx primaryIndex, filters map[string]string, limit int) ([]*survey.Entry, error) {
+	ids, err := idx.FilteredIDs(context.Background(), filters)
+	if err != nil {
+		return nil, err
+	}
+	if limit > 0 && len(ids) > limit {
+		ids = ids[:limit]
+	}
+	var entries []*survey.Entry
+	for batch := range slices.Chunk(ids, projectionBatch) {
+		rows, err := decodeRows(idx, batch, func(e *survey.Entry) string { return e.ID })
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, rows...)
+	}
+	return entries, nil
+}
+
+// ReadSurveyEntriesRO reads one consistent generation without creating a
+// store or triggering migration. An empty kind or zero limit selects all.
 func ReadSurveyEntriesRO(dir, kind string, limit int) ([]*survey.Entry, error) {
+	p, err := readProfile(dir, "survey")
+	if err != nil {
+		return nil, err
+	}
+	if surveyRecords.native(p) {
+		path, err := surveyRecords.checkPrimary(dir)
+		if err != nil {
+			return nil, err
+		}
+		reader, err := openSurveyReader(path)
+		if err != nil {
+			return nil, err
+		}
+		filters := map[string]string{}
+		if kind != "" {
+			filters["kind"] = kind
+		}
+		rows, err := nativeSurveyEntries(reader, filters, limit)
+		if err = errors.Join(err, reader.Close()); err != nil {
+			return nil, err
+		}
+		return rows, nil
+	}
 	path := filepath.Join(dir, "survey.db")
 	if _, err := os.Stat(path); err != nil {
 		return nil, err

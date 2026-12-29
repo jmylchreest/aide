@@ -132,7 +132,7 @@ func archiveFindingsFile(path string, st Store, c checkout.Info) (err error) {
 	} else if err != nil {
 		return err
 	}
-	release, err := lockFindings(dir)
+	release, err := findingRecords.lock(dir)
 	if err != nil {
 		return err
 	}
@@ -142,13 +142,13 @@ func archiveFindingsFile(path string, st Store, c checkout.Info) (err error) {
 		return err
 	}
 	if p.Backend == "indicis" {
-		idx, err := openPrimary(dir)
+		idx, err := findingRecords.openPrimary(dir)
 		if err != nil {
 			return err
 		}
 		defer func() { err = errors.Join(err, idx.Close()) }()
 		return archiveFindingRows(shared, c, func(visit func([]byte, []byte) error) error {
-			return visitPrimary(context.Background(), idx, visit)
+			return visitPrimary(context.Background(), "findings", idx, visit)
 		})
 	}
 	if _, err = protectSource(path, "findings"); err != nil {

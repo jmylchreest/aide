@@ -33,11 +33,11 @@ func TestRecoverInterruptedFindingsSwitch(t *testing.T) {
 			put := func(path string, native bool, payload string) {
 				if native {
 					must(os.Mkdir(path, 0700))
-					path = filepath.Join(path, findingsGuard)
+					path = filepath.Join(path, recordGuard)
 				}
 				must(os.WriteFile(path, []byte(payload), 0600))
 			}
-			prior := filepath.Join(dir, findingsTransfer, "findings.db")
+			prior := filepath.Join(dir, findingRecords.transferDir(), "findings.db")
 			must(os.Mkdir(filepath.Dir(prior), 0700))
 			put(prior, tc.rollback, "source")
 			path := filepath.Join(dir, "findings.db")
@@ -48,7 +48,7 @@ func TestRecoverInterruptedFindingsSwitch(t *testing.T) {
 				must(writeProfile(dir, storageProfile{Version: 1, Domain: "findings", Schema: 1, Backend: tc.profile}))
 			}
 			for range 2 {
-				release, err := lockFindings(dir)
+				release, err := findingRecords.lock(dir)
 				must(err)
 				must(release())
 			}
@@ -57,7 +57,7 @@ func TestRecoverInterruptedFindingsSwitch(t *testing.T) {
 				want = "target"
 			}
 			if tc.profile == "indicis" {
-				path = filepath.Join(path, findingsGuard)
+				path = filepath.Join(path, recordGuard)
 			}
 			b, err := os.ReadFile(path)
 			must(err)
@@ -128,7 +128,11 @@ func TestFailedFindingsSwitchRestoresOriginal(t *testing.T) {
 	if err := os.Mkdir(profileFile(dir, "findings"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := switchFindings(t.Context(), dir, candidate, "indicis", false); err == nil {
+	source, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := findingRecords.switchRecords(t.Context(), dir, candidate, "indicis", source); err == nil {
 		t.Fatal("published over a directory")
 	}
 	raw, err := os.ReadFile(path)

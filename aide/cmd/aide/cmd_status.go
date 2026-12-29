@@ -578,7 +578,7 @@ func printStoresStatus(stores StoreStatus) {
 			continue
 		}
 		size := stores.Sizes[name]
-		fmt.Printf("  %-16s %s (%s)\n", name+":", path, formatBytes(size))
+		fmt.Printf("  %-16s %s (%s)\n", store.StorageDisplayName(name, path)+":", path, formatBytes(size))
 		printed[name] = true
 	}
 	// Any stores not in the predefined order
@@ -668,33 +668,25 @@ func getStoreStatus(dbPath string) StoreStatus {
 		status.Sizes["code.bleve"] = size
 	}
 
-	// The Indicis primary includes search. Count that directory only once.
-	if dir, err := getFindingsStorePath(dbPath); err == nil {
-		data := store.FindingsDataPath(dir)
+	// Combined Indicis stores report the whole tree once under the
+	// existing data key. Search-only migrations still have two paths.
+	recordStore := func(domain, dir, data string) {
 		if size, err := dirSize(data); err == nil {
-			status.Paths["findings.db"] = data
-			status.Sizes["findings.db"] = size
+			status.Paths[domain+".db"] = data
+			status.Sizes[domain+".db"] = size
 		}
-		if search := store.DomainSearchPath(dir, "findings"); search != data {
+		if search := store.DomainSearchPath(dir, domain); search != data {
 			if size, err := dirSize(search); err == nil {
-				status.Paths["findings.bleve"] = search
-				status.Sizes["findings.bleve"] = size
+				status.Paths[domain+".bleve"] = search
+				status.Sizes[domain+".bleve"] = size
 			}
 		}
 	}
-
-	// survey.db — survey store
-	surveyDir, _ := getSurveyStorePath(dbPath)
-	surveyDBPath := filepath.Join(surveyDir, "survey.db")
-	if info, err := os.Stat(surveyDBPath); err == nil {
-		status.Paths["survey.db"] = surveyDBPath
-		status.Sizes["survey.db"] = info.Size()
+	if dir, err := getFindingsStorePath(dbPath); err == nil {
+		recordStore("findings", dir, store.FindingsDataPath(dir))
 	}
-
-	surveySearchPath := store.DomainSearchPath(surveyDir, "survey")
-	if size, err := dirSize(surveySearchPath); err == nil {
-		status.Paths["survey.bleve"] = surveySearchPath
-		status.Sizes["survey.bleve"] = size
+	if dir, err := getSurveyStorePath(dbPath); err == nil {
+		recordStore("survey", dir, store.SurveyDataPath(dir))
 	}
 
 	return status

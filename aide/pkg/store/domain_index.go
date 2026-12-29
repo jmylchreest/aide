@@ -23,11 +23,13 @@ type domainIndex interface {
 	Close() error
 }
 
-// Findings are authoritative here. Replacing an analyzer must publish all
+// A primary index holds the original JSON. Analyzer replacements publish all
 // affected rows in a single generation, including the deletes.
 type primaryIndex interface {
 	domainIndex
 	SortedIDs(context.Context) ([]string, error)
+	FilteredIDs(context.Context, map[string]string) ([]string, error)
+	FileIDs(context.Context, string, []string) ([]string, error)
 	CommitRows(puts []domainDocument, deletes []string) error
 }
 
@@ -54,7 +56,7 @@ var errProjectionDrift = errors.New("search index does not match source records"
 
 // Include only searchable fields in the digest. Updating a memory's access
 // counters must not invalidate the search index.
-func projectedDocument(domain, id string, raw []byte, native bool) (domainDocument, error) {
+func projectedDocument(domain, id string, raw []byte, primary bool) (domainDocument, error) {
 	d := domainDocument{ID: id, Fields: make(map[string]string)}
 	var storedID string
 	var fields map[string]any
@@ -90,7 +92,7 @@ func projectedDocument(domain, id string, raw []byte, native bool) (domainDocume
 	for k, v := range fields {
 		d.Fields[k] = fmt.Sprint(v)
 	}
-	if domain == "findings" && native {
+	if primary {
 		// Preserve even fields unknown to this binary in the primary record.
 		d.Data = append([]byte(nil), raw...)
 	} else {

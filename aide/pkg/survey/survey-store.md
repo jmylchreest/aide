@@ -2,14 +2,14 @@
 
 ## Overview
 
-A codebase survey system that lets agents quickly understand large, unfamiliar codebases. It produces structural facts (what the codebase IS) — distinct from findings (code PROBLEMS). Survey entries are stored in a separate BoltDB+Bleve store at `.aide/survey/`, exposed via gRPC, MCP tools, CLI commands, and agent skills.
+AIDE records the packages, entry points, change history and modules of a checkout. Agents and users can inspect these facts through gRPC, MCP, the CLI and AIDE Web.
 
 ## Key Decisions
 
 | Decision       | Choice                                     | Rationale                                                                                                                 |
 | -------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| Git operations | go-git (github.com/go-git/go-git/v5)       | Portability: no git binary required on PATH. Performance penalty acceptable — survey runs once, results cached in BoltDB. |
-| Store location | Separate `.aide/survey/` directory         | Same pattern as findings. Not in main aide.db (survey is structural facts, not memories/decisions).                       |
+| Git operations | go-git (github.com/go-git/go-git/v5) | The survey can run without a Git binary on PATH. |
+| Store location | Per-checkout survey directory | Structural observations follow each working tree. |
 | Call graph     | Computed on demand via code index          | No persisted graph. BFS over existing Symbol+Reference data at query time.                                                |
 | Entry scope    | File-level or repo-level, never line-level | Survey describes structure (modules, entrypoints, tech stacks), not specific code locations.                              |
 | Memory decay   | Not applied to survey entries              | Survey data is structural facts — doesn't lose value over time. Decay is a separate concern.                              |
@@ -107,34 +107,23 @@ type SurveyStore interface {
 var _ SurveyStore = (*SurveyStoreImpl)(nil)
 ```
 
-## 3. BoltDB + Bleve Implementation — `pkg/store/survey.go`
+## 3. Survey records and search
 
-Follow the `findings.go` pattern exactly:
+Each checkout owns a survey directory under
+`.aide/memory/checkouts/<id>/survey/`. The default store uses
+`survey.db` and `search.bleve/`. The older Indicis search-only profile
+reads records from Bolt and keeps the index in `search.indicis-v1/`.
 
-- **Database path**: `.aide/survey/survey.db`
-- **Search index path**: `.aide/survey/search.bleve`
-- **Buckets**: `survey_entries`, `survey_meta`
-- **IDs**: ULID via `ulid.Make().String()`
-- **Bleve mapping**: custom analyzer with unicode tokenizer + lowercase filter. Fields indexed:
-  - `name` — text (custom analyzer)
-  - `title` — text (custom analyzer)
-  - `detail` — text (custom analyzer)
-  - `analyzer` — keyword
-  - `kind` — keyword
-  - `file_path` — keyword
-- **Mapping hash**: SHA256 of mapping JSON stored in meta bucket. On mismatch, rebuild index.
-- **`ReplaceEntriesForAnalyzer`**: Delete all entries for analyzer, add new ones, re-index — all in one bolt transaction.
+After [storage migration](../../../scripts/indicis/README.md), schema 2
+stores the full JSON and searchable fields together in
+`search.indicis-v2/`. AIDE reads entries by ID and selects exact
+analyzer/file groups for incremental refresh. Each refresh commits the
+deletes and upserts together, including removals for files that no longer
+produce entries. A read-only observer pins a single generation.
 
-```go
-type SurveyStoreImpl struct {
-    db         *bolt.DB
-    search     bleve.Index
-    dbPath     string
-    searchPath string
-}
-
-func NewSurveyStore(dir string) (*SurveyStoreImpl, error) { ... }
-```
+The transfer preserves every original record, including `run_commit`,
+module identities and unknown JSON fields. Rollback exports the latest
+records and rebuilds both the Bolt analyzer/file index and Bleve search.
 
 ## 4. Proto Service — add to `proto/aidememory.proto`
 
@@ -669,7 +658,7 @@ Prompts the agent to:
                            ▼
 ┌──────────┐    ┌──────────────────┐    ┌────────────┐
 │ CLI cmds │───▶│   SurveyStore    │◀───│ MCP tools  │
-│          │    │  (BoltDB+Bleve)  │    │ (4 tools)  │
+│          │    │  (Survey store)  │    │ (4 tools)  │
 └──────────┘    └────────┬─────────┘    └────────────┘
                          │
               ┌──────────┴──────────┐
@@ -689,7 +678,7 @@ Prompts the agent to:
 | `aide/pkg/survey/topology.go`          | Topology analyzer                         |
 | `aide/pkg/survey/entrypoints.go`       | Entry point detection analyzer            |
 | `aide/pkg/survey/churn.go`             | Git churn analyzer                        |
-| `aide/pkg/store/survey.go`             | SurveyStoreImpl (BoltDB + Bleve)          |
+| `aide/pkg/store/survey.go`             | SurveyStoreImpl and storage selection          |
 | `aide/pkg/store/survey_test.go`        | Store unit tests                          |
 | `aide/cmd/aide/grpc_survey_adapter.go` | gRPC client adapter                       |
 | `aide/cmd/aide/cmd_mcp_survey.go`      | MCP tool registration + handlers          |

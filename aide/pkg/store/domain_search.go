@@ -23,7 +23,7 @@ var (
 
 const projectionBatch = 128
 
-// Each owner holds the Bolt writer lock throughout selection and promotion.
+// Bolt-backed owners hold the writer lock during projection and repair.
 // Searches and updates use the surrounding domain's read/write lock.
 type domainSearch struct {
 	idx                         domainIndex
@@ -54,6 +54,9 @@ func openDomainSearch(db *bolt.DB, domain string) (*domainSearch, error) {
 	if err != nil {
 		return nil, err
 	}
+	if surveyRecords.native(p) || findingRecords.native(p) {
+		return nil, fmt.Errorf("cannot rebuild %s records as a secondary search index", domain)
+	}
 	s, err := searchSource(db, domain)
 	if err != nil {
 		return nil, err
@@ -62,7 +65,7 @@ func openDomainSearch(db *bolt.DB, domain string) (*domainSearch, error) {
 	if p.Backend != "" {
 		s.backend = p.Backend
 	}
-	if domain != "findings" && p.Backend == "" && config.Get().Storage.AutoMigrate && hasIndicis {
+	if domain == "memory" && p.Backend == "" && config.Get().Storage.AutoMigrate && hasIndicis {
 		// Explicit rollback pins Bleve even when automatic migration remains on.
 		if err = s.switchTo(context.Background(), "indicis"); err != nil {
 			log.Printf("store: %s automatic migration deferred: %v", domain, err)
@@ -75,13 +78,13 @@ func openDomainSearch(db *bolt.DB, domain string) (*domainSearch, error) {
 		s.backend = "bleve"
 	}
 	if s.idx == nil {
-		err = s.openSelected(dir)
+		p.Backend = s.backend
+		err = s.openSelected(selectedDomainPath(dir, domain, p))
 		if err != nil && s.backend == "indicis" {
-			// Only replaceable indexes can fall back. Findings primary records
-			// never pass through this path.
+			// Only derived indexes reach this fallback.
 			log.Printf("store: %s Indicis search unavailable, checking Bleve: %v", domain, err)
 			s.backend = "bleve"
-			err = s.openSelected(dir)
+			err = s.openSelected(domainPath(dir, domain, s.backend))
 		}
 		if err != nil {
 			return nil, err
@@ -90,8 +93,8 @@ func openDomainSearch(db *bolt.DB, domain string) (*domainSearch, error) {
 	return s, nil
 }
 
-func (s *domainSearch) openSelected(dir string) error {
-	s.searchPath = domainPath(dir, s.domain, s.backend)
+func (s *domainSearch) openSelected(path string) error {
+	s.searchPath = path
 	if err := requireLocalDir(s.searchPath); err != nil {
 		return err
 	}
@@ -198,11 +201,17 @@ func (s *domainSearch) stamp() error {
 	return err
 }
 
+type scanMode struct {
+	build   bool
+	strict  bool
+	records bool // Transfer the full JSON. Always fail if any row is unreadable.
+}
+
 // Verify the projected bytes, including every key, in bounded pages. Old
 // writers can edit a record without advancing AIDE's revision counter.
-func (s *domainSearch) scan(ctx context.Context, idx domainIndex, build, strict bool) error {
+func (s *domainSearch) scan(ctx context.Context, idx domainIndex, mode scanMode) error {
 	var finish func() error
-	if bulk, ok := idx.(interface{ beginBulk() (func() error, error) }); ok && build {
+	if bulk, ok := idx.(interface{ beginBulk() (func() error, error) }); ok && mode.build {
 		var err error
 		finish, err = bulk.beginBulk()
 		if err != nil {
@@ -223,7 +232,7 @@ func (s *domainSearch) scan(ctx context.Context, idx domainIndex, build, strict 
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if build {
+			if mode.build {
 				return idx.Apply(docs, nil)
 			}
 			ids := make([]string, len(docs))
@@ -246,11 +255,11 @@ func (s *domainSearch) scan(ctx context.Context, idx domainIndex, build, strict 
 		}
 		c := b.Cursor()
 		for k, v := c.First(); k != nil; k, v = c.Next() {
-			doc, err := projectedDocument(s.domain, string(k), v, s.backend == "indicis")
+			doc, err := projectedDocument(s.domain, string(k), v, mode.records)
 			if err != nil {
 				// A legacy index may already contain unreadable records. Preserve
 				// access to the healthy rows, but never migrate an incomplete source.
-				if !strict {
+				if !mode.strict && !mode.records {
 					continue
 				}
 				return fmt.Errorf("decode %s %q: %w", s.domain, k, err)
@@ -272,7 +281,7 @@ func (s *domainSearch) scan(ctx context.Context, idx domainIndex, build, strict 
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	if build {
+	if mode.build {
 		if finish != nil {
 			return finish()
 		}
@@ -310,7 +319,7 @@ func (s *domainSearch) verify(ctx context.Context, migrating bool) error {
 		return err
 	}
 	if !rebuild {
-		err = s.scan(ctx, s.idx, false, migrating || s.backend == "indicis")
+		err = s.scan(ctx, s.idx, scanMode{strict: migrating || s.backend == "indicis"})
 		if err == nil {
 			return nil
 		}
@@ -327,7 +336,13 @@ func (s *domainSearch) switchTo(ctx context.Context, backend string) error {
 	}
 	s.backend = backend
 	s.searchPath = domainPath(filepath.Dir(s.db.Path()), s.domain, backend)
-	return s.rebuild(ctx, true)
+	if err := s.rebuild(ctx, true); err != nil {
+		return err
+	}
+	if backend == "indicis" {
+		retireLegacySearch(filepath.Dir(s.db.Path()), s.domain)
+	}
+	return nil
 }
 
 // Build in a sibling, close, reopen and verify before retiring anything.
@@ -352,7 +367,7 @@ func (s *domainSearch) rebuild(ctx context.Context, activate bool) error {
 		return err
 	}
 	strict := activate || s.backend == "indicis"
-	err = s.scan(ctx, idx, true, strict)
+	err = s.scan(ctx, idx, scanMode{build: true, strict: strict})
 	if err = errors.Join(err, idx.Close()); err != nil {
 		return err
 	}
@@ -360,7 +375,7 @@ func (s *domainSearch) rebuild(ctx context.Context, activate bool) error {
 	if err != nil {
 		return err
 	}
-	err = s.scan(ctx, idx, false, strict)
+	err = s.scan(ctx, idx, scanMode{strict: strict})
 	if err = errors.Join(err, idx.Close()); err != nil {
 		return err
 	}
@@ -446,8 +461,11 @@ func protectSource(path, domain string) (bool, error) {
 		return false, err
 	}
 	evidence := false
-	for _, mode := range []string{"bleve", "indicis"} {
-		name := domainPath(dir, domain, mode)
+	paths := []string{domainPath(dir, domain, "bleve"), domainPath(dir, domain, "indicis")}
+	if domain == "survey" {
+		paths = append(paths, filepath.Join(dir, "search.indicis-v1"))
+	}
+	for _, name := range paths {
 		if _, e := os.Lstat(name); e == nil {
 			evidence = true
 			break

@@ -1,7 +1,11 @@
 package store
 
 import (
+	"encoding/json"
 	"fmt"
+	"log"
+	"os"
+	"path/filepath"
 
 	"github.com/blevesearch/bleve/v2"
 	"github.com/blevesearch/bleve/v2/mapping"
@@ -17,6 +21,8 @@ func domainMapping(domain string) (mapping.IndexMapping, error) {
 	switch domain {
 	case "memory":
 		return buildIndexMapping()
+	case "code":
+		return buildCodeIndexMapping()
 	case "findings":
 		return buildFindingsIndexMapping()
 	case "survey":
@@ -121,4 +127,85 @@ func (b *bleveDomain) Search(q domainQuery) ([]domainHit, error) {
 		out[i] = domainHit{ID: h.ID, Score: h.Score}
 	}
 	return out, nil
+}
+
+// Legacy indexes have no AIDE marker. Verify their Bleve mapping and
+// reject unknown files, links and busy indexes before removing any data.
+func retireBleve(path, domain string) error {
+	base := filepath.Base(path)
+	if base != "search.bleve" && !(domain == "findings" && base == "findings.idx") {
+		return fmt.Errorf("unexpected Bleve path %s", path)
+	}
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if !knownSearchLayout(path, false) {
+		return fmt.Errorf("unrecognized files in %s", path)
+	}
+	marker, err := os.ReadFile(filepath.Join(path, derivedMarker))
+	if err == nil && string(marker) != domain+"\n"+base {
+		return fmt.Errorf("foreign search marker in %s", path)
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	var meta struct {
+		Storage   string
+		IndexType string `json:"index_type"`
+	}
+	raw, err := os.ReadFile(filepath.Join(path, "index_meta.json"))
+	if err != nil {
+		return err
+	}
+	if json.Unmarshal(raw, &meta) != nil || meta.IndexType != "scorch" || meta.Storage != "boltdb" {
+		return fmt.Errorf("unrecognized Bleve format at %s", path)
+	}
+	if info, e := os.Lstat(filepath.Join(path, "store", "root.bolt")); e != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return fmt.Errorf("missing Bleve data at %s", path)
+	}
+	want, err := domainMapping(domain)
+	if err != nil {
+		return err
+	}
+	idx, err := bleve.OpenUsing(path, map[string]any{"read_only": true, "bolt_timeout": "250ms"})
+	if err != nil {
+		return err
+	}
+	hash := MappingHash(idx.Mapping())
+	if err = idx.Close(); err != nil {
+		return err
+	}
+	if hash == "" || hash != MappingHash(want) {
+		return fmt.Errorf("unexpected %s mapping at %s", domain, path)
+	}
+	if !knownSearchLayout(path, false) {
+		return fmt.Errorf("search layout changed at %s", path)
+	}
+	return os.RemoveAll(path)
+}
+
+// Once the new profile is visible, cleanup errors may leave an inactive
+// index behind. Never revert the selection or report the migration as lost.
+func retireLegacySearch(dir, domain string) {
+	if err := syncStorageDir(dir); err != nil {
+		log.Printf("store: keeping %s search after profile sync error: %v", domain, err)
+		return
+	}
+	path := domainPath(dir, domain, "bleve")
+	if err := retireBleve(path, domain); err != nil {
+		log.Printf("store: keeping old %s search %s: %v", domain, path, err)
+	}
+	if domain == "survey" {
+		legacy := filepath.Join(dir, "search.indicis-v1")
+		if requireLocalDir(legacy) == nil && managedDerived(legacy) {
+			marker, err := os.ReadFile(filepath.Join(legacy, derivedMarker))
+			if err == nil && string(marker) == "survey\nsearch.indicis-v1" {
+				if err = os.RemoveAll(legacy); err != nil {
+					log.Printf("store: keeping old survey index %s: %v", legacy, err)
+				}
+			}
+		}
+	}
 }

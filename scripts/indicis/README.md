@@ -31,8 +31,11 @@ GOWORK="$work" go build -tags indicis_backend -o .aide/bin/aide-indicis-0.3.0 ./
 GOWORK="$work" go test -race -tags indicis_backend ./aide/...
 ```
 
-Remove the private temporary directory after the build and tests finish.
-The binary embeds the native library. The older `prepare.py` helper
+The binary embeds the native library. To build the web server as well,
+first run `make -C aide-web web`, then run
+`GOWORK="$work" go build -tags indicis_backend -o .aide/bin/aide-web-indicis ./aide-web/cmd/aide-web`
+before removing the workspace. Remove the private temporary directory
+after the builds and tests finish. The older `prepare.py` helper
 reproduces the RC7 workspace for historical comparisons only.
 
 ## Migrate a project
@@ -66,26 +69,71 @@ owning directory records the selected backend and schema.
 | --- | --- | --- |
 | Project memory | `memory.db` in Bolt, including decisions, history, tombstones and shared acceptance history | `search.indicis-v1/` |
 | Checkout findings | The full JSON records, manual reviews and accepted flags live in Indicis | `findings/search.indicis-v1/` holds both records and search |
-| Checkout survey | `survey/survey.db` in Bolt | `survey/search.indicis-v1/` |
+| Checkout survey | Indicis holds the original entries and analyzer metadata | `survey/search.indicis-v2/` holds both records and search |
 | Checkout code | `code-indicis-packed-v2/index.db/` and its locators in Indicis | `code-indicis-packed-v2/search.indicis-v2/` |
 
-Memory and survey indexes are replaceable. AIDE checks IDs, projected
-content and counts against Bolt. A compatibility build can use Bleve
-for those two domains. The active findings collection is authoritative.
-AIDE verifies the exact JSON bytes against Bolt after closing and
-reopening the candidate. It retires the old Bolt file to a private
-`findings/.aide-retired-*/findings.db` snapshot. A directory at
-`findings/findings.db` blocks old binaries from creating a second writer.
-There is no live Bolt mirror of the migrated findings. The separate
-project acceptance history lets rescans reapply a user's decision to
-matching evidence in the same checkout. Retiring a checkout archives its
-latest evidence in the shared database before removing the checkout.
+Memory records stay in Bolt. AIDE compares searchable fields, IDs and
+counts with Bolt and can rebuild the index. A compatibility build can
+serve memory searches with Bleve.
 
-The 0.3.0 SDK limits a single binary payload to 1 MiB per record. A
-finding that exceeds the supported format stops migration before the
-switch. AIDE keeps analyzer replacements in a single commit. A failed
-write with an uncertain outcome requires reopening the store before
-retrying. Search ranking and advanced query syntax vary by engine.
+AIDE stores survey entries and findings as full JSON in their respective
+Indicis collections. Before publishing a new primary, AIDE closes and
+reopens it and compares every row byte for byte against Bolt. The
+`survey.db` and `findings.db` names become small guard directories so
+older binaries cannot create a competing database.
+
+Earlier survey profiles used `survey/search.indicis-v1/` for search and
+`survey/survey.db` for records. AIDE reports this combination as
+`bolt-indicis`. Migration copies the records from Bolt into the schema 2
+collection, including IDs, analyzer metadata, run commits and file paths.
+
+## Searching in AIDE Web
+
+A connected Web client sends queries to the project daemon over gRPC.
+Run the Indicis-enabled daemon for migrated checkouts. An ordinary Web
+client can use that connection. When the daemon is offline, a registered
+project can still show surveyed child projects on the estate map if Web
+itself was built with `indicis_backend`. Offline access is read-only and
+does not run a migration.
+
+Cross-instance search queries memories, findings and surveys in connected
+projects. It also matches decision and task text. A warning identifies
+unavailable sources while keeping other hits visible. The Symbols page
+searches code separately. Browsing loads up to 10,000 symbols. Typing
+a name asks the daemon for up to 100 ranked matches across the index
+even when a loaded symbol already matches. File views stay scoped to
+that file. These limits apply to Web responses and do not truncate the
+stored index.
+
+## What AIDE removes after verification
+
+Both manual and automatic migration reclaim the following files after
+publishing the new profile.
+
+- AIDE removes the selected checkout's old code `index.db` and its paired
+  search index. This includes the compact and Bolt plus Indicis variants.
+- AIDE removes the old survey Bolt file, its Bleve search index and any
+  recognized survey search-only Indicis index.
+- AIDE removes the obsolete memory and findings Bleve indexes.
+
+The project database `memory.db` stays in place. It holds decisions,
+memories, history and acceptance evidence. AIDE preserves the original
+findings database in `findings/.aide-retired-*/findings.db` because it
+can include manual reviews. New findings and edits go only to Indicis.
+AIDE archives current evidence before pruning a retired checkout.
+
+Cleanup covers only recognized files. AIDE leaves unrelated experiments,
+older backups, unexpected files and uncertain sources alone. A warning
+after publication means you should inspect the named files. The published
+profile remains active. A failed verification leaves the original data in
+place. Rollback rebuilds the previous stores from the current data and
+may leave inactive Indicis collections on disk.
+
+The 0.3.0 SDK limits binary payloads to 1 MiB per record. If a survey
+entry or finding exceeds this limit, migration stops before switching
+that domain. AIDE commits analyzer replacements atomically. Reopen the
+store before retrying a write with an uncertain outcome. Search ranking
+and advanced query syntax vary by engine.
 
 ## Automatic migration and rollback
 
@@ -101,16 +149,17 @@ aide storage rollback --plan
 aide storage rollback --apply
 ```
 
-Roll back before downgrading the binary. AIDE exports current findings to
-a fresh Bolt file, verifies every row, and rebuilds Bleve. Code rollback
-transfers current rows to the previous Bolt profile. The other domains
-rebuild search from their current Bolt records. Explicit rollback keeps
-that selection even if automatic migration remains enabled.
+Roll back before downgrading the binary. AIDE exports current survey and
+findings records to fresh Bolt files, verifies every row, restores the
+survey analyzer/file index and rebuilds Bleve. Code rollback transfers
+current rows to the previous Bolt profile. Memory search rebuilds from
+the project database. Explicit rollback keeps that selection even if
+automatic migration remains enabled.
 Use `storage migrate --apply` to select Indicis again.
 
 AIDE stops on unknown schemas and missing primary data. Preserve the
 entire directory, including hidden files, if a switch is interrupted.
-On the next open the findings owner uses the saved selection to finish
+On the next open the survey or findings owner uses the saved selection to finish
 retirement or restore the interrupted source. A missing active Indicis
 collection requires recovery from a current backup. The pre-migration
 snapshot does not include later writes. Avoid deleting guards, profiles,

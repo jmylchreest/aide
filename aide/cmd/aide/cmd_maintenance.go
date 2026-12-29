@@ -29,7 +29,11 @@ func storeCompactPaths(dbPath string) []string {
 	if path := store.FindingsDataPath(findingsDir); path == filepath.Join(findingsDir, "findings.db") {
 		paths = append(paths, path)
 	}
-	return append(paths, filepath.Join(dir, "survey", "survey.db"))
+	surveyDir := filepath.Join(dir, "survey")
+	if path := store.SurveyDataPath(surveyDir); path == filepath.Join(surveyDir, "survey.db") {
+		paths = append(paths, path)
+	}
+	return paths
 }
 
 // compactStoresOnExit compacts every bolt store, reclaiming the free pages

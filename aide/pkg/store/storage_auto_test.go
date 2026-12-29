@@ -76,7 +76,11 @@ func TestStorageAutoMigrationOnOpen(t *testing.T) {
 				if idx.backend != want {
 					t.Fatalf("%s uses %s, expected %s", idx.domain, idx.backend, want)
 				}
-				if _, e := os.Stat(domainPath(filepath.Dir(idx.searchPath), idx.domain, "bleve")); e != nil {
+				_, e := os.Stat(domainPath(filepath.Dir(idx.searchPath), idx.domain, "bleve"))
+				if want == "indicis" && !os.IsNotExist(e) {
+					t.Fatalf("%s retained old Bleve search after %s: %v", idx.domain, step, e)
+				}
+				if want == "bleve" && e != nil {
 					t.Fatal(e)
 				}
 			}
@@ -154,7 +158,7 @@ func TestStorageRejectsIncompleteSource(t *testing.T) {
 	}
 }
 
-func TestStorageMigrationRequiresOwnerAndKeepsInactiveSearch(t *testing.T) {
+func TestStorageMigrationRequiresOwnerAndRebuildsSearch(t *testing.T) {
 	root, db, _ := migrationProject(t)
 	m, err := NewCombinedStore(db)
 	if err != nil {

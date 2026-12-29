@@ -140,7 +140,7 @@ func (s *searchableStore[T]) CheckSearchIndex() error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if s.nativeRows() {
-		return visitPrimary(context.Background(), s.idx.(primaryIndex), nil)
+		return visitPrimary(context.Background(), s.domain, s.idx.(primaryIndex), nil)
 	}
 	return s.check(context.Background())
 }
@@ -248,7 +248,7 @@ func (s *searchableStore[T]) writeLocked(item *T, data []byte) error {
 		return err
 	}
 
-	d, err := projectedDocument(s.domain, id, data, s.backend == "indicis")
+	d, err := projectedDocument(s.domain, id, data, false)
 	if err != nil {
 		s.searchDirty = true
 		return err
@@ -383,37 +383,17 @@ func (s *searchableStore[T]) search(text string, filters map[string]string, limi
 }
 
 func (s *searchableStore[T]) nativeRows() bool {
-	return s.domain == "findings" && s.backend == "indicis" && s.db == nil
+	return s.backend == "indicis" && s.db == nil
 }
 
 func (s *searchableStore[T]) readPage(ids []string) ([]*T, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	out := make([]*T, len(ids))
 	if s.nativeRows() {
-		values, err := s.idx.Lookup(ids)
-		if err != nil {
-			return nil, err
-		}
-		if len(values) != len(ids) {
-			return nil, errProjectionDrift
-		}
-		for i, raw := range values {
-			var item T
-			if raw == nil {
-				return nil, errProjectionDrift
-			}
-			if err = json.Unmarshal(raw, &item); err != nil {
-				return nil, err
-			}
-			if s.cfg.GetID(&item) != ids[i] {
-				return nil, errProjectionDrift
-			}
-			out[i] = &item
-		}
-		return out, nil
+		return decodeRows(s.idx, ids, s.cfg.GetID)
 	}
+	out := make([]*T, len(ids))
 	err := s.db.View(func(tx *bolt.Tx) error {
 		rows := tx.Bucket(s.rows)
 		for i, id := range ids {
@@ -430,6 +410,31 @@ func (s *searchableStore[T]) readPage(ids []string) ([]*T, error) {
 		return nil
 	})
 	return out, err
+}
+
+func decodeRows[T any](idx domainIndex, ids []string, getID func(*T) string) ([]*T, error) {
+	out := make([]*T, len(ids))
+	values, err := idx.Lookup(ids)
+	if err != nil {
+		return nil, err
+	}
+	if len(values) != len(ids) {
+		return nil, errProjectionDrift
+	}
+	for i, raw := range values {
+		var item T
+		if raw == nil {
+			return nil, errProjectionDrift
+		}
+		if err = json.Unmarshal(raw, &item); err != nil {
+			return nil, err
+		}
+		if getID(&item) != ids[i] {
+			return nil, errProjectionDrift
+		}
+		out[i] = &item
+	}
+	return out, nil
 }
 
 func (s *searchableStore[T]) list(matchFn func(*T) bool, limit, defaultLimit int) ([]*T, error) {
@@ -510,16 +515,7 @@ func (s *searchableStore[T]) replaceCount(shouldDelete func(*T) bool, newItems [
 	return s.replaceLocked(shouldDelete, nil, newItems)
 }
 
-// replaceLocked runs under writeMu. Prefixes select exact groups from the
-// secondary index, while predicate replacements visit the primary bucket.
-func (s *searchableStore[T]) replaceLocked(shouldDelete func(*T) bool, prefixes [][]byte, newItems []*T) (int, error) {
-	if err := s.repairSearchLocked(); err != nil {
-		return 0, err
-	}
-	if s.idx == nil {
-		return 0, s.errSearchIndexClosed()
-	}
-	var deleteIDs []string
+func (s *searchableStore[T]) prepareRows(newItems []*T) ([]domainDocument, [][]byte, error) {
 	var puts []domainDocument
 	var encoded [][]byte
 	for _, item := range newItems {
@@ -531,18 +527,39 @@ func (s *searchableStore[T]) replaceLocked(shouldDelete func(*T) bool, prefixes 
 		}
 		data, err := json.Marshal(item)
 		if err != nil {
-			return 0, fmt.Errorf("marshal %s: %w", s.cfg.StoreName, err)
+			return nil, nil, fmt.Errorf("marshal %s: %w", s.cfg.StoreName, err)
 		}
 		doc, err := projectedDocument(s.domain, s.cfg.GetID(item), data, s.nativeRows())
 		if err != nil {
-			return 0, err
+			return nil, nil, err
 		}
 		puts = append(puts, doc)
 		if !s.nativeRows() {
 			encoded = append(encoded, data)
 		}
 	}
+
+	return puts, encoded, nil
+}
+
+// replaceLocked runs under writeMu. Prefixes select exact groups from the
+// secondary index, while predicate replacements visit the primary bucket.
+func (s *searchableStore[T]) replaceLocked(shouldDelete func(*T) bool, prefixes [][]byte, newItems []*T) (int, error) {
+	if err := s.repairSearchLocked(); err != nil {
+		return 0, err
+	}
+	if s.idx == nil {
+		return 0, s.errSearchIndexClosed()
+	}
+	var deleteIDs []string
+	puts, encoded, err := s.prepareRows(newItems)
+	if err != nil {
+		return 0, err
+	}
 	if s.nativeRows() {
+		if len(prefixes) != 0 {
+			return 0, errors.New("Bolt prefixes require a Bolt owner")
+		}
 		if shouldDelete != nil {
 			if err := s.visitLocked(func(item *T) bool {
 				if shouldDelete(item) {
@@ -558,7 +575,7 @@ func (s *searchableStore[T]) replaceLocked(shouldDelete func(*T) bool, prefixes 
 		}
 		return len(deleteIDs), nil
 	}
-	err := s.db.Update(func(tx *bolt.Tx) error {
+	err = s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(s.cfg.BucketName)
 		for _, prefix := range prefixes {
 			c := tx.Bucket(secondaryBucket).Cursor()

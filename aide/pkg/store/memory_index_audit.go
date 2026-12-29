@@ -18,7 +18,7 @@ func (s *domainSearch) Reindex(items []*memory.Memory) error {
 		if err != nil {
 			return err
 		}
-		doc, err := projectedDocument("memory", m.ID, raw, s.backend == "indicis")
+		doc, err := projectedDocument("memory", m.ID, raw, false)
 		if err != nil {
 			return err
 		}

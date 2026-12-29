@@ -32,7 +32,7 @@ type FindingsStoreImpl struct {
 
 // NewFindingsStore opens or creates a findings store at the given directory.
 func NewFindingsStore(dir string) (*FindingsStoreImpl, error) {
-	ss, err := openFindingsStore(searchableStoreConfig[findings.Finding]{
+	ss, err := openRecordStore(findingRecords, searchableStoreConfig[findings.Finding]{
 		Dir:            dir,
 		DBFilename:     "findings.db",
 		BucketName:     BucketFindings,

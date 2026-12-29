@@ -47,8 +47,17 @@ func openMigrationCode(t *testing.T, dir string) *CodeStore {
 	return s
 }
 
+func assertCodeRetired(t *testing.T, original CodeLocation) {
+	t.Helper()
+	for _, path := range []string{original.Index, original.Search} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("expected migrated source %s to be retired: %v", path, err)
+		}
+	}
+}
+
 func TestStorageCodeRoundTrip(t *testing.T) {
-	for _, variant := range []config.CodeConfig{{}, {ExperimentalCompactRefs: true}, {ExperimentalBackend: boltIndicis, ExperimentalCompactRefs: true}} {
+	for _, variant := range []config.CodeConfig{{}, {ExperimentalCompactRefs: true}, {ExperimentalBackend: boltIndicis}, {ExperimentalBackend: boltIndicis, ExperimentalCompactRefs: true}} {
 		t.Run(fmt.Sprintf("%s/compact=%t", variant.ExperimentalBackend, variant.ExperimentalCompactRefs), func(t *testing.T) {
 			cfg := &config.Config{Code: variant}
 			db, root, dir := migrationCodeFixture(t, cfg)
@@ -76,8 +85,6 @@ func TestStorageCodeRoundTrip(t *testing.T) {
 				}))
 			}
 			must(src.Close())
-			before, err := os.ReadFile(original.Index)
-			must(err)
 			migrate := func(back bool) {
 				t.Helper()
 				rows, err := MigrateStorage(t.Context(), db, root, []string{"code"}, back)
@@ -87,11 +94,7 @@ func TestStorageCodeRoundTrip(t *testing.T) {
 				}
 			}
 			migrate(false)
-			after, err := os.ReadFile(original.Index)
-			must(err)
-			if !bytes.Equal(before, after) {
-				t.Fatal("source Bolt changed on migration")
-			}
+			assertCodeRetired(t, original)
 			// Retrying promotion must keep the rollback destination.
 			migrate(false)
 			verify := func(packed bool, want string) *CodeStore {
@@ -155,6 +158,11 @@ func TestStorageCodeFailureKeepsSelection(t *testing.T) {
 	if err := source.Close(); err != nil {
 		t.Fatal(err)
 	}
+	original := CheckoutCode(dir)
+	before, err := os.ReadFile(original.Index)
+	if err != nil {
+		t.Fatal(err)
+	}
 	dst := codeLocation(dir, false, packedIndicis)
 	inactive := filepath.Join(filepath.Dir(dst.Index), "kept")
 	if err := os.MkdirAll(filepath.Dir(inactive), 0700); err != nil {
@@ -170,6 +178,12 @@ func TestStorageCodeFailureKeepsSelection(t *testing.T) {
 	}
 	if err := migrateCodeProfile(t.Context(), dir, packedIndicis); err == nil || !strings.Contains(err.Error(), "incomplete code scan") {
 		t.Fatalf("orphan copy: %v", err)
+	}
+	if after, err := os.ReadFile(original.Index); err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("failed migration changed Bolt: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(original.Search, "index_meta.json")); err != nil {
+		t.Fatalf("failed migration removed search: %v", err)
 	}
 	if b, err := os.ReadFile(inactive); err != nil || string(b) != "retained" {
 		t.Fatalf("inactive destination changed: %v %q", err, b)
@@ -196,7 +210,9 @@ func TestStorageCodeAutoAndOverrides(t *testing.T) {
 	if _, err := os.Stat(profileFile(dir, "code")); !os.IsNotExist(err) {
 		t.Fatal("plan triggered migration")
 	}
+	original := CheckoutCode(dir)
 	s := openMigrationCode(t, dir)
+	assertCodeRetired(t, original)
 	if rows, err := s.GetFileSymbols("x.go"); !s.PackedCode() || err != nil || len(rows) != 1 || rows[0].Name != "Copied" {
 		t.Fatalf("automatic copy: %v %v", rows, err)
 	}
@@ -365,5 +381,123 @@ func TestStorageCodeIncorrectReferenceFlags(t *testing.T) {
 	}
 	if CheckoutCode(dir).IsPacked() {
 		t.Fatal("activated inconsistent copy")
+	}
+}
+
+func TestStorageCodeCleanupKeepsUnrecognizedPairs(t *testing.T) {
+	for _, reason := range []string{"foreign bucket", "foreign metadata", "foreign file", "link", "changed commit", "foreign marker", "later commit"} {
+		t.Run(reason, func(t *testing.T) {
+			cfg := &config.Config{}
+			if reason == "changed commit" || reason == "later commit" || reason == "foreign marker" {
+				cfg.Code.ExperimentalBackend = boltIndicis
+			}
+			_, _, dir := migrationCodeFixture(t, cfg)
+			loc := CheckoutCode(dir)
+			source := openMigrationCode(t, dir)
+			if err := source.IndexFiles([]code.FileBatch{{Path: "a.go", Symbols: []*code.Symbol{{Name: "Available"}}}}); err != nil {
+				t.Fatal(err)
+			}
+			if reason == "foreign bucket" || reason == "foreign metadata" {
+				if err := source.db.Update(func(tx *bolt.Tx) error {
+					if reason == "foreign metadata" {
+						return tx.Bucket(BucketCodeMeta).Put([]byte("note"), []byte("preserve"))
+					}
+					b, err := tx.CreateBucket([]byte("private"))
+					if err != nil {
+						return err
+					}
+					return b.Put([]byte("note"), []byte("preserve"))
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := source.Close(); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(loc.Index)
+			if err != nil {
+				t.Fatal(err)
+			}
+			extra := filepath.Join(loc.Search, "index_meta.json")
+			switch reason {
+			case "link":
+				extra = filepath.Join(loc.Search, "store", "aff.zap")
+				if err := os.Symlink(loc.Index, extra); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			case "foreign file", "foreign marker", "later commit", "changed commit":
+				switch reason {
+				case "foreign file":
+					extra = filepath.Join(loc.Search, "my-notes")
+				case "foreign marker":
+					extra = filepath.Join(loc.Search, derivedMarker)
+				case "later commit":
+					extra = filepath.Join(loc.Search, "commit-999999")
+				case "changed commit":
+					files, err := filepath.Glob(filepath.Join(loc.Search, "commit-*"))
+					if err != nil || len(files) == 0 {
+						t.Fatalf("find manifest: %v, %v", files, err)
+					}
+					extra = files[len(files)-1]
+				}
+				if err := os.WriteFile(extra, []byte("unexpected"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := migrateCodeProfile(t.Context(), dir, packedIndicis); err != nil {
+				t.Fatal(err)
+			}
+			if after, err := os.ReadFile(loc.Index); err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("old Bolt was changed: %v", err)
+			}
+			if _, err := os.Lstat(extra); err != nil {
+				t.Fatalf("old search was changed: %v", err)
+			}
+			active := openMigrationCode(t, dir)
+			if rows, err := active.GetFileSymbols("a.go"); err != nil || !active.PackedCode() || len(rows) != 1 || rows[0].Name != "Available" {
+				t.Fatalf("cleanup failure undid migration: %v %v", rows, err)
+			}
+		})
+	}
+}
+
+func TestStorageCodeCleanupOnlyMigratedPair(t *testing.T) {
+	_, _, dir := migrationCodeFixture(t, &config.Config{})
+	loc := CheckoutCode(dir)
+	if err := openMigrationCode(t, dir).Close(); err != nil {
+		t.Fatal(err)
+	}
+	other := codeLocation(dir, true, "bleve")
+	comp, err := other.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = comp.Close(); err != nil {
+		t.Fatal(err)
+	}
+	note := filepath.Join(filepath.Dir(loc.Index), "notes.txt")
+	if err = os.WriteFile(note, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = migrateCodeProfile(t.Context(), dir, packedIndicis); err != nil {
+		t.Fatal(err)
+	}
+	assertCodeRetired(t, loc)
+	// Reopened experimental profiles belong to their own owner. Verifying
+	// an already active packed store cannot sweep those newer files.
+	reopened, err := NewCodeStore(loc.Index, loc.Search)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = migrateCodeProfile(t.Context(), dir, packedIndicis); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{note, other.Index, other.Search, loc.Index, loc.Search} {
+		if _, err := os.Lstat(path); err != nil {
+			t.Fatalf("unrelated file changed: %v", err)
+		}
 	}
 }
