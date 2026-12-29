@@ -122,11 +122,62 @@ aide share import
 
 ## Install a local build
 
-### Claude Code
+### Test a host in isolation
+
+Run `bun install --frozen-lockfile` from the repository root and put the
+host CLI on PATH. Choose one of `claude`, `codex`, `opencode` or
+`antigravity`. For OpenCode, put the major version being tested first on
+PATH. Each profile needs a new directory with an existing parent.
 
 ```bash
-claude --plugin-dir /path/to/aide
+host=claude
+profile="$(mktemp -d)/profile"
+bun scripts/dev-toggle.ts dev --platform "$host" --profile "$profile"
+bun "$profile/$host.mjs"
 ```
+
+The generated launcher sets a private home, config paths, and test project.
+It disables AIDE cross-host MCP sync. Use a clean environment for credentials.
+The launcher inherits the calling shell's credentials. Profiles have separate
+settings and stores but do not sandbox host commands. Inspect `build.json`
+for the checkout, dirty flag, reported build, target and executable digest.
+Pass `--skip-build` to test an existing `bin/aide` or `bin/aide.exe`.
+Keep the checkout available for Antigravity's local commands. Use a fresh
+profile after rebuilding. Exit the test session to return to normal operation.
+
+### Switch an existing installation
+
+The following commands target a standalone user installation. Replace
+`user` with `project` for a project installation. Omitting the scope
+selects both scopes. Omitting the platform selects all supported in-place
+targets and, in user scope, the dashboard. Claude Code and native
+Antigravity always use separate profiles. Use an isolated profile for a
+Codex plugin with bundled hooks.
+
+```bash
+bun scripts/dev-toggle.ts status
+bun scripts/dev-toggle.ts doctor --platform codex
+bun scripts/dev-toggle.ts dev --platform codex --scope user
+bun scripts/dev-toggle.ts prod --platform codex --scope user
+```
+
+Plain `prod` restores saved settings without a registry lookup. When the
+saved release is missing or ambiguous, choose a release for that managed
+installation with `prod --version latest` or `prod --version X.Y.Z`.
+AIDE checks the main package and the current platform package before writing
+the exact version. Review custom commands separately. A dashboard or host
+that belongs to a different checkout must be restored there first.
+
+The toggle saves the original settings under `~/.aide/toggle-recovery.json`
+while switching. After an interrupted write, inspect that private file and
+the affected settings. Back up later changes before running `recover` with
+the original platform, checkout and scope. Recovery restores the files to
+their pre-switch contents. A stale lock and no journal require manual review.
+
+After any switch restart the affected hosts and other sessions sharing the
+project. Compare `instance_info` with the intended build and primary daemon.
+The read-only `doctor` command reports local configuration and cached daemon
+registrations. It cannot establish hook trust or prove that a daemon is live.
 
 ### OpenCode
 

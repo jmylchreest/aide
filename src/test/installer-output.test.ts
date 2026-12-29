@@ -51,7 +51,7 @@ it("recognizes plugin-managed MCP and reports actual duplicate removal", () => {
   const output = run("status", "codex");
   expect(output).toContain("plugin-managed");
   expect(output).not.toMatch(/mcp:\s+not found/);
-  writeFileSync(config, enabled + '[mcp_servers.aide]\ncommand = "aide"\n');
+  writeFileSync(config, enabled + '[mcp_servers.aide]\ncommand = "aide-plugin"\nargs = ["mcp"]\n');
   expect(run("status", "codex")).toContain("duplicate");
   expect(run("install", "codex")).toContain("Removed redundant");
   writeFileSync(config, '[plugins."aide@aide"]\nenabled = false\n');
@@ -81,7 +81,7 @@ it("distinguishes a project duplicate from an inherited user plugin", () => {
   writeFileSync(join(home, ".codex", "config.toml"), '[plugins."aide@aide"]\nenabled = true\n');
   const dir = join(home, "project", ".codex");
   mkdirSync(dir);
-  writeFileSync(join(dir, "config.toml"), '[mcp_servers.aide]\ncommand = "aide"\n');
+  writeFileSync(join(dir, "config.toml"), '[mcp_servers.aide]\ncommand = "aide-plugin"\nargs = ["mcp"]\n');
   expect(run("status", "codex").split("Project config:")[1]).toContain("duplicate");
   expect(run("install", "codex", "--project")).toContain("Removed redundant");
   expect(run("status", "codex").split("Project config:")[1]).toContain("using user plugin");

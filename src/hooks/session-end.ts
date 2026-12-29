@@ -30,7 +30,6 @@ const { spawn, execFileSync } =
   require("child_process") as typeof import("child_process");
 const {
   existsSync,
-  realpathSync,
   appendFileSync,
   mkdirSync,
   readFileSync,
@@ -193,33 +192,24 @@ function log(cwd: string, msg: string): void {
 
 /** Find aide binary — inline, no external module imports. */
 function findBinary(cwd?: string, anchorRoot?: string | null): string | null {
-  // ensureBinSymlink plants the symlink at the ANCHORED root, which the
-  // walk below can miss in submodule/worktree layouts.
-  if (anchorRoot) {
-    const p = join(anchorRoot, ".aide", "bin", "aide");
-    if (existsSync(p)) return p;
-  }
+  // Resolve only after the immediate response. Preloaded hooks and MCP
+  // must choose the same release even when a project symlink is stale.
   const pluginRoot =
     process.env.AIDE_PLUGIN_ROOT ||
     process.env.CLAUDE_PLUGIN_ROOT ||
     process.env.PLUGIN_ROOT;
-  let resolvedRoot = pluginRoot;
-  if (resolvedRoot) {
-    try {
-      resolvedRoot = realpathSync(resolvedRoot);
-    } catch {
-      /* symlink may not resolve */
-    }
-    const p = join(resolvedRoot, "bin", "aide");
-    if (existsSync(p)) return p;
+  if (pluginRoot) {
+    const { binaryLocation } = require("../lib/binary-runtime.js") as typeof import("../lib/binary-runtime.js");
+    const { binary, version, dev } = binaryLocation(pluginRoot);
+    if (binary || version || dev || existsSync(join(pluginRoot, "package.json"))) return binary;
   }
-  const pluginData = process.env.PLUGIN_DATA?.trim();
-  if (pluginData) {
-    const p = join(pluginData, "bin", "aide");
+  const name = process.platform === "win32" ? "aide.exe" : "aide";
+  if (anchorRoot) {
+    const p = join(anchorRoot, ".aide", "bin", name);
     if (existsSync(p)) return p;
   }
   if (cwd) {
-    const p = join(resolveRoot(cwd).root, ".aide", "bin", "aide");
+    const p = join(resolveRoot(cwd).root, ".aide", "bin", name);
     if (existsSync(p)) return p;
   }
   try {

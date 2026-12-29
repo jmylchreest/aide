@@ -10,13 +10,15 @@
  * Run with: npx vitest run src/test/config-pin.test.ts
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { join } from "path";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import {
   addAideToConfig,
+  checkOpenCodeLayers,
+  writeConfig,
   configuredPluginVersion,
   isAideConfigured,
   isAidePluginEntry,
@@ -328,6 +330,62 @@ describe("local development installs", () => {
       expect(removeAideFromConfig(config, local).plugins).toBeUndefined();
     } finally {
       rmSync(local, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("OpenCode release and ownership checks", () => {
+  it("recognises the V1 repo entry and replaces it instead of loading twice", () => {
+    const repo = join(__dirname, "..", "..");
+    const plugin = join(repo, "src/opencode/index.ts");
+    const local = { plugin: [plugin], mcp: { aide: { command: ["bun", join(repo, "bin/aide-wrapper.ts"), "mcp"] } } };
+    expect(addAideToConfig(local, { version: "0.4.4" }).plugin).toEqual([pluginSpec("0.4.4")]);
+    expect(removeAideFromConfig(local)).toEqual({});
+  });
+
+  it.each([null, "0.0.0", "latest", "^0.4.4", "0.4.4-dev"])("rejects a non-release pin %s", (version) => {
+    expect(() => addAideToConfig({}, { version })).toThrow("exact");
+  });
+
+  it.each([
+    { type: "remote", url: "https://example.invalid" },
+    { type: "local", command: ["my-runner", "mcp"] },
+    { type: "local", command: [...mcpCommand("0.4.1"), "--custom"] },
+  ])("leaves custom MCP entries alone", (aide) => {
+    const config = { mcp: { servers: { aide } } };
+    expect(() => addAideToConfig(config, { version: "0.4.4" })).toThrow("--no-mcp");
+    const updated = addAideToConfig(config, { version: "0.4.4", noMcp: true });
+    expect(updated.mcp).toEqual(config.mcp);
+    expect(removeAideFromConfig(updated).mcp).toEqual(config.mcp);
+  });
+
+  it("blocks installer writes while the toggle owns the config", () => {
+    const dir = mkdtempSync(join(tmpdir(), "oc-owner-"));
+    try {
+      const path = join(dir, "opencode.json");
+      writeFileSync(path, "{}");
+      writeFileSync(path + ".aide-dev.json", "{}");
+      expect(() => writeConfig(path, { plugin: [pluginSpec("0.4.4")] })).toThrow("production mode");
+      expect(readFileSync(path, "utf8")).toBe("{}");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"])("reports conflicts in %s without rewriting it", (name) => {
+    const dir = mkdtempSync(join(tmpdir(), "oc-layers-"));
+    try {
+      vi.stubEnv("XDG_CONFIG_HOME", join(dir, "global"));
+      vi.stubEnv("OPENCODE_CONFIG", "");
+      mkdirSync(join(dir, ".opencode"));
+      const layer = join(dir, name);
+      const body = '{"plugins":["@jmylchreest/aide-plugin@0.4.3"]}';
+      writeFileSync(layer, body);
+      expect(() => checkOpenCodeLayers([join(dir, "opencode.json")], join(dir, "sub"))).toThrow(layer);
+      expect(readFileSync(layer, "utf8")).toBe(body);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

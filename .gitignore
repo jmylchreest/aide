@@ -5,6 +5,7 @@ node_modules/
 bin/*
 !bin/aide-wrapper.ts
 !bin/preflight.mjs
+!bin/hook-dependencies.ts
 dist/
 
 # IDE/Editor
@@ -48,6 +49,7 @@ package-lock.json
 # Dev toggle state (aide-dev-toggle.sh)
 .claude-prod-path
 opencode.json.aide-dev.json
+.agents/aide-dev-toggle/
 *.bak
 
 # Codex CLI local config
@@ -72,3 +74,6 @@ estate-*.png
 
 # Generated evaluation results (keep locally, never commit)
 /scripts/retrieval-quality/results/
+
+# Python test and release helper bytecode
+__pycache__/

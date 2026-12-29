@@ -215,3 +215,13 @@ it("reserves prompt space for adjacent sections on restoration", () => {
   result.acknowledge();
   expect(hook.prepare(context, "")?.text).toContain("restored");
 });
+
+it("honours native plugin declarations and tighter inline registrations", () => {
+  const plugin = join(root,"installed");
+  vi.stubEnv("PLUGIN_ROOT",plugin);
+  install(8000,"installed/hooks");
+  expect(contextByteLimit(9000,"codex",root)).toBe(24000);
+  mkdirSync(join(root,".codex"));
+  writeFileSync(join(root,".codex/config.toml"),'[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ncommand = "aide-plugin hook session-start"\nadditionalContextLimit = 1234\n');
+  expect(contextByteLimit(9000,"codex",root)).toBe(3702);
+});

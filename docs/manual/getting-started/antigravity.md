@@ -4,10 +4,11 @@ AIDE integrates with Google Antigravity across the **Antigravity CLI (`agy`)**, 
 
 ## Recommended: Native Antigravity Plugin
 
-Install the native plugin bundle directly from GitHub (or from a local checkout):
+After the first marketplace promotion, install the tested Antigravity directory from the release catalog. Before promotion use the standalone route below.
 
 ```bash
-agy plugin install https://github.com/jmylchreest/aide
+git clone --branch marketplace --single-branch https://github.com/jmylchreest/aide.git aide-marketplace
+agy plugin install ./aide-marketplace/antigravity
 ```
 
 Verify the installed plugin:
@@ -39,13 +40,15 @@ In user scope (default), this configures:
 - `~/.gemini/config/hooks.json` (`aide` named hook bundle)
 - `~/.gemini/config/skills/` (skill copies tracked in `.aide-skills.json` so user-authored skills are never overwritten or removed)
 
-For workspace-only hooks and skills (`.agents/hooks.json` and `.agents/skills/`), add `--project`:
+For a workspace installation on current Antigravity CLI, add `--project`. The installer writes `.agents/mcp_config.json`, `.agents/hooks.json` and `.agents/skills/` in the current project.
 
 ```bash
 bunx @jmylchreest/aide-plugin@latest install --platform antigravity --project
 ```
 
-Note that Antigravity only loads `mcp_config.json` globally (`~/.gemini/config/mcp_config.json`) or inside a plugin bundle, so `--project` pairs with a global MCP entry or an installed plugin. If the native `aide` Antigravity plugin is already installed, the installer detects it automatically and removes any duplicate standalone entries so hooks do not run twice.
+Use one active installation per workspace. Antigravity can load both user and project hooks. The [CLI settings reference](https://antigravity.google/docs/settings/?app=cli) explains how the first running MCP server keeps a duplicate name. Use `--no-mcp` if you already manage the server separately. Check your client supports workspace MCP before using a project install.
+
+The standalone installer pins managed hooks and MCP to its own package version. Rerun the installer to upgrade both. For a specific published release, replace `@latest` with an exact version such as `@0.4.4`. Direct user pins and custom launchers remain yours to update. When an enabled native AIDE plugin is present in the selected scope, installation removes redundant managed standalone entries in that scope only. Restart Antigravity after switching versions and confirm the running server with `instance_info`.
 
 ## Personal Memory & Knowledge Configuration
 
@@ -75,7 +78,7 @@ agy plugin uninstall aide
 
 ## Local Development Builds
 
-From an `aide` source checkout (`bun install`), `./aide-dev-toggle.sh` manages Antigravity alongside Claude Code, OpenCode, and Codex:
+From an `aide` source checkout (`bun install`), `./aide-dev-toggle.sh` manages standalone Antigravity alongside OpenCode and Codex:
 
 ```bash
 ./aide-dev-toggle.sh status
@@ -83,7 +86,17 @@ From an `aide` source checkout (`bun install`), `./aide-dev-toggle.sh` manages A
 ./aide-dev-toggle.sh prod
 ```
 
-In `dev` mode, existing Antigravity installations (whether native plugin under `~/.gemini/config/plugins/aide` or standalone `~/.gemini/config/` / `.agents/`) are snapshot-backed under `aide-dev-toggle/` and pointed at the local checkout's `bin/aide` binary and `src/cli/index.ts` hook dispatcher. `prod` restores your saved setup without disturbing other MCP servers or hook bundles.
+For standalone installations, `dev` saves managed registrations under `aide-dev-toggle/` and uses this checkout’s binary and hook dispatcher. `prod` restores the saved registrations. A legacy unversioned snapshot needs an explicit release, for example `./aide-dev-toggle.sh prod --version 0.4.4`.
+
+Antigravity [owns the installed plugin directory](https://antigravity.google/docs/build-plugins/). The toggle leaves native installations untouched. To test a local native build, choose a fresh directory outside the checkout. For example, in a POSIX shell run
+
+```bash
+profile="$(mktemp -d)/home"
+./aide-dev-toggle.sh dev --platform antigravity --profile "$profile"
+bun "$profile/antigravity.mjs" plugin list --json
+```
+
+The staging command validates and installs a separate plugin with local MCP and hook paths and a copy of the checkout’s skills. It refuses an existing home directory. Use the same temporary home when launching `agy` in a clean, disposable workspace. Keep the checkout available while testing. Close the test session before discarding the temporary profile.
 
 ## Lifecycle Coverage vs AIDE's Ideal Model
 

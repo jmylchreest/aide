@@ -31,8 +31,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, isAbsolute, join } from "node:path";
+import { getRunningPluginRoot } from "../lib/plugin-version.js";
 
 import { getState } from "../core/aide-client.js";
 import { cleanupAgent } from "../core/cleanup.js";
@@ -670,22 +670,12 @@ function refreshLoomContext(
 // Composite Lifecycle Handlers
 // =============================================================================
 
-function resolvePluginRoot(): string {
-  const envRoot =
-    process.env.AIDE_PLUGIN_ROOT ||
-    process.env.PLUGIN_ROOT ||
-    process.env.CLAUDE_PLUGIN_ROOT;
-  if (envRoot && existsSync(envRoot)) return envRoot;
-  const thisDir = dirname(fileURLToPath(import.meta.url));
-  return resolve(thisDir, "..", "..");
-}
-
 function spawnHookScript(
   scriptFile: string,
   normalized: NormalizedAntigravityInput,
   deadline?: number,
 ): unknown {
-  const pluginRoot = resolvePluginRoot();
+  const pluginRoot = getRunningPluginRoot();
   const scriptPath = join(pluginRoot, "src", "hooks", scriptFile);
   if (!existsSync(scriptPath)) return {};
 
@@ -883,7 +873,7 @@ function handlePreInvocation(
     }
     if (prompt) {
       try {
-        const pluginRoot = resolvePluginRoot();
+        const pluginRoot = getRunningPluginRoot();
         const skills = discoverSkills(cwd, pluginRoot);
         const plan = planSkillInjection(
           prompt,
@@ -1414,6 +1404,9 @@ export async function dispatchAntigravityHook(
   // Always fail open with `{}` (valid protojson across all Antigravity events).
   installHookSafetyNet(SOURCE, {});
   process.env.AIDE_PLATFORM = "antigravity";
+  // Each hook is a new process. Use the package that owns this command,
+  // including when invoked by a native bundle with its own PLUGIN_ROOT.
+  process.env.AIDE_PLUGIN_ROOT = getRunningPluginRoot();
   const deadline = startHookBudget(hookName);
 
   try {

@@ -44,7 +44,10 @@ async function uninstallOpenCode(flags: UninstallFlags): Promise<void> {
 
   console.log(`Updated: ${configPath}\n`);
   if (before.plugin) console.log(`  - Removed aide plugin from plugin array`);
-  if (before.mcp) console.log(`  - Removed aide MCP server`);
+  if (before.mcp) {
+    const retained = isAideConfigured(updated, dirname(configPath)).mcp;
+    console.log(retained ? "  - Preserved custom aide MCP server" : "  - Removed aide MCP server");
+  }
   console.log("\nUninstallation complete.");
 }
 

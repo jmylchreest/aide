@@ -94,6 +94,9 @@ class Registry:
                         self.reply(503, b"synthetic GitHub outage")
                     elif version not in registry.github_available:
                         self.reply(404, b"synthetic release not published")
+                    elif parts[-1] == "checksums.txt":
+                        digest = hashlib.sha256(registry.binaries[version].read_bytes()).hexdigest()
+                        self.reply(200, f"{digest}  {registry.asset_name}\n".encode(), "text/plain")
                     else:
                         # Give simultaneous wrappers time to contend for the lock.
                         time.sleep(0.2)
@@ -282,11 +285,16 @@ def host_identity(client, project, version, daemon=None):
 def rehearse_opencode(work, registry, base_env, note, clients, opencode_cli):
     project = work / "opencode-project"
     (project / ".aide").mkdir(parents=True)
-    env = {**base_env, "AIDE_PROJECT_ROOT": str(project),
+    # Keep npm, Bun and the native host away from the user's profile even
+    # when their config discovery falls back from XDG to the home directory.
+    profile = work / "opencode-home"
+    profile.mkdir()
+    env = {**base_env, "HOME": str(profile), "USERPROFILE": str(profile),
+           "AIDE_PROJECT_ROOT": str(project),
            "BUN_INSTALL_CACHE_DIR": str(work / "opencode-bun-cache")}
     config_file = project / "opencode.json"
     seed = {"instructions": ["KEEP.md"], "mcp": {"aide": {
-        "type": "local", "enabled": True, "environment": {"KEEP": "yes"}}}}
+        "type": "local", "enabled": True, "command": ["bunx", "-y", PLUGIN, "mcp"], "environment": {"KEEP": "yes"}}}}
     config_file.write_text(json.dumps(seed))
 
     def native_load(expected):
@@ -512,10 +520,10 @@ def rehearse_claude(work, registry, binaries, base_env, note, clients, claude_cl
         raise AssertionError("Wrapper accepted a binary older than its plugin")
     except MCPExited:
         check(destination.read_bytes() == previous, "Failed upgrade replaced the old file")
-    check("older than required" in (work / "claude-release-not-ready.log").read_text(),
+    check("checksums.txt: HTTP 404" in (work / "claude-release-not-ready.log").read_text(),
           "Wrapper failed for an unrelated reason")
     host_identity(old, project, "0.2.1")
-    note("claude_marketplace_before_binary", new_launch="rejected_old_fallback", old_binary_preserved=True)
+    note("claude_marketplace_before_binary", new_launch="rejected_unpublished_release", old_binary_preserved=True)
 
     registry.github_available.add("0.2.2")
     registry.github_latest = "0.2.2"
@@ -526,7 +534,9 @@ def rehearse_claude(work, registry, binaries, base_env, note, clients, claude_cl
         info = host_identity(client, project, "0.2.2", "0.2.1")
         check(info["daemon"]["pid"] == old_info["pid"], info)
     downloads = [r for r in registry.requests[before:] if r["path"].startswith("/github/")]
-    check(len(downloads) == 1 and downloads[0]["status"] == 200, downloads)
+    check(len(downloads) == 2 and all(r["status"] == 200 for r in downloads) and
+          downloads[0]["path"].endswith("/checksums.txt") and
+          downloads[1]["path"].endswith("/" + registry.asset_name), downloads)
     check(destination.read_bytes() == binaries["0.2.2"].read_bytes(), "Wrong downloaded binary")
     note("claude_concurrent_upgrade", downloads=1, loaded="0.2.2", primary="0.2.1", stale_root_ignored=True)
     for client in new:
@@ -552,7 +562,9 @@ def rehearse_codex(work, registry, binaries, env, note, clients):
         launch_config = json.loads(fixture_manifest.read_text())["mcpServers"]["aide"]
         args = launch_config["args"]
         if unversioned:
-            args = [arg.replace(PLUGIN + "@latest", PLUGIN) for arg in args]
+            args = ["-y", PLUGIN, "mcp"]
+        else:
+            args = [PLUGIN + "@" + manifest["version"] if arg.startswith(PLUGIN + "@") else arg for arg in args]
         client = MCP([launch_config["command"], *args], project, env, work / f"{label}.log")
         clients.append(client)
         return client.initialize()
@@ -583,10 +595,12 @@ def rehearse_codex(work, registry, binaries, env, note, clients):
 
     manifest["version"] = "0.2.2"
     fixture_manifest.write_text(json.dumps(manifest))
-    early = launch("marketplace-before-npm")
-    identity(early, "0.2.1", "client", "0.2.1")
-    early.close()
-    note("marketplace_before_npm", marketplace="0.2.2", loaded="0.2.1")
+    args = manifest["mcpServers"]["aide"]["args"]
+    check(PLUGIN + "@" + json.loads((ROOT / "package.json").read_text())["version"] in args, args)
+    early = subprocess.run(["bunx", *[PLUGIN + "@0.2.2" if a.startswith(PLUGIN + "@") else a for a in args]],
+                           cwd=project, env=env, capture_output=True, input=b"", timeout=30)
+    check(early.returncode != 0, "Unpublished version silently fell back")
+    note("marketplace_before_npm", marketplace="0.2.2", loaded="rejected")
 
     registry.latest = "0.2.2"
     stale = launch("warm-unversioned", unversioned=True)
@@ -602,8 +616,8 @@ def rehearse_codex(work, registry, binaries, env, note, clients):
         info = identity(client, "0.2.2", "client", "0.2.1")
         check(info["daemon"]["pid"] == first["pid"], info)
     check(any(unquote(r["path"]).lstrip("/") == PLUGIN for r in registry.requests[before:]),
-          "@latest launch did not check registry metadata")
-    note("latest_with_old_primary", loaded="0.2.2", primary="0.2.1", version_skew=True, clients=2)
+          "Cold pinned launch did not check registry metadata")
+    note("pinned_with_old_primary", loaded="0.2.2", primary="0.2.1", version_skew=True, clients=2)
     for client in new_clients:
         client.close()
     old_primary.close()
@@ -676,6 +690,7 @@ def rehearse(work, old_binary, candidate_binary, claude_cli, opencode_cli, harne
         host_os = {"Linux": "linux", "Darwin": "darwin", "Windows": "windows"}[platform.system()]
         host_arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}[platform.machine().lower()]
         host_package = f"@jmylchreest/aide-binary-{host_os}-{host_arch}"
+        registry.asset_name = f"aide-{host_os}-{host_arch}" + (".exe" if os.name == "nt" else "")
         binaries = {}
         for version in ("0.2.1", "0.2.2"):
             print(f"Preparing synthetic release {version}", flush=True)

@@ -615,6 +615,30 @@ describe("Codex config generator", () => {
     expect(installCodex("user").hooksWritten).toBe(false);
   });
 
+  it("migrates 0.4.4 patch matchers once and leaves unrelated commands in their original scope", async () => {
+    const { installCodex, getCodexHooksJsonPath } = await import("../cli/codex-config.js");
+    installCodex("user");
+    const path = getCodexHooksJsonPath("user");
+    const config = readJson(path);
+    const old = "^([wW][rR][iI][tT][eE])$";
+    const other = { type: "command", command: "echo other-hook" };
+    const group = config.hooks.PreToolUse.find((g: { matcher: string }) =>
+      g.matcher !== "*" && new RegExp(g.matcher).test("Write"));
+    group.matcher = old;
+    group.hooks[0].timeout = 8;
+    group.hooks.push(other);
+    writeFileSync(path, JSON.stringify(config));
+    installerVersion = "0.4.5";
+    expect(installCodex("user").hooksWritten).toBe(true);
+    const after = readJson(path).hooks.PreToolUse;
+    expect(after).toContainEqual({ matcher: old, hooks: [other] });
+    const patch = after.filter((g: { matcher: string }) =>
+      g.matcher !== "*" && new RegExp(g.matcher).test("apply_patch"));
+    expect(patch).toHaveLength(1);
+    expect(patch[0].hooks).toMatchObject([{ command: expect.stringContaining("@0.4.5 aide-plugin hook write-guard"), timeout: 8 }]);
+    expect(installCodex("user").hooksWritten).toBe(false);
+  });
+
   it("narrows old wildcard handlers without changing custom matchers or unrelated commands", async () => {
     const { installCodex, getCodexHooksJsonPath } = await import("../cli/codex-config.js");
     installCodex("user");
@@ -718,6 +742,58 @@ describe("Codex config generator", () => {
       hooks: [user],
     });
     expect(readJson(path).hooks.SubagentStart).toHaveLength(2);
+  });
+
+  it("preserves disabled settings and rejects an inline conflict without writing loose hooks", async () => {
+    const { installCodex, getCodexHooksJsonPath, getCodexConfigTomlPath } = await import("../cli/codex-config.js");
+    mkdirSync(join(tempHome,".codex"), {recursive:true});
+    const path=getCodexConfigTomlPath("user");
+    const original='[features]\nhooks=false\n[plugins."aide@aide"]\nenabled=true\n[mcp_servers.aide]\ncommand="aide-plugin"\nargs=["mcp"]\nenabled=false\n';
+    writeFileSync(path,original+'[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ncommand="aide-plugin hook session-start"\n');
+    expect(()=>installCodex("user")).toThrow(/Inline AIDE/);
+    expect(existsSync(getCodexHooksJsonPath("user"))).toBe(false);
+    writeFileSync(path,original);
+    installCodex("user");
+    expect(readFileSync(path,"utf8")).toBe(original);
+  });
+
+  it("repairs a partial legacy install without leaving a bare launcher or two MCP owners", async () => {
+    const { installCodex, getCodexHooksJsonPath, getCodexConfigTomlPath, generateHooksJson } = await import("../cli/codex-config.js");
+    mkdirSync(join(tempHome, ".codex"), {recursive:true});
+    const path = getCodexHooksJsonPath("user");
+    const config = getCodexConfigTomlPath("user");
+    writeFileSync(config,'[plugins."aide@aide"]\nenabled=true\n[mcp_servers.aide]\ncommand="bunx"\nargs=["-y","@jmylchreest/aide-plugin","mcp"]\n');
+    const prefix="bunx -y @jmylchreest/aide-plugin hook";
+    const old=generateHooksJson(prefix);
+    for(const groups of Object.values(old.hooks)) for(const g of groups){
+      g.hooks=g.hooks.filter(h=>!/(?:usage-catchup|post-tool-tracker|search-enrichment|tool-observe)$/.test(h.command));
+      for(const hook of g.hooks) delete hook.additionalContextLimit;
+    }
+    old.hooks.PostToolUseFailure=[{matcher:"*",hooks:[{type:"command",command:prefix+" tool-observe",timeout:3}]}];
+    writeFileSync(path,JSON.stringify(old));
+    const installed=installCodex("user");
+    expect(installed.mcpManaged).toBe(true);
+    expect(TOML.parse(readFileSync(config,"utf8")).mcp_servers).toBeUndefined();
+    const upgraded = JSON.parse(readFileSync(path,"utf8")) as typeof old;
+    const commands = (obj:typeof old) => Object.values(obj.hooks).flatMap(gs=>gs.flatMap(g=>g.hooks.map(h=>h.command))).sort();
+    const reference=generateHooksJson("bunx --bun --package @jmylchreest/aide-plugin@0.4.4 aide-plugin hook");
+    expect(commands(upgraded)).toEqual(commands(reference));
+    expect(upgraded.hooks.SessionStart[0].hooks[0].additionalContextLimit).toBeGreaterThan(0);
+    expect(installCodex("user").hooksWritten).toBe(false);
+  });
+
+  it("keeps unrelated launchers sharing a name or script basename", async () => {
+    const { uninstallCodex, getCodexHooksJsonPath, getCodexConfigTomlPath } = await import("../cli/codex-config.js");
+    const path = getCodexHooksJsonPath("user");
+    const config = getCodexConfigTomlPath("user");
+    mkdirSync(join(tempHome, ".codex"), {recursive:true});
+    const hooks = {hooks:{Stop:[{hooks:["bun /elsewhere/index.ts hook custom","bun /elsewhere/src/cli/index.ts hook session-start","bunx -y @jmylchreest/aide-plugin@0.1.1 hook session-start","not-aide-plugin hook persistence","echo aide-plugin hook session-start"].map(command=>({command,type:"command"}))}]}};
+    writeFileSync(path,JSON.stringify(hooks));
+    const toml = '[mcp_servers.aide]\ncommand = "custom"\n';
+    writeFileSync(config,toml);
+    uninstallCodex("user");
+    expect(readJson(path)).toEqual(hooks);
+    expect(readFileSync(config,"utf8")).toBe(toml);
   });
 
   it("uninstalls cleanly", async () => {

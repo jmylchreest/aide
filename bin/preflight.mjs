@@ -1,64 +1,88 @@
 #!/usr/bin/env node
-// preflight.mjs — ensure Bun exists before running an aide hook.
-//
-// Invoked as: node preflight.mjs <hook.ts> [args...]
-//   - Bun on PATH  → delegates to `bun <hook.ts> ...` (stdio inherited, so the
-//     hook's stdin JSON and stdout response pass straight through).
-//   - Bun missing  → prints one clear, aide-branded notice and exits 0, so the
-//     situation is obvious and traceable instead of a cryptic hook failure.
-//
-// Runs on plain Node (no Bun) so it works as the bootstrap guard. It prefers the
-// `which` package (the project's cross-platform lookup convention) but falls
-// back to a manual PATH scan: on a fresh marketplace install node_modules may
-// not be restored yet, and the guard must not crash on the very thing it checks.
+// SessionStart uses Node to report a missing Bun installation. Other Claude
+// hooks run this through Bun directly. Preserve the host's stdin for the hook.
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join, delimiter, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-async function findBun() {
-  try {
-    const which = (await import("which")).default;
-    return which.sync("bun", { nothrow: true });
-  } catch {
-    const exe = process.platform === "win32" ? "bun.exe" : "bun";
-    for (const dir of (process.env.PATH || "").split(delimiter)) {
-      if (dir && existsSync(join(dir, exe))) return join(dir, exe);
-    }
-    return null;
-  }
-}
-
 const [hook, ...rest] = process.argv.slice(2);
-const bun = await findBun();
-
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const exe = process.platform === "win32" ? "bun.exe" : "bun";
+const bun = process.versions.bun
+  ? process.execPath
+  : (process.env.PATH || "")
+      .split(delimiter)
+      .filter(Boolean)
+      .map((dir) => join(dir, exe))
+      .find((path) => existsSync(path));
 if (!bun) {
   process.stderr.write(
-    "\n⚠ aide: 'bun' was not found on your PATH.\n" +
-      "  aide's lifecycle hooks run on the Bun runtime.\n" +
-      "  Install it from https://bun.sh, then restart your assistant.\n\n",
+    "aide: Bun missing from PATH. Install it from https://bun.sh and restart Claude Code.\n",
   );
   process.exit(0);
 }
 
-// On a fresh git/marketplace plugin install, node_modules/ may not exist yet
-// when SessionStart runs before the MCP wrapper finishes bootstrapping.
-const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-let depsReady = false;
-try {
-  createRequire(import.meta.url).resolve("which");
-  depsReady = true;
-} catch {
-  depsReady = false;
-}
-if (!depsReady && existsSync(join(pluginRoot, "package.json")) && !existsSync(join(pluginRoot, "node_modules"))) {
-  spawnSync(bun, ["install", "--frozen-lockfile"], {
-    cwd: pluginRoot,
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 60000,
-  });
+function ready(at) {
+  const req = createRequire(join(at, "package.json"));
+  try {
+    for (const name of ["which", "smol-toml", "cross-spawn"]) {
+      if (!existsSync(join(at, "node_modules", name, "package.json")))
+        return false;
+      req.resolve(name);
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-const res = spawnSync(bun, [hook, ...rest], { stdio: "inherit" });
-process.exit(res.status ?? 0);
+const env = { ...process.env, AIDE_PLUGIN_ROOT: root };
+// Antigravity guarantees PLUGIN_DATA to MCP servers. Hook processes also
+// need a stable writable location if the host only supplies the plugin cwd.
+if (rest.includes("antigravity")) {
+  delete env.CLAUDE_PLUGIN_DATA;
+  env.PLUGIN_DATA ||= join(
+    homedir(),
+    ".gemini",
+    env.ANTIGRAVITY_CLI ? "antigravity-cli" : "antigravity",
+    "plugin_data",
+    "aide",
+  );
+}
+if (!ready(root)) {
+  const { version } = JSON.parse(
+    readFileSync(join(root, "package.json"), "utf8"),
+  );
+  if (!/^\d+\.\d+\.\d+$/.test(version))
+    throw new Error("Invalid AIDE plugin version");
+  const data = env.CLAUDE_PLUGIN_DATA || env.PLUGIN_DATA || join(root, ".aide");
+  const deps = join(data, "dependencies", version);
+  if (!existsSync(join(deps, ".ready")) || !ready(deps)) {
+    const install = spawnSync(
+      bun,
+      ["--no-install", join(root, "bin", "hook-dependencies.ts"), deps],
+      {
+        stdio: ["ignore", "ignore", "inherit"],
+        timeout: 20000,
+      },
+    );
+    if (install.status !== 0 || !existsSync(join(deps, ".ready"))) {
+      process.stderr.write(
+        "aide: Could not provision hook dependencies. Check Bun and registry availability.\n",
+      );
+      process.exit(1);
+    }
+  }
+  env.NODE_PATH = [join(deps, "node_modules"), env.NODE_PATH]
+    .filter(Boolean)
+    .join(delimiter);
+}
+const result = spawnSync(bun, ["--no-install", hook, ...rest], {
+  stdio: "inherit",
+  env,
+});
+if (result.error) throw result.error;
+process.exit(result.status ?? 1);

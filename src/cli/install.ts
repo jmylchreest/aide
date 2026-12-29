@@ -30,15 +30,11 @@ import {
   installAntigravity,
   isAntigravityConfigured,
 } from "./antigravity-config.js";
-import { execFileSync } from "child_process";
-import { existsSync, statSync } from "fs";
+import { statSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { openCodeVersion } from "./status.js";
-import {
-  compareVersions,
-  getBaseVersion,
-  isDevBuild,
-} from "../lib/aide-downloader.js";
+import { binaryLocation, getBinaryVersion } from "../lib/binary-runtime.js";
+export { isBinaryCurrent } from "../lib/binary-runtime.js";
 import { resolveBundledBinary } from "../lib/binary-resolve.js";
 import {
   getRunningPluginRoot,
@@ -62,51 +58,26 @@ export type BinaryStatus =
  * Does NOT modify the filesystem — the wrapper handles actual provisioning.
  */
 export async function checkBinaryStatus(): Promise<BinaryStatus> {
-  const isWindows = process.platform === "win32";
-  const ext = isWindows ? ".exe" : "";
   const pluginRoot = getRunningPluginRoot();
-
-  // Hoisting means the per-arch package sits next to the plugin, not inside
-  // it — resolveBundledBinary() follows node resolution to find it.
-  const bundledPath = resolveBundledBinary({ pluginRoot, from: import.meta.url });
-  if (bundledPath) {
-    const version = await readBinaryVersion(bundledPath);
+  const { binary, dev, version: wanted } = binaryLocation(pluginRoot);
+  if (binary) {
+    const version = await readBinaryVersion(binary);
     if (version) {
-      return { kind: "bundled", version, path: bundledPath };
+      const bundled = resolveBundledBinary({ pluginRoot, from: import.meta.url });
+      return { kind: binary === bundled ? "bundled" : "legacy", version, path: binary };
     }
   }
-
-  const legacyPath = join(pluginRoot, "bin", `aide${ext}`);
-  if (existsSync(legacyPath)) {
-    const version = await readBinaryVersion(legacyPath);
-    if (version) {
-      return { kind: "legacy", version, path: legacyPath };
-    }
-  }
-
   return {
     kind: "missing",
-    reason:
-      "no binary on disk; wrapper will download on first MCP launch " +
-      "(users on OpenCode/Codex with bundling get it via `bunx @latest`)",
+    reason: dev
+      ? "Build the local AIDE binary first."
+      : "No matching binary on disk for " + (wanted ?? "this plugin") +
+        ". MCP will provision its release on first launch.",
   };
 }
 
 export async function readBinaryVersion(path: string): Promise<string | null> {
-  try {
-    const out = execFileSync(path, ["version"], { stdio: "pipe", timeout: 5000 })
-      .toString()
-      .trim();
-    const m = out.match(/(\d+\.\d+\.\d+(?:-[a-zA-Z0-9.+]+)?)/);
-    return m ? m[1] : null;
-  } catch {
-    return null;
-  }
-}
-
-export function isBinaryCurrent(binaryVersion: string, pluginVersion: string): boolean {
-  const base = isDevBuild(binaryVersion) ? getBaseVersion(binaryVersion) : binaryVersion;
-  return compareVersions(base, pluginVersion) >= 0;
+  return getBinaryVersion(path);
 }
 
 function printBinaryStatus(status: BinaryStatus): void {
@@ -115,8 +86,7 @@ function printBinaryStatus(status: BinaryStatus): void {
       console.log(`  = Binary bundled via npm: v${status.version}`);
       return;
     case "legacy":
-      console.log(`  = Binary (legacy download path): v${status.version}`);
-      console.log("    Re-run `bunx @jmylchreest/aide-plugin@latest install` to migrate to bundled.");
+      console.log(`  = Binary (local or downloaded): v${status.version}`);
       return;
     case "missing":
       console.log(`  ! ${status.reason}`);
@@ -141,7 +111,9 @@ export function localPlugin(path: string, hostVersion = openCodeVersion()) {
   if (major !== "1" && major !== "2") {
     throw new Error("Expected OpenCode V1 or V2. Check opencode --version.");
   }
-  return { dir, entry: major === "1" ? entry : dir, command: ["bun", cli, "mcp"] };
+  const binary = join(root, "bin", process.platform === "win32" ? "aide.exe" : "aide");
+  if (!statSync(binary, { throwIfNoEntry: false })?.isFile()) throw new Error("Build the local AIDE binary first");
+  return { dir, entry: major === "1" ? entry : dir, command: [binary, "mcp"] };
 }
 
 async function installOpenCode(flags: InstallFlags): Promise<void> {
@@ -241,8 +213,8 @@ async function installForCodex(flags: InstallFlags): Promise<void> {
     console.log(
       "  = Codex plugin detected — MCP server and skills are plugin-managed",
     );
-    console.log("    (hooks stay here: Codex has no plugin hook support)");
-    if (before.mcp && result.configWritten) {
+    console.log("    Review hook sources and trust in Codex /hooks before use.");
+    if (before.mcp && result.configWritten && !isCodexConfigured(scope).mcp) {
       console.log("  - Removed redundant aide MCP server from config.toml");
     }
   } else if (result.mcpRepaired || (!before.mcp && result.configWritten)) {
@@ -337,20 +309,13 @@ async function installForAntigravity(flags: InstallFlags): Promise<void> {
     return;
   }
 
-  if (scope === "project") {
-    const userStatus = isAntigravityConfigured("user");
-    if (!userStatus.mcp && !userStatus.plugin && !flags.noMcp) {
-      console.log(
-        "  ! Antigravity loads MCP servers globally or via plugins; run `aide-plugin install --platform antigravity` (without --project) or `agy plugin install` to register the aide MCP server.",
-      );
-    }
-  } else if (flags.noMcp) {
+  if (flags.noMcp) {
     console.log("  - Skipped MCP server registration (--no-mcp)");
   } else if (result.mcpRepaired || (!before.mcp && result.mcpWritten)) {
     console.log(
       result.mcpRepaired
         ? "  + Repaired stale aide MCP server command in mcp_config.json"
-        : "  + Added aide MCP server to ~/.gemini/config/mcp_config.json",
+        : "  + Added aide MCP server to mcp_config.json",
     );
   } else if (before.mcp) {
     console.log("  = MCP server already registered in mcp_config.json");

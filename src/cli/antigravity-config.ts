@@ -2,7 +2,7 @@
  * Google Antigravity configuration generator and installer.
  *
  * Manages ~/.gemini/config/{mcp_config.json, hooks.json, skills/} (user scope)
- * and .agents/{hooks.json, skills/} (project scope) when installing AIDE
+ * and .agents/{mcp_config.json, hooks.json, skills/} (project scope) when installing AIDE
  * standalone without `agy plugin install`.
  *
  * When the native Antigravity plugin is already installed at
@@ -11,20 +11,14 @@
  * duplicate loose entries instead of double-registering hooks or MCP servers.
  */
 
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import whichSync from "which";
+import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { packageLauncher } from "../lib/release-launcher.js";
+import { getRunningPluginVersion } from "../lib/plugin-version.js";
+import { writeSetting } from "./dev-settings.js";
 import {
-  commandIsRunnable,
-  isPackageRunnerShim,
   isTable,
   removeSyncedSkills,
   syncSkillsDir,
@@ -33,63 +27,134 @@ import {
 
 const MCP_SERVER_NAME = "aide";
 const HOOK_BUNDLE_NAME = "aide";
-const AIDE_PLUGIN_BIN_NAME = "aide-plugin";
+// Recognise only launchers written by the installer. Direct version pins, local
+// paths and wrappers belong to their author even when the key is named aide.
+const managedLauncher =
+  /^(?:aide-plugin|bunx (?:-y )?@jmylchreest\/aide-plugin|bunx --bun --package @jmylchreest\/aide-plugin@\d+\.\d+\.\d+ aide-plugin)$/;
 
 export function isAideAntigravityHookCommand(command?: string): boolean {
-  if (!command) return false;
+  const match = command?.match(
+    /^(.+) hook --platform antigravity (?:session-start|pre-invocation|post-invocation|pre-tool|post-tool|stop)$/,
+  );
+  return !!match && managedLauncher.test(match[1]);
+}
+
+export function managedAntigravityMcp(
+  server?: Record<string, unknown>,
+): boolean {
+  if (
+    !server ||
+    typeof server.command !== "string" ||
+    !Array.isArray(server.args)
+  )
+    return false;
+  const i = server.args.indexOf("mcp");
   return (
-    command.includes(AIDE_PLUGIN_BIN_NAME) ||
-    /index\.ts["']?\s+hook/.test(command) ||
-    command.includes("preflight.mjs")
+    i >= 0 &&
+    managedLauncher.test([server.command, ...server.args.slice(0, i)].join(" "))
   );
 }
 
-function isHookCommandRunnable(command: string): boolean {
-  const parts = command
-    .split(/\s+/)
-    .map((p) => p.replace(/^["']|["']$/g, ""))
-    .filter(Boolean);
-  return commandIsRunnable(parts[0] ?? "", parts.slice(1));
+export function managedAntigravityHooks(
+  bundle?: AntigravityNamedHookBundle,
+): boolean {
+  if (
+    !bundle ||
+    Object.keys(bundle).some(
+      (key) => key !== "enabled" && !(key in generateAntigravityHookBundle("")),
+    )
+  )
+    return false;
+  const commands = collectBundleCommands(bundle);
+  return commands.length > 0 && commands.every(isAideAntigravityHookCommand);
 }
 
-function resolvePluginCommand(): {
-  hookPrefix: string;
-  mcpCommand: string;
-  mcpArgs: string[];
-  wrapperEnv?: Record<string, string>;
-} {
-  try {
-    const resolved = whichSync.sync(AIDE_PLUGIN_BIN_NAME, { nothrow: true });
-    if (resolved && isPackageRunnerShim(resolved)) {
-      const args = ["-y", "@jmylchreest/aide-plugin"];
-      return {
-        hookPrefix: `bunx ${args.join(" ")} hook --platform antigravity`,
-        mcpCommand: "bunx",
-        mcpArgs: [...args, "mcp"],
-      };
+export function antigravityRelease(
+  version: string,
+  current?: Record<string, unknown>,
+  bundle?: AntigravityNamedHookBundle,
+) {
+  const { hookPrefix, mcpCommand, mcpArgs } = packageLauncher(version);
+  const args = Array.isArray(current?.args) ? current.args : [];
+  const extra = args.includes("mcp") ? args.slice(args.indexOf("mcp") + 1) : [];
+  const prefix = hookPrefix + " --platform antigravity";
+  const hooks = generateAntigravityHookBundle(prefix);
+  if (bundle) {
+    const retained = structuredClone(bundle);
+    for (const key of [
+      "SessionStart",
+      "PreInvocation",
+      "PostInvocation",
+      "Stop",
+    ] as const) {
+      for (const h of retained[key] ?? [])
+        h.command = h.command.replace(
+          /^.* hook --platform antigravity /,
+          prefix + " ",
+        );
+      if (retained[key]?.length) hooks[key] = retained[key];
     }
-    if (resolved) {
-      return {
-        hookPrefix: `${AIDE_PLUGIN_BIN_NAME} hook --platform antigravity`,
-        mcpCommand: AIDE_PLUGIN_BIN_NAME,
-        mcpArgs: ["mcp"],
-      };
+    for (const key of ["PreToolUse", "PostToolUse"] as const) {
+      for (const g of retained[key] ?? []) {
+        for (const h of g.hooks)
+          h.command = h.command.replace(
+            /^.* hook --platform antigravity /,
+            prefix + " ",
+          );
+      }
+      if (retained[key]?.length) hooks[key] = retained[key];
     }
-  } catch {
-    // not on PATH
   }
-
-  const thisDir = dirname(fileURLToPath(import.meta.url));
-  const pluginRoot = resolve(thisDir, "..", "..");
-  const cliPath = join(pluginRoot, "src", "cli", "index.ts");
-  const wrapperPath = join(pluginRoot, "bin", "aide-wrapper.ts");
-
   return {
-    hookPrefix: `bun "${cliPath}" hook --platform antigravity`,
-    mcpCommand: "bun",
-    mcpArgs: [wrapperPath, "mcp"],
-    wrapperEnv: { AIDE_PLUGIN_ROOT: pluginRoot },
+    mcp: { ...current, command: mcpCommand, args: [...mcpArgs, ...extra] },
+    hooks: { ...bundle, ...hooks },
   };
+}
+
+// A single operation may switch both launchers and the dev snapshot. Capture
+// the original bytes first so a failed later write can restore earlier ones.
+export function commitAntigravitySettings<T>(
+  changes: [string, unknown][],
+  finish: () => T,
+): T {
+  const staged = changes.map(([file, value]) => ({
+    file,
+    previous: existsSync(file) ? readFileSync(file, "utf8") : undefined,
+    next:
+      value === undefined ? undefined : JSON.stringify(value, null, 2) + "\n",
+  }));
+  const undo: typeof staged = [];
+  function put(file: string, data?: string) {
+    if (data === undefined) rmSync(file, { force: true });
+    else {
+      mkdirSync(dirname(file), { recursive: true });
+      writeSetting(file, data);
+    }
+  }
+  try {
+    for (const item of staged) {
+      if (item.previous === item.next) continue;
+      put(item.file, item.next);
+      undo.push(item);
+    }
+    return finish();
+  } catch (error) {
+    const failures = [error];
+    for (const item of undo.reverse()) {
+      try {
+        put(item.file, item.previous);
+      } catch (e) {
+        failures.push(e);
+      }
+    }
+    if (failures.length > 1)
+      throw new AggregateError(
+        failures,
+        "Antigravity settings rollback failed",
+        { cause: error },
+      );
+    throw error;
+  }
 }
 
 // =============================================================================
@@ -107,8 +172,16 @@ export function getAntigravityProjectConfigDir(cwd = process.cwd()): string {
   return join(cwd, ".agents");
 }
 
-export function getAntigravityMcpConfigPath(): string {
-  return join(getAntigravityGlobalConfigDir(), "mcp_config.json");
+export function getAntigravityMcpConfigPath(
+  scope: "user" | "project" = "user",
+  cwd = process.cwd(),
+): string {
+  return join(
+    scope === "user"
+      ? getAntigravityGlobalConfigDir()
+      : getAntigravityProjectConfigDir(cwd),
+    "mcp_config.json",
+  );
 }
 
 export function getAntigravityHooksJsonPath(
@@ -133,29 +206,46 @@ export function getAntigravitySkillsDir(
   return join(dir, "skills");
 }
 
-function hasPluginManifest(pluginDir: string): boolean {
-  return (
-    existsSync(join(pluginDir, "plugin.json")) ||
-    existsSync(join(pluginDir, ".antigravity-plugin", "plugin.json")) ||
-    existsSync(join(pluginDir, ".gemini-plugin", "plugin.json"))
-  );
+export function hasAntigravityPlugin(configDir: string): boolean {
+  const pluginDir = join(configDir, "plugins", "aide");
+  for (const name of [
+    "plugin.json",
+    ".antigravity-plugin/plugin.json",
+    ".gemini-plugin/plugin.json",
+  ]) {
+    const file = join(pluginDir, name);
+    if (existsSync(file))
+      return JSON.parse(readFileSync(file, "utf8")).name === "aide";
+  }
+  return false;
 }
 
 export function getInstalledAntigravityPluginDir(
   scope: "user" | "project" = "user",
   cwd = process.cwd(),
 ): string | null {
-  const base =
+  const configDir =
     scope === "user"
-      ? join(getAntigravityGlobalConfigDir(), "plugins", "aide")
-      : join(getAntigravityProjectConfigDir(cwd), "plugins", "aide");
-  return hasPluginManifest(base) ? base : null;
+      ? getAntigravityGlobalConfigDir()
+      : getAntigravityProjectConfigDir(cwd);
+  if (!hasAntigravityPlugin(configDir)) return null;
+  // agy keeps disabled bundles on disk. Their presence does not transfer
+  // ownership of a user's independently registered MCP, hooks or skills.
+  for (const dir of new Set([getAntigravityGlobalConfigDir(), configDir])) {
+    const path = join(dir, "config.json");
+    if (
+      existsSync(path) &&
+      JSON.parse(readFileSync(path, "utf8")).plugins?.aide?.enabled === false
+    )
+      return null;
+  }
+  return join(configDir, "plugins", "aide");
 }
 
 export function isAntigravityPluginManaged(cwd = process.cwd()): boolean {
   return Boolean(
     getInstalledAntigravityPluginDir("user", cwd) ||
-      getInstalledAntigravityPluginDir("project", cwd),
+    getInstalledAntigravityPluginDir("project", cwd),
   );
 }
 
@@ -211,7 +301,7 @@ export function writeAntigravityMcpConfig(
   config: AntigravityMcpConfig,
 ): void {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(config, null, 2) + "\n");
+  writeSetting(path, JSON.stringify(config, null, 2) + "\n");
 }
 
 export function readAntigravityHooksJson(path: string): AntigravityHooksJson {
@@ -235,7 +325,7 @@ export function writeAntigravityHooksJson(
   hooks: AntigravityHooksJson,
 ): void {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(hooks, null, 2) + "\n");
+  writeSetting(path, JSON.stringify(hooks, null, 2) + "\n");
 }
 
 export function generateAntigravityHookBundle(
@@ -297,10 +387,17 @@ export function generateAntigravityHookBundle(
   };
 }
 
-function collectBundleCommands(bundle?: AntigravityNamedHookBundle): string[] {
+export function collectBundleCommands(
+  bundle?: AntigravityNamedHookBundle,
+): string[] {
   if (!bundle) return [];
   const commands: string[] = [];
-  for (const key of ["SessionStart", "PreInvocation", "PostInvocation", "Stop"] as const) {
+  for (const key of [
+    "SessionStart",
+    "PreInvocation",
+    "PostInvocation",
+    "Stop",
+  ] as const) {
     for (const h of bundle[key] ?? []) {
       if (typeof h?.command === "string") commands.push(h.command);
     }
@@ -346,14 +443,12 @@ export function isAntigravityConfigured(
 ): { mcp: boolean; hooks: boolean; plugin: boolean } {
   const plugin = Boolean(getInstalledAntigravityPluginDir(scope, cwd));
   let mcp: boolean;
-  if (scope === "user") {
-    try {
-      const cfg = readAntigravityMcpConfig(getAntigravityMcpConfigPath());
-      mcp = Boolean(cfg.mcpServers?.[MCP_SERVER_NAME]);
-    } catch {
-      mcp = false;
-    }
-  } else {
+  try {
+    const cfg = readAntigravityMcpConfig(
+      getAntigravityMcpConfigPath(scope, cwd),
+    );
+    mcp = Boolean(cfg.mcpServers?.[MCP_SERVER_NAME]);
+  } catch {
     mcp = false;
   }
   let hooks: boolean;
@@ -378,109 +473,70 @@ export function installAntigravity(
   skills: AntigravitySkillsResult;
 } {
   const cwd = opts.cwd ?? process.cwd();
-  const pluginManaged = isAntigravityPluginManaged(cwd);
+  const pluginManaged = !!getInstalledAntigravityPluginDir(scope, cwd);
   const hooksPath = getAntigravityHooksJsonPath(scope, cwd);
-  const mcpPath = getAntigravityMcpConfigPath();
-
-  // Parse existing files up front so a corrupt file throws before any write.
+  const mcpPath = getAntigravityMcpConfigPath(scope, cwd);
   const existingHooks = readAntigravityHooksJson(hooksPath);
-  const existingMcp =
-    scope === "user" ? readAntigravityMcpConfig(mcpPath) : {};
-
-  let mcpWritten = false;
-  let hooksWritten = false;
-  let mcpRepaired = false;
-  let hooksRepaired = false;
+  const existingMcp = readAntigravityMcpConfig(mcpPath);
+  const server = existingMcp.mcpServers?.aide;
+  const bundle = existingHooks.aide;
 
   if (pluginManaged) {
-    // Native plugin owns MCP + hooks + skills; clean up any redundant loose config.
-    if (scope === "user" && existingMcp.mcpServers?.[MCP_SERVER_NAME]) {
-      delete existingMcp.mcpServers[MCP_SERVER_NAME];
-      if (Object.keys(existingMcp.mcpServers).length === 0) {
-        delete existingMcp.mcpServers;
-      }
-      writeAntigravityMcpConfig(mcpPath, existingMcp);
-      mcpWritten = true;
-    }
-    if (existingHooks[HOOK_BUNDLE_NAME]) {
-      delete existingHooks[HOOK_BUNDLE_NAME];
-      writeAntigravityHooksJson(hooksPath, existingHooks);
-      hooksWritten = true;
-    }
-    const removed = uninstallAntigravitySkills(scope, cwd);
+    const cleanup = uninstallAntigravity(scope, cwd, opts.noMcp);
     return {
-      mcpWritten,
-      hooksWritten,
+      mcpWritten: cleanup.mcpRemoved,
+      hooksWritten: cleanup.hooksRemoved,
       mcpRepaired: false,
       hooksRepaired: false,
-      pluginManaged: true,
-      skills: { installed: [], updated: [], removed, skipped: [] },
+      pluginManaged,
+      skills: {
+        installed: [],
+        updated: [],
+        removed: cleanup.skillsRemoved,
+        skipped: [],
+      },
     };
   }
-
-  const resolved = resolvePluginCommand();
-
-  // 1. MCP registration (user scope only — Antigravity loads mcp_config.json globally or inside plugins)
-  if (scope === "user" && !opts.noMcp) {
-    const servers = (existingMcp.mcpServers ?? {}) as Record<
-      string,
-      Record<string, unknown>
-    >;
-    const current = servers[MCP_SERVER_NAME];
-    const currentRunnable =
-      current &&
-      (current.command !== AIDE_PLUGIN_BIN_NAME ||
-        resolved.mcpCommand === AIDE_PLUGIN_BIN_NAME) &&
-      commandIsRunnable(
-        typeof current.command === "string" ? current.command : "",
-        Array.isArray(current.args) ? (current.args as string[]) : [],
+  if (scope === "project") {
+    const user = isAntigravityConfigured("user", cwd);
+    if (user.plugin || user.hooks || (user.mcp && !opts.noMcp)) {
+      throw new Error(
+        "Antigravity already loads global AIDE components. Use one active installation per workspace.",
       );
-
-    if (!current || !currentRunnable) {
-      mcpRepaired = Boolean(current);
-      servers[MCP_SERVER_NAME] = {
-        ...(current?.command === AIDE_PLUGIN_BIN_NAME ? current : {}),
-        command: resolved.mcpCommand,
-        args: resolved.mcpArgs,
-        ...(resolved.wrapperEnv ? { env: resolved.wrapperEnv } : {}),
-      };
-      existingMcp.mcpServers = servers;
-      writeAntigravityMcpConfig(mcpPath, existingMcp);
-      mcpWritten = true;
     }
   }
-
-  // 2. Lifecycle hooks in hooks.json
-  const desiredBundle = generateAntigravityHookBundle(resolved.hookPrefix);
-  const currentBundle = existingHooks[HOOK_BUNDLE_NAME];
-  const currentCmds = collectBundleCommands(currentBundle);
-  const hasRequiredEvents =
-    currentBundle &&
-    (["SessionStart", "PreInvocation", "PostInvocation", "PreToolUse", "PostToolUse", "Stop"] as const).every(
-      (ev) => Array.isArray(currentBundle[ev]) && currentBundle[ev]!.length > 0,
+  const version = getRunningPluginVersion();
+  if (!version)
+    throw new Error(
+      "Install a published AIDE release or use the dev toggle for this checkout.",
     );
-  const cmdsRunnable =
-    currentCmds.length > 0 && currentCmds.every(isHookCommandRunnable);
-
-  if (!currentBundle || !hasRequiredEvents || !cmdsRunnable) {
-    hooksRepaired = Boolean(currentBundle);
-    existingHooks[HOOK_BUNDLE_NAME] = {
-      ...(currentBundle?.enabled === false ? { enabled: false } : {}),
-      ...desiredBundle,
-    };
-    writeAntigravityHooksJson(hooksPath, existingHooks);
-    hooksWritten = true;
+  const updateMcp = !opts.noMcp && (!server || managedAntigravityMcp(server));
+  const updateHooks = !bundle || managedAntigravityHooks(bundle);
+  const desired = antigravityRelease(
+    version,
+    updateMcp ? server : undefined,
+    updateHooks ? bundle : undefined,
+  );
+  const changes: [string, unknown][] = [];
+  const mcpWritten = updateMcp && !isDeepStrictEqual(server, desired.mcp);
+  const hooksWritten = updateHooks && !isDeepStrictEqual(bundle, desired.hooks);
+  if (mcpWritten) {
+    (existingMcp.mcpServers ??= {}).aide = desired.mcp;
+    changes.push([mcpPath, existingMcp]);
   }
-
-  // 3. Bundled skills sync
-  const skills = installAntigravitySkills(scope, { cwd });
-
+  if (hooksWritten) {
+    existingHooks.aide = desired.hooks;
+    changes.push([hooksPath, existingHooks]);
+  }
+  const skills = commitAntigravitySettings(changes, () =>
+    installAntigravitySkills(scope, { cwd }),
+  );
   return {
     mcpWritten,
     hooksWritten,
-    mcpRepaired,
-    hooksRepaired,
-    pluginManaged: false,
+    mcpRepaired: mcpWritten && !!server,
+    hooksRepaired: hooksWritten && !!bundle,
+    pluginManaged,
     skills,
   };
 }
@@ -488,42 +544,26 @@ export function installAntigravity(
 export function uninstallAntigravity(
   scope: "user" | "project",
   cwd = process.cwd(),
-): {
-  mcpRemoved: boolean;
-  hooksRemoved: boolean;
-  skillsRemoved: string[];
-} {
-  let mcpRemoved = false;
-  let hooksRemoved = false;
-
+  keepMcp = false,
+) {
   const hooksPath = getAntigravityHooksJsonPath(scope, cwd);
   const hooks = readAntigravityHooksJson(hooksPath);
-
-  if (scope === "user") {
-    const mcpPath = getAntigravityMcpConfigPath();
-    if (existsSync(mcpPath)) {
-      const mcp = readAntigravityMcpConfig(mcpPath);
-      if (mcp.mcpServers?.[MCP_SERVER_NAME]) {
-        delete mcp.mcpServers[MCP_SERVER_NAME];
-        if (Object.keys(mcp.mcpServers).length === 0) {
-          delete mcp.mcpServers;
-        }
-        writeAntigravityMcpConfig(mcpPath, mcp);
-        mcpRemoved = true;
-      }
-    }
+  const mcpPath = getAntigravityMcpConfigPath(scope, cwd);
+  const mcp = readAntigravityMcpConfig(mcpPath);
+  const mcpRemoved = !keepMcp && managedAntigravityMcp(mcp.mcpServers?.aide);
+  const hooksRemoved = managedAntigravityHooks(hooks.aide);
+  const changes: [string, unknown][] = [];
+  if (mcpRemoved && mcp.mcpServers) {
+    delete mcp.mcpServers.aide;
+    if (!Object.keys(mcp.mcpServers).length) delete mcp.mcpServers;
+    changes.push([mcpPath, mcp]);
   }
-
-  if (hooks[HOOK_BUNDLE_NAME]) {
-    delete hooks[HOOK_BUNDLE_NAME];
-    if (Object.keys(hooks).length === 0) {
-      rmSync(hooksPath, { force: true });
-    } else {
-      writeAntigravityHooksJson(hooksPath, hooks);
-    }
-    hooksRemoved = true;
+  if (hooksRemoved) {
+    delete hooks.aide;
+    changes.push([hooksPath, Object.keys(hooks).length ? hooks : undefined]);
   }
-
-  const skillsRemoved = uninstallAntigravitySkills(scope, cwd);
+  const skillsRemoved = commitAntigravitySettings(changes, () =>
+    uninstallAntigravitySkills(scope, cwd),
+  );
   return { mcpRemoved, hooksRemoved, skillsRemoved };
 }

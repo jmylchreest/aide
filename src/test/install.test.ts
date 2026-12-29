@@ -25,9 +25,9 @@ describe("isBinaryCurrent", () => {
     expect(isBinaryCurrent("0.1.12", "0.1.12")).toBe(true);
   });
 
-  it("returns true when release binary is newer than plugin version", () => {
-    expect(isBinaryCurrent("0.2.0", "0.1.12")).toBe(true);
-    expect(isBinaryCurrent("0.1.13", "0.1.12")).toBe(true);
+  it("rejects binaries newer than the pinned plugin release", () => {
+    expect(isBinaryCurrent("0.2.0", "0.1.12")).toBe(false);
+    expect(isBinaryCurrent("0.1.13", "0.1.12")).toBe(false);
   });
 
   it("returns false when release binary is older than plugin version", () => {
@@ -35,8 +35,9 @@ describe("isBinaryCurrent", () => {
     expect(isBinaryCurrent("0.1.9", "0.1.12")).toBe(false);
   });
 
-  it("compares only the base version for dev builds", () => {
-    expect(isBinaryCurrent("0.1.12-dev.5+abc1234", "0.1.12")).toBe(true);
+  it("distinguishes prereleases from stable builds with metadata", () => {
+    expect(isBinaryCurrent("0.1.12-dev.5+abc1234", "0.1.12")).toBe(false);
+    expect(isBinaryCurrent("0.1.12+abc1234", "0.1.12")).toBe(true);
     expect(isBinaryCurrent("0.1.9-dev.20+def5678", "0.1.12")).toBe(false);
   });
 });
@@ -105,7 +106,7 @@ describe("downloader API: explicit pluginVersion / pluginRoot options", () => {
     expect(v).toMatch(/^\d+\.\d+\.\d+/);
   });
 
-  it("getPluginVersion falls back to env when no explicit root given", () => {
+  it("getPluginVersion reads the executing package when no explicit root is given", () => {
     savedRoot = process.env.AIDE_PLUGIN_ROOT;
     process.env.AIDE_PLUGIN_ROOT = join(
       import.meta.dirname,
@@ -120,12 +121,12 @@ describe("downloader API: explicit pluginVersion / pluginRoot options", () => {
   });
 
   it("getDownloadUrls uses explicit pluginVersion over env lookup", () => {
-    const urls = downloader.getDownloadUrls({ pluginVersion: "9.9.9-fake" });
-    expect(urls[0]).toContain("releases/download/v9.9.9-fake/");
-    expect(urls[1]).toContain("releases/latest/download/");
+    const urls = downloader.getDownloadUrls({ pluginVersion: "9.9.9" });
+    expect(urls[0]).toContain("releases/download/v9.9.9/");
+    expect(urls).toHaveLength(1);
   });
 
-  it("getDownloadUrls returns at least one URL even when version unresolvable", () => {
+  it("getDownloadUrls uses the current package when inherited roots are missing", () => {
     savedRoot = process.env.AIDE_PLUGIN_ROOT;
     process.env.AIDE_PLUGIN_ROOT = "/nope";
     savedClaudeRoot = process.env.CLAUDE_PLUGIN_ROOT;

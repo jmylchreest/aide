@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect, afterEach } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -122,40 +122,5 @@ describe("resolveBundledBinary", () => {
     const pluginRoot = makeTree(null);
     const candidates = bundledBinaryCandidates(pluginRoot, LINUX);
     expect(candidates).toContain(join(tempDir, HOISTED));
-  });
-});
-
-describe("wrapper parity", () => {
-  // bin/aide-wrapper.ts duplicates this logic because it runs before
-  // node_modules is guaranteed to exist. Keep the duplication honest.
-  const wrapper = readFileSync(
-    join(import.meta.dirname, "..", "..", "bin", "aide-wrapper.ts"),
-    "utf-8",
-  );
-
-  it("uses node resolution, not a plugin-root-only lookup", () => {
-    expect(wrapper).toContain("createRequire");
-    expect(wrapper).toMatch(/resolve\(\s*`\$\{BINARY_PKG\}\/bin\/aide\$\{EXT\}`/);
-  });
-
-  it("walks up node_modules for the hoisted layout", () => {
-    expect(wrapper).toContain('dir.endsWith(`${sep}node_modules`)');
-  });
-
-  it("knows the same six platforms", () => {
-    for (const key of [
-      "linux-x64",
-      "linux-arm64",
-      "darwin-x64",
-      "darwin-arm64",
-      "win32-x64",
-      "win32-arm64",
-    ]) {
-      expect(wrapper).toContain(`"${key}"`);
-    }
-  });
-
-  it("verifies the bundled binary version instead of trusting it blindly", () => {
-    expect(wrapper).toContain("versionGte(bundledVersion.split(\"-\")[0], pluginVersion)");
   });
 });

@@ -68,6 +68,10 @@ it("resolves the built package and local MCP launcher for both host APIs", () =>
   ]) {
     writeFileSync(join(dir, path), "");
   }
+  const binary = process.platform === "win32" ? "aide.exe" : "aide";
+  expect(() => localPlugin(home, "1.19.6")).toThrow("binary");
+  mkdirSync(join(home,"bin"),{recursive:true});
+  for (const root of [home,dir]) writeFileSync(join(root,"bin",binary),"test");
   expect(localPlugin(home, "1.19.6").entry).toBe(
     join(dir, "src/opencode/index.ts"),
   );
@@ -80,7 +84,7 @@ it("resolves the built package and local MCP launcher for both host APIs", () =>
   expect(removeAideFromConfig(config).plugin).toBeUndefined();
   expect(local).toMatchObject({
     entry: dir,
-    command: ["bun", join(dir, "src/cli/index.ts"), "mcp"],
+    command: [join(dir, "bin", binary), "mcp"],
   });
 });
 
@@ -106,7 +110,7 @@ it("refuses to change either Codex file when the other is malformed", () => {
   mkdirSync(dir);
   const config = join(dir, "config.toml");
   const hooks = join(dir, "hooks.json");
-  const valid = '[mcp_servers.aide]\ncommand = "aide"\n';
+  const valid = '[mcp_servers.aide]\ncommand = "aide-plugin"\nargs = ["mcp"]\n';
   for (const [toml, json] of [
     ["[broken-private", "{}"],
     [valid, '{"private":'],
@@ -153,7 +157,7 @@ it("finishes project uninstall when the user plugin check fails", () => {
   mkdirSync(project);
   writeFileSync(join(user, "config.toml"), "[broken-private");
   const config = join(project, "config.toml");
-  writeFileSync(config, '[mcp_servers.aide]\ncommand = "aide"\n');
+  writeFileSync(config, '[mcp_servers.aide]\ncommand = "aide-plugin"\nargs = ["mcp"]\n');
   const result = run("uninstall", "codex", "--project");
   expect(result.status).toBe(0);
   expect(result.stderr).toContain("Could not check");

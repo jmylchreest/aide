@@ -1,14 +1,11 @@
 {
   "name": "aide",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "description": "AI Development Environment - Multi-agent orchestration for Claude Code",
   "author": {
     "name": "John Mylchreest"
   },
   "homepage": "https://github.com/jmylchreest/aide",
-  "websiteURL": "https://jmylchreest.github.io/aide/",
-  "privacyPolicyURL": "https://jmylchreest.github.io/aide/legal/privacy",
-  "termsOfServiceURL": "https://jmylchreest.github.io/aide/legal/terms",
   "repository": "https://github.com/jmylchreest/aide",
   "keywords": [
     "memory",
@@ -37,7 +34,7 @@
           },
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/usage-catchup.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/usage-catchup.ts\"",
             "async": true,
             "timeout": 15
           }
@@ -50,7 +47,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/claude-instructions.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/claude-instructions.ts\"",
             "timeout": 15
           }
         ]
@@ -62,17 +59,17 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/claude-instructions.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/claude-instructions.ts\"",
             "timeout": 15
           },
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/skill-injector.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/skill-injector.ts\"",
             "timeout": 5
           },
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/usage-catchup.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/usage-catchup.ts\"",
             "async": true,
             "timeout": 15
           }
@@ -85,24 +82,24 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/tool-observe.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/tool-observe.ts\"",
             "async": true,
             "timeout": 15
           },
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/post-tool-tracker.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/post-tool-tracker.ts\"",
             "async": true,
             "timeout": 15
           },
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/comment-checker.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/comment-checker.ts\"",
             "timeout": 3
           },
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/context-pruning.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/context-pruning.ts\"",
             "timeout": 3
           }
         ]
@@ -114,7 +111,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/tool-observe.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/tool-observe.ts\"",
             "async": true,
             "timeout": 15
           }
@@ -127,7 +124,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/subagent-tracker.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/subagent-tracker.ts\"",
             "timeout": 3
           }
         ]
@@ -139,7 +136,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/subagent-tracker.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/subagent-tracker.ts\"",
             "timeout": 60
           }
         ]
@@ -151,23 +148,23 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/persistence.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/persistence.ts\"",
             "timeout": 5
           },
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/session-summary.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/session-summary.ts\"",
             "async": true,
             "timeout": 15
           },
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/agent-cleanup.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/agent-cleanup.ts\"",
             "timeout": 5
           },
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/reflect.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/reflect.ts\"",
             "async": true,
             "timeout": 15
           }
@@ -180,33 +177,33 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/tool-tracker.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/tool-tracker.ts\"",
             "async": true,
             "timeout": 15
           },
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/write-guard.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/write-guard.ts\"",
             "timeout": 3
           },
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/pre-tool-enforcer.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/pre-tool-enforcer.ts\"",
             "timeout": 3
           },
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/context-guard.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/context-guard.ts\"",
             "timeout": 2
           },
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/search-enrichment.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/search-enrichment.ts\"",
             "timeout": 3
           },
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/agent-signals.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/agent-signals.ts\"",
             "timeout": 3
           }
         ]
@@ -218,17 +215,17 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/claude-instructions.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/claude-instructions.ts\"",
             "timeout": 15
           },
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/session-end.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/session-end.ts\"",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/usage-catchup.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/usage-catchup.ts\"",
             "async": true,
             "timeout": 15
           }
@@ -241,12 +238,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/claude-instructions.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/claude-instructions.ts\"",
             "timeout": 15
           },
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/src/hooks/pre-compact.ts\"",
+            "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/bin/preflight.mjs\" \"${CLAUDE_PLUGIN_ROOT}/src/hooks/pre-compact.ts\"",
             "timeout": 10
           }
         ]

@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -57,7 +58,10 @@ it.skipIf(process.platform === "win32")(
         '[plugins."aide@aide"]\nenabled = true\n',
       );
       mkdirSync(ag);
-      writeFileSync(join(ag, "hooks.json"), '{"aide":{}}');
+      writeFileSync(
+        join(ag, "hooks.json"),
+        '{"aide":{"SessionStart":[{"type":"command","command":"bunx --bun --package @jmylchreest/aide-plugin@0.4.4 aide-plugin hook --platform antigravity session-start"}]}}',
+      );
       const run = (cwd: string, ...args: string[]) =>
         spawnSync("bash", ["./aide-dev-toggle.sh", ...args], {
           cwd,
@@ -71,6 +75,45 @@ it.skipIf(process.platform === "win32")(
             PATH: [bin, process.env.PATH].join(":"),
           },
         });
+      // A later host rejects a custom command after Codex has switched.
+      // Roll back every earlier file and leave Claude's files byte-identical.
+      const claude = join(owner, ".mcp.json");
+      const custom =
+        '{"mcpServers":{"aide":{"command":"personal"}},"retain":true}';
+      writeFileSync(claude, custom);
+      const agFile = join(ag, "hooks.json");
+      const goodHooks = readFileSync(agFile, "utf8");
+      const originalToml = readFileSync(join(codex, "config.toml"), "utf8");
+      writeFileSync(
+        agFile,
+        '{"aide":{"SessionStart":[{"command":"custom","type":"command"}]}}',
+      );
+      const failed = run(owner, "dev");
+      expect(failed.status).toBe(1);
+      expect(failed.stderr).toContain("custom");
+      expect(readFileSync(join(codex, "config.toml"), "utf8")).toBe(
+        originalToml,
+      );
+      expect(existsSync(join(codex, "hooks.json"))).toBe(false);
+      expect(existsSync(join(codex, "aide-dev-toggle/state.json"))).toBe(false);
+      expect(existsSync(join(home, ".aide/toggle-recovery.json"))).toBe(false);
+      expect(
+        readFileSync(join(owner, "packages/opencode-plugin/bin/aide"), "utf8"),
+      ).toBe("previous binary");
+      writeFileSync(agFile, goodHooks);
+      const scoped = run(
+        owner,
+        "dev",
+        "--scope",
+        "project",
+        "--platform",
+        "codex",
+      );
+      expect(scoped.status, scoped.stderr).toBe(0);
+      expect(readFileSync(join(codex, "config.toml"), "utf8")).toBe(
+        originalToml,
+      );
+      expect(run(owner, "prod", "--platform", "claude").status).toBe(1);
       const start = run(owner, "dev");
       expect(start.status, start.stderr).toBe(0);
       const saved = oc + ".aide-dev.json";
@@ -107,6 +150,7 @@ it.skipIf(process.platform === "win32")(
       expect(JSON.parse(readFileSync(saved, "utf8")).repo).toBe(next);
       expect(run(next, "prod").status).toBe(0);
       expect(JSON.parse(readFileSync(oc, "utf8"))).toEqual(before);
+      expect(readFileSync(claude, "utf8")).toBe(custom);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
