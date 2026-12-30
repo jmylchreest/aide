@@ -196,6 +196,12 @@ export AIDE_CODE_EXPERIMENTAL_BACKEND=indicis
 A temporary override selects a separate tree. Run `code reconcile`
 after switching back to refresh a profile that was idle.
 
+## Search tuning
+
+See the [AIDE snapshot comparison](aide-snapshot.md) for ranking,
+latency, index sizes, migration and rollback measurements, and for
+instructions to run the probes on an offline copy.
+
 ## Operations and recovery
 
 The default code search reader uses a 32 MiB budget. Set
