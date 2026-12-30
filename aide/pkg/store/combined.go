@@ -4,10 +4,13 @@ package store
 import (
 	"context"
 	"errors"
+	"iter"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/jmylchreest/aide/aide/pkg/instinct"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
@@ -147,8 +150,8 @@ func (c *CombinedStore) ListMemories(opts memory.SearchOptions) ([]*memory.Memor
 	return c.bolt.ListMemories(opts)
 }
 
-// SearchMemories performs full-text search using bleve, returning []*memory.Memory
-// to satisfy the Store interface. Falls back to bolt substring search on error.
+// SearchMemories returns hydrated records from the selected search backend.
+// Index failures fall back to a Bolt substring search.
 // Default exclusions apply before counting hits toward the limit.
 func (c *CombinedStore) SearchMemories(query string, limit int) ([]*memory.Memory, error) {
 	return c.searchMemories(query, limit, nil)
@@ -189,14 +192,24 @@ func (c *CombinedStore) SearchMemoriesInCategory(query string, limit int, exclud
 		exclude = memory.DefaultExcludeTags
 	}
 	seenSessions := make(map[string]bool)
-	var out []SearchResult
-	pageSize := min(max(limit, 16), 128)
-	for offset := 0; ; offset += pageSize {
-		q := domainQuery{Text: query, Limit: pageSize, Offset: offset}
-		if category != "" {
-			q.Filters = map[string]string{"category": category}
+	var out, weaker []SearchResult
+	// Native fuzzy prefix search can give a one-edit word and thousands
+	// of distant completions the same score. Keep only enough weaker hits
+	// to fill the result if the closer spellings run out.
+	var typo []rune
+	var token string
+	if c.search.backend == "indicis" {
+		text := strings.ToLower(strings.TrimSpace(query))
+		if strings.IndexFunc(text, memoryWordBoundary) < 0 {
+			token = text
+			typo = []rune(text)
 		}
-		hits, err := c.search.idx.Search(q)
+	}
+	q := domainQuery{Text: query, Limit: min(max(limit, 16), 128)}
+	if category != "" {
+		q.Filters = map[string]string{"category": category}
+	}
+	for hits, err := range memoryPages(c.search.idx, q) {
 		if err != nil {
 			return c.bolt.SearchMemoriesInCategory(query, limit, exclude, category)
 		}
@@ -211,19 +224,84 @@ func (c *CombinedStore) SearchMemoriesInCategory(query string, limit int, exclud
 			if (category != "" && string(m.Category) != category) || memory.HasAnyTag(m.Tags, exclude) {
 				continue
 			}
+			weak := false
+			if len(typo) >= 3 {
+				lower := strings.ToLower(m.Content)
+				if !strings.Contains(lower, token) {
+					weak = !nearMemoryToken(typo, lower)
+					if !weak {
+						hit.Score += 4
+					}
+				}
+			}
+			if weak && len(weaker) >= limit-len(out) {
+				continue
+			}
 			if m.Category == memory.CategorySession {
 				if seenSessions[m.Content] {
 					continue
 				}
 				seenSessions[m.Content] = true
 			}
-			out = append(out, SearchResult{ID: m.ID, Content: m.Content, Category: string(m.Category), Score: hit.Score, Memory: m})
+			hitRow := SearchResult{ID: m.ID, Content: m.Content, Category: string(m.Category), Score: hit.Score, Memory: m}
+			if weak {
+				weaker = append(weaker, hitRow)
+				continue
+			}
+			out = append(out, hitRow)
 			if len(out) == limit {
 				return out, nil
 			}
 		}
-		if len(hits) < pageSize {
-			return out, nil
+	}
+	return append(out, weaker[:min(len(weaker), limit-len(out))]...), nil
+}
+
+func memoryWordBoundary(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }
+
+// nearMemoryToken accepts a single insertion, deletion or substitution.
+// Compare runes so a multibyte spelling change counts as one edit.
+func nearMemoryToken(q []rune, lower string) bool {
+	for word := range strings.FieldsFuncSeq(lower, memoryWordBoundary) {
+		a, b := q, []rune(word)
+		if len(a) > len(b) {
+			a, b = b, a
+		}
+		if len(b)-len(a) > 1 {
+			continue
+		}
+		i := 0
+		for i < len(a) && a[i] == b[i] {
+			i++
+		}
+		if i == len(a) {
+			return true
+		}
+		if len(a) == len(b) {
+			if slices.Equal(a[i+1:], b[i+1:]) {
+				return true
+			}
+		} else if slices.Equal(a[i:], b[i+1:]) {
+			return true
+		}
+	}
+	return false
+}
+
+func memoryPages(idx domainIndex, query domainQuery) iter.Seq2[[]domainHit, error] {
+	if native, ok := idx.(interface {
+		memoryPages(domainQuery) iter.Seq2[[]domainHit, error]
+	}); ok {
+		return native.memoryPages(query)
+	}
+	return func(yield func([]domainHit, error) bool) {
+		q := query
+		for {
+			page, err := idx.Search(q)
+			if !yield(page, err) || err != nil || len(page) < q.Limit {
+				return
+			}
+			q.Offset += len(page)
 		}
 	}
 }

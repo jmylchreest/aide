@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	github.com/blevesearch/bleve/v2 v2.6.4
+	github.com/blevesearch/bleve_index_api v1.4.1
 	github.com/bmatcuk/doublestar/v4 v4.10.7
 	github.com/ebitengine/purego v0.11.3
 	github.com/fatih/color v1.19.0
@@ -81,7 +82,6 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sts v1.42.1 // indirect
 	github.com/aws/smithy-go v1.29.0 // indirect
 	github.com/bits-and-blooms/bitset v1.30.0 // indirect
-	github.com/blevesearch/bleve_index_api v1.4.1 // indirect
 	github.com/blevesearch/geo v0.2.8 // indirect
 	github.com/blevesearch/go-faiss v1.1.5 // indirect
 	github.com/blevesearch/go-porterstemmer v1.0.3 // indirect

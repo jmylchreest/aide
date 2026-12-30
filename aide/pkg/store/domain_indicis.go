@@ -119,8 +119,14 @@ func openSurveyReader(path string) (primaryIndex, error) {
 }
 
 func openDomainReader(dir, domain string) (*indicisDomain, error) {
+	budget := uint64(8 << 20)
+	// Memory verification touches every range. Allow more room for reuse on
+	// the shared reader without pinning the collection or scaling with its size.
+	if domain == "memory" {
+		budget = 16 << 20
+	}
 	r, err := indicis.Open(context.Background(), dir, indicis.OpenOptions{
-		ReadOnly: true, Residency: indicis.ResidencyBudgeted, Budget: 8 << 20, Workspace: 16 << 20,
+		ReadOnly: true, Residency: indicis.ResidencyBudgeted, Budget: budget, Workspace: 16 << 20,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open %s reader: %w", domain, err)
@@ -460,7 +466,10 @@ func (d *indicisDomain) Lookup(ids []string) ([][]byte, error) {
 		return nil, indicis.ErrBusy
 	}
 	out := make([][]byte, len(ids))
-	base, limit := 0, 128
+	base, limit := 0, projectionBatch
+	if d.domain == "memory" {
+		limit = memoryVerificationBatch
+	}
 	for base < len(ids) {
 		batch := ids[base:min(len(ids), base+limit)]
 		keys := make([]indicis.Key, len(batch))
@@ -516,6 +525,10 @@ func (d *indicisDomain) query(q domainQuery) indicis.Query {
 	req := indicis.Query{Namespaces: []string{d.domain}, Offset: q.Offset}
 	var predicates []any
 	for _, field := range slices.Sorted(maps.Keys(q.Filters)) {
+		if field == fileContains {
+			predicates = append(predicates, map[string]any{"contains": []string{"file", q.Filters[field]}})
+			continue
+		}
 		predicates = append(predicates, map[string]any{"eq": []string{field, q.Filters[field]}})
 	}
 	text := strings.TrimSpace(q.Text)
@@ -560,51 +573,140 @@ func (d *indicisDomain) query(q domainQuery) indicis.Query {
 		req.Text = strings.Join(quoted, " | ")
 		req.Syntax = true
 	}
+	// Indicis validates preferences against a shared 128-node budget.
+	// Reserve one conjunction and two equality predicates. Longer input
+	// still uses the complete original query without these optional boosts.
+	if d.domain == "survey" && len(terms) == 1 && !req.Syntax {
+		// A title containing the query (4 + 3) beats an interior name
+		// substring (6), while name prefixes (12) and exact names (24)
+		// still beat a title substring.
+		req.Context = map[string]any{"preferences": []any{
+			map[string]any{"filter": map[string]any{"contains": []string{"text", req.Text}}, "weight": 3},
+		}}
+	} else if d.domain != "memory" && len(terms) > 1 && len(terms) <= 125 && len(quoted) == len(terms) {
+		// Alternatives preserve recall, but a strong match for a single word
+		// can outrank the requested title. Prefer complete titles and exact
+		// survey names. Leave explicit alternatives and quoted phrases alone.
+		phrase := strings.ToLower(strings.Join(terms, " "))
+		all := make([]any, len(terms))
+		for i, word := range terms {
+			all[i] = map[string]any{"contains": []string{"text", strings.ToLower(word)}}
+		}
+		// Anchor the bonuses to a one-word exact name (6 × 4) and
+		// title (4 × 4). An exact survey name beats both bonuses.
+		prefs := []any{
+			map[string]any{"filter": map[string]any{"all": all}, "weight": 24},
+			map[string]any{"filter": map[string]any{"eq": []string{"text", phrase}}, "weight": 16},
+		}
+		if d.domain == "survey" {
+			prefs = append(prefs, map[string]any{"filter": map[string]any{"eq": []string{"name", phrase}}, "weight": 64})
+		}
+		req.Context = map[string]any{"preferences": prefs}
+	}
 	if d.domain == "memory" && req.Text != "" {
 		req.Fuzzy = fuzzy
-		// Preserve recall for any single word, but prefer a contiguous
-		// command when requested and a durable hit for repeated identifiers.
 		phrase := map[string]any{"contains": []string{"text", strings.ToLower(strings.Join(terms, " "))}}
 		durable := map[string]any{"not": map[string]any{"eq": []string{"category", "session"}}}
 		req.Context = map[string]any{"preferences": []any{
-			map[string]any{"filter": phrase, "weight": 2},
-			map[string]any{"filter": map[string]any{"all": []any{phrase, durable}}, "weight": 8},
+			map[string]any{"filter": phrase, "weight": 32},
+			map[string]any{"filter": durable, "weight": 2},
 		}}
 	}
 	return req
 }
 
 func (d *indicisDomain) Search(q domainQuery) ([]domainHit, error) {
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-	if d.reader == nil {
-		return nil, indicis.ErrClosed
-	}
-	if d.bulk != nil {
-		return nil, indicis.ErrBusy
-	}
-	req := d.query(q)
 	if q.Limit == 0 {
 		q.Limit = 20
 	}
 	var out []domainHit
-	// Native requests have a 10,000-hit window. Page on the same reader
-	// for larger or unrestricted requests without dropping the tail.
-	for {
-		req.Limit = 1024
-		if q.Limit > 0 {
-			req.Limit = min(req.Limit, q.Limit-len(out))
-		}
-		result, _, err := d.reader.Search(context.Background(), req)
+	for page, err := range d.pages(d.query(q), q.Limit, 1024) {
 		if err != nil {
-			return nil, fmt.Errorf("search %s: %w", d.domain, err)
+			return nil, err
 		}
-		for _, hit := range result.Hits {
-			out = append(out, domainHit{ID: hit.ID, Score: hit.Score})
+		if out == nil {
+			out = page
+		} else {
+			out = append(out, page...)
 		}
-		req.Offset += len(result.Hits)
-		if len(out) == q.Limit || req.Offset >= result.Total || len(result.Hits) < req.Limit {
-			return out, nil
+	}
+	return out, nil
+}
+
+// Constrain expensive token and typo scoring to literal hits first. Only
+// search the remainder if exclusions or duplicate sessions leave a gap.
+// Explicit alternatives and field queries keep their original semantics.
+func (d *indicisDomain) memoryPages(q domainQuery) iter.Seq2[[]domainHit, error] {
+	req := d.query(q)
+	words := strings.Fields(q.Text)
+	// Leave room in the 128-node filter budget for a category, negation
+	// and the conjunctions. Fall back to normal paging for longer input.
+	if req.Text == "" || len(words) > 120 || strings.ContainsAny(q.Text, "|\"") || slices.Contains(words, "OR") {
+		return d.pages(req, -1, q.Limit)
+	}
+	all := make([]any, len(words))
+	for i, w := range words {
+		all[i] = map[string]any{"contains": []string{"text", strings.ToLower(w)}}
+	}
+	match := map[string]any{"all": all}
+	exact, rest := req, req
+	exact.Filter = match
+	rest.Filter = map[string]any{"not": match}
+	if req.Filter != nil {
+		exact.Filter = map[string]any{"all": []any{req.Filter, exact.Filter}}
+		rest.Filter = map[string]any{"all": []any{req.Filter, rest.Filter}}
+	}
+	return func(yield func([]domainHit, error) bool) {
+		for i, query := range []indicis.Query{exact, rest} {
+			size := max(64, q.Limit)
+			// One native token score can tie thousands of candidates.
+			// Amortize the scan while looking for a closer spelling.
+			if i == 1 && req.Fuzzy && len(words) == 1 {
+				size = 1024
+			}
+			for page, err := range d.pages(query, -1, size) {
+				if !yield(page, err) || err != nil {
+					return
+				}
+			}
+		}
+	}
+}
+
+// Native requests have a bounded hit window. Keep each page on the same
+// generation. Memory callers also hold memoryMu across both rankings.
+func (d *indicisDomain) pages(query indicis.Query, count, size int) iter.Seq2[[]domainHit, error] {
+	return func(yield func([]domainHit, error) bool) {
+		req, limit := query, count
+		d.mu.RLock()
+		defer d.mu.RUnlock()
+		if d.reader == nil {
+			yield(nil, indicis.ErrClosed)
+			return
+		}
+		if d.bulk != nil {
+			yield(nil, indicis.ErrBusy)
+			return
+		}
+		for {
+			req.Limit = size
+			if limit > 0 {
+				req.Limit = min(limit, size)
+			}
+			result, _, err := d.reader.Search(context.Background(), req)
+			if err != nil {
+				yield(nil, fmt.Errorf("search %s: %w", d.domain, err))
+				return
+			}
+			page := make([]domainHit, len(result.Hits))
+			for i, hit := range result.Hits {
+				page[i] = domainHit{ID: hit.ID, Score: hit.Score}
+			}
+			req.Offset += len(page)
+			limit -= len(page)
+			if !yield(page, nil) || limit == 0 || req.Offset >= result.Total || len(page) < req.Limit {
+				return
+			}
 		}
 	}
 }

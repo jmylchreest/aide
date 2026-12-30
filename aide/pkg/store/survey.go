@@ -169,9 +169,7 @@ func (s *SurveyStoreImpl) DeleteEntry(id string) error {
 	return s.Delete(id)
 }
 
-// SearchEntries performs full-text search on survey entries.
-func (s *SurveyStoreImpl) SearchEntries(queryStr string, opts survey.SearchOptions) ([]*survey.SearchResult, error) {
-
+func (s *SurveyStoreImpl) filters(opts survey.SearchOptions) map[string]string {
 	filters := map[string]string{}
 	if opts.Analyzer != "" {
 		filters["analyzer"] = opts.Analyzer
@@ -180,11 +178,15 @@ func (s *SurveyStoreImpl) SearchEntries(queryStr string, opts survey.SearchOptio
 		filters["kind"] = opts.Kind
 	}
 	if opts.FilePath != "" {
-		filters["file"] = opts.FilePath
+		filters[fileContains] = opts.FilePath
 	}
-	var results []*survey.SearchResult
-	err := s.search(queryStr, filters, opts.Limit, survey.DefaultSearchLimit, func(row *survey.Entry, score float64) bool {
+	return filters
+}
 
+// SearchEntries performs full-text search on survey entries.
+func (s *SurveyStoreImpl) SearchEntries(queryStr string, opts survey.SearchOptions) ([]*survey.SearchResult, error) {
+	var results []*survey.SearchResult
+	err := s.search(queryStr, s.filters(opts), opts.Limit, survey.DefaultSearchLimit, func(row *survey.Entry, score float64) bool {
 		results = append(results, &survey.SearchResult{Entry: row, Score: score})
 		return true
 	})
@@ -196,7 +198,7 @@ func (s *SurveyStoreImpl) SearchEntries(queryStr string, opts survey.SearchOptio
 
 // ListEntries returns survey entries filtered by options (no full-text search).
 func (s *SurveyStoreImpl) ListEntries(opts survey.SearchOptions) ([]*survey.Entry, error) {
-	return s.list(surveyMatchFn(opts), opts.Limit, survey.DefaultListLimit)
+	return s.list(s.filters(opts), surveyMatchFn(opts), opts.Limit, survey.DefaultListLimit)
 }
 
 // GetFileEntries returns all survey entries for a specific file.
@@ -218,7 +220,7 @@ func (s *SurveyStoreImpl) Stats(opts survey.SearchOptions) (*survey.Stats, error
 		ByAnalyzer: make(map[string]int),
 		ByKind:     make(map[string]int),
 	}
-	err := s.visitMatching(surveyMatchFn(opts), func(e *survey.Entry) {
+	err := s.visitMatching(s.filters(opts), surveyMatchFn(opts), func(e *survey.Entry) {
 		stats.Total++
 		stats.ByAnalyzer[e.Analyzer]++
 		stats.ByKind[e.Kind]++

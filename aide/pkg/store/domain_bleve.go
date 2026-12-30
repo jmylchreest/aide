@@ -1,15 +1,19 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	"github.com/blevesearch/bleve/v2"
+	"github.com/blevesearch/bleve/v2/document"
 	"github.com/blevesearch/bleve/v2/mapping"
 	"github.com/blevesearch/bleve/v2/search/query"
+	index "github.com/blevesearch/bleve_index_api"
 )
 
 type bleveDomain struct {
@@ -34,9 +38,13 @@ func domainMapping(domain string) (mapping.IndexMapping, error) {
 func (b *bleveDomain) Count() (uint64, error) { return b.index.DocCount() }
 func (b *bleveDomain) Close() error           { return b.index.Close() }
 
-// Keep the source fingerprint outside indexed fields. Bleve publishes
-// internal values and document mutations in the same batch.
+// Scorch rewrites all internal values on each snapshot. Keep fingerprints
+// in stored-only fields so new batches only write the changed documents.
+const digestField = "_aide_source"
+
+// Older indexes keep one internal value per document. Retire it on write.
 func digestKey(id string) []byte { return []byte("aide.source/" + id) }
+
 func (b *bleveDomain) Apply(puts []domainDocument, deletes []string) error {
 	batch := b.index.NewBatch()
 	for _, id := range deletes {
@@ -56,32 +64,42 @@ func (b *bleveDomain) Apply(puts []domainDocument, deletes []string) error {
 		} else if b.domain == "findings" {
 			fields["accepted"] = d.Fields["accepted"] == "true"
 		}
-		if err := batch.Index(d.ID, fields); err != nil {
+		doc := document.NewDocument(d.ID)
+		if err := b.index.Mapping().MapDocument(doc, fields); err != nil {
 			return err
 		}
-		batch.SetInternal(digestKey(d.ID), d.Data)
+		doc.AddField(document.NewTextFieldWithIndexingOptions(digestField, nil, d.Data, index.StoreField))
+		if err := batch.IndexAdvanced(doc); err != nil {
+			return err
+		}
+		batch.DeleteInternal(digestKey(d.ID))
 	}
 	if batch.Size() == 0 {
 		return nil
 	}
 	return b.index.Batch(batch)
 }
+
 func (b *bleveDomain) Lookup(ids []string) ([][]byte, error) {
 	out := make([][]byte, len(ids))
 	for i, id := range ids {
-		digest, err := b.index.GetInternal(digestKey(id))
-		if err != nil {
-			return nil, err
-		}
-		if digest == nil {
-			continue
-		}
 		doc, err := b.index.Document(id)
 		if err != nil {
 			return nil, err
 		}
-		if doc != nil {
-			out[i] = digest
+		if doc == nil {
+			continue
+		}
+		doc.VisitFields(func(f index.Field) {
+			if f.Name() == digestField {
+				out[i] = bytes.Clone(f.Value())
+			}
+		})
+		if out[i] == nil {
+			out[i], err = b.index.GetInternal(digestKey(id))
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	return out, nil
@@ -104,6 +122,12 @@ func (b *bleveDomain) Search(q domainQuery) ([]domainHit, error) {
 		queries = append(queries, bleve.NewQueryStringQuery(q.Text))
 	}
 	for field, value := range q.Filters {
+		if field == fileContains {
+			path := bleve.NewRegexpQuery("(?s).*" + regexp.QuoteMeta(value) + ".*")
+			path.SetField("file")
+			queries = append(queries, path)
+			continue
+		}
 		term := bleve.NewTermQuery(value)
 		term.SetField(field)
 		queries = append(queries, term)

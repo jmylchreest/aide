@@ -157,7 +157,7 @@ func (s *FindingsStoreImpl) AddFinding(f *findings.Finding) error {
 	}
 	// A tool retry must preserve the original ID, timestamp and acceptance.
 	// Serialize the lookup with the write, including concurrent daemon clients.
-	matches, err := s.listLocked(func(old *findings.Finding) bool {
+	matches, err := s.listLocked(nil, func(old *findings.Finding) bool {
 		return old.Analyzer == f.Analyzer &&
 			old.Category == f.Category &&
 			old.FilePath == f.FilePath &&
@@ -203,8 +203,7 @@ func (s *FindingsStoreImpl) DeleteFinding(id string) error {
 	return s.Delete(id)
 }
 
-// SearchFindings performs full-text search on findings.
-func (s *FindingsStoreImpl) SearchFindings(queryStr string, opts findings.SearchOptions) ([]*findings.SearchResult, error) {
+func (s *FindingsStoreImpl) filters(opts findings.SearchOptions) map[string]string {
 	filters := map[string]string{}
 	if opts.Analyzer != "" {
 		filters["analyzer"] = opts.Analyzer
@@ -216,10 +215,18 @@ func (s *FindingsStoreImpl) SearchFindings(queryStr string, opts findings.Search
 		filters["category"] = opts.Category
 	}
 	if opts.FilePath != "" {
-		filters["file"] = opts.FilePath
+		filters[fileContains] = opts.FilePath
 	}
+	if !opts.IncludeAccepted && s.backend == "indicis" {
+		filters["accepted"] = "false"
+	}
+	return filters
+}
+
+// SearchFindings performs full-text search on findings.
+func (s *FindingsStoreImpl) SearchFindings(queryStr string, opts findings.SearchOptions) ([]*findings.SearchResult, error) {
 	var results []*findings.SearchResult
-	err := s.search(queryStr, filters, opts.Limit, findings.DefaultSearchLimit, func(row *findings.Finding, score float64) bool {
+	err := s.search(queryStr, s.filters(opts), opts.Limit, findings.DefaultSearchLimit, func(row *findings.Finding, score float64) bool {
 		if !opts.IncludeAccepted && row.Accepted {
 			return false
 		}
@@ -234,7 +241,7 @@ func (s *FindingsStoreImpl) SearchFindings(queryStr string, opts findings.Search
 
 // ListFindings returns findings filtered by options (no full-text search).
 func (s *FindingsStoreImpl) ListFindings(opts findings.SearchOptions) ([]*findings.Finding, error) {
-	return s.list(findingsMatchFn(opts), opts.Limit, findings.DefaultListLimit)
+	return s.list(s.filters(opts), findingsMatchFn(opts), opts.Limit, findings.DefaultListLimit)
 }
 
 // GetFileFindings returns all findings for a specific file.
@@ -306,7 +313,7 @@ func (s *FindingsStoreImpl) Stats(opts findings.SearchOptions) (*findings.Stats,
 		ByAnalyzer: make(map[string]int),
 		BySeverity: make(map[string]int),
 	}
-	err := s.visitMatching(findingsMatchFn(opts), func(f *findings.Finding) {
+	err := s.visitMatching(s.filters(opts), findingsMatchFn(opts), func(f *findings.Finding) {
 		stats.Total++
 		stats.ByAnalyzer[f.Analyzer]++
 		stats.BySeverity[f.Severity]++

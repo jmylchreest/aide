@@ -329,6 +329,10 @@ func (s *searchableStore[T]) ClearAnalyzer(analyzer string) (int, error) {
 	return s.replaceCount(func(item *T) bool { return s.cfg.GetAnalyzer(item) == analyzer }, nil)
 }
 
+// SearchOptions.FilePath is a literal substring. Keep "file" exact for
+// incremental replacement, lookup and explicit file: queries.
+const fileContains = "file:contains"
+
 // Retain the same published view from ranking through payload lookup.
 // A concurrent replace or clear must not detach a returned hit.
 func (s *searchableStore[T]) search(text string, filters map[string]string, limit, defaultLimit int, emit func(*T, float64) bool) error {
@@ -437,17 +441,17 @@ func decodeRows[T any](idx domainIndex, ids []string, getID func(*T) string) ([]
 	return out, nil
 }
 
-func (s *searchableStore[T]) list(matchFn func(*T) bool, limit, defaultLimit int) ([]*T, error) {
+func (s *searchableStore[T]) list(filters map[string]string, matchFn func(*T) bool, limit, defaultLimit int) ([]*T, error) {
 	s.writeMu.RLock()
 	defer s.writeMu.RUnlock()
-	return s.listLocked(matchFn, limit, defaultLimit)
+	return s.listLocked(filters, matchFn, limit, defaultLimit)
 }
-func (s *searchableStore[T]) listLocked(matchFn func(*T) bool, limit, defaultLimit int) ([]*T, error) {
+func (s *searchableStore[T]) listLocked(filters map[string]string, matchFn func(*T) bool, limit, defaultLimit int) ([]*T, error) {
 	if limit == 0 {
 		limit = defaultLimit
 	}
 	var result []*T
-	err := s.visitLocked(func(item *T) bool {
+	err := s.visitLocked(filters, limit, func(item *T) bool {
 		if matchFn == nil || matchFn(item) {
 			result = append(result, item)
 		}
@@ -456,10 +460,10 @@ func (s *searchableStore[T]) listLocked(matchFn func(*T) bool, limit, defaultLim
 	return result, err
 }
 
-func (s *searchableStore[T]) visitMatching(matchFn func(*T) bool, visit func(*T)) error {
+func (s *searchableStore[T]) visitMatching(filters map[string]string, matchFn func(*T) bool, visit func(*T)) error {
 	s.writeMu.RLock()
 	defer s.writeMu.RUnlock()
-	return s.visitLocked(func(item *T) bool {
+	return s.visitLocked(filters, 0, func(item *T) bool {
 		if matchFn == nil || matchFn(item) {
 			visit(item)
 		}
@@ -467,13 +471,19 @@ func (s *searchableStore[T]) visitMatching(matchFn func(*T) bool, visit func(*T)
 	})
 }
 
-func (s *searchableStore[T]) visitLocked(visit func(*T) bool) error {
+// Filter native IDs before decoding payloads. Keep the row predicate for
+// Bolt and residual checks, and apply limits only after those checks pass.
+func (s *searchableStore[T]) visitLocked(filters map[string]string, limit int, visit func(*T) bool) error {
 	if s.nativeRows() {
-		ids, err := s.idx.(primaryIndex).SortedIDs(context.Background())
+		ids, err := s.idx.(primaryIndex).FilteredIDs(context.Background(), filters)
 		if err != nil {
 			return err
 		}
-		for batch := range slices.Chunk(ids, projectionBatch) {
+		batchSize := projectionBatch
+		if filters != nil && limit > 0 {
+			batchSize = min(batchSize, limit)
+		}
+		for batch := range slices.Chunk(ids, batchSize) {
 			items, err := s.readPage(batch)
 			if err != nil {
 				return err
@@ -561,7 +571,7 @@ func (s *searchableStore[T]) replaceLocked(shouldDelete func(*T) bool, prefixes 
 			return 0, errors.New("Bolt prefixes require a Bolt owner")
 		}
 		if shouldDelete != nil {
-			if err := s.visitLocked(func(item *T) bool {
+			if err := s.visitLocked(nil, 0, func(item *T) bool {
 				if shouldDelete(item) {
 					deleteIDs = append(deleteIDs, s.cfg.GetID(item))
 				}

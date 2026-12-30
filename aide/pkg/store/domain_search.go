@@ -23,6 +23,10 @@ var (
 
 const projectionBatch = 128
 
+// Only keys and fixed-size fingerprints survive a memory verification
+// page. Amortize native range decoding without growing payload batches.
+const memoryVerificationBatch = 4096
+
 // Bolt-backed owners hold the writer lock during projection and repair.
 // Searches and updates use the surrounding domain's read/write lock.
 type domainSearch struct {
@@ -224,7 +228,11 @@ func (s *domainSearch) scan(ctx context.Context, idx domainIndex, mode scanMode)
 		if b == nil {
 			return fmt.Errorf("missing %s source bucket", s.domain)
 		}
-		docs := make([]domainDocument, 0, projectionBatch)
+		size := projectionBatch
+		if !mode.build && !mode.records && s.domain == "memory" && s.backend == "indicis" {
+			size = memoryVerificationBatch
+		}
+		docs := make([]domainDocument, 0, size)
 		flush := func() error {
 			if len(docs) == 0 {
 				return nil
@@ -263,6 +271,10 @@ func (s *domainSearch) scan(ctx context.Context, idx domainIndex, mode scanMode)
 					continue
 				}
 				return fmt.Errorf("decode %s %q: %w", s.domain, k, err)
+			}
+			if !mode.build {
+				doc.Fields = nil
+				doc.tags = nil
 			}
 			docs = append(docs, doc)
 			count++
