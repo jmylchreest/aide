@@ -176,7 +176,7 @@ func (loc CodeLocation) openStore() (*CodeStore, error) {
 		searchPath:  searchPath,
 	}
 
-	if err := cs.ensureCodeSearchMapping(searchPath); err != nil {
+	if err := cs.ensureCodeSearchMapping(searchPath, false); err != nil {
 		cs.Close()
 		return nil, fmt.Errorf("code search mapping check failed: %w", err)
 	}
@@ -277,16 +277,75 @@ func buildCodeIndexMapping() (mapping.IndexMapping, error) {
 }
 
 // CheckSearchIndex checks an already-open store without reparsing any source.
-// The writer lock keeps both counts stable and hides partial rebuilds.
+// Serialize the audit with writers. Keep healthy Bleve readers available
+// while walking the ID set. A repair still requires an exclusive view.
 func (s *CodeStore) CheckSearchIndex() error {
-	defer s.lockWrite()()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	if s.ext != nil {
+		s.viewMu.Lock()
+		defer s.viewMu.Unlock()
 		return s.ext.check(s)
 	}
-	return s.ensureCodeSearchMapping(s.searchPath)
+	return s.ensureCodeSearchMapping(s.searchPath, true)
 }
 
-func (s *CodeStore) ensureCodeSearchMapping(searchPath string) error {
+// A replacement Bleve index can have the right mapping and document count
+// but IDs from a different build. Probe both ends of the Bolt keyspace on
+// open. During reconciliation, stream all live IDs without reading document
+// bodies or keeping a second copy of the ID set in memory.
+func (s *CodeStore) codeSearchIDsMatch(full bool, count uint64) (match bool, err error) {
+	if count == 0 {
+		return true, nil
+	}
+	idx, err := s.search.Advanced()
+	if err != nil {
+		return false, err
+	}
+	reader, err := idx.Reader()
+	if err != nil {
+		return false, err
+	}
+	defer func() { err = errors.Join(err, reader.Close()) }()
+	err = s.db.View(func(tx *bolt.Tx) (err error) {
+		symbols := tx.Bucket(BucketSymbols)
+		if !full {
+			c := symbols.Cursor()
+			first, _ := c.First()
+			last, _ := c.Last()
+			for _, key := range [][]byte{first, last} {
+				id, err := reader.InternalID(string(key))
+				if err != nil || id == nil {
+					return err
+				}
+			}
+			match = true
+			return nil
+		}
+		ids, err := reader.DocIDReaderAll()
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, ids.Close()) }()
+		for seen := uint64(0); ; seen++ {
+			id, err := ids.Next()
+			if err != nil {
+				return err
+			}
+			if id == nil {
+				match = seen == count
+				return nil
+			}
+			key, err := reader.ExternalID(id)
+			if err != nil || symbols.Get([]byte(key)) == nil {
+				return err
+			}
+		}
+	})
+	return match, err
+}
+
+func (s *CodeStore) ensureCodeSearchMapping(searchPath string, full bool) error {
 	m, err := buildCodeIndexMapping()
 	if err != nil {
 		return err
@@ -314,13 +373,21 @@ func (s *CodeStore) ensureCodeSearchMapping(searchPath string) error {
 			return fmt.Errorf("count code search documents: %w", err)
 		}
 		if docs == uint64(symbols) {
-			return nil
+			match, err := s.codeSearchIDsMatch(full, docs)
+			if err != nil {
+				return fmt.Errorf("verify code search IDs: %w", err)
+			}
+			if match {
+				return nil
+			}
 		}
 		log.Printf("store: code index drift (%d symbols, %d documents)", symbols, docs)
 	}
 	if stored != "" {
 		log.Printf("store: rebuilding code search from Bolt")
 	}
+	s.viewMu.Lock()
+	defer s.viewMu.Unlock()
 	// Do not serve a partial index if a batch fails. A later check can retry.
 	s.searchDirty = true
 	if s.search != nil {

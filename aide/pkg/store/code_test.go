@@ -1232,7 +1232,7 @@ func TestTopReferencedSymbols_DefaultLimit(t *testing.T) {
 	}
 }
 func TestCodeSearchRebuildsIncompleteIndex(t *testing.T) {
-	for _, mode := range []string{"missing", "partial"} {
+	for _, mode := range []string{"missing", "partial", "foreign"} {
 		t.Run(mode, func(t *testing.T) {
 			d := t.TempDir()
 			dbPath, searchPath := filepath.Join(d, "index.db"), filepath.Join(d, "search.bleve")
@@ -1253,8 +1253,15 @@ func TestCodeSearchRebuildsIncompleteIndex(t *testing.T) {
 				}
 			}
 			// The mapping and clean flag survive loss of the derived index.
-			if mode == "partial" {
+			if mode != "missing" {
 				if err := cs.search.Delete(sym.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "foreign" {
+				// Same count and terms, wrong owner ID. Reopen has to
+				// detect the mismatch before the next scheduled check.
+				if err := cs.search.Index("foreign", buildSymbolBleveDoc(sym)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -1272,5 +1279,37 @@ func TestCodeSearchRebuildsIncompleteIndex(t *testing.T) {
 				t.Fatalf("missing original symbol after reopen: %v, %v", results, err)
 			}
 		})
+	}
+}
+
+func TestCheckCodeSearchDetectsInteriorIDDrift(t *testing.T) {
+	cs, cleanup := setupTestCodeStore(t)
+	defer cleanup()
+	for _, id := range []string{"first", "interior", "last"} {
+		if err := cs.AddSymbol(&code.Symbol{ID: id, Name: id, FilePath: "main.go"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cs.search.Delete("interior"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cs.search.Index("foreign", buildSymbolBleveDoc(&code.Symbol{Name: "interior"})); err != nil {
+		t.Fatal(err)
+	}
+	// Both boundary IDs and the total remain valid. A full health check
+	// must find the missing row and rebuild from Bolt without a reparse.
+	if err := cs.CheckSearchIndex(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := cs.SearchSymbols("interior", code.SearchOptions{})
+	if err != nil || len(got) != 1 || got[0].Symbol.ID != "interior" {
+		t.Fatalf("missing restored symbol: %v, %v", got, err)
+	}
+	if doc, err := cs.search.Document("foreign"); err != nil || doc != nil {
+		t.Fatalf("unexpected stale search document: %v, %v", doc, err)
+	}
+	healthy := cs.search
+	if err := cs.CheckSearchIndex(); err != nil || healthy != cs.search {
+		t.Fatalf("healthy search index replaced: %v", err)
 	}
 }

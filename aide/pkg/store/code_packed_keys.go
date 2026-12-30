@@ -57,6 +57,11 @@ type storedSymbol struct {
 
 func (d *packedData) storedSyms(path string, info pageInfo) ([]storedSymbol, error) {
 	var rows []storedSymbol
+	if info.S > 0 {
+		// Bound speculative allocation from persisted metadata. Larger
+		// pages grow during decode, and the full count is checked below.
+		rows = make([]storedSymbol, 0, min(info.S, 128))
+	}
 	if err := d.read("symbols", path, info.SC, &rows); err != nil {
 		return nil, err
 	}

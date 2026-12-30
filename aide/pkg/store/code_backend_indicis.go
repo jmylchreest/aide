@@ -27,11 +27,13 @@ func (s *CodeStore) nativeSearch() *extCodeSearch { return s.ext.(*extCodeSearch
 func (s *CodeStore) pages() *packedData           { return s.packed.(*packedData) }
 
 // Keep just the last small navigation request on an immutable reader.
-// Resolve hits against the same primary generation as the reader.
+// Dropping recent on a reader or primary swap invalidates both hits and
+// decoded pages. All access during search is serialized by extCodeSearch.mu.
 type recentSearch struct {
-	text string
-	opts code.SearchOptions
-	hits []indicis.Hit
+	text  string
+	opts  code.SearchOptions
+	hits  []indicis.Hit
+	pages *symbolPageCache
 }
 type extCodeSearch struct {
 	recent  *recentSearch
@@ -332,7 +334,13 @@ func (e *extCodeSearch) search(cs *CodeStore, query string, opts code.SearchOpti
 	if len(predicates) > 0 {
 		filter = map[string]any{"all": predicates}
 	}
-	text := strings.ToLower(strings.Trim(query, "*"))
+	literal := strings.Trim(query, "*")
+	text := strings.ToLower(literal)
+	// Joined query words capture the identifier a user spelled as "New Server".
+	var joined string
+	if words := strings.Fields(literal); len(words) > 1 {
+		joined = strings.Join(words, "")
+	}
 	var hits []indicis.Hit
 	if prev := e.recent; prev != nil && prev.text == text && prev.opts == opts {
 		hits = prev.hits
@@ -340,6 +348,11 @@ func (e *extCodeSearch) search(cs *CodeStore, query string, opts code.SearchOpti
 		// Include the normal navigation window even for limit=1 so that
 		// identical scores can be resolved by source location rather than ULID.
 		q := indicis.Query{Filter: filter, Text: text, Limit: max(limit, 20)}
+		// Common words in signatures can crowd a split identifier out
+		// before its complete spelling receives a boost.
+		if joined != "" {
+			q.Limit = max(q.Limit, 64)
+		}
 		if cs.packed != nil && opts.FilePath != "" {
 			matches := cs.pages().namespaces(opts.FilePath)
 			if len(matches) == 0 {
@@ -355,8 +368,24 @@ func (e *extCodeSearch) search(cs *CodeStore, query string, opts code.SearchOpti
 		}
 		hits = res.Hits
 		if limit <= 64 && len(text)+len(opts.Kind)+len(opts.Language)+len(opts.FilePath) <= 1024 {
-			e.recent = &recentSearch{text, opts, hits}
+			if e.recent == nil {
+				e.recent = &recentSearch{}
+				if e.packed {
+					e.recent.pages = newSymbolPageCache()
+				}
+			}
+			e.recent.text, e.recent.opts, e.recent.hits = text, opts, hits
 		}
+	}
+	// Without post-filtering or a score boost, strictly lower scores cannot
+	// enter the result set. Retain all ties in the fetched window before
+	// resolving packed pages, including the expanded limit=1 candidates.
+	if cs.packed != nil && joined == "" && limit < len(hits) && opts.Kind == "" && opts.Language == "" && opts.FilePath == "" {
+		n := limit
+		for n < len(hits) && hits[n].Score == hits[limit-1].Score {
+			n++
+		}
+		hits = hits[:n]
 	}
 	var resolved []*code.Symbol
 	if cs.packed != nil {
@@ -390,22 +419,44 @@ func (e *extCodeSearch) search(cs *CodeStore, query string, opts code.SearchOpti
 		if opts.FilePath != "" && !strings.Contains(sym.FilePath, opts.FilePath) {
 			continue
 		}
-		results = append(results, &CodeSearchResult{Symbol: sym, Score: hit.Score})
+		// One extra field-weight step for the complete identifier. Keep
+		// word-only matches and do not introduce any new candidates.
+		score := hit.Score
+		if joined != "" && strings.EqualFold(sym.Name, joined) {
+			score *= 2
+		}
+		results = append(results, &CodeSearchResult{Symbol: sym, Score: score})
 	}
-	// Preserve all distinct native scores. Within a tie prefer exact names,
-	// definitions and shallower paths. Never use ingestion order as a signal.
+	// Rerank ties using the current spelling, even on a case-folded cache hit.
+	// Prefer exact names, matching case, definitions, then shallower paths.
+	spelling := literal
+	if joined != "" {
+		spelling = joined
+	}
 	slices.SortStableFunc(results, func(a, b *CodeSearchResult) int {
 		if d := cmp.Compare(b.Score, a.Score); d != 0 {
 			return d
 		}
 		x, y := a.Symbol, b.Symbol
-		if ax, bx := strings.EqualFold(x.Name, text), strings.EqualFold(y.Name, text); ax != bx {
+		if ax, bx := strings.EqualFold(x.Name, spelling), strings.EqualFold(y.Name, spelling); ax != bx {
+			if ax {
+				return -1
+			}
+			return 1
+		}
+		if ax, bx := x.Name == spelling, y.Name == spelling; ax != bx {
 			if ax {
 				return -1
 			}
 			return 1
 		}
 		if ax, bx := hasDefinitionBody(x), hasDefinitionBody(y); ax != bx {
+			if ax {
+				return -1
+			}
+			return 1
+		}
+		if ax, bx := strings.Contains(x.Name, spelling), strings.Contains(y.Name, spelling); ax != bx {
 			if ax {
 				return -1
 			}

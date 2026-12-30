@@ -456,9 +456,58 @@ func (s *CodeStore) stagePacked(d *packedData, batch []code.FileBatch) (err erro
 	return nil
 }
 
+// Retain small decoded symbol pages only on the current published reader.
+type symbolPageCache struct {
+	budget, used int
+	pages        map[string][]storedSymbol
+}
+
+func newSymbolPageCache() *symbolPageCache {
+	// An on-demand Go cache, in addition to the native reader budget.
+	// Keep its estimate below 1 MiB even in fully resident mode.
+	budget := min(1<<20, indicisBudgetBytes()/32)
+	if budget == 0 || indicisResidency() == idx.ResidencyLazy {
+		return nil
+	}
+	return &symbolPageCache{budget: int(budget)}
+}
+
+func (c *symbolPageCache) get(d *packedData, path string) ([]storedSymbol, error) {
+	if c != nil {
+		if rows, ok := c.pages[path]; ok {
+			return rows, nil
+		}
+	}
+	rows, err := d.storedSyms(path, d.files[path])
+	if err != nil || c == nil {
+		return rows, err
+	}
+	// Estimate map overhead, backing capacity (rounded up per row), and
+	// decoded strings. The path is shared.
+	size := 128 + cap(rows)*256 + len(path)
+	for i := range rows {
+		sym := &rows[i].Symbol
+		size += len(sym.ID) + len(sym.Name) + len(sym.Kind) + len(sym.Language) + len(sym.Signature) + len(sym.DocComment)
+	}
+	if size <= c.budget {
+		// Evict in bulk to keep lookups allocation-free on a hit.
+		if c.pages == nil || size+c.used > c.budget {
+			c.pages = make(map[string][]storedSymbol)
+			c.used = 0
+		}
+		c.pages[path] = rows
+		c.used += size
+	}
+	return rows, nil
+}
+
 // Resolve each file once per query. Copy only the chosen symbols out of
 // its decoded page so results never pin a large file or an older view.
 func (s *CodeStore) packedHits(hits []idx.Hit) ([]*code.Symbol, error) {
+	var pages *symbolPageCache
+	if recent := s.nativeSearch().recent; recent != nil && len(hits) <= 64 {
+		pages = recent.pages
+	}
 	groups := make(map[string]map[uint64]int)
 	for i, hit := range hits {
 		if len(hit.ID) < 2 {
@@ -486,7 +535,7 @@ func (s *CodeStore) packedHits(hits []idx.Hit) ([]*code.Symbol, error) {
 		if !ok {
 			return nil, fmt.Errorf("unknown file key %q", hit.Namespace)
 		}
-		rows, err := s.pages().storedSyms(path, s.pages().files[path])
+		rows, err := pages.get(s.pages(), path)
 		if err != nil {
 			return nil, err
 		}
