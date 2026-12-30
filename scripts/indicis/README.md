@@ -1,4 +1,4 @@
-# AIDE storage with Indicis 0.3.0
+# AIDE storage with Indicis 0.3.2
 
 AIDE keeps the current Bolt and Bleve layout until you request migration.
 A tagged build supports both layouts. Use the same Indicis-enabled binary
@@ -8,26 +8,18 @@ sensitive text even after you edit or delete records.
 
 ## Build the tested version
 
-The release checkout must contain commit
-`b5e69a5f50598b620c0f85c568cdcafa38bcdb12`. Use the 0.3.0 qualification
-artifacts for that revision. The helper verifies the release manifest,
-checks the native archives using the upstream installer, and creates a
-private Go workspace. Both the SDK and all five minimal native modules
-come from this release. The workspace overrides the older dependency
-labels in the SDK. AIDE's regular module files stay unchanged.
-
-From the AIDE repository root on Linux, point `indicis` at the release
-checkout. Set `artifacts` to the directory containing `native-release.json`,
-the compressed libraries and `ranked/` if it differs from this example.
+Run the helper from the AIDE repository root. It creates a temporary
+Go workspace that selects the published Indicis SDK and checks that all
+five native modules match its version. The regular module files stay
+unchanged. Go downloads the library for the build target.
 
 ```sh
 set -e
 umask 077
 mkdir -p "$HOME/.cache/codex" .aide/bin
 export TMPDIR="$(mktemp -d "$HOME/.cache/codex/aide-indicis.XXXXXXXX")"
-artifacts="$indicis/target/qualification/030/rebuilt"
-work=$(bash scripts/indicis/prepare-release.sh "$indicis" "$artifacts")
-GOWORK="$work" go build -tags indicis_backend -o .aide/bin/aide-indicis-0.3.0 ./aide/cmd/aide
+work=$(bash scripts/indicis/prepare-release.sh)
+GOWORK="$work" go build -tags indicis_backend -o .aide/bin/aide-indicis-0.3.2 ./aide/cmd/aide
 GOWORK="$work" go test -race -tags indicis_backend ./aide/...
 ```
 
@@ -129,7 +121,7 @@ profile remains active. A failed verification leaves the original data in
 place. Rollback rebuilds the previous stores from the current data and
 may leave inactive Indicis collections on disk.
 
-The 0.3.0 SDK limits binary payloads to 1 MiB per record. If a survey
+The 0.3.2 SDK limits binary payloads to 1 MiB per record. If a survey
 entry or finding exceeds this limit, migration stops before switching
 that domain. AIDE commits analyzer replacements atomically. Reopen the
 store before retrying a write with an uncertain outcome. Search ranking
@@ -198,7 +190,8 @@ after switching back to refresh a profile that was idle.
 
 ## Search tuning
 
-See the [AIDE snapshot comparison](aide-snapshot.md) for ranking,
+See the [0.3.2 memory comparison](aide-032.md) for the latest results on
+real and synthetic data. See the [AIDE snapshot comparison](aide-snapshot.md) for ranking,
 latency, index sizes, migration and rollback measurements, and for
 instructions to run the probes on an offline copy.
 
