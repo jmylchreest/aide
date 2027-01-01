@@ -815,7 +815,10 @@ describe("OpenCode v2 specifics", () => {
     expect(synthetic).toHaveBeenCalledExactlyOnceWith({ sessionID: "ses_unknown", text: "", delivery: "queue" });
   });
 
-  it.each([true, false])("restores guidance on the first checkpoint inference before a prompt (brief=%s)", async (brief) => {
+  it.each([
+    { brief: true, eventFirst: true }, { brief: false, eventFirst: true },
+    { brief: true, eventFirst: false }, { brief: false, eventFirst: false },
+  ])("restores guidance on the first checkpoint inference (brief=$brief, eventFirst=$eventFirst)", async ({ brief, eventFirst }) => {
     const d = await v2Driver();
     const sid = "ses_checkpoint";
     const context = {
@@ -840,13 +843,14 @@ describe("OpenCode v2 specifics", () => {
       expect(first).toEqual(assembled());
       vi.mocked(readSessionContext).mockReturnValueOnce(context);
       await d.compaction(sid);
-      await d.compacted(sid);
+      if (eventFirst) await d.compacted(sid);
       const reads = vi.mocked(readSessionContext).mock.calls.length;
       await d.contextCall(sid, []);
       expect(await d.modelText(sid)).toBe(original);
       await d.contextCall(sid, first);
       expect(first[0].content.map(p => p.text).join("")).toContain("current rule");
       expect(first.slice(1)).toEqual(assembled().slice(1));
+      if (!eventFirst) await d.compacted(sid);
       const next = assembled();
       await d.contextCall(sid, [...next, { role: "assistant", content: "more work" }]);
       expect(next).toEqual(first);
