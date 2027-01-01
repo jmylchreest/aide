@@ -258,11 +258,4 @@ export interface Hooks {
 export type Plugin = (input: PluginInput) => Promise<Hooks>;
 /** Native tools supply output text; MCP hooks may receive protocol content
  * before OpenCode formats/truncates it. Both are observation boundaries. */
-export interface OpenCodeToolResult {
-  title?: string;
-  output?: string;
-  metadata?: Record<string, unknown>;
-  content?: unknown[];
-  _meta?: Record<string, unknown>;
-  isError?: boolean;
-}
+export type OpenCodeToolResult = import("../core/engine/host.js").EngineToolResult;

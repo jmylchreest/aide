@@ -96,7 +96,8 @@ scripts/opencode-probe/e2e.sh v1=$(which opencode) v2=/path/to/@opencode/cli/bin
 | < 1.18.29 | V1 | Not supported |
 
 The package's default export is `{ id, setup, server }`. Both hosts share one engine
-(`src/opencode/core/engine.ts`); `v1.ts` and `v2.ts` only translate host shapes.
+(`src/core/engine/`). `src/opencode/core/adapter.ts` supplies OpenCode's tool and
+platform conventions; `v1.ts` and `v2.ts` translate host events.
 
 ## What Works
 

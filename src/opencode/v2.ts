@@ -25,9 +25,8 @@
  * context hook instead. See ./hidden.ts.
  */
 
-import type { AideEngine } from "./core/engine.js";
-import { createEngine } from "./core/engine.js";
-import type { HostLogLevel, HostPort } from "./core/host.js";
+import { createEngine, type AideEngine } from "./core/adapter.js";
+import type { HostLogLevel, HostPort } from "../core/engine/host.js";
 import { resolveRootFrom } from "./resolve-root.js";
 import { OpenCodeMeter } from "./meter.js";
 import { createHiddenContext, type HiddenContext } from "./hidden.js";

@@ -10,7 +10,7 @@
  *   tool.execute.*, experimental.*, permission.ask, shell.env → engine handlers
  */
 
-import { createEngine, type AideEngine } from "./core/engine.js";
+import { createEngine, type AideEngine } from "./core/adapter.js";
 import { createV1Host } from "./v1-host.js";
 import { openCodeUsageEvent } from "../core/model-usage.js";
 import { debug } from "../lib/logger.js";

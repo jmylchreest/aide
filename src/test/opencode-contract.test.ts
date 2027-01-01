@@ -60,7 +60,8 @@ vi.mock("../core/memory-query.js", async (original) => ({
 import { getState, incrementState } from "../core/aide-client.js";
 import { buildWelcomeContext, runSessionInit, readSessionContext } from "../core/session-init.js";
 import { recordToolEvent } from "../core/tool-observe.js";
-import { createEngine } from "../opencode/core/engine.js";
+import { createEngine } from "../opencode/core/adapter.js";
+import { createEngine as createSharedEngine } from "../core/engine/index.js";
 import dualPlugin, { AidePlugin } from "../opencode/index.js";
 import { v1Hooks } from "../opencode/v1.js";
 import { createV1Host } from "../opencode/v1-host.js";
@@ -433,6 +434,34 @@ const jobs = (kind: string) =>
     .mocked(enqueueObservation)
     .mock.calls.map(([j]) => j as unknown as Record<string, any>)
     .filter((j) => j.kind === kind);
+
+it("keeps platform identity and tool conventions local to each engine", async () => {
+  const host = { log: vi.fn(), continueSession: vi.fn() };
+  const options = { cwd: "/tmp", worktree: "/tmp", host };
+  const openCode = await createEngine(options);
+  const other = await createSharedEngine(options, {
+    platform: "test-host",
+    canonicalToolName: () => "Bash",
+    normaliseTool: (raw) => ({ raw, name: "Bash", args: { command: "pwd" } }),
+    shellExitCode: (result) => result.metadata?.status,
+  });
+  const env: Record<string, string> = {};
+  await other.shellEnv({}, { env });
+  expect(env.AIDE_PLATFORM).toBe("test-host");
+  await openCode.shellEnv({}, { env });
+  expect(env.AIDE_PLATFORM).toBe("opencode");
+
+  const input = { sessionID: "same-session", callID: "call", tool: "shell" };
+  const result = { metadata: { exit: 1, status: 2, args: { command: "ls" } } };
+  await other.toolAfter(input, result);
+  expect(recordToolEvent).toHaveBeenLastCalledWith("aide", "/tmp", expect.objectContaining({
+    host: "test-host", exitCode: 2, toolInput: expect.objectContaining({ command: "pwd" }),
+  }));
+  await openCode.toolAfter(input, result);
+  expect(recordToolEvent).toHaveBeenLastCalledWith("aide", "/tmp", expect.objectContaining({
+    host: "opencode", exitCode: 1, toolInput: expect.objectContaining({ command: "ls" }),
+  }));
+});
 
 describe.each([
   ["v1", v1Driver],
