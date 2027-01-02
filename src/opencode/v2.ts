@@ -413,6 +413,10 @@ async function onEvent(
       debug(SOURCE, `event ${ev.type} session=${sessionId.slice(0, 12)}`);
       engine.sessionStopped(sessionId);
       break;
+    case "session.compaction.failed":
+      // A prior checkpoint may still be present on the next model call.
+      compactions.delete(sessionId);
+      break;
     case "session.compaction.ended": {
       const restored = compactions.get(sessionId) === "restored";
       compactions.delete(sessionId);

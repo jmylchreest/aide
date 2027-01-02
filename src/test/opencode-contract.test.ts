@@ -105,6 +105,7 @@ interface Driver {
 interface V2Driver extends Driver {
   dispose(): Promise<void>;
   compacted(sessionId: string, data?: Record<string, unknown>): Promise<void>;
+  compactionFailed(sessionId: string): Promise<void>;
   writeResult(sessionId: string, status?: "failed" | "empty"): Promise<string>;
   writeCall(sessionId: string, path: string, content?: string): Promise<void>;
   commandPrompt(): Parameters<V2Context["session"]["prompt"]>[0] | undefined;
@@ -329,6 +330,10 @@ async function v2Driver(location?: V2Context["location"], beforeAdmission?: (tex
   return {
     dispose,
     compacted: (sid, data) => emit("session.compaction.ended", sid, data),
+    compactionFailed: (sid) => {
+      const failure = fx<V2Event>("v2", "event_session.compaction.failed.json");
+      return emit(failure.type, sid, { ...failure.data, sessionID: sid });
+    },
     async writeResult(sid, status) {
       if (status === "failed") {
         await call("tool.execute.after", { sessionID: sid, id: "write", tool: "write", input: {}, status: "error", error: new Error("failed") });
@@ -838,6 +843,11 @@ describe("OpenCode v2 specifics", () => {
         { id: "shell", role: "user", content: [{ type: "text", text: "shell result" }] },
       ];
       const first = assembled();
+      await d.compactionFailed(sid);
+      await d.contextCall(sid, first);
+      expect(first).toEqual(assembled());
+      vi.mocked(readSessionContext).mockReturnValueOnce(context);
+      await d.compaction(sid);
       await d.compacted(sid, { status: "failed" });
       await d.contextCall(sid, first);
       expect(first).toEqual(assembled());
