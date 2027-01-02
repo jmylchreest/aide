@@ -161,6 +161,8 @@ function showAntigravityStatus(): void {
 
   console.log();
 
+  console.log(`Project MCP:   ${getAntigravityMcpConfigPath("project")}`);
+  console.log(`  mcp:    ${projectPlugin ? "plugin-managed" : projectStatus.mcp ? "registered" : "not found"}`);
   console.log(`Project hooks: ${getAntigravityHooksJsonPath("project")}`);
   if (projectPlugin) {
     console.log(`  plugin: installed (${projectPlugin})`);

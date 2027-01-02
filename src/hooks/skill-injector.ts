@@ -28,6 +28,8 @@ import {
 import { setSessionContext } from "../lib/anchor.js";
 import { getAnchoredRoot } from "../lib/anchor.js";
 import { loadGlobalConfig } from "../core/session-init.js";
+import { HookDisclosure } from "../core/hook-disclosure.js";
+import { contextByteLimit, remainingBytes } from "../core/context-budget.js";
 import { discoverSkills as coreDiscoverSkills } from "../core/skill-matcher.js";
 import { planSkillInjection } from "../core/skill-injection.js";
 import { hookSkillClaims } from "../core/hook-skill-claims.js";
@@ -36,6 +38,7 @@ import {
   recordObserveEvent,
   previewContent,
   emitInjectionEvent,
+  recordObserveEventsBatch,
 } from "../core/read-tracking.js";
 import { reflectEnabled } from "../lib/hook-utils.js";
 
@@ -199,10 +202,30 @@ async function main(): Promise<void> {
     debugLog("matchSkills starting...");
     const host = detectPlatform();
     let binary: string | null | undefined;
+    // Claude and Antigravity reuse their existing instruction refresh. Codex
+    // has only this writable prompt channel. Skip the CLI in complete mode.
+    let update: ReturnType<HookDisclosure["prepare"]>;
+    if (host === "codex" && sessionId && sessionId !== "unknown") {
+      try {
+        const { root } = getAnchoredRoot({ sessionId, cwd });
+        const disclosure = new HookDisclosure(root, host, sessionId, data.agent_id, cwd);
+        if (disclosure.shouldRefresh()) {
+          binary ??= findAideBinary(cwd, sessionId);
+          if (binary) {
+            update = disclosure.refresh(binary, cwd, prompt);
+          }
+        }
+      } catch (error) {
+        debugLog(`Decision refresh unavailable: ${error}`);
+      }
+    }
     const plan = planSkillInjection(prompt, skills, host, () => {
-      binary = findAideBinary(cwd, sessionId);
+      binary ??= findAideBinary(cwd, sessionId);
       return binary ? hookSkillClaims(binary, cwd, host, sessionId, data.agent_id) : undefined;
-    });
+    }, () => remainingBytes(
+      update?.limit ?? contextByteLimit(undefined, host, cwd, "skill-injector"),
+      update?.text ?? "",
+    ));
     const { matched } = plan;
     debugLog(
       `matchSkills complete: ${matched.length} matches (${Date.now() - hookStart}ms)`,
@@ -210,7 +233,7 @@ async function main(): Promise<void> {
 
     log.end("total");
 
-    if (matched.length > 0) {
+    if (plan.text || update?.text) {
       log.info(
         `Injecting ${matched.length} skills: ${matched.map((s) => s.name).join(", ")}`,
       );
@@ -258,10 +281,11 @@ async function main(): Promise<void> {
         continue: true,
         hookSpecificOutput: {
           hookEventName: "UserPromptSubmit",
-          additionalContext: plan.text,
+          additionalContext: [update?.text, plan.text].filter(Boolean).join("\n\n"),
         },
       };
-      emitHookResult(output);
+      if (emitHookResult(output) === false) return;
+      if (binary && update?.text) recordObserveEventsBatch(binary, cwd, [update.event(sessionId)]);
     } else {
       log.info("No matching skills");
       debugLog(`Flushing logs...`);
@@ -269,6 +293,7 @@ async function main(): Promise<void> {
       debugLog(`Hook complete (${Date.now() - hookStart}ms total)`);
       emitHookResult({ continue: true });
     }
+    update?.acknowledge();
   } catch (error) {
     debugLog(`ERROR: ${error}`);
     // Log error if logger is available

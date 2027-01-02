@@ -14,7 +14,6 @@ const HOST_TIMEOUT_MS: Record<string, number> = {
   "search-enrichment": 3000,
   "agent-signals": 2000,
   "tool-observe": 3000,
-  "hud-updater": 3000,
   "comment-checker": 3000,
   "context-pruning": 3000,
   "usage-catchup": 2000,

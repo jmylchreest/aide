@@ -15,6 +15,8 @@ import (
 	"github.com/jmylchreest/aide/aide/pkg/checkout"
 	"github.com/jmylchreest/aide/aide/pkg/code"
 	"github.com/jmylchreest/aide/aide/pkg/findings"
+	"github.com/jmylchreest/aide/aide/pkg/store"
+	"github.com/jmylchreest/aide/aide/pkg/survey"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -150,6 +152,114 @@ func TestStoredFindingsAvailableDuringCheckoutStartup(t *testing.T) {
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("started %d reconciliations", calls.Load())
+	}
+}
+
+// A session can be the first reader after a daemon restart, with the previous
+// survey already on disk.
+func seedCheckoutSurvey(t *testing.T, srv *Server, root string) string {
+	t.Helper()
+	info, err := store.CheckoutInfo(srv.dbPath, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := store.CheckoutDir(srv.dbPath, info)
+	ss, err := store.NewSurveyStore(filepath.Join(dir, "survey"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = ss.AddEntry(&survey.Entry{Analyzer: survey.AnalyzerModules, Kind: survey.KindModule, Name: "stored module"})
+	if closeErr := ss.Close(); err != nil || closeErr != nil {
+		t.Fatalf("seed survey: %v, close: %v", err, closeErr)
+	}
+	return dir
+}
+
+func TestStoredSurveyWhileCodeStoreLocked(t *testing.T) {
+	root, wt := checkoutRoots(t)
+	srv := newCodeServiceFixture(t, root).server
+	location := store.CheckoutCode(seedCheckoutSurvey(t, srv, wt))
+	held, err := location.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if held != nil {
+			held.Close()
+		}
+	}()
+	if err := srv.EnableCheckouts(root, nil); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.closeCheckouts()
+
+	ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(checkoutRootKey, wt))
+	list, err := (&surveyServiceImpl{server: srv}).List(ctx, &SurveyListRequest{Analyzer: survey.AnalyzerModules, Limit: 1000})
+	if err != nil || len(list.GetEntries()) != 1 || list.Entries[0].Name != "stored module" {
+		t.Fatalf("survey with locked code store: %v, %v", list, err)
+	}
+	if _, release, err := srv.AcquireCheckout(t.Context(), wt); err == nil {
+		release()
+		t.Fatal("code checkout succeeded with a locked code store")
+	} else if !strings.Contains(err.Error(), "failed to open code db") {
+		t.Fatal(err)
+	}
+	if err := held.Close(); err != nil {
+		t.Fatal(err)
+	}
+	held = nil
+	scoped, release, err := srv.AcquireCheckout(t.Context(), wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scoped.GetCodeStore() == nil {
+		t.Error("retry returned a checkout without a code store")
+	}
+	release()
+	srv.closeCheckouts()
+	reopened, err := location.Open()
+	if err != nil {
+		t.Fatalf("code store after shutdown: %v", err)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStoredSurveyAvailableDuringCheckoutStartup(t *testing.T) {
+	root, wt := checkoutRoots(t)
+	for _, tc := range []struct{ name, primary, requested string }{
+		{"worktree requests main", wt, root},
+		{"main requests worktree", root, wt},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newCodeServiceFixture(t, root).server
+			seedCheckoutSurvey(t, srv, tc.requested)
+
+			unblock := make(chan struct{})
+			if err := srv.EnableCheckouts(tc.primary, func(*Server, checkout.Info) (func(), error) {
+				<-unblock
+				return nil, nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			defer srv.closeCheckouts()
+			defer close(unblock)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			routed := metadata.NewIncomingContext(ctx, metadata.Pairs(checkoutRootKey, tc.requested))
+			list, err := (&surveyServiceImpl{server: srv}).List(routed, &SurveyListRequest{Analyzer: survey.AnalyzerModules, Limit: 1000})
+			if err != nil || len(list.GetEntries()) != 1 || list.Entries[0].Name != "stored module" {
+				t.Fatalf("survey during startup: %v, %v", list, err)
+			}
+			cancel()
+			if _, release, err := srv.AcquireCheckout(ctx, tc.requested); err == nil {
+				release()
+				t.Fatal("code checkout became available before reconciliation")
+			} else if !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

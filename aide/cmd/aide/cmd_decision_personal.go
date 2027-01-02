@@ -22,7 +22,7 @@ func decisionOptions(args []string) []string {
 	switch args[0] {
 	case "set":
 		return args[min(3, len(args)):]
-	case "get", "import", "history", "delete", "adopt":
+	case "search", "get", "import", "history", "delete", "adopt":
 		return args[min(2, len(args)):]
 	default:
 		return args[1:]
@@ -50,7 +50,7 @@ func extractDecisionLayer(args []string) (string, []string, error) {
 			switch arg {
 			case "set", "set-personal":
 				positional = 2
-			case "get", "import", "import-personal", "history", "delete", "adopt":
+			case "search", "get", "import", "import-personal", "history", "delete", "adopt":
 				positional = 1
 			}
 		} else if positional > 0 {
@@ -60,6 +60,10 @@ func extractDecisionLayer(args []string) (string, []string, error) {
 	}
 	if len(rest) > 0 {
 		switch rest[0] {
+		case "search":
+			if layer != "" {
+				return "", nil, errors.New("decision search covers effective decisions. Omit --layer or use decision list for one layer")
+			}
 		case "set-personal", "import-personal":
 			if layer == "project" {
 				return "", nil, errors.New("personal decision commands require the personal layer")

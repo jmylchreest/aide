@@ -27,8 +27,8 @@ func (s *Server) AcquireCheckout(ctx context.Context, root string) (*Server, fun
 	return s.checkoutFor(metadata.NewIncomingContext(ctx, metadata.Pairs(checkoutRootKey, root)))
 }
 
-// AcquireStoredFindingsCheckout opens the same checkout stores without waiting
-// for code reconciliation. The caller must only read stored findings.
+// AcquireStoredFindingsCheckout does not wait for the code store to open or
+// reconcile. The caller must only read stored findings.
 func (s *Server) AcquireStoredFindingsCheckout(ctx context.Context, root string) (*Server, func(), error) {
 	return s.routeCheckout(metadata.NewIncomingContext(ctx, metadata.Pairs(checkoutRootKey, root)), false)
 }
@@ -39,8 +39,8 @@ type checkoutOwner struct {
 	stop    func()
 }
 
-// Store handles are usable before the initial index scan and watcher startup
-// finish. Code-dependent requests share an attempt; failed attempts can retry.
+// Stored surveys and findings are usable during code startup. Code-dependent
+// requests share an attempt and can retry after a failure.
 type checkoutStartup struct {
 	mu      sync.Mutex
 	open    func() (func(), error)
@@ -210,25 +210,19 @@ func (s *Server) openCheckout(c checkout.Info) (checkoutOwner, error) {
 		return checkoutOwner{}, err
 	}
 	dir := store.CheckoutDir(s.dbPath, c)
-	cs, err := store.NewCodeStore(filepath.Join(dir, "code", "index.db"), filepath.Join(dir, "code", "search.bleve"))
-	if err != nil {
-		return checkoutOwner{}, err
-	}
+	location := store.CheckoutCode(dir)
 	fs, err := store.NewCheckoutFindingsStore(filepath.Join(dir, "findings"), s.store, c)
 	if err != nil {
-		cs.Close()
 		return checkoutOwner{}, err
 	}
 	ss, err := store.NewSurveyStore(filepath.Join(dir, "survey"))
 	if err != nil {
 		fs.Close()
-		cs.Close()
 		return checkoutOwner{}, err
 	}
 	scoped := NewServer(s.store, s.dbPath, "", s.grammarLoader)
 	scoped.Diagnostics = s.Diagnostics
 	scoped.checkoutInfo = &c
-	scoped.SetCodeStore(cs)
 	scoped.SetFindingsStore(fs)
 	scoped.SetSurveyStore(ss)
 	// Existing stores are independent; only verified record bundles are copied.
@@ -238,17 +232,30 @@ func (s *Server) openCheckout(c checkout.Info) (checkoutOwner, error) {
 			break
 		}
 	}
-	var startup *checkoutStartup
-	if onOpen := s.checkouts.onOpen; onOpen != nil {
-		startup = &checkoutStartup{open: func() (func(), error) { return onOpen(scoped, c) }}
-	}
-	return checkoutOwner{server: scoped, startup: startup, stop: func() {
-		if startup != nil {
-			startup.close()
+	// Opening can wait for the database lock or rebuild the search index.
+	// Share that work with reconciliation, reusing the handle if only the
+	// reconciliation needs to retry.
+	onOpen := s.checkouts.onOpen
+	startup := &checkoutStartup{open: func() (func(), error) {
+		if scoped.GetCodeStore() == nil {
+			cs, err := location.Open()
+			if err != nil {
+				return nil, err
+			}
+			scoped.SetCodeStore(cs)
 		}
+		if onOpen != nil {
+			return onOpen(scoped, c)
+		}
+		return nil, nil
+	}}
+	return checkoutOwner{server: scoped, startup: startup, stop: func() {
+		startup.close()
 		ss.Close()
 		fs.Close()
-		cs.Close()
+		if cs := scoped.GetCodeStore(); cs != nil {
+			cs.Close()
+		}
 	}}, nil
 }
 

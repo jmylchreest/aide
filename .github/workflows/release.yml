@@ -280,15 +280,13 @@ jobs:
             goarch: arm64
             runner: lab-ubuntu-24.04
             zig_target: aarch64-linux-gnu
-          # macOS - cross-compiled with zig
+          # Both Darwin targets need the Apple SDK for the external CGO link.
           - goos: darwin
             goarch: amd64
-            runner: lab-ubuntu-24.04
-            zig_target: x86_64-macos
+            runner: macos-15-intel
           - goos: darwin
             goarch: arm64
-            runner: lab-ubuntu-24.04
-            zig_target: aarch64-macos
+            runner: macos-15-intel
           # Windows
           - goos: windows
             goarch: amd64
@@ -321,8 +319,11 @@ jobs:
         run: |
           cd aide
 
-          # Set zig cross-compiler for Linux/Windows builds
-          if [[ -n "${{ matrix.zig_target }}" ]]; then
+          if [[ "$GOOS" == darwin ]]; then
+            arch=${GOARCH/amd64/x86_64}
+            export CC="clang -arch $arch"
+            export CXX="clang++ -arch $arch"
+          else
             export CC="zig cc -target ${{ matrix.zig_target }}"
             export CXX="zig c++ -target ${{ matrix.zig_target }}"
           fi
@@ -384,12 +385,10 @@ jobs:
             zig_target: aarch64-linux-gnu
           - goos: darwin
             goarch: amd64
-            runner: lab-ubuntu-24.04
-            zig_target: x86_64-macos
+            runner: macos-15-intel
           - goos: darwin
             goarch: arm64
-            runner: lab-ubuntu-24.04
-            zig_target: aarch64-macos
+            runner: macos-15-intel
           - goos: windows
             goarch: amd64
             runner: lab-ubuntu-24.04
@@ -425,8 +424,11 @@ jobs:
         run: |
           cd aide-web
 
-          # Set zig cross-compiler for Linux/Windows builds
-          if [[ -n "${{ matrix.zig_target }}" ]]; then
+          if [[ "$GOOS" == darwin ]]; then
+            arch=${GOARCH/amd64/x86_64}
+            export CC="clang -arch $arch"
+            export CXX="clang++ -arch $arch"
+          else
             export CC="zig cc -target ${{ matrix.zig_target }}"
             export CXX="zig c++ -target ${{ matrix.zig_target }}"
           fi
@@ -484,14 +486,12 @@ jobs:
             zig_target: aarch64-linux-gnu
           - os_name: darwin
             arch: amd64
-            runner: lab-ubuntu-24.04
+            runner: macos-15-intel
             ext: .dylib
-            zig_target: x86_64-macos
           - os_name: darwin
             arch: arm64
-            runner: lab-ubuntu-24.04
+            runner: macos-15-intel
             ext: .dylib
-            zig_target: aarch64-macos
           - os_name: windows
             arch: amd64
             runner: lab-ubuntu-24.04
@@ -524,7 +524,7 @@ jobs:
         id: grammar-compiler
         shell: bash
         run: |
-          if command -v zig >/dev/null 2>&1; then
+          if [[ -n "${{ matrix.zig_target }}" ]]; then
             compiler=$(zig version)
           else
             compiler=$(clang --version)
@@ -590,6 +590,8 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.4.5'
 
       # CI already type-checked the project. The plugin ships TypeScript source.
       - name: Prepare OpenCode plugin package
@@ -671,6 +673,8 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.4.5'
 
       - name: Download Go binary artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -725,6 +729,8 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.4.5'
 
       - name: Verify and package existing release assets
         env:
@@ -744,10 +750,18 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+  native-hosts:
+    name: Test packed release
+    needs: [prepare, build, build-npm, build-per-arch-packages]
+    if: needs.prepare.outputs.is_release == 'true' && needs.prepare.outputs.recover_npm != 'true'
+    uses: ./.github/workflows/harness-release.yml
+    with:
+      release_assets: true
+
   release:
     name: Release
     runs-on: ${{ github.event_name != 'pull_request' && 'lab-ubuntu-24.04' || 'ubuntu-latest' }}
-    needs: [prepare, build, build-web, build-grammars, build-npm, build-per-arch-packages]
+    needs: [prepare, build, build-web, build-grammars, build-npm, build-per-arch-packages, native-hosts]
     if: needs.prepare.outputs.is_release == 'true' && needs.prepare.outputs.recover_npm != 'true'
     permissions:
       contents: write
@@ -763,7 +777,9 @@ jobs:
       - name: Verify and stage all release assets
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-        run: python3 .github/scripts/release_assets.py "$VERSION"
+        run: |
+          python3 .github/scripts/release_assets.py "$VERSION"
+          cp artifacts/tested-marketplace/aide-marketplace.tar.gz release/
 
       - name: Generate checksums
         working-directory: release
@@ -771,13 +787,24 @@ jobs:
           sha256sum * > checksums.txt
           cat checksums.txt
 
+      - name: Locate optional release notes
+        id: notes
+        env:
+          TAG: ${{ needs.prepare.outputs.version_tag }}
+        run: |
+          notes=".github/release-notes/$TAG.md"
+          if [[ -f "$notes" && -s "$notes" && ! -L "$notes" ]]; then
+            echo "path=$notes" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Create release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           name: aide ${{ needs.prepare.outputs.version_tag }}
           tag_name: ${{ needs.prepare.outputs.version_tag }}
           draft: false
           prerelease: false
+          body_path: ${{ steps.notes.outputs.path }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
@@ -856,31 +883,17 @@ jobs:
           fi
           echo "GitHub OIDC is available: $GITHUB_REPOSITORY / release.yml"
 
-      - name: Prevent recovery from moving latest backwards
-        if: needs.prepare.outputs.recover_npm == 'true'
+      - name: Fetch the published checksum manifest
         env:
-          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          CURRENT_LATEST=$(npm view @jmylchreest/aide-plugin dist-tags.latest --prefer-online)
-          export CURRENT_LATEST
-          node --input-type=module <<'JS'
-          const parts = value => {
-            if (!/^\d+\.\d+\.\d+$/.test(value)) throw new Error(`Expected stable version: ${value}`);
-            return value.split('.').map(Number);
-          };
-          const current = parts(process.env.CURRENT_LATEST);
-          const target = parts(process.env.RELEASE_VERSION);
-          for (let i = 0; i < current.length; i++) {
-            if (current[i] > target[i]) throw new Error('Recovery would move npm latest backwards');
-            if (current[i] < target[i]) break;
-          }
-          JS
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.version_tag }}
+        run: gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern checksums.txt
 
       - name: Download all npm tarballs
         if: needs.prepare.outputs.recover_npm != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
+          pattern: 'npm-*'
           path: artifacts
 
       - name: Download recovered npm tarballs
@@ -890,63 +903,13 @@ jobs:
           name: npm-recovery
           path: artifacts
 
-      # Publish per-arch packages first (the main package's
-      # optionalDependencies reference these names). If a publish fails
-      # the main package will fail to install with optional deps unresolved.
-      #
-      # Each publish is skipped when that exact version is already on the
-      # registry, so re-running the job after a partial failure resumes
-      # instead of dying on "cannot publish over an existing version".
-      - name: Publish per-arch packages with provenance
-        run: |
-          set -euo pipefail
-          for tgz in artifacts/npm-aide-binary-*/jmylchreest-aide-binary-*.tgz; do
-            name=$(tar -xzOf "$tgz" package/package.json | jq -r .name)
-            version=$(tar -xzOf "$tgz" package/package.json | jq -r .version)
-            if npm view "$name@$version" version --prefer-online >/dev/null 2>&1; then
-              echo "Skipping $name@$version (already published)"
-              continue
-            fi
-            echo "Publishing $name@$version"
-            if ! npm publish "$tgz" --provenance --access public --tag latest; then
-              echo "::error::Publishing $name failed. Check its npm trusted publisher: jmylchreest/aide, release.yml, no environment, and Allow npm publish enabled. Newly added configurations must publish within two days."
-              exit 1
-            fi
-          done
-
-      # Guard the main package: shipping it while an optionalDependency is
-      # missing gives that platform a plugin with no binary.
-      #
-      # A just-published package is not immediately readable — npm's read
-      # path lags the write path, and a brand-new package name can take
-      # several minutes to appear. Poll rather than judge on the first look,
-      # and bypass the local cache so a negative lookup isn't remembered.
-      - name: Verify per-arch packages resolve
+      # The existing trusted publishers grant direct publication. npm's separate
+      # dist-tag permission is optional, so publish the plugin last under latest.
+      - name: Check release integrity, publish missing binaries and verify all six
         timeout-minutes: 20
-        run: |
-          set -uo pipefail
-          version="${{ needs.prepare.outputs.version }}"
-          pending="linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64 windows-arm64"
-          for attempt in $(seq 1 40); do
-            still=""
-            for arch in $pending; do
-              pkg="@jmylchreest/aide-binary-$arch@$version"
-              if npm view "$pkg" version --prefer-online >/dev/null 2>&1; then
-                echo "  ok      $pkg"
-              else
-                still="$still $arch"
-              fi
-            done
-            pending="$still"
-            [ -z "$pending" ] && break
-            echo "  waiting for registry (attempt $attempt):$pending"
-            sleep 15
-          done
-          if [ -n "$pending" ]; then
-            echo "Still unresolvable after polling:$pending"
-            echo "The tarballs may already be published — re-run this job once the registry catches up."
-            exit 1
-          fi
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: python3 .github/scripts/npm_release.py "$RELEASE_VERSION"
 
       - name: Publish main package with provenance
         run: |
@@ -1002,6 +965,40 @@ jobs:
           echo "Once both report $RELEASE_VERSION, rerun the failed job. It checks existing versions before publishing."
           exit 1
 
+      - name: Verify npm payloads against the published GitHub release
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: python3 .github/scripts/npm_release.py "$RELEASE_VERSION" --verify-only
+
+  promote-marketplace:
+    name: Promote the tested catalog
+    needs: [prepare, publish-npm]
+    if: >-
+      !cancelled() && needs.prepare.outputs.is_release == 'true' &&
+      needs.publish-npm.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: aide-marketplace-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Verify and fast-forward the marketplace branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          RECOVERY: ${{ needs.prepare.outputs.recover_npm }}
+        run: |
+          set -euo pipefail
+          gh release download "v$VERSION" --pattern checksums.txt
+          if [[ "$RECOVERY" == true ]] && ! grep -q '  aide-marketplace.tar.gz$' checksums.txt; then
+            echo "Historical release predates the tested catalog. No promotion."
+            exit 0
+          fi
+          gh release download "v$VERSION" --pattern aide-marketplace.tar.gz
+          python3 .github/scripts/promote_marketplace.py "$VERSION"
+
   # Create snapshot release (on main branch, not tag)
   snapshot:
     name: Snapshot
@@ -1038,7 +1035,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Create snapshot release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           name: "Development Snapshot"
           tag_name: snapshot

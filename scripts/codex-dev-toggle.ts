@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from "fs";
 import { homedir } from "os";
 import { join, resolve } from "path";
+import { describeDevMode, DevModeConflict } from "../src/cli/dev-settings.js";
 import {
   codexAideHookRegistrations,
   codexDevMode,
@@ -18,6 +19,7 @@ const repo = resolve(repoArg);
 const configIdentity = (dir: string) =>
   existsSync(dir) ? realpathSync(dir) : resolve(dir);
 const seenConfigs = new Set<string>();
+const scope = process.env.AIDE_TOGGLE_SCOPE ?? "both";
 const scopes = [
   {
     label: "Global",
@@ -33,9 +35,16 @@ const scopes = [
   },
 ].filter((paths) => {
   const identity = configIdentity(paths.configDir);
-  if (seenConfigs.has(identity)) return false;
+  if (seenConfigs.has(identity)) {
+    if (scope === "project")
+      throw new Error("Project Codex config aliases the user directory");
+    return false;
+  }
   seenConfigs.add(identity);
-  return true;
+  return (
+    scope === "both" ||
+    (scope === "project" ? paths.label === "Project" : paths.label === "Global")
+  );
 });
 
 try {
@@ -53,11 +62,14 @@ try {
   } else {
     // Hooks from global and project settings accumulate. When global aide is
     // installed, it owns development hooks; retain project MCP configuration.
-    const inheritGlobalHooks = codexDevMode(scopes[0]) !== "not-installed";
+    const inheritGlobalHooks =
+      scopes.length > 1 &&
+      action !== "status" &&
+      codexDevMode(scopes[0]) !== "not-installed";
     for (const [index, paths] of scopes.entries()) {
       const status =
         action === "status"
-          ? codexDevMode(paths)
+          ? describeDevMode(() => codexDevMode(paths))
           : switchCodexDev(
               paths,
               action as "dev" | "prod",
@@ -76,6 +88,10 @@ try {
     }
   }
 } catch (error) {
-  console.error(`Codex: ${error instanceof Error ? error.message : error}`);
+  console.error(
+    error instanceof DevModeConflict
+      ? error.message
+      : `Codex: ${error instanceof Error ? error.message : error}`,
+  );
   process.exit(1);
 }

@@ -1,9 +1,12 @@
 #!/usr/bin/env bun
 import { isAbsolute } from "node:path";
 import { HarnessInstructions } from "../core/harness-instructions.js";
+import { HookDisclosure } from "../core/hook-disclosure.js";
+import { bytes, contextByteLimit, remainingBytes } from "../core/context-budget.js";
 import { formatLoomGuidance, getProjectName, readSessionContext } from "../core/session-init.js";
 import { injectionBatchEvent, loomPreviewPrivate, loomProvenance, recordObserveEventsBatch } from "../core/read-tracking.js";
 import type { MemoryInjection } from "../core/types.js";
+import { reportContextFailure } from "../core/context-fetch.js";
 import { debug, setDebugCwd } from "../lib/logger.js";
 import { emitHookResult, findAideBinary, readStdin } from "../lib/hook-utils.js";
 import { findProjectRoot } from "../lib/project-root.js";
@@ -11,6 +14,7 @@ import { findProjectRoot } from "../lib/project-root.js";
 const SOURCE = "claude-instructions";
 
 interface ClaudeInstructionEvent {
+  prompt?: string;
   hook_event_name?: string;
   session_id?: string;
   agent_id?: string;
@@ -37,10 +41,22 @@ export function isFileGuidance(record: GuidanceRecord): record is FileGuidance {
 }
 
 /** Source and prompt handling are separate so every adapter can supply its own evidence. */
-export function pendingGuidance(state: HarnessInstructions, records: GuidanceRecord[]): FileGuidance[] {
-  return records.filter(isFileGuidance).filter((record) =>
-    state.claim(record.source_id, record.source_path, record.hash),
-  );
+export function pendingGuidance(state: HarnessInstructions, context: MemoryInjection | null, room: number) {
+  const records: FileGuidance[] = [];
+  let deferred = false;
+  for (const record of context?.personalContext ?? []) {
+    if (!isFileGuidance(record) || state.hasClaim(record.source_id, record.source_path, record.hash)) continue;
+    if (bytes(formatLoomGuidance([...records, record])) > room) deferred = true;
+    else records.push(record);
+  }
+  return {
+    records,
+    acknowledge() {
+      for (const record of records) state.claim(record.source_id, record.source_path, record.hash);
+      // Keep the next Loom read eligible while any record was deferred.
+      if (!deferred && context?.loomContextHash) state.saveContextHash(context.loomContextHash);
+    },
+  };
 }
 
 async function main(): Promise<void> {
@@ -68,13 +84,25 @@ async function main(): Promise<void> {
     const { root } = findProjectRoot(event.cwd);
     const binary = findAideBinary(root, event.session_id);
     if (!binary) return;
+    const disclosure = new HookDisclosure(root, "claude-code", event.session_id ?? "", event.agent_id);
     const context = readSessionContext(
-      binary, root, getProjectName(root), 0, state.contextHash(), state.loadedPaths(),
+      binary, event.cwd, getProjectName(root), 0, {
+        loomContextHash: state.contextHash(),
+        alreadyInjectedPaths: state.loadedPaths(),
+        refresh: disclosure.shouldRefresh() ? "with-guidance" : undefined,
+        onFailure: reportContextFailure(binary, root, event.session_id, "prompt"),
+      },
     );
+    const update = disclosure.prepare(context, event.prompt ?? "");
     for (const diagnostic of context?.personalContextDiagnostics ?? []) debug(SOURCE, diagnostic);
-    const records = pendingGuidance(state, context?.personalContext ?? []);
-    if (context?.loomContextHash) state.saveContextHash(context.loomContextHash);
-    if (records.length === 0) return;
+    const limit = update?.limit ?? contextByteLimit(context?.injectionTokenBudget, "claude-code", root);
+    const guidance = pendingGuidance(state, context, remainingBytes(limit, update?.text ?? ""));
+    const { records } = guidance;
+    if (!records.length && !update?.text) {
+      guidance.acknowledge();
+      update?.acknowledge();
+      return;
+    }
     const events = records.map((record, index) => {
       const src = context?.sources?.find((candidate) => candidate.id === record.hash);
       const provenance = src && loomProvenance(src, index);
@@ -92,14 +120,18 @@ async function main(): Promise<void> {
         },
       });
     });
-    recordObserveEventsBatch(binary, root, events);
-    emitHookResult({
+    if (update?.text) events.push(update.event(event.session_id));
+    const emitted = emitHookResult({
       continue: true,
       hookSpecificOutput: {
         hookEventName: "UserPromptSubmit",
-        additionalContext: formatLoomGuidance(records),
+        additionalContext: [update?.text, records.length ? formatLoomGuidance(records) : ""].filter(Boolean).join("\n\n"),
       },
     });
+    if (emitted === false) return;
+    guidance.acknowledge();
+    update?.acknowledge();
+    recordObserveEventsBatch(binary, root, events);
   } catch (error) {
     debug(SOURCE, `Could not refresh Claude instructions: ${error}`);
   }

@@ -20,6 +20,8 @@ import { debug } from "../lib/logger.js";
 import { checkWriteGuard } from "../core/write-guard.js";
 import { emitInjectionEvent } from "../core/read-tracking.js";
 
+import { codexPatchChanges } from "../lib/codex-patch.js";
+
 const SOURCE = "write-guard";
 
 interface HookInput {
@@ -58,10 +60,30 @@ async function main(): Promise<void> {
     const sessionId = data.session_id || "";
     setSessionContext(sessionId);
 
-    const result = checkWriteGuard(toolName, toolInput, cwd);
+    const patch = toolName.toLowerCase() === "apply_patch";
+    const paths = patch
+      ? codexPatchChanges(toolInput)
+          .filter(
+            (file) =>
+              file.add &&
+              !checkWriteGuard("Write", { file_path: file.path }, cwd).allowed,
+          )
+          .map((file) => file.path)
+      : [];
+    const message = patch
+      ? [...new Set(paths)]
+          .map(
+            (path) =>
+              'File "' +
+              path +
+              '" already exists. Use *** Update File: for targeted changes.',
+          )
+          .join("\n")
+      : checkWriteGuard(toolName, toolInput, cwd).message;
 
-    if (!result.allowed) {
+    if (message) {
       const filePath =
+        paths[0] ||
         (toolInput.file_path as string) ||
         (toolInput.filePath as string) ||
         (toolInput.path as string) ||
@@ -69,12 +91,12 @@ async function main(): Promise<void> {
       debug(SOURCE, `Advisory: Write to existing file: ${filePath}`);
       try {
         const binary = findAideBinary(cwd, data.session_id);
-        if (binary && result.message) {
+        if (binary) {
           emitInjectionEvent(binary, cwd, {
             source: SOURCE,
             delivery: { channel: "tool", reason: SOURCE },
             subtype: "guard",
-            content: result.message,
+            content: message,
             sessionId,
             attrs: { tool: toolName, ...(filePath ? { file: filePath } : {}) },
           });
@@ -86,7 +108,7 @@ async function main(): Promise<void> {
         continue: true,
         hookSpecificOutput: {
           hookEventName: data.hook_event_name || "PreToolUse",
-          additionalContext: result.message,
+          additionalContext: message,
         },
       };
       emitHookResult(output);

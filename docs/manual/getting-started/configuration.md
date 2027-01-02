@@ -13,7 +13,10 @@ AIDE reads optional settings from `~/.aide/config/aide.json` and the project’s
 | `AIDE_CODE_RESPECT_GITIGNORE=0`  | Scan paths your `.gitignore` excludes (default: on; equivalent to `code.respect_gitignore` in `.aide/config/aide.json`). See [File Exclusions](#file-exclusions) |
 | `AIDE_INDEX_NON_VCS=1`           | Allow watcher/indexing in non-VCS dirs (default: refuse) |
 | `AIDE_INDEX_WORKERS=N`           | Parallel parser workers for code indexing (default: NumCPU, capped at 32) |
-| `AIDE_MEMORY_INJECT=0`           | Disable memory injection                         |
+| `AIDE_CONTEXT_INJECTION_ENABLED=0` | Stop adding project knowledge to sessions and subagents automatically. |
+| `AIDE_CONTEXT_DISCLOSURE_MODE` | Override [context disclosure](#project-brief) with `complete` or `progressive`. |
+| `AIDE_CONTEXT_INJECTION_TOKEN_BUDGET` | Set the [context budget](#context-budget) in estimated tokens. |
+| `AIDE_CONTEXT_INCLUDE_CODEBASE_MAP=0` | Omit the codebase map from injected context. |
 | `AIDE_CASCADE_DISABLED=1`        | Disable all cross-project decision layers in session context: the ancestor cascade and the peer subscription layer (session-start fetch and session-end publish included) |
 | `AIDE_MCP_SYNC=1`                | Enable cross-assistant MCP server sync (default: disabled; accepts `1`/`true`/`on`/`yes`; `0`/`false`/`off`/`no` keeps it off) |
 | `AIDE_MEMORY_SCORING_DISABLED=1` | Disable memory scoring (use chronological order) |
@@ -21,6 +24,74 @@ AIDE reads optional settings from `~/.aide/config/aide.json` and the project’s
 | `AIDE_SHARE_AUTO_IMPORT=1`       | Import shared records per policy at session start   |
 | `AIDE_MAINTENANCE_COMPACT_ON_EXIT=0` | Disable automatic bolt-store compaction when the daemon/MCP server exits (default: on) |
 | `AIDE_REFLECT=1`                 | Enable the reflect Stop hook (extracts instinct proposals from session observe events). Accepts any truthy value: `1`/`true`/`on`/`yes`. Equivalent to `reflect.enabled=true` in `.aide/config/aide.json`. Env wins when set; otherwise the config file value wins; otherwise default off. |
+
+## Context settings
+
+Use `context.*` to control what AIDE delivers to the agent. Use [`memory.scoring_enabled` and `memory.decay_enabled`](../features/memory-scoring.md#disable-recency-decay) to control how AIDE ranks memories, including for `aide memory list --scored`.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `context.injection_enabled` | `true` | Set to `false` to stop automatic delivery of decisions, memories and other session knowledge to agents and subagents. Explicit lookups, skills and unrelated hooks remain available. |
+| `context.disclosure_mode` | `complete` | Choose `progressive` to start with a [project brief](#project-brief) and receive updates on later prompts. |
+| `context.injection_token_budget` | `8000` | Limit the estimated tokens in [rendered context](#context-budget). Zero disables AIDE’s limit. |
+| `context.include_codebase_map` | `true` | Include the survey map when available. Set to `false` to omit it while keeping survey tools available. |
+
+AIDE resolves each setting separately. Environment variables override project settings, which override global settings. A project budget can therefore coexist with a global disclosure mode. Run `aide config show --all` to see the resolved values and their sources.
+
+### Existing configurations
+
+Existing files and environment variables still work. AIDE reads `memory.injection_token_budget` as an alias for `context.injection_token_budget`. The new key wins if both appear in the same file. An old project key still overrides a new global key.
+
+`aide config get`, `set` and `unset` accept either budget key. Reading a file leaves it unchanged. Setting the budget writes only the new key, and unsetting it removes both names from the selected file.
+
+| Environment variable | Older names in order of preference |
+| --- | --- |
+| `AIDE_CONTEXT_INJECTION_ENABLED` | `AIDE_MEMORY_INJECT` |
+| `AIDE_CONTEXT_DISCLOSURE_MODE` | `AIDE_DISCLOSURE_MODE`, then `AIDE_CONTEXT_MODE` (`brief` for progressive, `full` for complete) |
+| `AIDE_CONTEXT_INJECTION_TOKEN_BUDGET` | `AIDE_MEMORY_INJECTION_TOKEN_BUDGET` |
+| `AIDE_CONTEXT_INCLUDE_CODEBASE_MAP` | `AIDE_SURVEY_INJECT` |
+
+The new environment variable takes priority over older names. Set overrides in the shell that launches the harness.
+
+## Project brief
+
+The default disclosure mode is `complete`. The AIDE repository opts into `progressive` in its tracked `.aide/config/aide.json`. Use the same setting in another project or in `~/.aide/config/aide.json` for all your projects.
+
+```json
+{
+  "context": {
+    "disclosure_mode": "progressive"
+  }
+}
+```
+
+Run `aide config get context.disclosure_mode` to see the resolved mode. Run `aide config set context.disclosure_mode complete` to opt a project out. Linked Git worktrees share the main checkout's project settings. Start a new session after switching modes.
+
+The session CLI flags `--brief` and `--full` override the disclosure mode for one request, including any environment override.
+
+The brief selects all effective decisions with their scope, precedence, supersession and provenance. Ordinary rules can defer their rationale. Overrides and combined assessments keep their qualifications. Expand a relevant `[more]` topic with `decision_get` using `effective=true` before acting. Search helps locate rules and has no effect on their authority.
+
+When available, the brief includes up to four module hubs, one recent session preview and up to three ranked project memory previews with dates and IDs. Global preferences and admitted personal context retain their existing handling. Memories are evidence about past work. Retrieve one in full with `memory_get`. No classifier, extra model call or new record metadata is required.
+
+Claude Code, Codex and Antigravity receive the welcome context at session start. OpenCode keeps orientation in the stable system prefix and delivers the initial decisions and memories with the first prompt, then sends changes. OpenCode V2 requires assembled messages in `session.context` for those updates.
+
+Linked worktrees share project guidance and use the launching checkout's stored survey while its code index rebuilds. If a session context read fails, look for a `context-fetch` injection event with `delivery_outcome=failed`. It records the reason, elapsed time and timeout without storing the response or error text. A successful empty or unchanged result produces no failure event.
+
+### Context budget
+
+Run `aide config set context.injection_token_budget 4000` to set a project budget of 4,000 estimated tokens. Use `aide config set --global context.injection_token_budget 4000` to change your user default. Harness limits still apply even when the budget is zero.
+
+The CLI uses this setting to select memories. The adapter also budgets the rendered context, including headings, record IDs, guidance and any resume checkpoint. It allows three UTF-8 bytes per estimated token. When space runs short, it favours whole rules over history and previews. If rules are pending, inspect `decision_list(effective=true)` before acting. Progressive delivery retries omitted rules on later prompts. A single rule larger than the available space requires explicit retrieval.
+
+The Codex installer and dev toggle set `additionalContextLimit` on handlers that return context. A user install uses the global budget, and project installs and development builds include the project setting. When AIDE’s budget is disabled, the generated Codex limit remains 8,000. Refresh the installation after increasing the setting, then restart Codex. Until then the adapter respects the lower of the runtime budget and the installed handler limit. Older registrations without a limit use the [Codex default of 2,500](https://developers.openai.com/codex/hooks/#large-hook-output).
+
+### Updates and reminders
+
+In progressive mode, a prompt can add, replace or withdraw a rule. A change to supporting detail also invalidates an earlier expansion. AIDE keeps the previous guidance if the refresh fails. A confirmed context reset makes the rules eligible again at the next writable boundary.
+
+After eight intervening prompts away from a topic, an explicit mention or a matching repository path can prompt one short reminder. Changes take priority. An elapsed interval alone never triggers a reminder. This initial threshold is a trial setting. Memories are historical observations and receive no periodic reminders.
+
+Short-lived hooks keep a private file of fingerprints, delivery depth, timestamps and counters under `.aide/state/`, scoped to harness, session, actor and window. The delivery file contains no prompts or record text. OpenCode keeps its delivery state in memory. AIDE records a full lookup when the host exposes a matching successful AIDE tool result. Antigravity currently reports status alone. Explicit retrieval remains available at all times.
 
 ## Where env vars are read from
 
@@ -37,7 +108,10 @@ var to where it actually needs to live:
 | `AIDE_FORCE_INIT`      | CLI                  | shell at CLI invocation time                        |
 | `AIDE_INDEX_NON_VCS`   | daemon               | MCP env block                                       |
 | `AIDE_MCP_SYNC`        | session-start hook and OpenCode engine | shell that launches the harness |
-| `AIDE_MEMORY_INJECT`   | hooks                | shell that launches the harness                     |
+| `AIDE_CONTEXT_INJECTION_ENABLED` | session CLI and adapters | shell that launches the harness |
+| `AIDE_CONTEXT_INJECTION_TOKEN_BUDGET` | session CLI, adapters and Codex registration | shell that launches the harness or runs installation |
+| `AIDE_CONTEXT_DISCLOSURE_MODE` | session CLI, hooks and OpenCode plugin | shell that launches the harness |
+| `AIDE_CONTEXT_INCLUDE_CODEBASE_MAP` | session adapters | shell that launches the harness |
 | `AIDE_MEMORY_SCORING_DISABLED` | daemon       | MCP env block                                       |
 | `AIDE_MEMORY_DECAY_DISABLED`   | CLI scoring and session startup | CLI environment or the shell that launches the harness. See [Disable recency decay](../features/memory-scoring.md#disable-recency-decay). |
 | `AIDE_PROJECT_ROOT`    | CLI                  | shell at CLI invocation                             |

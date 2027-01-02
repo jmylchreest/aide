@@ -19,8 +19,8 @@ Review, search, add, or retire persistent memories and architectural decisions s
 
 Summarize stored context in plain language rather than dumping raw IDs or internal tags unless asked:
 
-1. **Project memories:** Use `memory_list` (or `memory_search` for a topic) via the `aide` MCP server, or `./.aide/bin/aide memory list`.
-2. **Architectural decisions:** Use `decision_list` (or `decision_get` for a specific topic) via the `aide` MCP server, or `./.aide/bin/aide decision list`.
+1. **Project memories** describe past experience. Browse `memory_list` or `memory_search` with `compact=true`, then use `memory_get` by ID. The CLI equivalent starts with `./.aide/bin/aide memory list --compact`.
+2. **Architectural decisions** govern work. Browse `decision_list` with `compact=true, effective=true` or use `decision_search` for terms. Expand a known topic with `decision_get` and `effective=true`. The CLI equivalent starts with `./.aide/bin/aide decision list --compact --effective`.
 3. **Personal preferences and guidance (Loom):** When checking user-level preferences across projects, run:
    ```bash
    ./.aide/bin/aide memory --layer=personal list --format=json

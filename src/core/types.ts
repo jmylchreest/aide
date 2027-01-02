@@ -10,6 +10,12 @@ import type { DecisionApplicability } from "./decision-context.js";
 // =============================================================================
 
 export interface AideConfig {
+  context?: {
+    disclosure_mode?: "complete" | "progressive";
+    injection_token_budget?: number;
+    injection_enabled?: boolean;
+    include_codebase_map?: boolean;
+  };
   /**
    * When true (default), AIDE refuses to bootstrap if no `.git/` or `.aide/`
    * marker is found walking up from the launched cwd. This prevents the hook
@@ -93,6 +99,12 @@ export interface LoomMemoryRank {
 }
 
 export interface SessionInitResult {
+  injection_token_budget?: number;
+  incomplete_decision_layers?: ("parent" | "peer" | "personal")[];
+  decisions_only?: boolean;
+  decisions_unavailable?: boolean;
+  /** Set only by a binary that actually produced the brief projection. */
+  brief?: boolean;
   state_keys_deleted: number;
   stale_agents_cleaned: number;
   retention_pruned?: Record<string, number>;
@@ -121,6 +133,7 @@ export interface SessionInitResult {
   }>;
   project_memories: Array<{
     id: string;
+    created_at?: string;
     content: string;
     category: string;
     tags: string[];
@@ -130,6 +143,9 @@ export interface SessionInitResult {
   }>;
   project_memory_overflow?: boolean;
   decisions: Array<{
+    revision?: string;
+    project_revision?: string;
+    expandable?: boolean;
     applicability?: DecisionApplicability;
     supersedes?: string[];
     topic: string;
@@ -162,7 +178,7 @@ export interface SessionInitResult {
   recent_sessions: Array<{
     session_id: string;
     last_at: string;
-    memories: Array<{ content: string; category: string }>;
+    memories: Array<{ id?: string; content: string; category: string }>;
   }>;
   codebase_map?: Array<{ name: string; size: number; hub: string }>;
   codebase_map_note?: string;
@@ -173,6 +189,10 @@ export interface SessionInitResult {
 // =============================================================================
 
 export interface InjectedSource {
+  origin?: "local" | "parent" | "peer" | "personal";
+  revision?: string;
+  projectRevision?: string;
+  applicability?: DecisionApplicability;
   kind: "memory" | "decision" | "session_memory" | "module" | "guidance" | "reference";
   scope: "global" | "project" | "session";
   id: string;
@@ -186,7 +206,20 @@ export interface InjectedSource {
   ranking?: LoomMemoryRank;
 }
 
+export interface ContextFetchFailure {
+  command: "init" | "context";
+  reason: "timeout" | "command_failed" | "empty_output" | "invalid_response";
+  timeoutMs: number;
+  elapsedMs: number;
+}
+
 export interface MemoryInjection {
+  fetchFailure?: ContextFetchFailure;
+  injectionTokenBudget?: number;
+  incompleteDecisionLayers?: SessionInitResult["incomplete_decision_layers"];
+  decisionsOnly?: boolean;
+  decisionsUnavailable?: boolean;
+  brief?: boolean;
   static: {
     global: string[];
     project: string[];
@@ -280,6 +313,7 @@ export const MAX_PERSISTENCE_ITERATIONS = 20;
 export type AidePlatform =
   | "claude-code"
   | "opencode"
+  | "pi"
   | "codex"
   | "antigravity"
   | "unknown";

@@ -178,9 +178,9 @@ func cmdStatus(dbPath string, args []string) error {
 	// so each open would stall for its lock timeout and then fail anyway.
 
 	if status.ServerState != serverStateSandboxed && status.Code == nil {
-		codeDBPath, codeSearchPath, pathErr := getCodeStorePaths(dbPath)
+		location, pathErr := getCodeLocation(dbPath)
 		if pathErr == nil {
-			if cs, err := store.NewCodeStore(codeDBPath, codeSearchPath); err == nil {
+			if cs, err := location.Open(); err == nil {
 				defer cs.Close()
 				if stats, err := cs.Stats(); err == nil && stats != nil {
 					status.Code = &CodeStatus{
@@ -647,16 +647,16 @@ func getStoreStatus(dbPath string) StoreStatus {
 	}
 
 	// code.db + code search.bleve — code symbol index
-	codeDBPath, codeSearchPath, pathErr := getCodeStorePaths(dbPath)
+	location, pathErr := getCodeLocation(dbPath)
 	if pathErr != nil {
 		return status
 	}
-	if info, err := os.Stat(codeDBPath); err == nil {
-		status.Paths["code.db"] = codeDBPath
+	if info, err := os.Stat(location.Index); err == nil {
+		status.Paths["code.db"] = location.Index
 		status.Sizes["code.db"] = info.Size()
 	}
-	if size, err := dirSize(codeSearchPath); err == nil {
-		status.Paths["code.bleve"] = codeSearchPath
+	if size, err := dirSize(location.Search); err == nil {
+		status.Paths["code.bleve"] = location.Search
 		status.Sizes["code.bleve"] = size
 	}
 

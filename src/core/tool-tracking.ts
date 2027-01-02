@@ -1,16 +1,16 @@
 /**
- * Tool tracking and HUD updating — platform-agnostic.
+ * Session and agent tool tracking — platform-agnostic.
  *
- * Extracted from src/hooks/tool-tracker.ts and src/hooks/hud-updater.ts.
+ * Extracted from src/hooks/tool-tracker.ts and src/hooks/post-tool-tracker.ts.
  * Tracks tool usage per-agent and updates session statistics.
  */
 
 import { basename } from "path";
-import { setState, getState } from "./aide-client.js";
+import { completeTool, setState, getState, incrementState } from "./aide-client.js";
 import type { ToolUseInfo } from "./types.js";
 
 /**
- * Format tool description for HUD display
+ * Format tool description for swarm status
  */
 export function formatToolDescription(
   toolName: string,
@@ -95,34 +95,28 @@ export function updateToolStats(
   sessionId?: string,
   agentId?: string,
 ): void {
-  // Initialize startedAt if not set
+  if (completeTool(binary, cwd, toolName, sessionId, agentId) !== "unsupported") {
+    return;
+  }
+
+  // Compatibility with older CLI/daemon pairs during an upgrade.
   const existingStartedAt = getState(binary, cwd, "startedAt", sessionId);
   if (!existingStartedAt) {
     setState(binary, cwd, "startedAt", new Date().toISOString(), sessionId);
   }
 
-  // Track tool calls (guard against NaN from corrupted state)
-  const parsed = parseInt(
-    getState(binary, cwd, "toolCalls", sessionId) || "0",
-    10,
-  );
-  const currentToolCalls = Number.isNaN(parsed) ? 0 : parsed;
-  setState(binary, cwd, "toolCalls", String(currentToolCalls + 1), sessionId);
+  // Concurrent background hooks share this counter. Never retry an ambiguous write.
+  incrementState(binary, cwd, "toolCalls", sessionId);
   setState(binary, cwd, "lastToolUse", new Date().toISOString(), sessionId);
   setState(binary, cwd, "lastTool", toolName, sessionId);
 
   // trackToolUse sets currentTool for this agentId on every PreToolUse —
-  // clear the same scope or the HUD shows the tool as forever-running.
+  // clear the same scope or swarm status shows the tool as forever-running.
   if (agentId) {
     setState(binary, cwd, "currentTool", "", agentId);
     if (agentId !== sessionId) {
       setState(binary, cwd, "lastTool", toolName, agentId);
-      const agentParsed = parseInt(
-        getState(binary, cwd, "toolCalls", agentId) || "0",
-        10,
-      );
-      const agentCalls = Number.isNaN(agentParsed) ? 0 : agentParsed;
-      setState(binary, cwd, "toolCalls", String(agentCalls + 1), agentId);
+      incrementState(binary, cwd, "toolCalls", agentId);
     }
   }
 }

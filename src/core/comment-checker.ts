@@ -13,10 +13,6 @@
  * those and nudges the agent to remove them without blocking the tool call.
  */
 
-import { debug } from "../lib/logger.js";
-
-const SOURCE = "comment-checker";
-
 /** File extensions we know how to check for comments */
 const CHECKABLE_EXTENSIONS = new Set([
   ".ts",
@@ -376,5 +372,3 @@ export function getContentToCheck(
 
   return null;
 }
-
-debug(SOURCE, "Comment checker core loaded");

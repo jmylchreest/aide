@@ -141,7 +141,7 @@ func assessTopic(topic string, project *SessionDecision, projects []SessionDecis
 		default:
 			active++
 		}
-		lines = append(lines, fmt.Sprintf("%s (%s) — %s%s%s", label, sources, c.Applicability.Prefix(), c.Content, rationale))
+		lines = append(lines, fmt.Sprintf("%s (%s) — %s%s%s%s", label, sources, c.Applicability.Prefix(), c.Content, rationale, supersedesText(c.Supersedes)))
 	}
 	if active > 1 {
 		lines = append([]string{"Unresolved overlap between personal sources. Treat the active personal defaults below as alternatives pending clarification."}, lines...)

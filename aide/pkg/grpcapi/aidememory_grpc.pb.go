@@ -463,15 +463,16 @@ var MemoryService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
-	StateService_Get_FullMethodName         = "/aidememory.StateService/Get"
-	StateService_Set_FullMethodName         = "/aidememory.StateService/Set"
-	StateService_Init_FullMethodName        = "/aidememory.StateService/Init"
-	StateService_InitBounded_FullMethodName = "/aidememory.StateService/InitBounded"
-	StateService_Increment_FullMethodName   = "/aidememory.StateService/Increment"
-	StateService_List_FullMethodName        = "/aidememory.StateService/List"
-	StateService_Delete_FullMethodName      = "/aidememory.StateService/Delete"
-	StateService_Clear_FullMethodName       = "/aidememory.StateService/Clear"
-	StateService_Cleanup_FullMethodName     = "/aidememory.StateService/Cleanup"
+	StateService_Get_FullMethodName          = "/aidememory.StateService/Get"
+	StateService_Set_FullMethodName          = "/aidememory.StateService/Set"
+	StateService_Init_FullMethodName         = "/aidememory.StateService/Init"
+	StateService_InitBounded_FullMethodName  = "/aidememory.StateService/InitBounded"
+	StateService_Increment_FullMethodName    = "/aidememory.StateService/Increment"
+	StateService_List_FullMethodName         = "/aidememory.StateService/List"
+	StateService_Delete_FullMethodName       = "/aidememory.StateService/Delete"
+	StateService_Clear_FullMethodName        = "/aidememory.StateService/Clear"
+	StateService_Cleanup_FullMethodName      = "/aidememory.StateService/Cleanup"
+	StateService_CompleteTool_FullMethodName = "/aidememory.StateService/CompleteTool"
 )
 
 // StateServiceClient is the client API for StateService service.
@@ -489,6 +490,8 @@ type StateServiceClient interface {
 	Delete(ctx context.Context, in *StateDeleteRequest, opts ...grpc.CallOption) (*StateDeleteResponse, error)
 	Clear(ctx context.Context, in *StateClearRequest, opts ...grpc.CallOption) (*StateClearResponse, error)
 	Cleanup(ctx context.Context, in *StateCleanupRequest, opts ...grpc.CallOption) (*StateCleanupResponse, error)
+	// Apply one tool completion atomically and return the changed states.
+	CompleteTool(ctx context.Context, in *ToolCompletionRequest, opts ...grpc.CallOption) (*StateListResponse, error)
 }
 
 type stateServiceClient struct {
@@ -589,6 +592,16 @@ func (c *stateServiceClient) Cleanup(ctx context.Context, in *StateCleanupReques
 	return out, nil
 }
 
+func (c *stateServiceClient) CompleteTool(ctx context.Context, in *ToolCompletionRequest, opts ...grpc.CallOption) (*StateListResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StateListResponse)
+	err := c.cc.Invoke(ctx, StateService_CompleteTool_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // StateServiceServer is the server API for StateService service.
 // All implementations must embed UnimplementedStateServiceServer
 // for forward compatibility.
@@ -604,6 +617,8 @@ type StateServiceServer interface {
 	Delete(context.Context, *StateDeleteRequest) (*StateDeleteResponse, error)
 	Clear(context.Context, *StateClearRequest) (*StateClearResponse, error)
 	Cleanup(context.Context, *StateCleanupRequest) (*StateCleanupResponse, error)
+	// Apply one tool completion atomically and return the changed states.
+	CompleteTool(context.Context, *ToolCompletionRequest) (*StateListResponse, error)
 	mustEmbedUnimplementedStateServiceServer()
 }
 
@@ -640,6 +655,9 @@ func (UnimplementedStateServiceServer) Clear(context.Context, *StateClearRequest
 }
 func (UnimplementedStateServiceServer) Cleanup(context.Context, *StateCleanupRequest) (*StateCleanupResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Cleanup not implemented")
+}
+func (UnimplementedStateServiceServer) CompleteTool(context.Context, *ToolCompletionRequest) (*StateListResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CompleteTool not implemented")
 }
 func (UnimplementedStateServiceServer) mustEmbedUnimplementedStateServiceServer() {}
 func (UnimplementedStateServiceServer) testEmbeddedByValue()                      {}
@@ -824,6 +842,24 @@ func _StateService_Cleanup_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _StateService_CompleteTool_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ToolCompletionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StateServiceServer).CompleteTool(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StateService_CompleteTool_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StateServiceServer).CompleteTool(ctx, req.(*ToolCompletionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // StateService_ServiceDesc is the grpc.ServiceDesc for StateService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -866,6 +902,10 @@ var StateService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Cleanup",
 			Handler:    _StateService_Cleanup_Handler,
+		},
+		{
+			MethodName: "CompleteTool",
+			Handler:    _StateService_CompleteTool_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

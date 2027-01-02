@@ -70,6 +70,7 @@ vi.mock("../lib/aide-downloader.js", () => ({
   getPluginRoot: () => null,
 }));
 vi.mock("../lib/anchor.js", () => ({
+  anchoredRoot: (root: string) => ({ root, hasMarker: true }),
   setSessionContext: m.setSession,
   resolveAnchorViaBinary: m.resolveAnchor,
   writeSessionAnchor: m.writeAnchor,
@@ -217,6 +218,7 @@ it("preserves startup phase order and batches lifecycle and injection observatio
   ]);
   expect(m.resolveAnchor).toHaveBeenCalledWith("aide", "/project/nested");
   expect(m.initialize).toHaveBeenCalledWith("session", "/project");
+  expect(m.sessionInit).toHaveBeenCalledWith("aide", "/project/nested", "project", 2, {});
   expect(m.binary).toHaveBeenCalledTimes(1);
   expect(m.observe).toHaveBeenCalledTimes(1);
   expect(m.observe).toHaveBeenCalledWith("aide", "/project", [
@@ -233,7 +235,9 @@ it("preserves startup phase order and batches lifecycle and injection observatio
     }),
     expect.objectContaining({
       content: "remember",
+      delivery: expect.objectContaining({ channel: "startup", outcome: "emitted" }),
       attrs: {
+        context_epoch: expect.any(String),
         scope: "project",
         category: "learning",
         tags: "one",
@@ -252,6 +256,44 @@ it("preserves startup phase order and batches lifecycle and injection observatio
       },
     }),
   );
+});
+
+it("reports failed context fetches separately from emitted sources in the startup batch", async () => {
+  m.sessionInit.mockReturnValueOnce({
+    static: { global: [], project: [], decisions: [] },
+    dynamic: { sessions: [] },
+    fetchFailure: { command: "init", reason: "timeout", elapsedMs: 15009, timeoutMs: 15000 },
+  });
+  await start();
+  expect(m.observe).toHaveBeenCalledTimes(1);
+  expect(m.observe.mock.calls[0][2]).toContainEqual(expect.objectContaining({
+    kind: "injection",
+    name: "context-fetch",
+    subtype: "failure",
+    session: "session",
+    tokens: 0,
+    attrs: expect.objectContaining({
+      injection_channel: "startup",
+      delivery_outcome: "failed",
+      fetch_reason: "timeout",
+      fetch_elapsed_ms: "15009",
+      fetch_timeout_ms: "15000",
+    }),
+  }));
+});
+
+it("leaves out an oversized resume checkpoint before recording the emitted sources", async () => {
+  m.resume.mockReturnValue("🚂".repeat(10000));
+  await start();
+  expect(m.emit.mock.calls[0][0].hookSpecificOutput.additionalContext).toBe("Welcome");
+  expect(m.observe.mock.calls[0][2].some((e: { source?: string }) =>
+    e.source === "resume-checkpoint")).toBe(false);
+});
+
+it("does not record a fallback response as a successful injection", async () => {
+  m.emit.mockReturnValueOnce(false);
+  await start();
+  expect(m.observe).not.toHaveBeenCalled();
 });
 
 it.each(["mcp", "resolveAnchor", "resume", "observe"] as const)(

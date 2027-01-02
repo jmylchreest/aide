@@ -16,16 +16,13 @@
 
 import {
   fetchSubagentMemories as fetchSharedSubagentMemories,
-  formatSubagentContext,
+  prepareSubagentContext,
   type SubagentMemories,
 } from "../core/subagent-context.js";
-import { execFileSync } from "child_process";
-import { basename } from "path";
 import { Logger } from "../lib/logger.js";
 import {
   readStdin,
   setMemoryState,
-  isFalsy,
   emitHookResult,
   installHookSafetyNet,
   findAideBinary,
@@ -82,37 +79,6 @@ interface HookOutput {
 }
 
 /**
- * Get project name from git remote or directory name
- */
-function getProjectName(cwd: string): string {
-  try {
-    // Try git remote first
-    const remoteUrl = execFileSync(
-      "git",
-      ["config", "--get", "remote.origin.url"],
-      {
-        cwd,
-        stdio: ["pipe", "pipe", "pipe"],
-        timeout: 2000,
-      },
-    )
-      .toString()
-      .trim();
-
-    // Extract repo name from URL
-    const match = remoteUrl.match(/[/:]([^/]+?)(?:\.git)?$/);
-    if (match) return match[1];
-  } catch (err) {
-    log?.debug(
-      `getProjectName: git remote failed (not a git repo or no remote): ${err}`,
-    );
-  }
-
-  // Fallback to directory name
-  return basename(cwd) || "unknown";
-}
-
-/**
  * Fetch essential memories for subagent context injection
  *
  * Subagents get:
@@ -134,16 +100,13 @@ function fetchSubagentMemories(
     overridingDecisions: [],
   };
 
-  if (isFalsy(process.env.AIDE_MEMORY_INJECT)) {
-    return empty;
-  }
-
   const binary = findAideBinary(cwd, sessionId);
   if (!binary) {
     return empty;
   }
 
-  return fetchSharedSubagentMemories(binary, cwd, getProjectName(cwd), {
+  return fetchSharedSubagentMemories(binary, cwd, undefined, {
+    sessionId,
     timeoutMs: 3000,
     onError: (section, err) => {
       log?.debug(
@@ -151,13 +114,6 @@ function fetchSubagentMemories(
       );
     },
   });
-}
-
-/**
- * Build context for subagent injection
- */
-function buildSubagentContext(memories: SubagentMemories): string {
-  return formatSubagentContext(memories, { includeMessaging: true });
 }
 
 /**
@@ -186,7 +142,7 @@ function setAgentState(
  */
 async function processSubagentStart(
   data: SubagentStartInput,
-): Promise<string | undefined> {
+): Promise<ReturnType<typeof prepareSubagentContext>> {
   const { agent_id, agent_type, session_id, cwd } = data;
   setSessionContext(session_id);
 
@@ -242,10 +198,13 @@ async function processSubagentStart(
       memories.decisions.length + memories.overridingDecisions.length,
   });
 
-  // Always build and inject context (messaging section is unconditional)
-  const context = buildSubagentContext(memories);
+  const context = prepareSubagentContext(memories, {
+    includeMessaging: true,
+    host,
+    cwd,
+  });
   log?.info(
-    `Injecting context for subagent: ${memories.global.length} preferences, ${memories.project.length} project, ${memories.decisions.length} decisions, ${memories.overridingDecisions.length} overriding`,
+    `Prepared subagent context with ${context.delivery.deferredCount} deferred records`,
   );
 
   // Emit session observe event so SubagentStart is traceable in the dashboard
@@ -353,11 +312,11 @@ async function main(): Promise<void> {
     log.info(`Received event: ${data.hook_event_name}`);
     log.debug(`Full input: ${JSON.stringify(data, null, 2)}`);
 
-    let additionalContext: string | undefined;
+    let context: ReturnType<typeof prepareSubagentContext> | undefined;
 
     // Dispatch based on event type from input (Claude Code uses hook_event_name)
     if (data.hook_event_name === "SubagentStart") {
-      additionalContext = await processSubagentStart(
+      context = await processSubagentStart(
         data as SubagentStartInput,
       );
     } else if (data.hook_event_name === "SubagentStop") {
@@ -374,21 +333,30 @@ async function main(): Promise<void> {
 
     // Output with optional context injection for subagents
     const output: HookOutput = { continue: true };
-    if (additionalContext) {
+    if (context?.text) {
       output.hookSpecificOutput = {
         hookEventName: "SubagentStart",
-        additionalContext,
+        additionalContext: context.text,
       };
+    }
+    if (emitHookResult(output) !== false && context?.text) {
       try {
         const binary = findAideBinary(cwd, data.session_id);
         if (binary) {
           const startData = data as SubagentStartInput;
           emitInjectionEvent(binary, cwd, {
             source: "subagent-tracker",
-            delivery: { channel: "subagent", reason: "subagent-tracker" },
+            delivery: {
+              channel: "subagent",
+              reason: "subagent-tracker",
+              outcome: "emitted",
+              ...context.delivery,
+            },
             subtype: "signal",
             name: "subagent-priming",
-            content: additionalContext,
+            content: context.text,
+            contentBoundary: "appended_text",
+            redactPreview: true,
             sessionId: startData.session_id,
             attrs: {
               ...(startData.agent_id ? { agent_id: startData.agent_id } : {}),
@@ -402,8 +370,6 @@ async function main(): Promise<void> {
         // Non-fatal
       }
     }
-
-    emitHookResult(output);
   } catch (error) {
     // Log error but don't block
     if (log) {

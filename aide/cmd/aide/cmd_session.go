@@ -18,6 +18,7 @@ import (
 
 	"github.com/jmylchreest/aide/aide/internal/loom"
 	"github.com/jmylchreest/aide/aide/pkg/anchor"
+	"github.com/jmylchreest/aide/aide/pkg/checkout"
 	"github.com/jmylchreest/aide/aide/pkg/code"
 	"github.com/jmylchreest/aide/aide/pkg/config"
 	"github.com/jmylchreest/aide/aide/pkg/contextshare"
@@ -32,6 +33,11 @@ import (
 
 // SessionInitResult is the JSON output of `aide session init`.
 type SessionInitResult struct {
+	InjectionTokenBudget     int      `json:"injection_token_budget"`
+	Brief                    bool     `json:"brief,omitempty"`
+	DecisionsOnly            bool     `json:"decisions_only,omitempty"`
+	DecisionsUnavailable     bool     `json:"decisions_unavailable,omitempty"`
+	IncompleteDecisionLayers []string `json:"incomplete_decision_layers,omitempty"`
 	// State cleanup results
 	StateKeysDeleted   int `json:"state_keys_deleted"`
 	StaleAgentsCleaned int `json:"stale_agents_cleaned"`
@@ -104,6 +110,9 @@ type SessionMemory struct {
 // SessionDecision is a decision entry for JSON output. Origin fields
 // identify estate decisions, or mark a row containing personal defaults only.
 type SessionDecision struct {
+	Expandable      bool   `json:"expandable,omitempty"`
+	Revision        string `json:"revision,omitempty"`
+	ProjectRevision string `json:"project_revision,omitempty"`
 	memory.DecisionMetadata
 	Details     string                     `json:"details,omitempty"`
 	DecidedBy   string                     `json:"decided_by,omitempty"`
@@ -146,6 +155,8 @@ Subcommands:
 
 Options:
   init and context:
+    --brief              Seed rules, memory previews and a short project overview
+    --full               Return complete context even with progressive disclosure enabled
     --project=NAME       Project name for memory filtering
     --session-limit=N    Number of recent sessions to include (default: 3)
   init only:
@@ -154,6 +165,8 @@ Options:
     --share-import       Import shared data from .aide/shared/ on session start
     --format=json        Output as JSON (default)
   context:
+    --decisions-only     Refresh progressive rules without loading project memories or surveys
+    --refresh-decisions  Refresh progressive rules even when the supplied Loom hash matches
     --project=NAME       Project name for memory filtering
     --session-limit=N    Number of recent sessions to include (default: 3)
     --if-loom-unchanged=HASH  Return only an unchanged marker when Loom inputs match
@@ -164,6 +177,7 @@ Options:
 
 Environment:
   AIDE_SHARE_AUTO_IMPORT=1   Enable auto-import of shared data on session init
+  AIDE_CONTEXT_DISCLOSURE_MODE  Override context.disclosure_mode (complete or progressive)
 
 Examples:
   aide session init --project=myapp
@@ -354,9 +368,18 @@ func sessionInit(dbPath string, args []string) error {
 	return writeSessionContext(backend, args, sessionLimit, true, &result)
 }
 
+// Explicit flags only change this request, leaving the project's setting intact.
+func sessionDisclosureEnabled(args []string) bool {
+	return !hasFlag(args, "--full") &&
+		(hasFlag(args, "--brief") || config.Get().Context.DisclosureMode == config.DisclosureProgressive)
+}
+
 func writeSessionContext(backend *Backend, args []string, sessionLimit int, refreshPeers bool, result *SessionInitResult) error {
 	if validateProjectRoot(backend.dbPath) {
 		sessionFetchContext(backend, parseFlag(args, "--project="), sessionLimit, refreshPeers, result)
+		if sessionDisclosureEnabled(args) {
+			*result = sessionBrief(*result)
+		}
 	}
 	sessionInitDefaults(result)
 
@@ -370,6 +393,12 @@ func writeSessionContext(backend *Backend, args []string, sessionLimit int, refr
 
 // sessionContext refreshes model context without resetting an active session or importing data.
 func sessionContext(dbPath string, args []string) error {
+	if hasFlag(args, "--decisions-only") {
+		if !sessionDisclosureEnabled(args) {
+			return skipSessionDecisions()
+		}
+		return sessionDecisionContext(dbPath, readSessionLoom())
+	}
 	project := parseFlag(args, "--project=")
 	sessionLimit, err := parseIntFlag(args, "--session-limit=", DefaultSessionLimit)
 	if err != nil {
@@ -384,6 +413,10 @@ func sessionContext(dbPath string, args []string) error {
 		}
 	}
 	if previous := parseFlag(args, "--if-loom-unchanged="); previous != "" && previous == loomInputs.Hash {
+		// The Loom hash cannot detect changes to project or inherited rules.
+		if hasFlag(args, "--refresh-decisions") && sessionDisclosureEnabled(args) {
+			return sessionDecisionContext(dbPath, loomInputs)
+		}
 		return printJSON(struct {
 			NotModified bool `json:"not_modified"`
 		}{true})
@@ -396,6 +429,9 @@ func sessionContext(dbPath string, args []string) error {
 		}
 		defer backend.Close()
 		fetchSessionContext(backend, project, sessionLimit, false, &result, loomInputs)
+		if sessionDisclosureEnabled(args) {
+			result = sessionBrief(result)
+		}
 	}
 	sessionInitDefaults(&result)
 	return printJSON(result)
@@ -467,10 +503,9 @@ type sessionLoom struct {
 
 func readSessionLoom() sessionLoom {
 	var snapshot sessionLoom
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("AIDE_MEMORY_INJECT"))) {
-	case "0", "false", "off", "no":
-		snapshot.Disabled = true
-	default:
+	// Direct session queries remain available when automatic injection is off.
+	snapshot.Disabled = !config.Get().Context.InjectionEnabled
+	if !snapshot.Disabled {
 		snapshot.Read, snapshot.Teams = loom.Read()
 	}
 	// An empty collection hash means Loom is disabled. Clients can then skip
@@ -487,7 +522,7 @@ func readSessionLoom() sessionLoom {
 		Budget      int
 		Scoring     memory.ScoringConfig
 	}{snapshot.Read.Hash, snapshot.Read.Diagnostics, snapshot.Teams,
-		config.Get().Memory.InjectionTokenBudget, memoryScoringConfig()})
+		config.Get().Context.InjectionTokenBudget, memoryScoringConfig()})
 	return snapshot
 }
 
@@ -558,7 +593,7 @@ func fetchSessionContext(backend *Backend, project string, sessionLimit int, ref
 	// because user preferences carry the top category weight. budgetState
 	// carries the running remaining-tokens and whether anything has been kept
 	// yet (the single top-scored memory is always kept — see takeWithinBudget).
-	bs := &budgetState{budget: config.Get().Memory.InjectionTokenBudget}
+	bs := &budgetState{budget: config.Get().Context.InjectionTokenBudget}
 	bs.remaining = bs.budget
 
 	// Retrieve eligible records in pages so the daemon response and ranking pool
@@ -604,7 +639,9 @@ func fetchSessionContext(backend *Backend, project string, sessionLimit int, ref
 		result.GlobalMemories = append(result.GlobalMemories, memoryToSession(sm.Memory, sm.Score))
 	}
 
-	result.Decisions, _ = projectDecisionRows(backend.dbPath, backend.ListDecisions, refreshPeers)
+	rows, err := collectProjectDecisionRows(backend.dbPath, backend.ListDecisions, refreshPeers, result)
+	result.Decisions = rows
+	result.DecisionsUnavailable = err != nil
 	var contextRecords []personalcontext.Record
 	if !loomInputs.Disabled {
 		assessed, records := rankProjectContext(backend.dbPath, "", result.Decisions, loomInputs.Read, loomInputs.Teams)
@@ -666,7 +703,9 @@ func fetchSessionContext(backend *Backend, project string, sessionLimit int, ref
 	}
 	result.RecentSessions = history
 
-	sessionFetchCodebaseMap(backend, result)
+	if config.Get().Context.IncludeCodebaseMap {
+		sessionFetchCodebaseMap(backend, result)
+	}
 	sessionFetchEstate(backend, result)
 }
 
@@ -779,6 +818,28 @@ func sessionProjectDecisions(backend *Backend) ([]SessionDecision, error) {
 }
 
 func projectDecisionRows(dbPath string, list func() ([]*memory.Decision, error), refreshPeers bool) ([]SessionDecision, error) {
+	// Effective lookups have no previous snapshot to reconcile. A missing
+	// higher-priority layer could make an inherited or personal fallback
+	// appear authoritative, so report the incomplete lookup before ranking.
+	var status SessionInitResult
+	rows, err := collectProjectDecisionRows(dbPath, list, refreshPeers, &status)
+	if err != nil {
+		return nil, err
+	}
+	if len(status.IncompleteDecisionLayers) > 0 {
+		return nil, fmt.Errorf("incomplete decision lookup (%s unavailable); retry or inspect local decisions only", strings.Join(status.IncompleteDecisionLayers, ", "))
+	}
+	return rows, nil
+}
+
+// A failed optional layer cannot revoke previous decisions from that layer.
+func (r *SessionInitResult) incompleteDecisionLayer(layer string) {
+	if r != nil && !slices.Contains(r.IncompleteDecisionLayers, layer) {
+		r.IncompleteDecisionLayers = append(r.IncompleteDecisionLayers, layer)
+	}
+}
+
+func collectProjectDecisionRows(dbPath string, list func() ([]*memory.Decision, error), refreshPeers bool, result *SessionInitResult) ([]SessionDecision, error) {
 	var rows []SessionDecision
 	// Own decisions first (latest per topic), then the estate cascade.
 	seenTopics := make(map[string]bool)
@@ -799,11 +860,11 @@ func projectDecisionRows(dbPath string, list func() ([]*memory.Decision, error),
 			rows = append(rows, sessionDecision(d))
 		}
 	}
-	rows = append(rows, cascadeDecisions(dbPath, seenTopics)...)
+	rows = append(rows, cascadeDecisions(dbPath, seenTopics, result)...)
 	if refreshPeers {
-		rows = append(rows, peerDecisions(dbPath, seenTopics)...)
+		rows = append(rows, peerDecisions(dbPath, seenTopics, result)...)
 	} else {
-		rows = append(rows, collectPeerDecisions(dbPath, seenTopics, subscription.CachedRoot)...)
+		rows = append(rows, collectPeerDecisions(dbPath, seenTopics, subscription.CachedRoot, result)...)
 	}
 
 	// Highest precedence first so guardrails lead the injected block; the
@@ -845,14 +906,18 @@ func latestDecisionsByTopic(decisions []*memory.Decision) map[string]*memory.Dec
 // seenTopics is read and updated so callers can layer rings in precedence
 // order (local > ancestors > peers); shared by session init and
 // `aide decision list --origin`.
-func cascadeDecisions(dbPath string, seenTopics map[string]bool) []SessionDecision {
+func cascadeDecisions(dbPath string, seenTopics map[string]bool, result *SessionInitResult) []SessionDecision {
 	if v := os.Getenv("AIDE_CASCADE_DISABLED"); v == "1" || strings.EqualFold(v, "true") {
 		return nil
 	}
 	var out []SessionDecision
 	a := resolveAnchor(store.ProjectRootFromDB(dbPath))
 	for _, link := range a.Chain[1:] {
-		parentDecisions := fetchAncestorDecisions(link.Root)
+		parentDecisions, err := readStoreDecisions(computeDBPath(link.Root))
+		// A VCS ancestor need not have an AIDE store.
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			result.incompleteDecisionLayer("parent")
+		}
 		if len(parentDecisions) == 0 {
 			continue
 		}
@@ -890,15 +955,15 @@ const peerSyncMaxAge = time.Hour
 //
 // seenTopics is read and updated so callers can layer rings in precedence
 // order; shared by session init and `aide decision list --origin`.
-func peerDecisions(dbPath string, seenTopics map[string]bool) []SessionDecision {
+func peerDecisions(dbPath string, seenTopics map[string]bool, result *SessionInitResult) []SessionDecision {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return collectPeerDecisions(dbPath, seenTopics, func(root string, sub config.SubscriptionConfig) (string, error) {
 		return subscription.EnsureFresh(ctx, root, sub, peerSyncMaxAge)
-	})
+	}, result)
 }
 
-func collectPeerDecisions(dbPath string, seenTopics map[string]bool, shareRootFor func(string, config.SubscriptionConfig) (string, error)) []SessionDecision {
+func collectPeerDecisions(dbPath string, seenTopics map[string]bool, shareRootFor func(string, config.SubscriptionConfig) (string, error), result *SessionInitResult) []SessionDecision {
 	if v := os.Getenv("AIDE_CASCADE_DISABLED"); v == "1" || strings.EqualFold(v, "true") {
 		return nil
 	}
@@ -911,10 +976,12 @@ func collectPeerDecisions(dbPath string, seenTopics map[string]bool, shareRootFo
 	for _, sub := range subs {
 		shareRoot, err := shareRootFor(root, sub)
 		if err != nil {
+			result.incompleteDecisionLayer("peer")
 			continue
 		}
 		latest, err := subscription.ReadDecisions(shareRoot)
 		if err != nil {
+			result.incompleteDecisionLayer("peer")
 			continue
 		}
 		topics := make([]string, 0, len(latest))
@@ -936,39 +1003,30 @@ func collectPeerDecisions(dbPath string, seenTopics map[string]bool, shareRootFo
 	return out
 }
 
-// fetchAncestorDecisions reads an ancestor store's decisions through the
-// access ladder: its live daemon socket when one exists; a short-timeout
-// READ-ONLY direct open when none does (never a writable open — that
-// would create buckets and contend for the write lock); skipped entirely
-// when the socket exists but is unreachable, since the daemon behind it
-// holds the store locks.
-func fetchAncestorDecisions(root string) []*memory.Decision {
-	dbPath := computeDBPath(root)
+// Keep prompt-time reads off the writable database and search index. The
+// caller decides whether a failed read can be treated as an absent source.
+func readStoreDecisions(dbPath string) ([]*memory.Decision, error) {
 	if grpcapi.SocketExistsForDB(dbPath) {
 		client, err := grpcapi.NewClientForDB(dbPath)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		defer client.Close()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		resp, err := client.Decision.List(ctx, &grpcapi.DecisionListRequest{})
 		if err != nil {
-			return nil
+			return nil, err
 		}
-		return adapter.ProtoToDecisions(resp.Decisions)
+		return adapter.ProtoToDecisions(resp.Decisions), nil
 	}
 
 	st, err := store.NewReadOnlyBoltStore(dbPath)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer st.Close()
-	ds, err := st.ListDecisions()
-	if err != nil {
-		return nil
-	}
-	return ds
+	return st.ListDecisions()
 }
 
 // sessionFetchEstate assembles the estate picture: parents from the anchor
@@ -1037,7 +1095,7 @@ func sessionFetchCodebaseMap(backend *Backend, result *SessionInitResult) {
 
 	if runCommit := survey.RunCommitForEntries(entries); runCommit != "" {
 		note := fmt.Sprintf("as of %.8s", runCommit)
-		if f, ferr := survey.ComputeFreshness(store.ProjectRootFromDB(backend.dbPath), runCommit); ferr == nil && f != nil && (f.Behind > 0 || !f.Found) {
+		if f, ferr := survey.ComputeFreshness(store.CheckoutRoot(backend.dbPath), runCommit); ferr == nil && f != nil && (f.Behind > 0 || !f.Found) {
 			note += fmt.Sprintf(" — %s; run survey_run to refresh", f)
 		}
 		result.CodebaseMapNote = note
@@ -1102,24 +1160,16 @@ func scoreAndSort(mems []*memory.Memory, now time.Time, cfg memory.ScoringConfig
 	return scored
 }
 
-// validateProjectRoot checks that the current working directory is inside
-// the resolved project root. Returns true if valid. When invalid (e.g.,
-// ~/.aide/ was incorrectly resolved as project root), it logs a warning
-// and returns false — the caller should skip memory injection but still
-// allow the session to start.
+// validateProjectRoot permits injection inside the shared project root or a
+// linked worktree registered by that project, including a sibling checkout.
 func validateProjectRoot(dbPath string) bool {
 	root := store.ProjectRootFromDB(dbPath)
 	cwd, err := os.Getwd()
 	if err != nil {
-		return true // can't validate, assume OK
+		fmt.Fprintf(os.Stderr, "warning: cannot validate cwd: %v — skipping memory injection\n", err)
+		return false
 	}
-	// anchor.Contains resolves symlinks on both sides before comparing, so the
-	// two spellings of one tree (a ~/src symlink onto a data volume, a Windows
-	// junction) agree instead of one looking "outside" the other. It compares
-	// by path segment rather than string prefix, so a sibling whose name merely
-	// extends the root — "/src/aide-web" under "/src/aide" — is correctly
-	// outside, and it folds case on Windows where the filesystem does.
-	if !anchor.Contains(root, cwd) {
+	if !anchor.Contains(root, cwd) && !checkout.InLinkedWorktree(root, cwd) {
 		fmt.Fprintf(os.Stderr, "warning: cwd %q is not inside project root %q — skipping memory injection\n", cwd, root)
 		return false
 	}
@@ -1228,8 +1278,10 @@ func (c recentSessionCollector) latest(limit int) []*SessionGroup {
 	return groups
 }
 
-// sessionInitDefaults ensures nil slices become empty arrays in JSON output.
+// All snapshot paths, including narrow prompt refreshes, need the resolved
+// budget. A zero value explicitly disables AIDE's cap and must survive JSON.
 func sessionInitDefaults(result *SessionInitResult) {
+	result.InjectionTokenBudget = config.Get().Context.InjectionTokenBudget
 	if result.GlobalMemories == nil {
 		result.GlobalMemories = []SessionMemory{}
 	}

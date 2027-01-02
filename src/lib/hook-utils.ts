@@ -38,11 +38,13 @@ export type HookResult = object;
  * decision) pass it explicitly: the output decision stays with the caller, this
  * helper only guarantees a single, always-valid line.
  */
-export function emitHookResult(result: HookResult = { continue: true }): void {
+export function emitHookResult(result: HookResult = { continue: true }): boolean {
   try {
     console.log(JSON.stringify(result));
+    return true;
   } catch {
     console.log('{"continue":true}');
+    return false;
   }
 }
 
@@ -102,6 +104,11 @@ export async function readStdin(): Promise<string> {
  * Returns the normalized JSON string (or the original if no changes needed).
  */
 export function normalizeHookInput(raw: string): string {
+  return prepareHookInput(raw).input;
+}
+
+/** Extract routing information during normalization, even for large tool results. */
+export function prepareHookInput(raw: string): { input: string; toolName?: string } {
   try {
     const data = JSON.parse(raw) as Record<string, unknown>;
 
@@ -130,9 +137,12 @@ export function normalizeHookInput(raw: string): string {
       }
     }
 
-    return changed ? JSON.stringify(data) : raw;
+    return {
+      input: changed ? JSON.stringify(data) : raw,
+      toolName: typeof data.tool_name === "string" ? data.tool_name : undefined,
+    };
   } catch {
-    return raw;
+    return { input: raw };
   }
 }
 

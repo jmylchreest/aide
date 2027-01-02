@@ -8,17 +8,22 @@
  * mixed V2 entries retain their shape and options when re-pinned.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync } from "fs";
 import { dirname, isAbsolute, join, resolve } from "path";
 import { fileURLToPath } from "node:url";
 import {
   configRecord,
+  getGlobalConfigPath,
   nativeMcpServers,
+  openCodeLayers,
   type OpenCodeMcpConfig,
   type OpenCodeMcpServer,
 } from "../lib/opencode-config.js";
 
-export { getGlobalConfigPath } from "../lib/opencode-config.js";
+import { writeSetting } from "./dev-settings.js";
+import { exactRelease, PLUGIN as PLUGIN_NAME } from "../lib/release-launcher.js";
+
+export { getGlobalConfigPath };
 
 type LegacyPluginEntry = string | [string, options: Record<string, unknown>];
 type NativePluginEntry = string | { package: string; options?: Record<string, unknown> };
@@ -31,7 +36,6 @@ export interface OpenCodeConfig {
   [key: string]: unknown;
 }
 
-const PLUGIN_NAME = "@jmylchreest/aide-plugin";
 const MCP_SERVER_NAME = "aide";
 const SCHEMA_URL = "https://opencode.ai/config.json";
 
@@ -67,9 +71,13 @@ export function readConfig(configPath: string): OpenCodeConfig {
  * parent directories as needed.
  */
 export function writeConfig(configPath: string, config: OpenCodeConfig): void {
+  if (existsSync(configPath + ".aide-dev.json")) {
+    throw new Error(`Restore OpenCode production mode before changing ${configPath}.`);
+  }
   const dir = dirname(configPath);
+  if (isAideConfigured(config, dir).plugin) checkOpenCodeLayers([configPath], process.cwd());
   mkdirSync(dir, { recursive: true });
-  writeFileSync(configPath, JSON.stringify(config, null, 2) + "\n");
+  writeSetting(configPath, JSON.stringify(config, null, 2) + "\n");
 }
 
 /**
@@ -116,7 +124,14 @@ export function localAidePluginPath(entry: string, configDirectory?: string): st
     if (existsSync(pkg)) {
       try {
         const manifest: unknown = JSON.parse(readFileSync(pkg, "utf-8"));
-        return configRecord(manifest)?.name === PLUGIN_NAME ? dir : null;
+        const name = configRecord(manifest)?.name;
+        // V1 development mode loads the repository source directly. Distinguish
+        // that checkout from other projects with the same short package name.
+        if (name === "aide" && resolve(path) === join(dir, "src", "opencode", "index.ts")) {
+          const built = join(dir, "packages", "opencode-plugin");
+          if (localAidePluginPath(built) === built) return dir;
+        }
+        return name === PLUGIN_NAME ? dir : null;
       } catch {
         /* unreadable package.json: keep walking */
       }
@@ -126,6 +141,31 @@ export function localAidePluginPath(entry: string, configDirectory?: string): st
     dir = parent;
   }
   return null;
+}
+
+// OpenCode combines plugin arrays from several scopes. A second registration
+// can load alongside our development build even if its MCP key is shadowed.
+// Leave other scopes and comments intact and identify the conflicting file.
+export function checkOpenCodeLayers(targets: string[], cwd: string): void {
+  const selected = new Set(targets.map((path) => resolve(path)));
+  const layers = openCodeLayers(cwd);
+  for (const path of selected) layers.add(path + "c");
+  for (const path of layers) {
+    if (selected.has(path) || !existsSync(path)) continue;
+    const raw = readFileSync(path, "utf8");
+    const bun = (globalThis as { Bun?: { JSONC?: { parse(s: string): unknown } } }).Bun;
+    let parsed;
+    try {
+      parsed = configRecord(bun?.JSONC ? bun.JSONC.parse(raw) : JSON.parse(raw));
+    } catch {
+      if (!raw.includes("aide") && !raw.includes("opencode/index.ts")) continue;
+      throw new Error(`Cannot check potential AIDE settings in ${path}. Check this OpenCode layer first.`);
+    }
+    if (!parsed) continue;
+    const found = isAideConfigured(parsed as OpenCodeConfig, dirname(path));
+    if (found.plugin || found.mcp)
+      throw new Error(`Conflicting OpenCode AIDE settings in ${path}. Consolidate the active entries before switching.`);
+  }
 }
 
 function pluginEntries(config: OpenCodeConfig): (LegacyPluginEntry | NativePluginEntry)[] {
@@ -154,6 +194,15 @@ function aideMcpEntries(config: OpenCodeConfig): OpenCodeMcpServer[] {
 export function pluginSpec(version?: string | null): string {
   if (!version || version === "0.0.0") return PLUGIN_NAME;
   return `${PLUGIN_NAME}@${version}`;
+}
+
+export function exactOpenCodeVersion(version?: string | null): version is string {
+  if (!version) return false;
+  try {
+    return exactRelease(version) === version;
+  } catch {
+    return false;
+  }
 }
 
 /** The MCP command for a given plugin version. */
@@ -219,6 +268,9 @@ export function addAideToConfig(
     local?: { entry: string; command: string[] };
   } = {},
 ): OpenCodeConfig {
+  if (!options.local && !exactOpenCodeVersion(options.version)) {
+    throw new Error("OpenCode installation requires an exact published AIDE version.");
+  }
   const result = { ...config };
   const spec = options.local?.entry ?? pluginSpec(options.version);
 
@@ -246,6 +298,10 @@ export function addAideToConfig(
   }
 
   if (!options.noMcp) {
+    for (const server of aideMcpEntries(config)) {
+      if (!managedMcp(server, config, options.configDirectory))
+        throw new Error("The OpenCode aide MCP entry is custom. Use --no-mcp to leave it unchanged.");
+    }
     const command = options.local?.command ?? mcpCommand(options.version);
     const mcp = { ...config.mcp };
     const legacy = mcp.aide;
@@ -265,6 +321,37 @@ export function addAideToConfig(
   }
 
   return result;
+}
+
+/** Exact argv structure distinguishes generated commands from custom launchers. */
+export function publishedOpenCodeMcp(argv: string[]): string | undefined {
+  const spec = argv[1] === "-y" ? 2 : 1;
+  const target = argv[spec];
+  if (argv[0] === "bunx" && argv.length === spec + 2 && argv[spec + 1] === "mcp" &&
+      typeof target === "string" && (target === PLUGIN_NAME || target.startsWith(PLUGIN_NAME + "@")))
+    return target;
+}
+
+function managedMcp(server: OpenCodeMcpServer, config: OpenCodeConfig, directory?: string): boolean {
+  const argv = server.command;
+  if (server.type === "remote" || !Array.isArray(argv)) return false;
+  if (argv[0] === "bunx") {
+    return publishedOpenCodeMcp(argv) !== undefined;
+  }
+  // Recognise local launchers only in a matching development installation.
+  return pluginEntries(config).some((entry) => {
+    const path = pluginPackage(entry);
+    const root = path && localAidePluginPath(path, directory);
+    if (!root) return false;
+    const checkout = join(root, "..", "..");
+    const roots = join(checkout, "packages", "opencode-plugin") === root ? [root, checkout] : [root];
+    return roots.some((dir) =>
+      (argv.length === 2 && argv[1] === "mcp" &&
+        argv[0] === join(dir, "bin", process.platform === "win32" ? "aide.exe" : "aide")) ||
+      (argv.length === 3 && argv[0] === "bun" && argv[2] === "mcp" &&
+        [join(dir, "src", "cli", "index.ts"), join(dir, "bin", "aide-wrapper.ts")].includes(argv[1])),
+    );
+  });
 }
 
 /**
@@ -293,11 +380,11 @@ export function removeAideFromConfig(
   // Remove MCP server (both shapes)
   if (result.mcp) {
     const mcp = { ...result.mcp };
-    delete mcp[MCP_SERVER_NAME];
+    if (mcp.aide && managedMcp(mcp.aide, config, configDirectory)) delete mcp[MCP_SERVER_NAME];
     const v2 = nativeMcpServers(mcp.servers);
     if (v2) {
       const servers = { ...v2 };
-      delete servers[MCP_SERVER_NAME];
+      if (servers.aide && managedMcp(servers.aide, config, configDirectory)) delete servers[MCP_SERVER_NAME];
       if (Object.keys(servers).length === 0) delete mcp.servers;
       else mcp.servers = servers;
     }

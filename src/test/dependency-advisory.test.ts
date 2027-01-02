@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -21,6 +21,8 @@ vi.mock("../lib/anchor.js", async (importOriginal) => ({
 const dirs: string[] = [];
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "aide-manifest-"));
+  // A shared temporary directory may itself be an AIDE project.
+  mkdirSync(join(dir, ".aide"));
   dirs.push(dir);
   return dir;
 }

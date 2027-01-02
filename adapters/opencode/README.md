@@ -96,7 +96,8 @@ scripts/opencode-probe/e2e.sh v1=$(which opencode) v2=/path/to/@opencode/cli/bin
 | < 1.18.29 | V1 | Not supported |
 
 The package's default export is `{ id, setup, server }`. Both hosts share one engine
-(`src/opencode/core/engine.ts`); `v1.ts` and `v2.ts` only translate host shapes.
+(`src/core/engine/`). `src/opencode/core/adapter.ts` supplies OpenCode's tool and
+platform conventions; `v1.ts` and `v2.ts` translate host events.
 
 ## What Works
 
@@ -315,4 +316,9 @@ The published package requires Bun (uses `#!/usr/bin/env bun` shebang). Install 
 | -------------------- | ------- | ----------------------------------------------- |
 | `AIDE_DEBUG`         | unset   | Set to `1` for debug logging to `.aide/_logs/`  |
 | `AIDE_FORCE_INIT`    | unset   | Set to `1` to initialize in non-git directories |
-| `AIDE_MEMORY_INJECT` | `1`     | Set to `0` to skip memory injection             |
+| `AIDE_CONTEXT_INJECTION_ENABLED` | `1` | Set to `0` to stop adding project knowledge to sessions and subagents automatically. |
+| `AIDE_CONTEXT_DISCLOSURE_MODE` | `complete` | Set to `progressive` to receive a project brief and later updates. |
+| `AIDE_CONTEXT_INJECTION_TOKEN_BUDGET` | `8000` | Set the estimated token budget for injected context. Zero disables AIDE’s limit. |
+| `AIDE_CONTEXT_INCLUDE_CODEBASE_MAP` | `1` | Set to `0` to omit the codebase map. |
+
+Set these variables in the shell that launches OpenCode. The [context settings](../../docs/manual/getting-started/configuration.md#context-settings) also support project and global configuration files and older environment variable names.

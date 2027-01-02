@@ -188,6 +188,7 @@ var mcpToolTaxonomy = map[string]struct {
 	"memory_list":      {"knowledge", "memory_list"},
 	"memory_get":       {"knowledge", "memory_get"},
 	"decision_get":     {"knowledge", "decision_get"},
+	"decision_search":  {"knowledge", "decision_search"},
 	"decision_list":    {"knowledge", "decision_list"},
 	"decision_history": {"knowledge", "decision_history"},
 	"decision_set":     {"knowledge", "decision_set"},
@@ -353,14 +354,14 @@ func (s *MCPServer) initMCPCodeStore(dbPath string, cfg *mcpConfig, grpcServer *
 		mcpLog.Printf("checkout: %v", err)
 		return nil, nil
 	}
-	indexPath, searchPath := filepath.Join(dir, "code", "index.db"), filepath.Join(dir, "code", "search.bleve")
+	location := store.CheckoutCode(dir)
 	openCodeStore := func() (*store.CodeStore, error) {
 		codeStart := time.Now()
-		cs, err := store.NewCodeStore(indexPath, searchPath)
+		cs, err := location.Open()
 		if err != nil {
 			return nil, err
 		}
-		mcpLog.Printf("code index opened in %v: %s", time.Since(codeStart), indexPath)
+		mcpLog.Printf("code index opened in %v: %s", time.Since(codeStart), location.Index)
 		return cs, nil
 	}
 
@@ -1272,9 +1273,11 @@ func mcpToolList() []*grpcapi.StatusMCPTool {
 	return []*grpcapi.StatusMCPTool{
 		{Name: "memory_search", Category: "memory"},
 		{Name: "memory_list", Category: "memory"},
+		{Name: "memory_get", Category: "memory"},
 		{Name: "state_get", Category: "state"},
 		{Name: "state_list", Category: "state"},
 		{Name: "decision_get", Category: "decision"},
+		{Name: "decision_search", Category: "decision"},
 		{Name: "decision_history", Category: "decision"},
 		{Name: "decision_list", Category: "decision"},
 		{Name: "message_list", Category: "message"},

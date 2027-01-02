@@ -263,6 +263,23 @@ func (p *Parser) parseTree(content []byte, lang string, fn func(*tree_sitter.Nod
 	return fn(tree.RootNode())
 }
 
+// ParseForIndex extracts definitions and references from the same syntax tree.
+// Each query is optional because a grammar may supply only one of them.
+func (p *Parser) ParseForIndex(content []byte, lang, filePath string) ([]*Symbol, []*Reference, error) {
+	var symbols []*Symbol
+	var refs []*Reference
+	_, err := p.parseTree(content, lang, func(root *tree_sitter.Node) (interface{}, error) {
+		if q := p.getTagQuery(lang); q != nil {
+			symbols = p.extractWithQuery(q, root, content, filePath, lang)
+		}
+		if q := p.getRefQuery(lang); q != nil {
+			refs = p.extractReferences(q, root, content, filePath, lang)
+		}
+		return nil, nil
+	})
+	return symbols, refs, err
+}
+
 // ParseContent parses source code and extracts symbols.
 func (p *Parser) ParseContent(content []byte, lang, filePath string) ([]*Symbol, error) {
 	result, err := p.parseTree(content, lang, func(root *tree_sitter.Node) (interface{}, error) {

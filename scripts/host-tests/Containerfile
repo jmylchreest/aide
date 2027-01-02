@@ -1,0 +1,24 @@
+# Build with scripts/host-tests as the context. No checkout, credentials or
+# AIDE binaries in the image. The rehearsal mounts only the staged candidate.
+FROM docker.io/library/node:24-bookworm
+ENV AGY_CLI_DISABLE_AUTO_UPDATE=1 OPENCODE_DISABLE_AUTOUPDATE=true OPENCODE_DISABLE_MODELS_FETCH=true AIDE_MCP_SYNC=0
+RUN test "$(uname -m)" = x86_64 && python3 --version && git --version
+RUN npm install --prefix /opt/tools --ignore-scripts --no-audit --no-fund \
+      @oven/bun-linux-x64@1.4.5 @anthropic-ai/claude-code-linux-x64@2.1.354 \
+      @openai/codex@0.180.0-linux-x64 opencode-linux-x64@1.19.5 \
+      @opencode/cli-linux-x64@2.6.7 && \
+    cd /opt/tools/node_modules && \
+    ln -s "$PWD/@oven/bun-linux-x64/bin/bun" /usr/local/bin/bun && \
+    ln -s /usr/local/bin/bun /usr/local/bin/bunx && \
+    ln -s "$PWD/opencode-linux-x64/bin/opencode" /usr/local/bin/opencode-v1 && \
+    ln -s "$(find "$PWD/@opencode" -type f -name opencode -print -quit)" /usr/local/bin/opencode-v2 && \
+    ln -s "$(find "$PWD/@anthropic-ai" -type f -name claude -print -quit)" /usr/local/bin/claude && \
+    ln -s "$(find "$PWD/@openai" -type f -name codex -print -quit)" /usr/local/bin/codex && \
+    bun --version && claude --version && codex --version && opencode-v1 --version && opencode-v2 --version
+RUN curl -fsSL --retry 3 https://github.com/google-antigravity/antigravity-cli/releases/download/1.6.3/agy_cli_linux_x64.tar.gz -o /tmp/agy.tar.gz && \
+    echo '1896de6a1430d1d3d2441dacba76750fa1c525186acb7bdba4fd1a17d727417d  /tmp/agy.tar.gz' | sha256sum -c - && \
+    mkdir /opt/agy && tar xzvf /tmp/agy.tar.gz -C /opt/agy && \
+    ln -s "$(find /opt/agy -type f -name antigravity -print -quit)" /usr/local/bin/agy && agy --version
+USER node
+WORKDIR /home/node
+ENTRYPOINT ["python3","/candidate/host-tests/run.py"]

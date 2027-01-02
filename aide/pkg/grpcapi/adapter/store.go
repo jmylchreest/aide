@@ -239,6 +239,18 @@ func (g *StoreAdapter) InitState(st *memory.State) (*memory.State, bool, error) 
 	return ProtoToState(resp.State), resp.Created, nil
 }
 
+func (g *StoreAdapter) CompleteTool(tool, session, agent string) ([]*memory.State, error) {
+	ctx, cancel := g.rpcCtx()
+	defer cancel()
+	resp, err := g.client.State.CompleteTool(ctx, &grpcapi.ToolCompletionRequest{
+		Tool: tool, SessionId: session, AgentId: agent,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ProtoToStates(resp.States), nil
+}
+
 func (g *StoreAdapter) IncrementState(key, agent string) (*memory.State, error) {
 	if key == "" {
 		return nil, fmt.Errorf("state key is required")

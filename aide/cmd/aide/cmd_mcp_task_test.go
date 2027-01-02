@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jmylchreest/aide/aide/pkg/grpcapi"
 	"google.golang.org/grpc/codes"
@@ -238,6 +239,22 @@ func TestTaskCLIClaimReceipt(t *testing.T) {
 			if daemon {
 				_, stop := mustJoin(t, path)
 				defer stop()
+
+				// The primary holds Bolt before its gRPC goroutine binds the
+				// socket. Wait for a healthy daemon so cmdTask cannot fall
+				// through to a direct open of the locked database.
+				deadline := time.Now().Add(electionDeadline)
+				for {
+					client, err := grpcapi.NewClientForDB(path) // includes a health ping
+					if err == nil {
+						client.Close()
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("task daemon at %s was not ready within %s: %v", grpcapi.SocketPathFromDB(path), electionDeadline, err)
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
 			}
 			run := func(ok bool, args ...string) string {
 				t.Helper()

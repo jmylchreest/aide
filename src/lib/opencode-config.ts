@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 export interface OpenCodeMcpServer {
   type?: string;
@@ -19,6 +19,24 @@ export interface OpenCodeMcpConfig {
 export function getGlobalConfigPath(): string {
   const base = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
   return join(base, "opencode", "opencode.json");
+}
+
+/** Discover host config layers for inspection. Writes stay in the selected scope. */
+export function openCodeLayers(cwd: string): Set<string> {
+  const files = new Set<string>();
+  function add(dir: string) {
+    files.add(join(dir, "opencode.json"));
+    files.add(join(dir, "opencode.jsonc"));
+  }
+  add(dirname(getGlobalConfigPath()));
+  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+    add(dir);
+    add(join(dir, ".opencode"));
+    if (dirname(dir) === dir) break;
+  }
+  if (process.env.OPENCODE_CONFIG) files.add(resolve(process.env.OPENCODE_CONFIG));
+  if (process.env.OPENCODE_CONFIG_DIR) add(resolve(process.env.OPENCODE_CONFIG_DIR));
+  return files;
 }
 
 export function configRecord(value: unknown): Record<string, unknown> | undefined {

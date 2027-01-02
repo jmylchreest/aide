@@ -33,14 +33,20 @@ func categoryInputSchema[In any](lead string, includeReserved bool) any {
 }
 
 type MemorySearchInput struct {
-	Query    string `json:"query" jsonschema:"Search query - uses bleve full-text search with: (1) standard word matching, (2) fuzzy matching for typos (fuzziness=1), (3) edge n-grams for prefix matching (2-15 chars), (4) n-grams for substring matching (3-8 chars). Multi-word queries use OR (any word matches). Use up to 10 distinct keywords like 'colour food preferences'. Fuzzy matching handles spelling variants automatically ('color' matches 'colour'), so synonyms are unnecessary."`
+	Query    string `json:"query" jsonschema:"Search terms for past observations, e.g. 'survey graph failures'. Prefer a few distinct keywords."`
 	Limit    int    `json:"limit,omitempty" jsonschema:"Maximum results to return (default 10). Increase for broader recall."`
 	Category string `json:"category,omitempty" jsonschema:"Filter by category. Leave empty for all."`
+	Compact  bool   `json:"compact,omitempty" jsonschema:"Return dated previews and IDs for memory_get without boosting access counts."`
 }
 
 type MemoryListInput struct {
 	Category string `json:"category,omitempty" jsonschema:"Filter by category. Leave empty for all."`
 	Limit    int    `json:"limit,omitempty" jsonschema:"Maximum results (default 50). Increase for comprehensive review."`
+	Compact  bool   `json:"compact,omitempty" jsonschema:"Return dated previews and IDs for memory_get without boosting access counts."`
+}
+
+type MemoryGetInput struct {
+	ID string `json:"id" jsonschema:"Exact ID from a compact memory_list or memory_search result."`
 }
 
 type MemoryAddInput struct {
@@ -58,18 +64,25 @@ type StateListInput struct {
 	AgentID string `json:"agent_id,omitempty" jsonschema:"Filter to specific agent's state. Omit for all state (global + all agents)."`
 }
 
+type DecisionSearchInput struct {
+	Query string `json:"query" jsonschema:"Keywords, decision topic or file path to look up in effective decisions."`
+	Limit int    `json:"limit,omitempty" jsonschema:"Maximum matching topics (default 8, maximum 50)."`
+}
+
 type DecisionGetInput struct {
-	Local bool   `json:"local,omitempty" jsonschema:"Read only the active project store."`
-	Topic string `json:"topic" jsonschema:"Decision topic key (kebab-case), e.g., 'auth-strategy', 'testing-framework', 'db-schema'. Use decision_list first to discover available topics."`
+	Effective bool   `json:"effective,omitempty" jsonschema:"Expand a topic with details from project, inherited and admitted personal sources. Cannot be combined with local."`
+	Local     bool   `json:"local,omitempty" jsonschema:"Read only the active project store."`
+	Topic     string `json:"topic" jsonschema:"Topic key from decision_search or decision_list."`
 }
 
 type DecisionListInput struct {
+	Compact   bool   `json:"compact,omitempty" jsonschema:"Short decision previews without rationale or details. Add effective=true for the effective index."`
 	Effective bool   `json:"effective,omitempty" jsonschema:"Include ranked decisions and guidance from the configured context proxy."`
-	Origin    string `json:"origin,omitempty" jsonschema:"Optional. Also list decisions in force from elsewhere in the estate: 'parent' (anchor-chain ancestors), 'peer' (subscriptions), or 'all'. Omit for this project's own decisions only. A topic decided nearer always wins, so these only add topics not decided locally."`
+	Origin    string `json:"origin,omitempty" jsonschema:"Also list inherited rules from 'parent', 'peer' or 'all'. A nearer topic wins. Omit when using effective."`
 }
 
 type DecisionHistoryInput struct {
-	Topic string `json:"topic" jsonschema:"Decision topic to get full history for (all versions in chronological order). Use decision_list first to discover available topics."`
+	Topic string `json:"topic" jsonschema:"Topic key from decision_search or decision_list."`
 }
 
 type MessageListInput struct {
@@ -112,20 +125,7 @@ func (s *MCPServer) registerMemoryTools() {
 	mcp.AddTool(s.server, &mcp.Tool{
 		Name:        "memory_search",
 		Annotations: readOnlyToolAnnotations(),
-		Description: `Search project memories — learned facts, discoveries, issues, and blockers accumulated across sessions.
-
-Memories include: user preferences, coding patterns discovered, issues encountered,
-architectural decisions (use decision_get for formal decisions), and blockers.
-
-**When to use:** When you need to recall prior context — e.g., "did we decide on
-a testing framework?", "what issues did we hit with auth?", "what are the user's preferences?"
-
-**Search capabilities:**
-- Fuzzy matching handles typos automatically (1 edit distance)
-- Multi-word queries use OR — any word matching is sufficient
-- Prefix and substring matching built-in
-
-Results include timestamps — prefer most recent when values conflict.`,
+		Description: `Search project memories for past observations, discoveries and blockers. Compare dates before relying on a past observation. Use decision_search for governing rules.`,
 		InputSchema: categoryInputSchema[MemorySearchInput]("Filter by category:", true),
 	}, s.handleMemorySearch)
 
@@ -133,14 +133,14 @@ Results include timestamps — prefer most recent when values conflict.`,
 		Name:        "memory_list",
 		Annotations: readOnlyToolAnnotations(),
 		InputSchema: categoryInputSchema[MemoryListInput]("Filter by category:", true),
-		Description: `List all stored memories, optionally filtered by category.
-
-Returns all memories (not just matching ones) with timestamps.
-Prefer most recent when answering questions about preferences or decisions.
-
-**When to use:** Use this for broad review or when you need to see everything.
-Use memory_search instead when looking for specific topics or keywords.`,
+		Description: `Browse project memories by category. Use memory_search for specific terms and decision_list for governing rules.`,
 	}, s.handleMemoryList)
+
+	mcp.AddTool(s.server, &mcp.Tool{
+		Name:        "memory_get",
+		Annotations: readOnlyToolAnnotations(),
+		Description: "Read a project memory in full by its exact ID, including timestamps and tags. Forgotten records are excluded.",
+	}, s.handleMemoryGet)
 
 	mcp.AddTool(s.server, &mcp.Tool{
 		Name:        "memory_add",
@@ -171,7 +171,18 @@ func (s *MCPServer) handleMemorySearch(_ context.Context, _ *mcp.CallToolRequest
 		limit = DefaultMemorySearchLimit
 	}
 
-	memories, err := s.store().SearchMemories(input.Query, limit)
+	// Filter before limiting, using the same store and daemon support checks as the CLI.
+	current := s.backend.Load()
+	var memories []*memory.Memory
+	var err error
+	if input.Category == "" {
+		memories, err = current.store.SearchMemories(input.Query, limit)
+	} else {
+		b := Backend{store: current.store, grpcClient: current.grpcClient, useGRPC: current.grpcClient != nil}
+		var hits []SearchResult
+		hits, err = b.searchMemoriesWithScore(input.Query, limit, 0, nil, input.Category)
+		memories = searchResultMemories(hits)
+	}
 	if err != nil {
 		mcpLog.Printf("  error: %v", err)
 		return errorResult(fmt.Sprintf("search failed: %v", err)), nil, nil
@@ -179,20 +190,7 @@ func (s *MCPServer) handleMemorySearch(_ context.Context, _ *mcp.CallToolRequest
 
 	mcpLog.Printf("  found: %d memories", len(memories))
 
-	// Fire-and-forget access tracking
-	if len(memories) > 0 {
-		ids := make([]string, len(memories))
-		for i, m := range memories {
-			ids[i] = m.ID
-		}
-		go func() {
-			if _, err := s.store().TouchMemory(ids); err != nil {
-				mcpLog.Printf("  touch error (search): %v", err)
-			}
-		}()
-	}
-
-	return textResult(formatMemoriesMarkdown(memories)), nil, nil
+	return memoryResults(current.store, memories, input.Compact), nil, nil
 }
 
 func (s *MCPServer) handleMemoryList(_ context.Context, _ *mcp.CallToolRequest, input MemoryListInput) (*mcp.CallToolResult, any, error) {
@@ -208,7 +206,8 @@ func (s *MCPServer) handleMemoryList(_ context.Context, _ *mcp.CallToolRequest, 
 		Limit:    limit,
 	}
 
-	memories, err := s.store().ListMemories(opts)
+	st := s.store()
+	memories, err := st.ListMemories(opts)
 	if err != nil {
 		mcpLog.Printf("  error: %v", err)
 		return errorResult(fmt.Sprintf("list failed: %v", err)), nil, nil
@@ -216,20 +215,51 @@ func (s *MCPServer) handleMemoryList(_ context.Context, _ *mcp.CallToolRequest, 
 
 	mcpLog.Printf("  found: %d memories", len(memories))
 
-	// Fire-and-forget access tracking
-	if len(memories) > 0 {
-		ids := make([]string, len(memories))
-		for i, m := range memories {
-			ids[i] = m.ID
-		}
-		go func() {
-			if _, err := s.store().TouchMemory(ids); err != nil {
-				mcpLog.Printf("  touch error (list): %v", err)
-			}
-		}()
-	}
+	return memoryResults(st, memories, input.Compact), nil, nil
+}
 
-	return textResult(formatMemoriesMarkdown(memories)), nil, nil
+func memoryResults(st store.Store, memories []*memory.Memory, compact bool) *mcp.CallToolResult {
+	// Browsing a preview must not increase the rank of every candidate.
+	if compact {
+		return textResult(formatCompactMemories(memories))
+	}
+	touchRetrieved(st, memories)
+	return textResult(formatMemoriesMarkdown(memories))
+}
+
+func touchRetrieved(st store.Store, memories []*memory.Memory) {
+	if len(memories) == 0 {
+		return
+	}
+	ids := make([]string, len(memories))
+	for i, m := range memories {
+		ids[i] = m.ID
+	}
+	go func() {
+		if _, err := st.TouchMemory(ids); err != nil {
+			mcpLog.Printf("  touch error: %v", err)
+		}
+	}()
+}
+
+func (s *MCPServer) handleMemoryGet(_ context.Context, _ *mcp.CallToolRequest, input MemoryGetInput) (*mcp.CallToolResult, any, error) {
+	if strings.TrimSpace(input.ID) == "" {
+		return errorResult("'id' is required"), nil, nil
+	}
+	st := s.store()
+	m, err := st.GetMemory(input.ID)
+	if err != nil {
+		return errorResult(fmt.Sprintf("get memory: %v", err)), nil, nil
+	}
+	if m == nil || memory.HasAnyTag(m.Tags, memory.DefaultExcludeTags) {
+		return errorResult("memory not found"), nil, nil
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		return errorResult(fmt.Sprintf("encode memory: %v", err)), nil, nil
+	}
+	touchRetrieved(st, []*memory.Memory{m})
+	return textResult(string(data)), nil, nil
 }
 
 func (s *MCPServer) handleMemoryAdd(_ context.Context, _ *mcp.CallToolRequest, input MemoryAddInput) (*mcp.CallToolResult, any, error) {
@@ -352,55 +382,51 @@ func (s *MCPServer) handleStateList(_ context.Context, _ *mcp.CallToolRequest, i
 
 func (s *MCPServer) registerDecisionTools() {
 	mcp.AddTool(s.server, &mcp.Tool{
+		Name:        "decision_search",
+		Annotations: readOnlyToolAnnotations(),
+		Description: "Find effective decisions by topic, keyword or path. Returns previews across project, inherited and admitted personal sources. Expand a topic with decision_get and effective=true. Matches suggest relevance and do not determine applicability.",
+	}, s.handleDecisionSearch)
+
+	mcp.AddTool(s.server, &mcp.Tool{
 		Name:        "decision_get",
 		Annotations: readOnlyToolAnnotations(),
-		Description: `Get the current (latest) decision for a topic.
-
-**What are decisions?**
-Decisions are architectural choices with full context - more structured than memories.
-They have: topic (key), decision summary, rationale, details (schemas/code), references.
-
-**Example topics:**
-- "auth-strategy" - Authentication approach
-- "testing-framework" - Which test runner to use
-- "db-schema" - Database design choices
-
-**Usage:** Call decision_list first to discover available topics, then use this tool with a specific topic.
-Decisions are append-only - the value returned here is the current authoritative decision, superseding all previous versions.
-Use decision_history to see how a decision evolved over time.`,
+		Description: "Get the current rule, rationale, details and references for a topic. Use effective=true after decision_search to inspect inherited and admitted personal rules together. Use local=true to read the active store alone.",
 	}, s.handleDecisionGet)
 
 	mcp.AddTool(s.server, &mcp.Tool{
 		Name:        "decision_history",
 		Annotations: readOnlyToolAnnotations(),
-		Description: `Get the full history of decisions for a topic.
-
-Returns ALL versions of a decision in chronological order.
-Useful when you need to understand why a decision changed or evolved.
-Each entry includes: decision, rationale, details, references, and timestamp.
-
-**Important:** The most recent entry is the current decision - it supersedes all earlier versions.`,
+		Description: "Show all revisions of a decision topic in the active project store in chronological order.",
 	}, s.handleDecisionHistory)
 
 	mcp.AddTool(s.server, &mcp.Tool{
 		Name:        "decision_list",
 		Annotations: readOnlyToolAnnotations(),
-		Description: `List this project's recorded decisions (latest for each topic).
-
-**Start here** - call this first to discover what decision topics exist.
-Returns a summary of all decision topics with their current (most recent) values.
-Then use decision_get for full details on a specific topic, or decision_history to see how it evolved.
-
-**Inherited decisions:** pass origin='parent' (anchor-chain ancestors), 'peer'
-(subscriptions), or 'all' to also list rules in force here but stored upstream.
-Those are reported separately with their source, and are read-only from here —
-use decision_adopt to copy one into this project.`,
+		Description: "List the latest decisions by topic. Use compact=true for previews and add effective=true to include inherited and admitted personal rules. Use decision_search for targeted lookup.",
 	}, s.handleDecisionList)
+}
+
+func (s *MCPServer) handleDecisionSearch(ctx context.Context, _ *mcp.CallToolRequest, input DecisionSearchInput) (*mcp.CallToolResult, any, error) {
+	previews, err := searchDecisionTopics(ctx, s.dbPath, s.store().ListDecisions, input.Query, input.Limit)
+	if err != nil {
+		return errorResult(err.Error()), nil, nil
+	}
+	return textResult(previews.text()), nil, nil
 }
 
 func (s *MCPServer) handleDecisionGet(ctx context.Context, _ *mcp.CallToolRequest, input DecisionGetInput) (*mcp.CallToolResult, any, error) {
 	mcpLog.Printf("tool: decision_get topic=%s", input.Topic)
 
+	if input.Effective {
+		if input.Local || strings.TrimSpace(input.Topic) == "" {
+			return errorResult("effective lookup requires a topic and cannot be combined with local"), nil, nil
+		}
+		result, err := lookupDecisions(ctx, s.dbPath, s.store().ListDecisions, input.Topic)
+		if err != nil {
+			return errorResult(err.Error()), nil, nil
+		}
+		return textResult(result.lookupWarning() + formatDecisionDetails(decisionDetails(result, input.Topic), input.Topic)), nil, nil
+	}
 	if loom.Enabled() && !input.Local {
 		rows, err := projectDecisionRows(s.dbPath, s.store().ListDecisions, true)
 		if err != nil {
@@ -441,6 +467,16 @@ func (s *MCPServer) handleDecisionHistory(_ context.Context, _ *mcp.CallToolRequ
 }
 
 func (s *MCPServer) handleDecisionList(ctx context.Context, _ *mcp.CallToolRequest, input DecisionListInput) (*mcp.CallToolResult, any, error) {
+	if input.Compact {
+		if _, err := parseOriginFlag([]string{"--origin=" + input.Origin}); err != nil {
+			return errorResult(err.Error()), nil, nil
+		}
+		previews, err := compactDecisionList(ctx, s.dbPath, s.store().ListDecisions, input.Effective, input.Origin)
+		if err != nil {
+			return errorResult(err.Error()), nil, nil
+		}
+		return textResult(previews.text()), nil, nil
+	}
 	if input.Effective {
 		rows, err := projectDecisionRows(s.dbPath, s.store().ListDecisions, true)
 		if err != nil {
@@ -471,10 +507,10 @@ func (s *MCPServer) handleDecisionList(ctx context.Context, _ *mcp.CallToolReque
 	}
 	var estate []SessionDecision
 	if input.Origin == "parent" || input.Origin == "all" {
-		estate = append(estate, cascadeDecisions(s.dbPath, seenTopics)...)
+		estate = append(estate, cascadeDecisions(s.dbPath, seenTopics, nil)...)
 	}
 	if input.Origin == "peer" || input.Origin == "all" {
-		estate = append(estate, peerDecisions(s.dbPath, seenTopics)...)
+		estate = append(estate, peerDecisions(s.dbPath, seenTopics, nil)...)
 	}
 
 	mcpLog.Printf("  found: %d decisions (+%d estate)", len(decisions), len(estate))

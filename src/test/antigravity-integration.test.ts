@@ -21,6 +21,7 @@ import {
 } from "../cli/antigravity-hook.js";
 import {
   generateAntigravityHookBundle,
+  commitAntigravitySettings,
   getAntigravityHooksJsonPath,
   getAntigravityMcpConfigPath,
   getAntigravitySkillsDir,
@@ -62,7 +63,10 @@ describe("Antigravity native tool normalization", () => {
       args: {
         Path: "/repo/a.ts",
         Edits: [
-          { Target: "a", Replacement: "// Initialize the variable\nlet a = 1;" },
+          {
+            Target: "a",
+            Replacement: "// Initialize the variable\nlet a = 1;",
+          },
           { Target: "b", Replacement: "let b = 2;" },
         ],
       },
@@ -97,7 +101,11 @@ describe("Antigravity native tool normalization", () => {
     expect(
       normalizeAntigravityToolCall({
         name: "invoke_subagent",
-        args: { TypeName: "research", Role: "Code Researcher", Prompt: "Find auth" },
+        args: {
+          TypeName: "research",
+          Role: "Code Researcher",
+          Prompt: "Find auth",
+        },
       }),
     ).toMatchObject({
       toolName: "Task",
@@ -131,7 +139,11 @@ describe("Antigravity protojson stdin/stdout translation", () => {
       artifactDirectoryPath: "/brain/conv-123",
       lastUserInput: "design the API",
       hookEventName: "PostToolUse",
-      toolCall: { id: "tc1", name: "run_command", args: { CommandLine: "false" } },
+      toolCall: {
+        id: "tc1",
+        name: "run_command",
+        args: { CommandLine: "false" },
+      },
       error: "exit status 1",
     });
     expect(norm.session_id).toBe("conv-123");
@@ -157,9 +169,7 @@ describe("Antigravity protojson stdin/stdout translation", () => {
         },
       }),
     ).toEqual({
-      injectSteps: [
-        { systemMessage: { systemMessage: "Welcome from AIDE" } },
-      ],
+      injectSteps: [{ systemMessage: { systemMessage: "Welcome from AIDE" } }],
     });
 
     // PreToolUse hard deny
@@ -220,7 +230,11 @@ describe("Antigravity protojson stdin/stdout translation", () => {
           toolCall: {
             id: "t1",
             name: "write_file",
-            args: { Path: existingFile, Content: "export const x = 2;\n", Overwrite: true },
+            args: {
+              Path: existingFile,
+              Content: "export const x = 2;\n",
+              Overwrite: true,
+            },
           },
         }),
         {},
@@ -260,7 +274,9 @@ describe("Antigravity protojson stdin/stdout translation", () => {
           invocationNum: 0,
         }),
         {},
-      ) as { injectSteps?: Array<{ systemMessage: { systemMessage: string } }> };
+      ) as {
+        injectSteps?: Array<{ systemMessage: { systemMessage: string } }>;
+      };
 
       const text = postInv.injectSteps?.[0]?.systemMessage?.systemMessage ?? "";
       expect(text).toContain("already exists");
@@ -498,7 +514,11 @@ describe("Antigravity CLI installer and dev toggle", () => {
     );
     writeFileSync(
       join(pluginDir, "hooks.json"),
-      JSON.stringify({ aide: generateAntigravityHookBundle("bun ./src/cli/index.ts hook --platform antigravity") }),
+      JSON.stringify({
+        aide: generateAntigravityHookBundle(
+          "bun ./src/cli/index.ts hook --platform antigravity",
+        ),
+      }),
     );
 
     const res = installAntigravity("user", { cwd: projectDir });
@@ -509,5 +529,230 @@ describe("Antigravity CLI installer and dev toggle", () => {
     expect(
       readAntigravityMcpConfig(getAntigravityMcpConfigPath()).mcpServers?.aide,
     ).toBeUndefined();
+  });
+
+  const projectPlugin = (dir: string) => {
+    const dest = join(dir, "plugins", "aide");
+    mkdirSync(dest, { recursive: true });
+    writeFileSync(
+      join(dest, "plugin.json"),
+      JSON.stringify({ name: "aide", version: "0.4.4" }),
+    );
+    return dest;
+  };
+  const globalPaths = () => ({
+    configDir,
+    repo: projectDir,
+    isUserScope: true,
+  });
+  it("never cleans global settings because a project plugin exists or a global plugin is disabled", () => {
+    installAntigravity("user", { cwd: projectDir });
+    projectPlugin(join(projectDir, ".agents"));
+    const check = () => {
+      const result = installAntigravity("user", { cwd: projectDir });
+      expect(result.pluginManaged).toBe(false);
+      expect(result.skills.removed).toHaveLength(0);
+      expect(isAntigravityConfigured("user", projectDir)).toEqual({
+        mcp: true,
+        hooks: true,
+        plugin: false,
+      });
+    };
+    check();
+    projectPlugin(configDir);
+    writeFileSync(
+      join(configDir, "config.json"),
+      JSON.stringify({ plugins: { aide: { enabled: false } } }),
+    );
+    check();
+  });
+  it("keeps a native upgrade intact even with a legacy snapshot", () => {
+    const dir = projectPlugin(configDir);
+    writeFileSync(join(dir, "mcp_config.json"), '{"new":true}');
+    writeFileSync(join(dir, "hooks.json"), '{"new":true}');
+    const snapDir = join(configDir, "aide-dev-toggle");
+    mkdirSync(snapDir);
+    writeFileSync(
+      join(snapDir, "antigravity-prod.json"),
+      JSON.stringify({
+        version: 1,
+        repo: projectDir,
+        hadPluginDir: true,
+        pluginMcpRaw: "old",
+        pluginHooksRaw: "old",
+      }),
+    );
+    for (const action of ["dev", "prod"] as const) {
+      expect(switchAntigravityDev(globalPaths(), action)).toBe("native");
+      for (const name of ["mcp_config.json", "hooks.json"])
+        expect(readFileSync(join(dir, name), "utf8")).toBe('{"new":true}');
+    }
+  });
+  it("migrates bare commands, preserves MCP options and switches exact releases together", () => {
+    mkdirSync(configDir);
+    const hookBundle = generateAntigravityHookBundle(
+      "bunx -y @jmylchreest/aide-plugin hook --platform antigravity",
+    );
+    hookBundle.enabled = false;
+    writeFileSync(
+      getAntigravityMcpConfigPath(),
+      JSON.stringify({
+        mcpServers: {
+          aide: {
+            command: "bunx",
+            args: ["-y", "@jmylchreest/aide-plugin", "mcp", "--flag"],
+            env: { USER_KEY: "preserve" },
+          },
+        },
+      }),
+    );
+    writeFileSync(
+      getAntigravityHooksJsonPath("user"),
+      JSON.stringify({ aide: hookBundle }),
+    );
+    const result = installAntigravity("user", { cwd: projectDir });
+    expect(result).toMatchObject({ mcpRepaired: true, hooksRepaired: true });
+    expect(installAntigravity("user", { cwd: projectDir })).toMatchObject({
+      mcpWritten: false,
+      hooksWritten: false,
+    });
+    const version = JSON.parse(
+      readFileSync(join(import.meta.dirname, "../../package.json"), "utf8"),
+    ).version;
+    const verify = (v: string) => {
+      const server = readAntigravityMcpConfig(getAntigravityMcpConfigPath())
+        .mcpServers?.aide;
+      expect(server).toEqual({
+        command: "bunx",
+        args: [
+          "--bun",
+          "--package",
+          "@jmylchreest/aide-plugin@" + v,
+          "aide-plugin",
+          "mcp",
+          "--flag",
+        ],
+        env: { USER_KEY: "preserve" },
+      });
+      const hooks = readAntigravityHooksJson(
+        getAntigravityHooksJsonPath("user"),
+      ).aide;
+      expect(hooks.enabled).toBe(false);
+      expect(
+        JSON.stringify(hooks).split(
+          "@jmylchreest/aide-plugin@" +
+            v +
+            " aide-plugin hook --platform antigravity ",
+        ).length - 1,
+      ).toBe(6);
+    };
+    verify(version);
+    expect(switchAntigravityDev(globalPaths(), "dev")).toBe("dev");
+    expect(switchAntigravityDev(globalPaths(), "prod")).toBe("prod");
+    verify(version);
+    switchAntigravityDev(globalPaths(), "dev");
+    switchAntigravityDev(globalPaths(), "prod", "local", "1.2.3");
+    verify("1.2.3");
+  });
+  it("preserves custom MCP and hook commands across install and uninstall", () => {
+    mkdirSync(configDir);
+    const server = {
+      command: "bunx",
+      args: ["@jmylchreest/aide-plugin@1.0.0", "mcp"],
+    };
+    const hooks = { SessionStart: [{ command: "custom-script" }] };
+    writeFileSync(
+      getAntigravityMcpConfigPath(),
+      JSON.stringify({ mcpServers: { aide: server } }),
+    );
+    writeFileSync(
+      getAntigravityHooksJsonPath("user"),
+      JSON.stringify({ aide: hooks }),
+    );
+    installAntigravity("user", { cwd: projectDir });
+    expect(() => switchAntigravityDev(globalPaths(), "dev")).toThrow(/custom/);
+    uninstallAntigravity("user", projectDir);
+    expect(
+      readAntigravityHooksJson(getAntigravityHooksJsonPath("user")).aide,
+    ).toEqual(hooks);
+    expect(
+      readAntigravityMcpConfig(getAntigravityMcpConfigPath()).mcpServers?.aide,
+    ).toEqual(server);
+  });
+  it("uses only workspace MCP and hooks when installing with --project", () => {
+    installAntigravity("project", { cwd: projectDir });
+    const file = getAntigravityMcpConfigPath("project", projectDir);
+    const paths = {
+      configDir: join(projectDir, ".agents"),
+      repo: projectDir,
+      isUserScope: false,
+    };
+    const before = readFileSync(file, "utf8");
+    expect(isAntigravityConfigured("project", projectDir)).toEqual({
+      plugin: false,
+      hooks: true,
+      mcp: true,
+    });
+    expect(switchAntigravityDev(paths, "dev")).toBe("dev");
+    expect(readFileSync(file, "utf8")).not.toEqual(before);
+    expect(switchAntigravityDev(paths, "prod")).toBe("prod");
+    expect(readFileSync(file, "utf8")).toBe(before);
+    uninstallAntigravity("project", projectDir);
+    expect(existsSync(getAntigravityMcpConfigPath())).toBe(false);
+    expect(readAntigravityMcpConfig(file)).toEqual({});
+  });
+  it("restores settings on failure and reports drift during development", () => {
+    const file = join(projectDir, "existing.json");
+    const newFile = join(projectDir, "new.json");
+    writeFileSync(file, "original bytes");
+    expect(() =>
+      commitAntigravitySettings(
+        [
+          [file, {}],
+          [newFile, {}],
+        ],
+        () => {
+          throw new Error("failed");
+        },
+      ),
+    ).toThrow("failed");
+    expect(readFileSync(file, "utf8")).toBe("original bytes");
+    expect(existsSync(newFile)).toBe(false);
+    installAntigravity("user", { cwd: projectDir });
+    switchAntigravityDev(globalPaths(), "dev");
+    const custom = '{"aide":{"SessionStart":[{"command":"custom-script"}]}}';
+    writeFileSync(getAntigravityHooksJsonPath("user"), custom);
+    expect(antigravityDevMode(globalPaths())).toBe("mixed");
+    switchAntigravityDev(globalPaths(), "prod");
+    expect(readFileSync(getAntigravityHooksJsonPath("user"), "utf8")).toBe(
+      custom,
+    );
+  });
+
+  it("retains the snapshot if prod cannot reconstruct a legacy unversioned launcher", () => {
+    mkdirSync(configDir);
+    writeFileSync(
+      getAntigravityMcpConfigPath(),
+      JSON.stringify({
+        mcpServers: {
+          aide: {
+            command: "bunx",
+            args: ["-y", "@jmylchreest/aide-plugin", "mcp"],
+          },
+        },
+      }),
+    );
+    switchAntigravityDev(globalPaths(), "dev");
+    expect(() => switchAntigravityDev(globalPaths(), "prod")).toThrow(
+      /prod --version/,
+    );
+    expect(antigravityDevMode(globalPaths())).toBe("dev");
+    expect(switchAntigravityDev(globalPaths(), "prod", "local", "0.4.4")).toBe(
+      "prod",
+    );
+    expect(
+      readAntigravityMcpConfig(getAntigravityMcpConfigPath()).mcpServers?.aide
+        .args,
+    ).toContain("@jmylchreest/aide-plugin@0.4.4");
   });
 });

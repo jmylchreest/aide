@@ -25,9 +25,8 @@ func checkoutArgumentFixture(t *testing.T) (*MCPServer, string, string) {
 	return checkoutArgumentFixtureWithGate(t, nil)
 }
 
-func checkoutArgumentFixtureWithGate(t *testing.T, startupGate <-chan struct{}) (*MCPServer, string, string) {
+func newLinkedCheckout(t *testing.T, root string) string {
 	t.Helper()
-	s, cs, root := retrievalFixture(t)
 	if _, err := git.PlainInit(root, false); err != nil {
 		t.Fatal(err)
 	}
@@ -41,6 +40,13 @@ func checkoutArgumentFixtureWithGate(t *testing.T, startupGate <-chan struct{}) 
 			t.Fatal(err)
 		}
 	}
+	return wt
+}
+
+func checkoutArgumentFixtureWithGate(t *testing.T, startupGate <-chan struct{}) (*MCPServer, string, string) {
+	t.Helper()
+	s, cs, root := retrievalFixture(t)
+	wt := newLinkedCheckout(t, root)
 	indexRetrievalFile(t, s, cs, root, "same.go", "package p\nfunc MainOnly(){}\n")
 	if err := os.WriteFile(filepath.Join(wt, "same.go"), []byte("package p\nfunc OtherOnly(){}\n"), 0600); err != nil {
 		t.Fatal(err)

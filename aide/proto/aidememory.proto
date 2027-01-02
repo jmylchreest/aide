@@ -128,6 +128,8 @@ service StateService {
   rpc Delete(StateDeleteRequest) returns (StateDeleteResponse);
   rpc Clear(StateClearRequest) returns (StateClearResponse);
   rpc Cleanup(StateCleanupRequest) returns (StateCleanupResponse);
+  // Apply one tool completion atomically and return the changed states.
+  rpc CompleteTool(ToolCompletionRequest) returns (StateListResponse);
 }
 
 message State {
@@ -1574,4 +1576,10 @@ message TaskHandoffRequest {
   string revision = 5;
   string worktree = 6;
   bool release = 7;
+}
+
+message ToolCompletionRequest {
+  string tool = 1;
+  string session_id = 2;
+  string agent_id = 3;
 }

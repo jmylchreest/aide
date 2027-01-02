@@ -120,7 +120,7 @@ check "anchor cache in runtime dir"  "[ -f $E/runtime/aide/anchors/$SID.json ]"
 check "anchor cache NOT in home"     "[ ! -f $E/home/.aide/anchors/$SID.json ]"
 check "project anchor copy present"  "[ -f $SUB/.aide/state/anchor.json ]"
 echo "{\"session_id\":\"$SID\",\"cwd\":\"$SUB\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"Bash\"}" \
-  | (cd "$SUB" && run bun "$REPO/src/hooks/hud-updater.ts" >/dev/null 2>&1)
+  | (cd "$SUB" && run bun "$REPO/src/hooks/post-tool-tracker.ts" >/dev/null 2>&1)
 scoped="$(A "$SUB" state list --json | python3 -c "import json,sys; print(sum(1 for r in json.load(sys.stdin) if r.get('agent')=='$SID'))")"
 check "session-scoped counters written ($scoped keys)" "[ \"$scoped\" -ge 3 ]"
 echo "{\"session_id\":\"$SID\",\"cwd\":\"$SUB\",\"hook_event_name\":\"SessionEnd\",\"duration\":30000}" \

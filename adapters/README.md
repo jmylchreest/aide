@@ -10,6 +10,7 @@ These provide first-class aide support with hooks, memory, skills, and persisten
 | ---------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | **Claude Code**        | Built-in (plugin)                                                          | All features: hooks, skills, memory, persistence, swarm                                    |
 | **Google Antigravity** | Native plugin (`agy plugin install`) or `@jmylchreest/aide-plugin --platform antigravity` | Bundled MCP + hooks + skills, persistence, compaction reset, subagent priming              |
+| **Pi** | `pi install npm:@jmylchreest/aide-plugin` | Native extension, skills, memory, persistence and MCP. See [Pi setup](../docs/manual/getting-started/pi.md). |
 | **OpenCode**           | `@jmylchreest/aide-plugin`                                                 | Hooks, skills, memory, MCP tools. See [opencode/](opencode/)                               |
 | **Codex CLI**          | Codex plugin + `@jmylchreest/aide-plugin --platform codex`                 | Hooks, skills, memory, MCP tools (no SubagentStart/Stop, no PreCompact)                    |
 

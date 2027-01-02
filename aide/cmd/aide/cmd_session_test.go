@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jmylchreest/aide/aide/pkg/code"
+	"github.com/jmylchreest/aide/aide/pkg/config"
 	"github.com/jmylchreest/aide/aide/pkg/memory"
 	"github.com/jmylchreest/aide/aide/pkg/personalcontext"
 )
@@ -54,6 +55,10 @@ func TestSessionMemoryProjectTags(t *testing.T) {
 	_, childRoot := cascadeFixture(t)
 	t.Setenv("AIDE_CASCADE_DISABLED", "1")
 	t.Setenv("AIDE_MEMORY_INJECT", "off")
+	t.Setenv("AIDE_CONTEXT_INJECTION_ENABLED", "")
+	prior := config.Get()
+	t.Cleanup(func() { config.Set(prior) })
+	mustLoad(t, childRoot)
 
 	backend, err := NewBackend(computeDBPath(childRoot))
 	if err != nil {

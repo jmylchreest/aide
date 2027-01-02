@@ -17,7 +17,7 @@ import { debug } from "../lib/logger.js";
 import { findProjectRoot } from "../lib/project-root.js";
 import { hookCommandTimeout } from "../lib/hook-budget.js";
 import { runtimeMode } from "../lib/runtime-mode.js";
-import { resolveBundledBinary } from "../lib/binary-resolve.js";
+import { binaryLocation, pluginDataDirectory } from "../lib/binary-runtime.js";
 
 const SOURCE = "aide-client";
 const IS_WINDOWS = process.platform === "win32";
@@ -26,17 +26,13 @@ const BINARY_NAME = IS_WINDOWS ? "aide.exe" : "aide";
 /**
  * Find the aide binary — platform-agnostic implementation.
  *
- * Search order:
- *   1. pluginRoot/bin/aide (if pluginRoot provided)
- *   2. The loaded plugin's npm optional binary dependency
- *   3. cwd/.aide/bin/aide  (project-local install)
- *   4. Each path in additionalPaths
- *   5. PATH fallback (system-wide install)
+ * Managed installations only use their own release. Unversioned callers
+ * may still ask for project or PATH discovery.
  */
 export function findAideBinary(opts: FindBinaryOptions = {}): string | null {
   const { cwd, additionalPaths = [] } = opts;
   let { pluginRoot, pluginData } = opts;
-  pluginData ??= process.env.PLUGIN_DATA?.trim() || undefined;
+  pluginData ??= pluginDataDirectory();
 
   // Resolve symlinks on pluginRoot
   if (pluginRoot) {
@@ -47,24 +43,10 @@ export function findAideBinary(opts: FindBinaryOptions = {}): string | null {
     }
   }
 
-  // 1. Plugin root bin/
   if (pluginRoot) {
-    const pluginBinary = join(pluginRoot, "bin", BINARY_NAME);
-    if (existsSync(pluginBinary)) {
-      ensureBinInPath(dirname(pluginBinary));
-      return pluginBinary;
-    }
-
-    // npm hoists the executable beside the plugin. Resolve from this package
-    // before a project symlink that another, older session may have written.
-    const bundled = resolveBundledBinary({
-      pluginRoot,
-      from: join(pluginRoot, "package.json"),
-    });
-    if (bundled) {
-      ensureBinInPath(dirname(bundled));
-      return bundled;
-    }
+    const { binary, version, dev } = binaryLocation(pluginRoot, pluginData);
+    if (binary) ensureBinInPath(dirname(binary));
+    if (binary || version || dev || existsSync(join(pluginRoot, "package.json"))) return binary;
   }
 
   // 2b. Plugin persistent data bin/ (Antigravity PLUGIN_DATA when PLUGIN_ROOT is read-only)
@@ -124,7 +106,7 @@ export function findAideBinary(opts: FindBinaryOptions = {}): string | null {
  * Ensure a directory is on PATH so child processes can find the aide binary.
  * Only prepends if not already present.
  */
-function ensureBinInPath(binDir: string): void {
+export function ensureBinInPath(binDir: string): void {
   const currentPath = process.env.PATH || "";
   const sep = process.platform === "win32" ? ";" : ":";
   if (!currentPath.split(sep).includes(binDir)) {
@@ -209,6 +191,35 @@ export function getState(
   } catch (err) {
     debug(SOURCE, `getState failed for key=${key}: ${err}`);
     return null;
+  }
+}
+
+/** A timeout may follow a commit. Only explicit version skew permits legacy writes. */
+export function completeTool(
+  binary: string,
+  cwd: string,
+  tool: string,
+  session?: string,
+  agent?: string,
+): "recorded" | "unsupported" | "failed" {
+  const args = ["state", "complete-tool", tool];
+  if (session) args.push(`--session=${session}`);
+  if (agent) args.push(`--agent=${agent}`);
+  try {
+    execFileSync(binary, args, {
+      cwd,
+      stdio: "pipe",
+      timeout: hookCommandTimeout(5000),
+    });
+    return "recorded";
+  } catch (err) {
+    const stderr = String((err as { stderr?: unknown })?.stderr ?? "");
+    if (
+      stderr.includes("unknown state subcommand: complete-tool") ||
+      stderr.includes("code = Unimplemented")
+    ) return "unsupported";
+    debug(SOURCE, `Tool completion failed: ${err}`);
+    return "failed";
   }
 }
 

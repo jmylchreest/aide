@@ -665,6 +665,26 @@ func (s *stateServiceImpl) Init(ctx context.Context, req *StateSetRequest) (*Sta
 	return &StateSetResponse{State: stateToProto(st), Created: created}, nil
 }
 
+func (s *stateServiceImpl) CompleteTool(_ context.Context, req *ToolCompletionRequest) (*StateListResponse, error) {
+	if req.GetTool() == "" {
+		return nil, status.Error(codes.InvalidArgument, "tool name is required")
+	}
+	store, ok := s.store.(memory.ToolCompleter)
+	if !ok {
+		return nil, status.Error(codes.Unimplemented, "tool completion is unavailable")
+	}
+	changes, err := store.CompleteTool(req.Tool, req.SessionId, req.AgentId)
+	if err != nil {
+		return nil, err
+	}
+	resp := &StateListResponse{}
+	for _, st := range changes {
+		s.publish(st, "set")
+		resp.States = append(resp.States, stateToProto(st))
+	}
+	return resp, nil
+}
+
 func (s *stateServiceImpl) Increment(ctx context.Context, req *StateGetRequest) (*StateSetResponse, error) {
 	if req == nil || req.Key == "" {
 		return nil, status.Error(codes.InvalidArgument, "state key is required")
@@ -2334,7 +2354,8 @@ func (s *surveyServiceImpl) Search(ctx context.Context, req *SurveySearchRequest
 }
 
 func (s *surveyServiceImpl) List(ctx context.Context, req *SurveyListRequest) (*SurveySearchResponse, error) {
-	scoped, release, routeErr := s.server.checkoutFor(ctx)
+	// Session startup reads the last stored survey while the code index rebuilds.
+	scoped, release, routeErr := s.server.routeCheckout(ctx, false)
 	if routeErr != nil {
 		return nil, routeErr
 	}
@@ -2747,15 +2768,15 @@ func getStoreSizes(dbPath string, checkouts ...*checkout.Info) []*StatusStore {
 	if len(checkouts) > 0 && checkouts[0] != nil {
 		baseDir = store.CheckoutDir(dbPath, *checkouts[0])
 	}
-	codeDir := filepath.Join(baseDir, "code")
+	codeLocation := store.CheckoutCode(baseDir)
 	findingsDir := filepath.Join(baseDir, "findings")
 	surveyDir := filepath.Join(baseDir, "survey")
 
 	entries := []struct{ name, path string }{
 		{"memory.db", dbPath},
 		{"memory.bleve", store.GetSearchPath(dbPath)},
-		{"code.db", filepath.Join(codeDir, "index.db")},
-		{"code.bleve", filepath.Join(codeDir, "search.bleve")},
+		{"code.db", codeLocation.Index},
+		{"code.bleve", codeLocation.Search},
 		{"findings.db", filepath.Join(findingsDir, "findings.db")},
 		{"findings.bleve", findingsSearchPath(findingsDir)},
 		{"survey.db", filepath.Join(surveyDir, "survey.db")},

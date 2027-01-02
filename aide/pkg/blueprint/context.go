@@ -24,6 +24,7 @@ func ValidateBundle(bps []*Blueprint) error {
 	layers := map[string]memory.DecisionScope{}
 	owners := map[string]string{}
 	contexts := map[string]memory.DecisionContext{}
+	personal := map[string]memory.DecisionContext{}
 	for _, bp := range bps {
 		for _, d := range bp.Decisions {
 			record := bp.DecisionRecord(d)
@@ -37,10 +38,19 @@ func ValidateBundle(bps []*Blueprint) error {
 				}
 			}
 			seen[d.Topic], layers[d.Topic], owners[d.Topic] = record, layer, bp.Name
-			if layer == memory.DecisionScopeProject {
+			switch layer {
+			case memory.DecisionScopeProject:
 				contexts[d.Topic] = record.DecisionContext
+			case memory.DecisionScopePersonal:
+				personal[d.Topic] = record.DecisionContext
+			case memory.DecisionScopeTeam:
+				// Team rules are published through a subscription.
+				continue
 			}
 		}
 	}
-	return memory.ValidateSupersession(contexts)
+	if err := memory.ValidateSupersession(contexts); err != nil {
+		return err
+	}
+	return memory.ValidateSupersession(personal)
 }

@@ -1,36 +1,8 @@
-/**
- * aide engine for OpenCode — host-neutral.
- *
- * Every aide behaviour for OpenCode lives here, once, behind AideEngine.
- * Host adapters translate their own shapes onto it:
- *   src/opencode/v1.ts  — V1 plugin hooks + events
- *   src/opencode/v2.ts  — V2 Plugin.define domains
- *
- * Inputs are neutral: session IDs, prompt text, tool calls normalised via
- * ./tools.ts, mutable system/context arrays. Host-specific operations
- * (logging, continuing a session) go through HostPort.
- *
- *   AideEngine method      V1 source                         V2 source
- *   ─────────────────────  ────────────────────────────────  ──────────────────────────────
- *   sessionStarted         event session.created             first session.prompt hook
- *   userPrompt             chat.message hook                 session.prompt hook
- *   persistenceReason      event session.idle                session.experimental.idle hook
- *   sessionStopped         event session.idle                event session.execution.*
- *   sessionEnded           event session.deleted             location shutdown (cleanup)
- *   compacted              event session.compacted           event session.compaction.ended
- *   toolBefore/After       tool.execute.before/after         tool.execute.before/after hooks
- *   compaction             experimental.session.compacting   session.compaction hook
- *   systemTransform        experimental.chat.system.transform session.context hook
- *   permission             permission.ask                    permission.evaluate hook
- *   shellEnv               shell.env                         shell.create.before hook
- *   skillCommands/Paths    config hook                       command.transform / skill.transform
- *   activateSkill          command.execute.before            command execute()
- */
-
+/** Shared in-process lifecycle. Adapters own event translation and tool conventions. */
 import { execFileSync } from "child_process";
 import which from "which";
 import { join } from "path";
-import { findAideBinary } from "../../core/aide-client.js";
+import { findAideBinary } from "../aide-client.js";
 import {
   ensureDirectories,
   getProjectName,
@@ -40,32 +12,34 @@ import {
   runSessionInit,
   readSessionContext,
   buildWelcomeContext,
-} from "../../core/session-init.js";
-import { syncMcpServers } from "../../core/mcp-sync.js";
+  PROJECT_BRIEF_GUIDE,
+} from "../session-init.js";
 import {
   discoverSkills,
   formatSkillsContext,
-} from "../../core/skill-matcher.js";
+} from "../skill-matcher.js";
 import { enqueueObservation } from "../../lib/background-observability.js";
-import { isToolDenied } from "../../core/tool-enforcement.js";
-import { checkPersistence, getActiveMode } from "../../core/persistence-logic.js";
-import { ContextDelivery, startupSnapshot } from "../../core/context-delivery.js";
-import { prepareDependencyAdvisory } from "../../core/dependency-advisory.js";
-import { checkWriteGuard } from "../../core/write-guard.js";
+import { isToolDenied } from "../tool-enforcement.js";
+import { checkPersistence, getActiveMode } from "../persistence-logic.js";
+import { ContextDelivery, startupSnapshot } from "../context-delivery.js";
+import { bytes, contextByteLimit, remainingBytes } from "../context-budget.js";
+import { disclosedLookup } from "../disclosure-lookup.js";
+import { prepareDependencyAdvisory } from "../dependency-advisory.js";
+import { checkWriteGuard } from "../write-guard.js";
 import {
   checkContextGuard,
   checkSmartReadHint,
-} from "../../core/context-guard.js";
+} from "../context-guard.js";
 import {
   contextScope,
   contextWindow,
   updateContextWindow,
-} from "../../core/context-window.js";
-import { SessionPruningTrackers } from "../../core/context-pruning/sessions.js";
-import { recoverablePrune } from "../../core/context-pruning/recovery.js";
-import { transformationEvent } from "../../core/context-pruning/observation.js";
-import { checkSearchEnrichment } from "../../core/search-enrichment.js";
-import { recordToolEvent, toolFailureText } from "../../core/tool-observe.js";
+} from "../context-window.js";
+import { SessionPruningTrackers } from "../context-pruning/sessions.js";
+import { recoverablePrune } from "../context-pruning/recovery.js";
+import { transformationEvent } from "../context-pruning/observation.js";
+import { checkSearchEnrichment } from "../search-enrichment.js";
+import { recordToolEvent, toolFailureText } from "../tool-observe.js";
 import {
   recordObserveEvent,
   previewContent,
@@ -73,43 +47,39 @@ import {
   loomPreviewPrivate,
   loomProvenance,
   recordObserveEventsBatch,
-} from "../../core/read-tracking.js";
+} from "../read-tracking.js";
 import {
   checkComments,
   getCheckableFilePath,
   getContentToCheck,
-} from "../../core/comment-checker.js";
-import { getState, setState } from "../../core/aide-client.js";
+} from "../comment-checker.js";
+import { getState, setState } from "../aide-client.js";
 import {
   resolveAnchorViaBinary,
   setSessionContext,
   writeSessionAnchor,
 } from "../../lib/anchor.js";
 import { isTruthy, reflectEnabled } from "../../lib/hook-utils.js";
-import { saveStateSnapshot } from "../../core/pre-compact-logic.js";
+import { saveStateSnapshot } from "../pre-compact-logic.js";
 import {
   gatherPartials,
   buildSummaryFromPartials,
-} from "../../core/partial-memory.js";
-import type { MemoryInjection, SessionState } from "../../core/types.js";
-import type { ObserveBatchEvent } from "../../core/read-tracking.js";
-import type {
-  OpenCodeToolResult,
-} from "../types.js";
-import type { HostPort } from "./host.js";
-import { canonicalOpenCodeToolName, normaliseTool } from "./tools.js";
+} from "../partial-memory.js";
+import type { MemoryInjection, SessionState } from "../types.js";
+import type { ObserveBatchEvent } from "../read-tracking.js";
+import type { EngineAdapter, EngineToolResult, HostPort } from "./host.js";
 import { debug } from "../../lib/logger.js";
 
-import { inMemoryClaims, planSkillInjection, type SkillClaim } from "../../core/skill-injection.js";
-import { PrefixMonitor, type InjectionChannel } from "../../core/injection.js";
+import { inMemoryClaims, planSkillInjection, type SkillClaim } from "../skill-injection.js";
+import { PrefixMonitor, type Delivery, type InjectionChannel } from "../injection.js";
+import { reportContextFailure } from "../context-fetch.js";
 
-const SOURCE = "opencode-engine";
-
-interface OpenCodeSessionState {
+interface EngineSessionState {
   prefix?: PrefixMonitor;
   startup?: SessionState;
   memories?: MemoryInjection;
   delivery?: ContextDelivery;
+  restorePending?: boolean;
   welcome?: string;
   skillClaim?: SkillClaim;
   swarm?: boolean;
@@ -121,6 +91,8 @@ interface OpenCodeSessionState {
 }
 
 interface AideState {
+  adapter: EngineAdapter;
+  source: string;
   binary: string | null;
   /** Aide store root; tool paths are relative to the host location instead. */
   cwd: string;
@@ -132,7 +104,7 @@ interface AideState {
   skipInit: boolean;
   attachToProject: boolean;
   memories: MemoryInjection | null;
-  sessions: Map<string, OpenCodeSessionState>;
+  sessions: Map<string, EngineSessionState>;
   /** Host-specific operations (logging, session continuation) */
   host: HostPort;
   /** Context pruning tracker for dedup/supersede/purge of tool outputs */
@@ -143,6 +115,8 @@ interface AideState {
 type Handler<I, O> = (input: I, output: O) => Promise<void>;
 
 export interface EngineOptions {
+  /** Adapter-resolved, version-checked binary (e.g. a Pi Git installation). */
+  binary?: string;
   cwd: string;
   toolCwd?: string;
   worktree: string;
@@ -170,7 +144,7 @@ export interface AideEngine {
   /** Session became active (idempotent per session). */
   sessionStarted(sessionId: string): Promise<void>;
   /** Commit the context snapshot only after the adapter appends it. */
-  userPrompt(sessionId: string, text: string, dedupKey: string, command: boolean, append: (text: string) => void): Promise<void>;
+  userPrompt(sessionId: string, text: string, dedupKey: string, command: boolean, append: (text: string) => void, enabledSkills?: ReadonlySet<string>): Promise<void>;
   /** Record the active agent from a trusted host event. */
   sessionAgent(sessionId: string, agent: string): void;
   /** Persistence/autopilot: text to continue with, or null to allow stop. */
@@ -179,8 +153,11 @@ export interface AideEngine {
   sessionStopped(sessionId: string): void;
   /** Session torn down: `aide session end` + forget per-session state. */
   sessionEnded(sessionId: string): Promise<void>;
-  /** Compaction completed. */
-  compacted(sessionId: string): void;
+  /** Compaction completed or the user moved to another history branch. */
+  compacted(sessionId: string, reason?: "compact" | "clear"): void;
+  compactionFailed(sessionId: string): void;
+  /** Some hosts run a model step from a checkpoint before admitting another prompt. */
+  restoreCheckpoint(sessionId: string, messageId: string, append: (text: string) => boolean): void;
   /** Record already-built observe events (e.g. model usage). */
   recordObserve(events: ObserveBatchEvent[]): void;
   toolBefore: Handler<
@@ -189,9 +166,9 @@ export interface AideEngine {
   >;
   toolAfter: Handler<
     { tool: string; sessionID: string; callID: string; turnId?: string; args?: Record<string, unknown> },
-    OpenCodeToolResult
+    EngineToolResult
   >;
-  compaction: Handler<{ sessionID: string }, { context: string[]; prompt?: string }>;
+  compaction: Handler<{ sessionID: string; snapshotOnly?: boolean }, { context: string[]; prompt?: string }>;
   systemTransform: Handler<{ sessionID?: string; turnId?: string }, { system: string[] }>;
   permission: Handler<
     { sessionID?: string; agent?: string; permission?: string; tool?: unknown },
@@ -207,13 +184,15 @@ export interface AideEngine {
 }
 
 /**
- * Create the aide engine for one OpenCode project directory.
+ * Create an isolated engine for one host location.
  */
-export async function createEngine(opts: EngineOptions): Promise<AideEngine> {
+export async function createEngine(opts: EngineOptions, adapter: EngineAdapter): Promise<AideEngine> {
   const state: AideState = {
-    binary: null,
+    adapter,
+    source: `${adapter.platform}-engine`,
+    binary: opts.binary ?? null,
     cwd: opts.cwd,
-    toolCwd: opts.toolCwd ?? opts.cwd,
+    toolCwd: opts.toolCwd && opts.toolCwd !== "/" ? opts.toolCwd : opts.cwd,
     worktree: opts.worktree,
     pluginRoot: opts.pluginRoot || null,
     skipInit: opts.skipInit ?? false,
@@ -244,15 +223,22 @@ export async function createEngine(opts: EngineOptions): Promise<AideEngine> {
       establishContext(state, sessionId, "startup");
       await handleSessionCreated(state, sessionId);
     },
-    userPrompt: (sessionId, text, dedupKey, command, append) =>
-      handleUserPrompt(state, sessionId, text, dedupKey, command, append),
+    userPrompt: (sessionId, text, dedupKey, command, append, enabledSkills) =>
+      handleUserPrompt(state, sessionId, text, dedupKey, command, append, enabledSkills),
     sessionAgent: (sessionId, agent) => {
       sessionState(state, sessionId).agent = agent;
     },
     persistenceReason: (sessionId) => persistenceReason(state, sessionId),
     sessionStopped: (sessionId) => handleSessionStopped(state, sessionId),
     sessionEnded: (sessionId) => handleSessionDeleted(state, sessionId),
-    compacted: (sessionId) => handleCompacted(state, sessionId),
+    compacted: (sessionId, reason) => handleCompacted(state, sessionId, reason),
+    compactionFailed: (sessionId) => {
+      state.pruningTrackers.failed(sessionId);
+      if (state.binary) updateContextWindow(state.binary, state.cwd,
+        { host: adapter.platform, sessionId, actorId: sessionId }, "compact_failed");
+    },
+    restoreCheckpoint: (sessionId, messageId, append) =>
+      restoreCheckpoint(state, sessionId, messageId, append),
     recordObserve: (events) => {
       if (state.binary && events.length > 0)
         recordObserveEventsBatch(state.binary, state.cwd, events);
@@ -288,7 +274,7 @@ function skillCommands(state: AideState): SkillCommand[] {
       if (
         skill.platforms &&
         skill.platforms.length > 0 &&
-        !skill.platforms.includes("opencode")
+        !skill.platforms.includes(state.adapter.platform)
       ) {
         continue;
       }
@@ -308,7 +294,7 @@ function skillCommands(state: AideState): SkillCommand[] {
       });
     }
   } catch (err) {
-    debug(SOURCE, `Skill command discovery failed (non-fatal): ${err}`);
+    debug(state.source, `Skill command discovery failed (non-fatal): ${err}`);
   }
   return out;
 }
@@ -323,7 +309,7 @@ async function activateSkill(
     const skills = discoverSkills(state.cwd, state.pluginRoot ?? undefined);
     const skill = skills.find((s) => s.name === skillName);
     if (!skill) {
-      debug(SOURCE, `Command handler: unknown skill "${skillName}"`);
+      debug(state.source, `Command handler: unknown skill "${skillName}"`);
       return null;
     }
     // Format the skill content for injection
@@ -332,14 +318,14 @@ async function activateSkill(
     const instruction = `<aide-instructions>\n${context}\n</aide-instructions>`;
     recordPreparedContext(state, "command", sessionId, [instruction]);
 
-    debug(SOURCE, `Command handler activated skill: ${skillName}`);
+    debug(state.source, `Command handler activated skill: ${skillName}`);
     await state.host.log(
       "info",
       `Activated skill: ${skillName}${args ? ` with args: ${args.slice(0, 50)}` : ""}`,
     );
     return instruction;
   } catch (err) {
-    debug(SOURCE, `Command handler failed (non-fatal): ${err}`);
+    debug(state.source, `Command handler failed (non-fatal): ${err}`);
     return null;
   }
 }
@@ -352,7 +338,7 @@ function initializeAide(state: AideState): void {
   try {
     if (state.skipInit) {
       debug(
-        SOURCE,
+        state.source,
         `Initialization skipped (no git root detected): ${state.cwd}`,
       );
       return;
@@ -364,22 +350,24 @@ function initializeAide(state: AideState): void {
     // Opt-in via AIDE_MCP_SYNC=1 (defaults to disabled).
     if (isTruthy(process.env.AIDE_MCP_SYNC)) {
       try {
-        syncMcpServers("opencode", state.cwd);
+        state.adapter.syncMcpServers?.(state.cwd);
       } catch (err) {
-        debug(SOURCE, `MCP sync failed (non-fatal): ${err}`);
+        debug(state.source, `MCP sync failed (non-fatal): ${err}`);
       }
     } else {
-      debug(SOURCE, "MCP sync disabled (set AIDE_MCP_SYNC=1 to enable)");
+      debug(state.source, "MCP sync disabled (set AIDE_MCP_SYNC=1 to enable)");
     }
 
-    state.binary = findAideBinary({
+    state.binary ??= findAideBinary({
       cwd: state.cwd,
       pluginRoot: state.pluginRoot || undefined,
     });
 
     // A new location can attach to the same store while another is in a mode.
     if (state.attachToProject && state.binary && getState(state.binary, state.cwd, "mode")) {
-      state.memories = readSessionContext(state.binary, state.cwd, getProjectName(state.cwd), 2);
+      state.memories = readSessionContext(state.binary, state.toolCwd, getProjectName(state.cwd), 2, {
+        onFailure: reportContextFailure(state.binary, state.cwd, undefined, "startup"),
+      });
       return;
     }
 
@@ -388,7 +376,7 @@ function initializeAide(state: AideState): void {
     if (state.binary) {
       state.memories = runSessionInit(
         state.binary,
-        state.cwd,
+        state.toolCwd,
         getProjectName(state.cwd),
         2,
         loadConfig(state.cwd),
@@ -397,7 +385,7 @@ function initializeAide(state: AideState): void {
     }
 
   } catch (err) {
-    debug(SOURCE, `Initialization failed (best-effort): ${err}`);
+    debug(state.source, `Initialization failed (best-effort): ${err}`);
   }
 }
 
@@ -421,31 +409,57 @@ function establishContext(
     updateContextWindow(
       state.binary,
       state.cwd,
-      { host: "opencode", sessionId: session, actorId: session },
+      { host: state.adapter.platform, sessionId: session, actorId: session },
       reason,
     )
   )
     state.contextSessions.add(session);
 }
 
-function handleCompacted(state: AideState, session: string): void {
+function handleCompacted(state: AideState, session: string, reason: "compact" | "clear" = "compact"): void {
   establishContext(state, session, "unknown");
   state.pruningTrackers.complete(session);
   const active = state.sessions.get(session);
   if (active) {
     active.delivery = undefined;
+    active.restorePending = reason === "compact";
+    if (reason === "clear") active.dependencyAdvisories?.clear();
+    active.pruningExplained = false;
+    active.swarm = false;
     active.skillClaim = undefined;
   }
   if (state.binary)
     updateContextWindow(
       state.binary,
       state.cwd,
-      { host: "opencode", sessionId: session, actorId: session },
-      "compact",
+      { host: state.adapter.platform, sessionId: session, actorId: session },
+      reason,
     );
 }
 
-function sessionState(state: AideState, sessionId: string): OpenCodeSessionState {
+function restoreCheckpoint(
+  state: AideState,
+  sessionId: string,
+  messageId: string,
+  append: (text: string) => boolean,
+): void {
+  const session = state.sessions.get(sessionId);
+  if (!session?.restorePending || !session.memories || session.processedPrompts.has(messageId)) return;
+  // Compaction already refreshed the snapshot. Reuse its budget and record
+  // the delivered IDs so the next real prompt only carries changes.
+  const limit = contextByteLimit(session.memories.injectionTokenBudget, state.adapter.platform, state.cwd);
+  const delivery = session.delivery ??= new ContextDelivery();
+  const update = delivery.prepare(session.memories, "", limit);
+  if (update.text && !append(update.text)) return;
+  update.acknowledge();
+  session.restorePending = false;
+  if (update.text) recordPreparedContext(state, "prompt", sessionId, [update.text], {
+    turnId: messageId, reason: "guidance-update", sources: update.sources,
+    delivery: { ...update.delivery, outcome: "appended" },
+  });
+}
+
+function sessionState(state: AideState, sessionId: string): EngineSessionState {
   let session = state.sessions.get(sessionId);
   if (!session) {
     session = { processedPrompts: new Set() };
@@ -468,7 +482,7 @@ async function handleSessionCreated(
   if (state.binary) {
     try {
       setState(state.binary, state.cwd, "status", "running", sessionId);
-      setState(state.binary, state.cwd, "type", "opencode-session", sessionId);
+      setState(state.binary, state.cwd, "type", `${state.adapter.platform}-session`, sessionId);
       setState(
         state.binary,
         state.cwd,
@@ -477,7 +491,7 @@ async function handleSessionCreated(
         sessionId,
       );
     } catch (err) {
-      debug(SOURCE, `Failed to register session state (non-fatal): ${err}`);
+      debug(state.source, `Failed to register session state (non-fatal): ${err}`);
     }
 
     // Persist the session anchor for parity with Claude Code's
@@ -487,15 +501,22 @@ async function handleSessionCreated(
       const anchor = resolveAnchorViaBinary(state.binary, state.cwd);
       if (anchor) writeSessionAnchor(sessionId, state.cwd, anchor);
     } catch (err) {
-      debug(SOURCE, `anchor persist failed (non-fatal): ${err}`);
+      debug(state.source, `anchor persist failed (non-fatal): ${err}`);
     }
   }
 
   if (state.memories) {
+    if (state.binary && state.memories.fetchFailure) {
+      reportContextFailure(state.binary, state.cwd, sessionId, "startup")(state.memories.fetchFailure);
+    }
     session.memories = state.memories;
     const startup = startupSnapshot(state.memories);
-    session.welcomeSources = startup.sources;
-    session.welcome = buildWelcomeContext(session.startup, startup);
+    // The first prompt can still make room for rules before the prefix is used.
+    const welcome = buildWelcomeContext(session.startup, startup);
+    if (bytes(welcome) <= contextByteLimit(startup.injectionTokenBudget, state.adapter.platform, state.cwd)) {
+      session.welcomeSources = startup.sources;
+      session.welcome = welcome;
+    }
   }
 
   // Log startup info
@@ -520,12 +541,12 @@ function persistenceReason(
     if (!persistResult) return null;
     const activeMode = getActiveMode(state.binary, state.cwd);
     debug(
-      SOURCE,
+      state.source,
       `Persistence active on idle (${activeMode}), continuing session ${sessionId.slice(0, 8)}`,
     );
     return persistResult.reason;
   } catch (err) {
-    debug(SOURCE, `Persistence check failed (non-fatal): ${err}`);
+    debug(state.source, `Persistence check failed (non-fatal): ${err}`);
     return null;
   }
 }
@@ -553,12 +574,12 @@ async function handleSessionDeleted(
         timeout: 10000,
         stdio: ["pipe", "pipe", "pipe"],
       });
-      debug(SOURCE, `session end ${sessionId.slice(0, 8)} ok`);
+      debug(state.source, `session end ${sessionId.slice(0, 8)} ok`);
     } catch (err) {
-      // Surface through OpenCode's log, not just debug: a stale binary
+      // Surface through the host log, not just debug: a stale binary
       // without the subcommand fails on every session end, and this
       // failure class was invisible for months as debug-only.
-      debug(SOURCE, `session end failed (non-fatal): ${err}`);
+      debug(state.source, `session end failed (non-fatal): ${err}`);
       await state.host.log(
         "warn",
         `session teardown failed (stale aide binary without 'session end'?): ${err}`,
@@ -571,6 +592,37 @@ async function handleSessionDeleted(
   state.pruningTrackers.complete(sessionId);
 }
 
+function preparePromptContext(
+  session: EngineSessionState,
+  context: MemoryInjection | undefined,
+  prompt: string,
+  limit: number,
+) {
+  // A prior system transform or prompt fixes the prefix, even across compaction.
+  const first = !session.prefix && !session.processedPrompts.size;
+  let room = first ? remainingBytes(limit, session.welcome ?? "") : limit;
+  if (!context) return { room };
+  const delivery = (session.delivery ??= new ContextDelivery());
+  let update = delivery.prepare(context, prompt, room);
+  if (room < limit && update.delivery.deferredCount) {
+    // Reclaim history only when it displaces rules or their recovery notice.
+    const { decisions, overridingDecisions } = context.static;
+    const rules = delivery.prepare({
+      ...context,
+      static: { global: [], project: [], decisions, overridingDecisions },
+      personalContext: [],
+    }, "", limit);
+    if (bytes(rules.text) > room) {
+      session.welcomeSources = [];
+      session.welcome = context.brief && bytes(PROJECT_BRIEF_GUIDE) <= remainingBytes(limit, rules.text)
+        ? PROJECT_BRIEF_GUIDE : undefined;
+      room = remainingBytes(limit, session.welcome ?? "");
+      update = delivery.prepare(context, prompt, room);
+    }
+  }
+  return { room, update };
+}
+
 async function handleUserPrompt(
   state: AideState,
   sessionId: string,
@@ -578,6 +630,7 @@ async function handleUserPrompt(
   partId: string,
   command: boolean,
   append: (text: string) => void,
+  enabledSkills?: ReadonlySet<string>,
 ): Promise<void> {
   if (!sessionId || sessionId === "unknown") return;
   const session = sessionState(state, sessionId);
@@ -606,12 +659,18 @@ async function handleUserPrompt(
   const additions: {
     reason: string;
     text: string;
+    delivery?: Partial<Delivery>;
     sources?: MemoryInjection["sources"];
     attrs?: Record<string, string>;
   }[] = [];
-  const context = currentContext(state, session);
-  const update = context && (session.delivery ??= new ContextDelivery()).prepare(context);
-  if (update?.text) additions.push({ reason: "guidance-update", text: update.text, sources: update.sources });
+  const context = currentContext(state, session, sessionId, "prompt");
+  const limit = contextByteLimit(context?.injectionTokenBudget, state.adapter.platform, state.cwd);
+  const { room, update } = preparePromptContext(session, context, command ? "" : prompt, limit);
+  if (update?.text) additions.push({
+    reason: update.isReminder ? "decision-reminder" : "guidance-update",
+    text: update.text, sources: update.sources,
+    delivery: { ...update.delivery, outcome: "appended" },
+  });
 
   // Missing after hooks, failures and protocol results have no writable text channel.
   for (const claim of session.dependencyAdvisories?.values() ?? []) {
@@ -623,24 +682,26 @@ async function handleUserPrompt(
   if (mode) additions.push({ reason: "swarm-transition", text: mode });
   let matchLog: string | undefined;
   if (!command && prompt) {
-    const skills = discoverSkills(state.cwd, state.pluginRoot ?? undefined);
+    const skills = discoverSkills(state.cwd, state.pluginRoot ?? undefined, enabledSkills);
     const { matched, delivery, text, reused } = planSkillInjection(
-      prompt, skills, "opencode", () => session.skillClaim ??= inMemoryClaims(),
+      prompt, skills, state.adapter.platform, () => session.skillClaim ??= inMemoryClaims(),
+      () => remainingBytes(room, additions.map(item => item.text).join("\n\n")),
     );
-    if (matched.length) {
+    if (text) {
       additions.push({
-        reason: delivery.reason, text, attrs: { suppressed_skill_count: String(reused.length) },
+        delivery, reason: delivery.reason, text, attrs: { suppressed_skill_count: String(reused.length) },
       });
       matchLog = "Matched " + matched.length + " skills: " + matched.map(s => s.name).join(", ");
     }
   }
   if (additions.length) append(additions.map(item => item.text).join("\n\n"));
   update?.acknowledge();
+  session.restorePending = false;
   session.memories = context;
   seen.add(partId);
   if (seen.size > 1000) seen.delete(seen.values().next().value!);
-  for (const { reason, text, sources, attrs } of additions) {
-    recordPreparedContext(state, "prompt", sessionId, [text], { turnId: partId, reason, sources, attrs });
+  for (const { reason, text, sources, attrs, delivery } of additions) {
+    recordPreparedContext(state, "prompt", sessionId, [text], { turnId: partId, reason, sources, attrs, delivery });
   }
   if (matchLog) await state.host.log("info", matchLog);
 }
@@ -657,7 +718,7 @@ function createToolBeforeHandler(
 ) => Promise<void> {
   return async (input, output) => {
     establishContext(state, input.sessionID, "unknown");
-    const tool = normaliseTool(input.tool, output.args, state.toolCwd);
+    const tool = state.adapter.normaliseTool(input.tool, output.args, state.toolCwd);
     const agent = input.agent ?? state.sessions.get(input.sessionID)?.agent;
     if (agent && denySwarmTool(state, agent, tool.name)) {
       throw new Error(`Agent "${agent}" is not allowed to use "${tool.name}" in swarm mode.`);
@@ -667,7 +728,7 @@ function createToolBeforeHandler(
     try {
       const guardResult = checkWriteGuard(tool.name, tool.args, state.toolCwd);
       if (!guardResult.allowed) {
-        debug(SOURCE, `Write guard blocked: ${guardResult.message}`);
+        debug(state.source, `Write guard blocked: ${guardResult.message}`);
         throw new Error(guardResult.message);
       }
     } catch (err) {
@@ -678,13 +739,13 @@ function createToolBeforeHandler(
       ) {
         throw err;
       }
-      debug(SOURCE, `Write guard check failed (non-fatal): ${err}`);
+      debug(state.source, `Write guard check failed (non-fatal): ${err}`);
     }
 
     const advisory = prepareDependencyAdvisory(input.tool, tool.args, state.toolCwd, input.sessionID, state.binary);
     if (advisory) {
       const session = sessionState(state, input.sessionID);
-      // V1 can omit the after hook for failed tools.
+      // Hosts can omit the after hook for failed tools.
       const pending = session.dependencyAdvisories ??= new Map();
       pending.set(input.callID, advisory);
       if (pending.size > 256) pending.delete(pending.keys().next().value!);
@@ -713,31 +774,29 @@ function createToolAfterHandler(state: AideState): (
     turnId?: string;
     args?: Record<string, unknown>;
   },
-  output: OpenCodeToolResult,
+  output: EngineToolResult,
 ) => Promise<void> {
   return async (input, _output) => {
     if (!state.binary) return;
     establishContext(state, input.sessionID, "unknown");
     const identity = {
-      host: "opencode",
+      host: state.adapter.platform,
       sessionId: input.sessionID,
       actorId: input.sessionID,
     };
     const window = contextWindow(state.binary, state.cwd, identity);
     let recoveryPath: string | undefined;
-    const tool = normaliseTool(
+    const tool = state.adapter.normaliseTool(
       input.tool,
-      (input.args || _output.metadata?.args) as
-        | Record<string, unknown>
-        | undefined,
+      input.args,
       state.toolCwd,
+      _output,
     );
     const toolArgs = tool.args;
     const failed = Boolean(toolFailureText(undefined, _output));
-    const exitCode = tool.name === "Bash" ? _output.metadata?.exit : undefined;
+    const exitCode = tool.name === "Bash" ? state.adapter.shellExitCode(_output) : undefined;
     let retrievalHint: string | undefined;
-    // OpenCode's before hook can change arguments, but cannot add model
-    // context. Prepare advice here, before recording this read as earlier
+    // Prepare advice here, before recording this read as earlier
     // evidence, and append it with the result after pruning below.
     if (
       typeof _output.output === "string" &&
@@ -772,7 +831,7 @@ function createToolAfterHandler(state: AideState): (
           retrievalHint = search.enrichment;
         }
       } catch (err) {
-        debug(SOURCE, `Retrieval hint check failed (non-fatal): ${err}`);
+        debug(state.source, `Retrieval hint check failed (non-fatal): ${err}`);
       }
     }
 
@@ -812,19 +871,21 @@ function createToolAfterHandler(state: AideState): (
         // Preserve MCP content and receipt metadata when present. The host
         // can still format/truncate these after this hook returns.
         toolResponse: _output,
-        // The existing OpenCode bash hook puts status in metadata.exit. Keep
-        // raw values for validation; never read a same-named MCP metadata key.
         exitCode,
         sessionId: input.sessionID,
-        host: "opencode",
+        host: state.adapter.platform,
         invocationId: input.callID,
         turnId: input.turnId,
       });
     } catch (err) {
-      debug(SOURCE, `Tool observe recording failed (non-fatal): ${err}`);
+      debug(state.source, `Tool observe recording failed (non-fatal): ${err}`);
     }
 
     const session = sessionState(state, input.sessionID);
+    if (!failed && session.memories?.brief && session.delivery) {
+      const lookup = disclosedLookup(input.tool, toolArgs, _output);
+      if (lookup) session.delivery.noteLookup(lookup);
+    }
     // Existing mutations apply only to the rendered-string contract. Never
     // invent an output property on a protocol result or count that as a change.
     if (failed || typeof _output.output !== "string") return;
@@ -852,12 +913,12 @@ function createToolAfterHandler(state: AideState): (
         _output.output = pruneResult.output;
         recoveryPath = pruneResult.recoveryPath;
         debug(
-          SOURCE,
+          state.source,
           `Context pruning [${pruneResult.strategy}]: adapter text delta ${pruneResult.bytesSaved} bytes for ${tool.name}`,
         );
       }
     } catch (err) {
-      debug(SOURCE, `Context pruning failed (non-fatal): ${err}`);
+      debug(state.source, `Context pruning failed (non-fatal): ${err}`);
     }
 
     const append = (reason: string, text: string) => {
@@ -892,7 +953,7 @@ Tool outputs may contain these tags from aide's context optimization:
           const result = checkComments(filePath, content, isNewContent);
           if (result.hasExcessiveComments) {
             debug(
-              SOURCE,
+              state.source,
               `Comment checker: ${result.suspiciousCount} suspicious comments in ${filePath}`,
             );
             append("comment-warning", result.warning);
@@ -900,21 +961,21 @@ Tool outputs may contain these tags from aide's context optimization:
         }
       }
     } catch (err) {
-      debug(SOURCE, `Comment checker failed (non-fatal): ${err}`);
+      debug(state.source, `Comment checker failed (non-fatal): ${err}`);
     }
     if (retrievalHint) {
       const appended = "\n\n" + retrievalHint;
       _output.output += appended;
       recordObserveEventsBatch(state.binary, state.cwd, [
         injectionBatchEvent({
-          source: "opencode-retrieval-hint",
+          source: `${state.adapter.platform}-retrieval-hint`,
           delivery: { channel: "tool", reason: "retrieval-hint" },
           subtype: "context",
           sessionId: input.sessionID,
           content: appended,
           contentBoundary: "appended_text",
           attrs: {
-            host: "opencode",
+            host: state.adapter.platform,
             actor_id: input.sessionID,
             invocation_id: input.callID,
             raw_tool: input.tool,
@@ -942,12 +1003,7 @@ Tool outputs may contain these tags from aide's context optimization:
 // Compaction hook
 // =============================================================================
 
-function createCompactionHandler(
-  state: AideState,
-): (
-  input: { sessionID: string },
-  output: { context: string[]; prompt?: string },
-) => Promise<void> {
+function createCompactionHandler(state: AideState): AideEngine["compaction"] {
   return async (input, output) => {
     const session = state.sessions.get(input.sessionID);
     // A request is not confirmation that compaction succeeded. Suspend reuse
@@ -959,7 +1015,7 @@ function createCompactionHandler(
         state.binary,
         state.cwd,
         {
-          host: "opencode",
+          host: state.adapter.platform,
           sessionId: input.sessionID,
           actorId: input.sessionID,
         },
@@ -990,20 +1046,23 @@ function createCompactionHandler(
             { cwd: state.cwd, stdio: "pipe", timeout: 5000 },
           );
           debug(
-            SOURCE,
+            state.source,
             `Saved pre-compaction partial session summary for ${input.sessionID.slice(0, 8)}`,
           );
         }
       } catch {
         debug(
-          SOURCE,
+          state.source,
           "Failed to save pre-compaction summary (non-fatal)",
         );
       }
     }
 
     if (session) {
-      session.memories = currentContext(state, session);
+      session.memories = currentContext(state, session, input.sessionID, "compaction");
+      // Snapshot-only hosts confirm completion separately. Keep delivery
+      // state until then so a cancelled compaction does not replay all rules.
+      if (input.snapshotOnly) return;
       session.delivery = undefined;
       session.skillClaim = undefined;
       session.swarm = false;
@@ -1011,10 +1070,16 @@ function createCompactionHandler(
     }
 
     if (session?.startup && session.memories) {
-      const summary = buildWelcomeContext(session.startup, session.memories);
+      let summary = buildWelcomeContext(session.startup, session.memories);
+      const limit = contextByteLimit(session.memories.injectionTokenBudget, state.adapter.platform, state.cwd);
+      const fallback = bytes(summary) > limit
+        ? new ContextDelivery().prepare(session.memories, "", limit) : undefined;
+      if (fallback) summary = fallback.text;
+      if (!summary) return;
       output.context.push(summary);
       recordPreparedContext(state, "compaction", input.sessionID, [summary], {
-        sources: session.memories.sources,
+        sources: fallback?.sources ?? session.memories.sources,
+        delivery: { ...fallback?.delivery, outcome: "appended" },
       });
     }
   };
@@ -1022,11 +1087,15 @@ function createCompactionHandler(
 
 // The Loom hash excludes local decisions and memories. Refresh on submission,
 // never on each inference step, and keep the prior snapshot on a failed read.
-function currentContext(state: AideState, session: OpenCodeSessionState): MemoryInjection | undefined {
+function currentContext(
+  state: AideState, session: EngineSessionState, sessionId: string, channel: InjectionChannel,
+): MemoryInjection | undefined {
   if (!state.binary || !session.startup) return session.memories;
-  const context = readSessionContext(state.binary, state.cwd, getProjectName(state.cwd), 2);
+  const context = readSessionContext(state.binary, state.toolCwd, getProjectName(state.cwd), 2, {
+    onFailure: reportContextFailure(state.binary, state.cwd, sessionId, channel),
+  });
   if (!context) return session.memories;
-  for (const diagnostic of context.personalContextDiagnostics ?? []) debug(SOURCE, diagnostic);
+  for (const diagnostic of context.personalContextDiagnostics ?? []) debug(state.source, diagnostic);
   return context;
 }
 
@@ -1040,6 +1109,7 @@ function recordPreparedContext(
   options: {
     turnId?: string;
     reason?: string;
+    delivery?: Partial<Delivery>;
     attrs?: Record<string, string>;
     sources?: MemoryInjection["sources"];
   } = {},
@@ -1058,15 +1128,15 @@ function recordPreparedContext(
       const sources = options.sources ?? (source === "system" ? session?.welcomeSources : undefined) ?? [];
       const provenance = sources.map(loomProvenance).filter((item) => item !== undefined);
       return injectionBatchEvent({
-        delivery: { channel: source === "command" ? "prompt" : source, reason },
-        source: `opencode-${source}`,
+        delivery: { ...options.delivery, channel: source === "command" ? "prompt" : source, reason },
+        source: `${state.adapter.platform}-${source}`,
         subtype: "context",
         sessionId,
         content,
         contentBoundary: "appended_text",
-        redactPreview: reason === "guidance-update" || sources.some(loomPreviewPrivate),
+        redactPreview: reason === "guidance-update" || reason === "decision-reminder" || sources.some(loomPreviewPrivate),
         attrs: {
-          host: "opencode",
+          host: state.adapter.platform,
           ...prefix,
           ...options.attrs,
           ...(turnId ? { turn_id: turnId } : {}),
@@ -1077,7 +1147,7 @@ function recordPreparedContext(
   );
 }
 
-function swarmTransition(state: AideState, session: OpenCodeSessionState): string | undefined {
+function swarmTransition(state: AideState, session: EngineSessionState): string | undefined {
   const active = !!state.binary && getState(state.binary, state.cwd, "mode") === "swarm";
   if (active === !!session.swarm) return;
   session.swarm = active;
@@ -1136,7 +1206,7 @@ function createPermissionHandler(state: AideState): AideEngine["permission"] {
   return async (input, output) => {
     const raw = input.permission ?? (typeof input.tool === "string" ? input.tool : undefined);
     const agent = input.agent ?? (input.sessionID ? state.sessions.get(input.sessionID)?.agent : undefined);
-    if (raw && agent && denySwarmTool(state, agent, canonicalOpenCodeToolName(raw))) {
+    if (raw && agent && denySwarmTool(state, agent, state.adapter.canonicalToolName(raw))) {
       output.status = "deny";
     }
   };
@@ -1148,7 +1218,7 @@ function createPermissionHandler(state: AideState): AideEngine["permission"] {
 
 function createShellEnvHandler(state: AideState): AideEngine["shellEnv"] {
   return async ({ sessionID }, { env }) => {
-    env.AIDE_PLATFORM = "opencode";
+    env.AIDE_PLATFORM = state.adapter.platform;
     delete env.AIDE_SESSION_ID;
     delete env.AIDE_AGENT_NAME;
     delete env.AIDE_MODE;

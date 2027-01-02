@@ -25,16 +25,19 @@ import { execFileSync } from "child_process";
 import { homedir } from "os";
 import type {
   AideConfig,
+  ContextFetchFailure,
   SessionState,
   SessionInitResult,
   MemoryInjection,
   InjectedSource,
   StartupNotices,
 } from "./types.js";
-import { DEFAULT_CONFIG, DECISION_PRECEDENCE_OVERRIDE } from "./types.js";
-import { isTruthy, isFalsy } from "../lib/hook-utils.js";
+import { DECISION_PRECEDENCE_OVERRIDE } from "./types.js";
+import { isTruthy } from "../lib/hook-utils.js";
 import { anchoredRoot } from "../lib/anchor.js";
 import { debug } from "../lib/logger.js";
+import { contextSettings } from "./context-config.js";
+export { loadConfig, loadGlobalConfig } from "./context-config.js";
 
 /**
  * Ensure all .aide directories exist
@@ -212,44 +215,10 @@ export function getProjectName(cwd: string): string {
   return basename(cwd) || "unknown";
 }
 
-/**
- * Load config from ~/.aide/config/aide.json (global).
- * Used before a project root has been resolved (e.g. by the SessionStart
- * hook deciding whether to honour `requireGit`).
- */
-export function loadGlobalConfig(): AideConfig {
-  const configPath = join(homedir(), ".aide", "config", "aide.json");
-  if (!existsSync(configPath)) return DEFAULT_CONFIG;
-  try {
-    return {
-      ...DEFAULT_CONFIG,
-      ...JSON.parse(readFileSync(configPath, "utf-8")),
-    };
-  } catch {
-    return DEFAULT_CONFIG;
-  }
-}
-
-/**
- * Load config layered as: defaults → global (~/.aide/config/aide.json) →
- * project (`<cwd>/.aide/config/aide.json`). Project values override global.
- * Does NOT create a default config file — only user-set values are persisted.
- */
-export function loadConfig(cwd: string): AideConfig {
-  const global = loadGlobalConfig();
-  const { root } = anchoredRoot(cwd);
-  const projectPath = join(root, ".aide", "config", "aide.json");
-
-  if (existsSync(projectPath)) {
-    try {
-      const project = JSON.parse(readFileSync(projectPath, "utf-8"));
-      return { ...DEFAULT_CONFIG, ...global, ...project };
-    } catch {
-      return global;
-    }
-  }
-
-  return global;
+/** A cheap gate before starting a process. Go confirms the projection returned. */
+export function progressiveConfigured(cwd: string): boolean {
+  const settings = contextSettings(cwd);
+  return settings.injectionEnabled && settings.progressive;
 }
 
 /**
@@ -335,8 +304,34 @@ export function runSessionInit(
 ): MemoryInjection {
   const shareImport =
     config?.share?.autoImport || isTruthy(process.env.AIDE_SHARE_AUTO_IMPORT);
-  return loadSessionContext(binary, cwd, projectName, sessionLimit, "init", shareImport, preserveMode)
-    ?? emptyMemoryInjection();
+  return (
+    loadSessionContext(
+      binary,
+      cwd,
+      projectName,
+      sessionLimit,
+      "init",
+      contextSettings(cwd, config),
+      shareImport,
+      preserveMode,
+    ) ?? emptyMemoryInjection()
+  );
+}
+
+export const PROJECT_BRIEF_GUIDE = [
+  "## Project brief",
+  "",
+  "Apply decisions in scope. Expand relevant [more] rules before acting with `decision_get(topic,effective=true)`. Browse `decision_search`, `decision_list(effective=true,compact=true)` or `decision_history`.",
+  "Sessions and project memories (even category decision) are historical evidence. Verify against current rules and code. Use `memory_search` or `memory_list` with compact=true, then `memory_get(id)`.",
+  "CLI `./.aide/bin/aide` accepts `decision get TOPIC --effective` or `memory get ID`.",
+].join("\n");
+
+interface ContextReadOptions {
+  loomContextHash?: string;
+  alreadyInjectedPaths?: readonly string[];
+  timeoutMs?: number;
+  refresh?: "decisions" | "with-guidance";
+  onFailure?: (failure: ContextFetchFailure) => void;
 }
 
 /** Refresh context without startup side effects. Keep cached context on failure. */
@@ -345,11 +340,19 @@ export function readSessionContext(
   cwd: string,
   projectName: string,
   sessionLimit: number,
-  loomContextHash?: string,
-  alreadyInjectedPaths?: readonly string[],
+  options: ContextReadOptions = {},
 ): MemoryInjection | null {
-  return loadSessionContext(binary, cwd, projectName, sessionLimit, "context",
-    false, false, loomContextHash, alreadyInjectedPaths);
+  return loadSessionContext(
+    binary,
+    cwd,
+    projectName,
+    sessionLimit,
+    "context",
+    contextSettings(cwd),
+    false,
+    false,
+    options,
+  );
 }
 
 function emptyMemoryInjection(): MemoryInjection {
@@ -365,16 +368,25 @@ function loadSessionContext(
   projectName: string,
   sessionLimit: number,
   command: "init" | "context",
+  settings: ReturnType<typeof contextSettings>,
   shareImport = false,
   preserveMode = false,
-  loomContextHash?: string,
-  alreadyInjectedPaths?: readonly string[],
+  options: ContextReadOptions = {},
 ): MemoryInjection | null {
   const result = emptyMemoryInjection();
-  if (isFalsy(process.env.AIDE_MEMORY_INJECT)) {
-    return result;
-  }
+  if (!settings.injectionEnabled) return result;
 
+  const { loomContextHash, alreadyInjectedPaths, timeoutMs = 15000, refresh } = options;
+  const started = performance.now();
+  const failed = (reason: ContextFetchFailure["reason"]) => {
+    const failure = { command, reason, timeoutMs, elapsedMs: Math.round(performance.now() - started) };
+    // Errors can contain stderr, paths and private guidance. Only report metadata.
+    debug("session-context", `${command} failed (${reason}, ${failure.elapsedMs}ms)`);
+    if (command === "init") return { ...emptyMemoryInjection(), fetchFailure: failure };
+    options.onFailure?.(failure);
+    return null;
+  };
+  let received = false;
   try {
     const args = [
       "session",
@@ -383,6 +395,10 @@ function loadSessionContext(
       `--session-limit=${sessionLimit}`,
     ];
 
+    // Older binaries may only recognise the legacy environment names.
+    if (settings.modeOverride) args.push(settings.progressive ? "--brief" : "--full");
+    if (refresh === "decisions") args.push("--decisions-only");
+    if (refresh === "with-guidance") args.push("--refresh-decisions");
     // Add --share-import if configured or env var set
     if (shareImport) args.push("--share-import");
     if (preserveMode) args.push("--preserve-mode");
@@ -396,11 +412,12 @@ function loadSessionContext(
       cwd,
       input,
       encoding: "utf-8",
-      timeout: 15000,
+      timeout: timeoutMs,
     }).trim();
 
-    if (!output) return null;
+    if (!output) return failed("empty_output");
 
+    received = true;
     const data: SessionInitResult = JSON.parse(output);
     if (data.not_modified) return null;
     for (const record of data.suppressed_guidance ?? []) {
@@ -422,19 +439,29 @@ function loadSessionContext(
       }
     }
 
-    if (isFalsy(process.env.AIDE_MEMORY_INJECT)) {
-      return result;
+    if (data.injection_token_budget !== undefined) {
+      result.injectionTokenBudget = data.injection_token_budget;
     }
 
+    if (data.brief) result.brief = true;
+    if (data.decisions_only) result.decisionsOnly = true;
+    if (data.decisions_unavailable) result.decisionsUnavailable = true;
+    if (data.incomplete_decision_layers) result.incompleteDecisionLayers = data.incomplete_decision_layers;
+    const renderProjectMemory = (m: SessionInitResult["project_memories"][number]) => {
+      if (!data.brief || !m.id || m.loom_origin) return m.content;
+      const metadata = [m.category, m.created_at?.slice(0, 10), m.id].filter(Boolean);
+      return `[${metadata.join(", ")}] ${m.content}`;
+    };
     result.static.global = data.global_memories.map((m) => m.content);
-    result.static.project = data.project_memories.map((m) => m.content);
+    result.static.project = data.project_memories.map(renderProjectMemory);
     result.static.projectOverflow = data.project_memory_overflow ?? false;
     // Split at the override threshold. Ordering within each bucket is already
     // fixed by the CLI (precedence desc, then ring, then topic), so the
     // rendered block is byte-identical across runs for an unchanged store.
-    const renderDecision = (d: SessionInitResult["decisions"][number]) =>
-      d.assessment ??
-      `${renderContextualDecision(d)}${decisionOriginSuffix(d)}`;
+    const renderDecision = (d: SessionInitResult["decisions"][number]) => {
+      const rule = d.assessment ?? `${renderContextualDecision(d)}${decisionOriginSuffix(d)}`;
+      return data.brief && d.expandable ? `${rule} [more]` : rule;
+    };
     result.assessedDecisions = data.decisions.some((d) =>
       Boolean(d.assessment),
     );
@@ -452,17 +479,16 @@ function loadSessionContext(
       const timeAgo = sess.last_at ? formatTimeAgo(sess.last_at) : "";
       const header = `Session ${sess.session_id}${timeAgo ? ` (${timeAgo})` : ""}`;
       const memories = sess.memories
-        .map((m) => `- [${m.category}] ${m.content}`)
+        .map((m) => `- [${m.category}${data.brief && m.id ? ", " + m.id : ""}] ${m.content}`)
         .join("\n");
       result.dynamic.sessions.push(`${header}:\n${memories}`);
     }
 
     result.estate = data.estate;
 
-    // Codebase Map — survey modules analyzer output, already capped by the
-    // Go producer. Separately kill-switchable from memory injection.
+    // Older binaries may still return a map when its display is disabled.
     if (
-      !isFalsy(process.env.AIDE_SURVEY_INJECT) &&
+      settings.includeCodebaseMap &&
       data.codebase_map &&
       data.codebase_map.length > 0
     ) {
@@ -478,6 +504,11 @@ function loadSessionContext(
         scope: d.origin_kind === "personal" ? "global" : "project",
         id: d.topic,
         name: d.topic,
+        ...(data.brief ? {
+          revision: d.revision, projectRevision: d.project_revision, applicability: d.applicability,
+          origin: d.origin_kind === "parent" || d.origin_kind === "peer" || d.origin_kind === "personal"
+            ? d.origin_kind : "local",
+        } : {}),
         loomOrigins: d.loom_origins,
         content:
           renderDecision(d),
@@ -501,7 +532,7 @@ function loadSessionContext(
         scope: "project",
         id: m.id,
         name: m.tags?.[0] ?? m.category ?? "memory",
-        content: m.content,
+        content: renderProjectMemory(m),
         category: m.category,
         tags: m.tags,
         score: m.score,
@@ -531,7 +562,7 @@ function loadSessionContext(
         sources.push({
           kind: "session_memory",
           scope: "session",
-          id: `${sess.session_id}:${m.content.slice(0, 32)}`,
+          id: data.brief && m.id ? m.id : `${sess.session_id}:${m.content.slice(0, 32)}`,
           name: m.category || "session",
           content: m.content,
           category: m.category,
@@ -550,9 +581,10 @@ function loadSessionContext(
     }
     result.sources = sources;
     return result;
-  } catch {
+  } catch (error) {
     // Older binaries lack the read-only command. Never fall back to init.
-    return null;
+    if (received) return failed("invalid_response");
+    return failed((error as NodeJS.ErrnoException)?.code === "ETIMEDOUT" ? "timeout" : "command_failed");
   }
 }
 
@@ -643,30 +675,48 @@ export function buildWelcomeContext(
   lines.push(`Project: ${getProjectName(state.cwd)}`);
   lines.push("");
 
-  lines.push("## Binary Path");
-  lines.push("");
-  lines.push(
-    "The aide CLI is at `.aide/bin/aide`. When running aide commands in Bash:",
-  );
-  lines.push("- Use full path: `./.aide/bin/aide <command>`");
-  lines.push(
-    '- Or add to PATH: `export PATH="$PWD/.aide/bin:$PATH" && aide <command>`',
-  );
-  lines.push("");
-
-  lines.push(
-    "When planning work that may be governed by project decisions, start with `./.aide/bin/aide decision context` to see the effective local and inherited rules.",
-  );
-  lines.push("");
-
-  lines.push("## Code Retrieval");
-  lines.push("");
-  lines.push(
-    "For code tasks, discover aide's code tools when available: `code_search` for definitions by name/signature; `code_references` for callers and impact candidates; `code_symbols` or `code_outline` when file structure is unknown. With known files and symbols, go straight to bodies via `code_read_symbol` (batch related symbols) or bounded reads.",
-  );
-  lines.push(
-    "Use text search for literals/imports and direct reads for small files or when most contents matter. Follow returned read selectors for missing source; do not repeat discovery for a location already identified. Reuse sufficient current source evidence; avoid fetching unchanged bodies through both symbol and direct reads without a specific gap. Read again when needed for missing context or post-edit verification. Verify discovery candidates against current source; a current symbol-body read can supply that evidence. Empty or stale results are not proof of absence.",
-  );
+  if (memories.brief) {
+    lines.push(PROJECT_BRIEF_GUIDE);
+    // Put project-specific bearings before potentially long rule sets. In
+    // OpenCode these are the stable startup snapshot, never a moving prefix.
+    if (memories.codebaseMap?.length) {
+      const asOf = memories.codebaseMapNote ? ` (${memories.codebaseMapNote})` : "";
+      lines.push("", `Module hubs${asOf}. Browse with \`survey_list\` (kind=module).`);
+      for (const mod of memories.codebaseMap) {
+        lines.push(`- **${mod.name}** — ${mod.size} files, hub: ${mod.hub}`);
+      }
+    }
+    for (const session of memories.dynamic.sessions) {
+      lines.push("", `Previous work · ${session}`);
+    }
+    lines.push(
+      "",
+      "Use `code_search` for definitions, `code_references` for callers, `code_symbols` or `code_outline` for structure. Read known bodies via `code_read_symbol` in batches or bounded reads. Search text for literals/imports. Verify against current source, reuse reads and follow selectors for gaps. Empty or stale results can miss matches.",
+    );
+  } else {
+    lines.push("## Binary Path");
+    lines.push("");
+    lines.push(
+      "The aide CLI is at `.aide/bin/aide`. When running aide commands in Bash:",
+    );
+    lines.push("- Use full path: `./.aide/bin/aide <command>`");
+    lines.push(
+      '- Or add to PATH: `export PATH="$PWD/.aide/bin:$PATH" && aide <command>`',
+    );
+    lines.push("");
+    lines.push(
+      "When planning work that may be governed by project decisions, start with `./.aide/bin/aide decision context` to see the effective local and inherited rules.",
+    );
+    lines.push("");
+    lines.push("## Code Retrieval");
+    lines.push("");
+    lines.push(
+      "For code tasks, discover aide's code tools when available: `code_search` for definitions by name/signature; `code_references` for callers and impact candidates; `code_symbols` or `code_outline` when file structure is unknown. With known files and symbols, go straight to bodies via `code_read_symbol` (batch related symbols) or bounded reads.",
+    );
+    lines.push(
+      "Use text search for literals/imports and direct reads for small files or when most contents matter. Follow returned read selectors for missing source; do not repeat discovery for a location already identified. Reuse sufficient current source evidence; avoid fetching unchanged bodies through both symbol and direct reads without a specific gap. Read again when needed for missing context or post-edit verification. Verify discovery candidates against current source; a current symbol-body read can supply that evidence. Empty or stale results are not proof of absence.",
+    );
+  }
   lines.push("");
 
   if (
@@ -722,7 +772,7 @@ export function buildWelcomeContext(
   if (memories.static.project.length > 0) {
     lines.push("## Project Context");
     lines.push("");
-    lines.push("Memories relevant to this project:");
+    lines.push(memories.brief ? "Selected project memories (historical evidence)" : "Memories relevant to this project:");
     lines.push("");
     for (const mem of memories.static.project) {
       lines.push(`- ${mem}`);
@@ -740,7 +790,7 @@ export function buildWelcomeContext(
     lines.push(formatLoomGuidance(memories.personalContext));
   }
 
-  if (memories.dynamic.sessions.length > 0) {
+  if (!memories.brief && memories.dynamic.sessions.length > 0) {
     lines.push("## Recent Sessions");
     lines.push("");
     for (const session of memories.dynamic.sessions) {
@@ -754,7 +804,7 @@ export function buildWelcomeContext(
     }
   }
 
-  if (memories.codebaseMap && memories.codebaseMap.length > 0) {
+  if (!memories.brief && memories.codebaseMap && memories.codebaseMap.length > 0) {
     const note = memories.codebaseMapNote
       ? ` (${memories.codebaseMapNote})`
       : "";
@@ -799,11 +849,15 @@ export function buildWelcomeContext(
     lines.push("");
   }
 
-  lines.push("## Available Modes");
-  lines.push("");
-  lines.push("- **autopilot**: Full autonomous execution");
-  lines.push("- **swarm**: Parallel agents with shared memory");
-  lines.push("- **plan**: Planning interview workflow");
+  if (memories.brief) {
+    lines.push("Modes include autopilot (autonomous), swarm (parallel) and plan (interview).");
+  } else {
+    lines.push("## Available Modes");
+    lines.push("");
+    lines.push("- **autopilot**: Full autonomous execution");
+    lines.push("- **swarm**: Parallel agents with shared memory");
+    lines.push("- **plan**: Planning interview workflow");
+  }
   lines.push("");
   lines.push("</aide-context>");
 

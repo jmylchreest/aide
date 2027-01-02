@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/jmylchreest/aide/aide/pkg/checkout"
 	"github.com/jmylchreest/aide/aide/pkg/config"
@@ -31,7 +30,8 @@ func DoctorChecks(db, source string) []doctor.Check {
 			case err != nil:
 				return doctor.Result{Level: doctor.Error, Message: "Cannot resolve checkout identity", Action: "Check the working tree and checkout metadata."}
 			default:
-				return inspectStoreFile(filepath.Join(CheckoutDir(db, c), "code", "index.db"), action)
+				loc := checkoutCode(CheckoutDir(db, c), cfg.Code.ExperimentalCompactRefs)
+				return inspectStoreFile(loc.Index, action)
 			}
 		}},
 	}
