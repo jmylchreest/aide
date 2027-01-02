@@ -304,7 +304,7 @@ describe("Codex config generator", () => {
   });
 
   it("does not install loose hooks or drop the only transport under a project overlay", async () => {
-    const { installCodex, isCodexConfigured } = await import("../cli/codex-config.js");
+    const { installCodex, uninstallCodex, isCodexConfigured } = await import("../cli/codex-config.js");
     const cwd = vi.spyOn(process, "cwd").mockReturnValue(projectDir);
     try {
       const user = join(tempHome, ".codex/config.toml");
@@ -319,7 +319,9 @@ describe("Codex config generator", () => {
         expect(() => installCodex(scope)).toThrow(/mcp_servers\.aide\.env/);
       const mixed = plugin + '[mcp_servers.aide]\ncommand="bunx"\nargs=["-y", "@jmylchreest/aide-plugin", "mcp"]\n';
       writeFileSync(user, mixed);
+      expect(isCodexConfigured("project").overlayProblem).toBeUndefined();
       expect(() => installCodex("user")).toThrow(/mcp_servers\.aide\.env/);
+      expect(() => uninstallCodex("user")).toThrow(/mcp_servers\.aide\.env/);
       expect(readFileSync(user, "utf8")).toBe(mixed);
       expect(readFileSync(project, "utf8")).toBe(overlay);
       for (const root of [tempHome, projectDir]) expect(existsSync(join(root, ".codex/hooks.json"))).toBe(false);

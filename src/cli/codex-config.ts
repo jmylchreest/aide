@@ -160,6 +160,14 @@ function readCodexToml(path: string): CodexTomlConfig {
   }
 }
 
+function checkCodexOverlay(scope: "user" | "project", proposed: CodexTomlConfig): void {
+  const project = scope === "project" ? proposed : readCodexToml(getCodexConfigTomlPath("project"));
+  if (!codexEnvOverlay(project.mcp_servers?.aide)) return;
+  const user = scope === "user" ? proposed : readCodexToml(getCodexConfigTomlPath("user"));
+  const problem = codexOverlayProblem(project.mcp_servers?.aide, user.mcp_servers?.aide);
+  if (problem) throw new Error(problem);
+}
+
 function writeCodexToml(path: string, config: CodexTomlConfig): void {
   const dir = dirname(path);
   mkdirSync(dir, { recursive: true });
@@ -636,10 +644,7 @@ export function installCodex(scope: "user" | "project"): {
 
   // Check the proposed state before probing Codex. A bootstrap failure looks
   // like absent bundled hooks and would otherwise install duplicates.
-  const problem = scope === "project"
-    ? codexOverlayProblem(config.mcp_servers?.aide, readCodexToml(getCodexConfigTomlPath("user")).mcp_servers?.aide)
-    : codexOverlayProblem(readCodexToml(getCodexConfigTomlPath("project")).mcp_servers?.aide, config.mcp_servers?.aide);
-  if (problem) throw new Error(problem);
+  checkCodexOverlay(scope, config);
 
   const existingHooks = readCodexHooks(hooksPath);
   const inline = config.hooks as CodexHooksJson["hooks"] | undefined;
@@ -810,6 +815,7 @@ export function uninstallCodex(scope: "user" | "project"): {
       } else {
         config.mcp_servers = mcpServers;
       }
+      if (scope === "user") checkCodexOverlay(scope, config);
       writeCodexToml(configPath, config);
       configRemoved = true;
     }
