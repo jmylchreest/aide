@@ -285,7 +285,10 @@ export interface AntigravityMcpConfig {
 export function readAntigravityMcpConfig(path: string): AntigravityMcpConfig {
   if (!existsSync(path)) return {};
   try {
-    const parsed: unknown = JSON.parse(readFileSync(path, "utf-8"));
+    const text = readFileSync(path, "utf-8");
+    // agy treats a blank standalone file as an empty server list.
+    if (!text.trim()) return {};
+    const parsed: unknown = JSON.parse(text);
     if (!isTable(parsed)) throw new Error("Expected a JSON object");
     if ("mcpServers" in parsed && !isTable(parsed.mcpServers)) {
       throw new Error("Expected an object for mcpServers");
