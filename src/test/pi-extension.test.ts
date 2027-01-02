@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { piAdapter } from "../pi/adapter.js";
 import aide from "../pi/index.js";
@@ -62,9 +64,10 @@ describe("Pi lifecycle", () => {
     engine.userPrompt.mockImplementation((_id, _p, _key, _explicit, append) => append("delta"));
     const sections = { previous: "preserved" };
     const prompt = '<skill name="debug" location="/debug/SKILL.md">\nbody\n</skill>';
-    const result = await emit("before_agent_start", { messageType: "user", prompt, systemPromptOptions: { sections } });
+    const skills = [{ filePath: "allowed" }, { filePath: "disabled", disableModelInvocation: true }];
+    const result = await emit("before_agent_start", { messageType: "user", prompt, systemPromptOptions: { sections, skills } });
     expect(sections).toEqual({ previous: "preserved", aide: "welcome" });
-    expect(engine.userPrompt).toHaveBeenCalledWith("sid", prompt, expect.any(String), true, expect.any(Function));
+    expect(engine.userPrompt).toHaveBeenCalledWith("sid", prompt, expect.any(String), true, expect.any(Function), new Set(["allowed"]));
     expect(result).toMatchObject({ message: { display: false, content: "delta" } });
   });
 
@@ -78,7 +81,9 @@ describe("Pi lifecycle", () => {
     await emit("session_before_compact");
     await emit("session_compact", { compactionEntry: { id: "entry" } });
     const messages = () => [{ role: "compactionSummary", summary: "summary" }, { role: "custom", customType: "aide-context" }];
-    expect(await emit("context", { messages: messages() })).toEqual({ messages: [{ role: "compactionSummary", summary: "summary\n\ncurrent" }] });
+    const original = messages();
+    expect(await emit("context", { messages: original })).toEqual({ messages: [{ role: "compactionSummary", summary: "summary\n\ncurrent" }] });
+    expect(original).toEqual(messages());
     await emit("session_tree");
     expect(await emit("context", { messages: messages() })).toEqual({ messages: [{ role: "compactionSummary", summary: "summary" }] });
   });
@@ -98,6 +103,13 @@ describe("Pi lifecycle", () => {
 });
 
 describe("Pi tools and usage", () => {
+  it("checks the same write target as Pi for literal @ and file URLs", () => {
+    const target = resolve("@some file.ts");
+    for (const path of ["@some file.ts", pathToFileURL(target).href]) {
+      expect(piAdapter.normaliseTool("write", { path }, process.cwd()).filePath).toBe(target);
+    }
+  });
+
   it("normalises multi-edit calls without mutating arguments or treating grep paths as files", () => {
     const input = { path: "a", edits: [{ oldText: "old", newText: "new" }] };
     expect(piAdapter.normaliseTool("edit", input, process.cwd())).toMatchObject({
@@ -106,6 +118,14 @@ describe("Pi tools and usage", () => {
     expect(input.edits[0]).toEqual({ oldText: "old", newText: "new" });
     expect(piAdapter.normaliseTool("grep", input, process.cwd()).filePath).toBeUndefined();
     expect(piAdapter.canonicalToolName("find")).toBe("Glob");
+  });
+
+  it("records shell exit status without replacing structured results", async () => {
+    const { emit } = await start();
+    const result = await emit("tool_result", { toolName: "bash", toolCallId: "shell", input: { command: "false" },
+      structuredContent: { exit_code: 1 }, content: [{ type: "text", text: "failed" }], isError: true });
+    expect(result).toBeUndefined();
+    expect(piAdapter.shellExitCode(engine.toolAfter.mock.calls[0][1])).toBe(1);
   });
 
   it("handles overlapping calls, later gate failures and mixed content exactly once", async () => {

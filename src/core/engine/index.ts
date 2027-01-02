@@ -144,7 +144,7 @@ export interface AideEngine {
   /** Session became active (idempotent per session). */
   sessionStarted(sessionId: string): Promise<void>;
   /** Commit the context snapshot only after the adapter appends it. */
-  userPrompt(sessionId: string, text: string, dedupKey: string, command: boolean, append: (text: string) => void): Promise<void>;
+  userPrompt(sessionId: string, text: string, dedupKey: string, command: boolean, append: (text: string) => void, enabledSkills?: ReadonlySet<string>): Promise<void>;
   /** Record the active agent from a trusted host event. */
   sessionAgent(sessionId: string, agent: string): void;
   /** Persistence/autopilot: text to continue with, or null to allow stop. */
@@ -223,8 +223,8 @@ export async function createEngine(opts: EngineOptions, adapter: EngineAdapter):
       establishContext(state, sessionId, "startup");
       await handleSessionCreated(state, sessionId);
     },
-    userPrompt: (sessionId, text, dedupKey, command, append) =>
-      handleUserPrompt(state, sessionId, text, dedupKey, command, append),
+    userPrompt: (sessionId, text, dedupKey, command, append, enabledSkills) =>
+      handleUserPrompt(state, sessionId, text, dedupKey, command, append, enabledSkills),
     sessionAgent: (sessionId, agent) => {
       sessionState(state, sessionId).agent = agent;
     },
@@ -423,11 +423,9 @@ function handleCompacted(state: AideState, session: string, reason: "compact" | 
   if (active) {
     active.delivery = undefined;
     active.restorePending = reason === "compact";
-    if (reason === "clear") {
-      active.dependencyAdvisories?.clear();
-      active.pruningExplained = false;
-      active.swarm = false;
-    }
+    if (reason === "clear") active.dependencyAdvisories?.clear();
+    active.pruningExplained = false;
+    active.swarm = false;
     active.skillClaim = undefined;
   }
   if (state.binary)
@@ -632,6 +630,7 @@ async function handleUserPrompt(
   partId: string,
   command: boolean,
   append: (text: string) => void,
+  enabledSkills?: ReadonlySet<string>,
 ): Promise<void> {
   if (!sessionId || sessionId === "unknown") return;
   const session = sessionState(state, sessionId);
@@ -683,7 +682,7 @@ async function handleUserPrompt(
   if (mode) additions.push({ reason: "swarm-transition", text: mode });
   let matchLog: string | undefined;
   if (!command && prompt) {
-    const skills = discoverSkills(state.cwd, state.pluginRoot ?? undefined);
+    const skills = discoverSkills(state.cwd, state.pluginRoot ?? undefined, enabledSkills);
     const { matched, delivery, text, reused } = planSkillInjection(
       prompt, skills, state.adapter.platform, () => session.skillClaim ??= inMemoryClaims(),
       () => remainingBytes(room, additions.map(item => item.text).join("\n\n")),
@@ -1061,13 +1060,16 @@ function createCompactionHandler(state: AideState): AideEngine["compaction"] {
 
     if (session) {
       session.memories = currentContext(state, session, input.sessionID, "compaction");
+      // Snapshot-only hosts confirm completion separately. Keep delivery
+      // state until then so a cancelled compaction does not replay all rules.
+      if (input.snapshotOnly) return;
       session.delivery = undefined;
       session.skillClaim = undefined;
       session.swarm = false;
       session.pruningExplained = false;
     }
 
-    if (!input.snapshotOnly && session?.startup && session.memories) {
+    if (session?.startup && session.memories) {
       let summary = buildWelcomeContext(session.startup, session.memories);
       const limit = contextByteLimit(session.memories.injectionTokenBudget, state.adapter.platform, state.cwd);
       const fallback = bytes(summary) > limit

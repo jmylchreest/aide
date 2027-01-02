@@ -373,6 +373,12 @@ jobs:
         with:
           bun-version: '1.4.4'
       - run: bun install --frozen-lockfile
+      - name: Check Pi Git install dependency resolution
+        run: |
+          target=$(mktemp -d)
+          git archive HEAD package.json packages | tar -x -C "$target"
+          cd "$target"
+          npm install --omit=dev --legacy-peer-deps --no-audit --no-fund --ignore-scripts
       - run: chmod +x bin/aide && bash scripts/pi-probe.sh
 
   plugin-upgrades:

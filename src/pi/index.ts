@@ -58,7 +58,10 @@ export default function aide(pi: ExtensionAPI) {
     // Pi expands /skill:name before this hook. Do not match the skill body.
     const explicit = /^<skill name="[^"]+" location="/.test(prompt);
     const additions: string[] = [];
-    await engine.userPrompt(sessionID, prompt, randomUUID(), explicit, text => additions.push(text));
+    // Respect Pi's resource filters, collision resolution and --no-skills.
+    const enabled = new Set(event.systemPromptOptions.skills
+      .filter(skill => !skill.disableModelInvocation).map(skill => skill.filePath));
+    await engine.userPrompt(sessionID, prompt, randomUUID(), explicit, text => additions.push(text), enabled);
     if (additions.length) return { message: {
       customType: contextType, content: additions.join("\n\n"), display: false, details: { epoch },
     } };
@@ -91,7 +94,10 @@ export default function aide(pi: ExtensionAPI) {
     const part = event.content.length === 1 ? event.content[0] : undefined;
     const text = part?.type === "text" && !event.parentToolCallId && event.structuredContent === undefined
       ? part.text : undefined;
-    const result = { content: event.content, output: text, isError: event.isError };
+    const structured = event.structuredContent;
+    const metadata = event.toolName === "bash" && structured && typeof structured === "object" && "exit_code" in structured
+      ? { exit_code: structured.exit_code } : undefined;
+    const result = { content: event.content, output: text, isError: event.isError, metadata };
     await engine.toolAfter({ tool: event.toolName, callID: event.toolCallId, sessionID, args: event.input, turnId }, result);
     if (part?.type === "text" && result.output !== undefined && result.output !== text) {
       return { content: [{ ...part, text: result.output }] };
@@ -131,8 +137,11 @@ export default function aide(pi: ExtensionAPI) {
     // compaction without changing the user's stored transcript.
     const messages = event.messages.filter(m => m.role !== "custom" || m.customType !== contextType || (m.details as { epoch?: string } | undefined)?.epoch === epoch);
     if (checkpoint) {
-      const summary = messages.find(m => m.role === "compactionSummary");
-      if (summary?.role === "compactionSummary") summary.summary += `\n\n${checkpoint}`;
+      const index = messages.findIndex(m => m.role === "compactionSummary");
+      const summary = messages[index];
+      if (summary?.role === "compactionSummary") {
+        messages[index] = { ...summary, summary: `${summary.summary}\n\n${checkpoint}` };
+      }
     }
     if (checkpoint || messages.length !== event.messages.length) return { messages };
   });

@@ -1,12 +1,13 @@
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { EngineAdapter } from "../core/engine/host.js";
 import { canonicalToolName } from "../core/tool-observe.js";
 import { binaryLocation } from "../lib/binary-runtime.js";
 import { downloadAideBinary } from "../lib/binary-install.js";
 import { getArchPackageSuffix } from "../lib/binary-resolve.js";
 
-/** npm ships exact-version optional binaries. Git has the source workspaces,
+/** npm ships exact-version optional binaries. Git has the package sources,
  * not their build artifacts; never install into the checkout or target repo. */
 export async function piBinary(root: string): Promise<string> {
   const { binary, version } = binaryLocation(root);
@@ -33,8 +34,13 @@ export const piAdapter: EngineAdapter = {
     const args = { ...input };
     let filePath: string | undefined;
     if (["read", "edit", "write"].includes(raw) && typeof args.path === "string") {
-      const path = args.path.replace(/^@/, "");
-      filePath = path.startsWith("~/") ? resolve(homedir(), path.slice(2)) : resolve(cwd, path);
+      // Pi's file tools accept file URLs. A leading @ is literal here, not
+      // the attachment syntax the interactive prompt expands.
+      const path = args.path;
+      if (path.startsWith("file://")) filePath = fileURLToPath(path);
+      else if (path === "~" || path.startsWith("~/") || path.startsWith(`~${sep}`)) {
+        filePath = join(homedir(), path.slice(2));
+      } else filePath = resolve(cwd, path);
       args.file_path = filePath;
     }
     if (raw === "edit" && Array.isArray(args.edits)) {
@@ -46,6 +52,5 @@ export const piAdapter: EngineAdapter = {
     const command = typeof args.command === "string" ? args.command : undefined;
     return { raw, name, args, filePath, command };
   },
-  // Pi signals shell errors through isError, not a structured exit status.
-  shellExitCode: () => undefined,
+  shellExitCode: result => result.metadata?.exit_code,
 };
