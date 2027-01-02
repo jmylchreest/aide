@@ -115,6 +115,8 @@ interface AideState {
 type Handler<I, O> = (input: I, output: O) => Promise<void>;
 
 export interface EngineOptions {
+  /** Adapter-resolved, version-checked binary (e.g. a Pi Git installation). */
+  binary?: string;
   cwd: string;
   toolCwd?: string;
   worktree: string;
@@ -151,8 +153,9 @@ export interface AideEngine {
   sessionStopped(sessionId: string): void;
   /** Session torn down: `aide session end` + forget per-session state. */
   sessionEnded(sessionId: string): Promise<void>;
-  /** Compaction completed. */
-  compacted(sessionId: string): void;
+  /** Compaction completed or the user moved to another history branch. */
+  compacted(sessionId: string, reason?: "compact" | "clear"): void;
+  compactionFailed(sessionId: string): void;
   /** Some hosts run a model step from a checkpoint before admitting another prompt. */
   restoreCheckpoint(sessionId: string, messageId: string, append: (text: string) => boolean): void;
   /** Record already-built observe events (e.g. model usage). */
@@ -165,7 +168,7 @@ export interface AideEngine {
     { tool: string; sessionID: string; callID: string; turnId?: string; args?: Record<string, unknown> },
     EngineToolResult
   >;
-  compaction: Handler<{ sessionID: string }, { context: string[]; prompt?: string }>;
+  compaction: Handler<{ sessionID: string; snapshotOnly?: boolean }, { context: string[]; prompt?: string }>;
   systemTransform: Handler<{ sessionID?: string; turnId?: string }, { system: string[] }>;
   permission: Handler<
     { sessionID?: string; agent?: string; permission?: string; tool?: unknown },
@@ -187,7 +190,7 @@ export async function createEngine(opts: EngineOptions, adapter: EngineAdapter):
   const state: AideState = {
     adapter,
     source: `${adapter.platform}-engine`,
-    binary: null,
+    binary: opts.binary ?? null,
     cwd: opts.cwd,
     toolCwd: opts.toolCwd && opts.toolCwd !== "/" ? opts.toolCwd : opts.cwd,
     worktree: opts.worktree,
@@ -228,7 +231,12 @@ export async function createEngine(opts: EngineOptions, adapter: EngineAdapter):
     persistenceReason: (sessionId) => persistenceReason(state, sessionId),
     sessionStopped: (sessionId) => handleSessionStopped(state, sessionId),
     sessionEnded: (sessionId) => handleSessionDeleted(state, sessionId),
-    compacted: (sessionId) => handleCompacted(state, sessionId),
+    compacted: (sessionId, reason) => handleCompacted(state, sessionId, reason),
+    compactionFailed: (sessionId) => {
+      state.pruningTrackers.failed(sessionId);
+      if (state.binary) updateContextWindow(state.binary, state.cwd,
+        { host: adapter.platform, sessionId, actorId: sessionId }, "compact_failed");
+    },
     restoreCheckpoint: (sessionId, messageId, append) =>
       restoreCheckpoint(state, sessionId, messageId, append),
     recordObserve: (events) => {
@@ -350,7 +358,7 @@ function initializeAide(state: AideState): void {
       debug(state.source, "MCP sync disabled (set AIDE_MCP_SYNC=1 to enable)");
     }
 
-    state.binary = findAideBinary({
+    state.binary ??= findAideBinary({
       cwd: state.cwd,
       pluginRoot: state.pluginRoot || undefined,
     });
@@ -408,13 +416,18 @@ function establishContext(
     state.contextSessions.add(session);
 }
 
-function handleCompacted(state: AideState, session: string): void {
+function handleCompacted(state: AideState, session: string, reason: "compact" | "clear" = "compact"): void {
   establishContext(state, session, "unknown");
   state.pruningTrackers.complete(session);
   const active = state.sessions.get(session);
   if (active) {
     active.delivery = undefined;
-    active.restorePending = true;
+    active.restorePending = reason === "compact";
+    if (reason === "clear") {
+      active.dependencyAdvisories?.clear();
+      active.pruningExplained = false;
+      active.swarm = false;
+    }
     active.skillClaim = undefined;
   }
   if (state.binary)
@@ -422,7 +435,7 @@ function handleCompacted(state: AideState, session: string): void {
       state.binary,
       state.cwd,
       { host: state.adapter.platform, sessionId: session, actorId: session },
-      "compact",
+      reason,
     );
 }
 
@@ -991,12 +1004,7 @@ Tool outputs may contain these tags from aide's context optimization:
 // Compaction hook
 // =============================================================================
 
-function createCompactionHandler(
-  state: AideState,
-): (
-  input: { sessionID: string },
-  output: { context: string[]; prompt?: string },
-) => Promise<void> {
+function createCompactionHandler(state: AideState): AideEngine["compaction"] {
   return async (input, output) => {
     const session = state.sessions.get(input.sessionID);
     // A request is not confirmation that compaction succeeded. Suspend reuse
@@ -1059,7 +1067,7 @@ function createCompactionHandler(
       session.pruningExplained = false;
     }
 
-    if (session?.startup && session.memories) {
+    if (!input.snapshotOnly && session?.startup && session.memories) {
       let summary = buildWelcomeContext(session.startup, session.memories);
       const limit = contextByteLimit(session.memories.injectionTokenBudget, state.adapter.platform, state.cwd);
       const fallback = bytes(summary) > limit

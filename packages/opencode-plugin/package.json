@@ -1,8 +1,14 @@
 {
   "name": "@jmylchreest/aide-plugin",
   "version": "0.4.5",
-  "description": "aide plugin for OpenCode, Codex CLI, and Google Antigravity — multi-agent orchestration, memory, skills, and persistence",
+  "description": "aide plugin for OpenCode, Pi, Codex CLI, and Google Antigravity — multi-agent orchestration, memory, skills, and persistence",
   "type": "module",
+  "pi": {
+    "extensions": ["./src/pi/index.ts"],
+    "skills": ["./skills/*/SKILL.md", "!skills/context-usage/SKILL.md"]
+  },
+  "peerDependencies": { "@earendil-works/pi-coding-agent": "*" },
+  "peerDependenciesMeta": { "@earendil-works/pi-coding-agent": { "optional": true } },
   "main": "./src/opencode/index.ts",
   "exports": {
     ".": {
@@ -11,6 +17,7 @@
   },
   "files": [
     "src/opencode",
+    "src/pi",
     "src/core",
     "src/cli",
     "src/lib",
@@ -32,6 +39,8 @@
   "keywords": [
     "aide",
     "opencode",
+    "pi-package",
+    "pi-coding-agent",
     "codex",
     "antigravity",
     "ai",
@@ -53,6 +62,7 @@
   },
   "dependencies": {
     "cross-spawn": "^8.0.0",
+    "jiti": "^2.7.0",
     "smol-toml": "^1.9.1",
     "which": "^7.0.0"
   },

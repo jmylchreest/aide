@@ -84,6 +84,7 @@ package install only establishes which files are on disk.
 | --- | --- |
 | [Claude Code](./claude-code.md) | Run `claude plugin marketplace update aide`, then `claude plugin update aide@aide`. The marketplace provides the hooks, skills and MCP wrapper. |
 | [Codex marketplace](./codex.md) | Refresh the registered marketplace and update its plugin. If you cloned a local catalog, fast-forward that clone first. Review the active sources and trust decisions in `/hooks`. |
+| [Pi](./pi.md) | Run `pi update --extensions` and restart Pi. Exact versions, tags and commits remain pinned. |
 | OpenCode [V1 or V2](./opencode.md) | Run `bunx @jmylchreest/aide-plugin@latest install --platform opencode`. Use the installed host version to check which configuration it loads. |
 | [Antigravity](./antigravity.md) native plugin | Update the native plugin from its original source. Check `agy plugin list` and the [Antigravity guide](./antigravity.md). |
 | Codex or Antigravity standalone | Run `bunx @jmylchreest/aide-plugin@latest install --platform codex` or substitute `antigravity`. Append `--project` for a project installation. |

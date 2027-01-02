@@ -3,7 +3,7 @@
 [![HOL Trust Score](https://img.shields.io/endpoint?url=https%3A%2F%2Fhol.org%2Fapi%2Fregistry%2Fbadges%2Fplugin%3Fslug%3Djmylchreest%252Faide%26metric%3Dtrust%26label%3Dhol%2520trust)](https://hol.org/registry/plugins/jmylchreest%2Faide)
 [![HOL Security Score](https://img.shields.io/endpoint?url=https%3A%2F%2Fhol.org%2Fapi%2Fregistry%2Fbadges%2Fplugin%3Fslug%3Djmylchreest%252Faide%26metric%3Dsecurity%26label%3Dhol%2520security)](https://hol.org/registry/plugins/jmylchreest%2Faide)
 
-Persistent memory, code intelligence, and multi-agent orchestration for AI coding assistants. Works with **Claude Code**, **Google Antigravity**, **OpenCode**, and **Codex CLI**.
+Persistent memory, code intelligence, and multi-agent orchestration for AI coding assistants. Works with **Claude Code**, **Google Antigravity**, **OpenCode**, **Pi**, and **Codex CLI**.
 
 Install [Bun](https://bun.sh/) on the host's PATH. Claude Code and native Antigravity also use Node.js for hook startup.
 
@@ -36,6 +36,14 @@ agy plugin install ./aide-marketplace/antigravity
 bunx @jmylchreest/aide-plugin@latest install
 ```
 
+**Pi (1.12.0 or newer):**
+
+```bash
+pi install npm:@jmylchreest/aide-plugin
+```
+
+The Pi package includes the extension, skills and MCP registration. See [Pi setup](docs/manual/getting-started/pi.md) for project-local and Git installs. Releases through 0.4.5 predate Pi support; use Git until the next npm release.
+
 **Codex CLI:**
 
 ```bash
@@ -47,7 +55,7 @@ The promoted Codex plugin provides MCP, skills and lifecycle hooks. Review the c
 
 The Go binary ships as a per-platform npm package, so it lands on disk with the install (older setups fall back to downloading it on first run). Skills become available immediately.
 
-Install pins the exact version in `opencode.json`; re-run it with `@latest` to upgrade. See [OpenCode setup](docs/manual/getting-started/opencode.md) for why the pin matters.
+The OpenCode installer pins the exact version in `opencode.json`; re-run it with `@latest` to upgrade. See [OpenCode setup](docs/manual/getting-started/opencode.md) for why the pin matters.
 
 ## What You Get
 
