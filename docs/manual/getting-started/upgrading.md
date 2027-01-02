@@ -10,6 +10,12 @@ processes before changing anything.
 - [Identify the running version](#find-the-version-actually-serving-requests).
 - [Reconnect all sessions](#multiple-sessions-in-one-project).
 
+## AIDE 0.4.6: Pi and OpenCode
+
+[Pi](./pi.md) 1.12.0 or newer can load AIDE from npm. If you tested the Git package, run `pi remove git:github.com/jmylchreest/aide` before `pi install npm:@jmylchreest/aide-plugin`. For a pinned Git source use the exact source shown by `pi list`. Add `-l` to both commands for a project installation. If you used the development toggle, run `./aide-dev-toggle.sh prod --platform pi` from the owning checkout first. Restart Pi and check `/mcp`.
+
+OpenCode V2 now restores AIDE context after successful compaction without replaying a previous checkpoint while another compaction is pending. Rerun the [OpenCode installer](./opencode.md) in the original scope to update its pinned version.
+
 ## AIDE HUD and statusline retired
 
 The AIDE HUD renderer, wrapper script (`scripts/aide-hud.ts`), and `hud` configuration block have been retired. Session startup no longer installs or refreshes `~/.claude/bin/aide-hud.ts` or `~/.claude/bin/aide-hud.path`, and automatically removes those files when they carry an AIDE-managed marker. User-written files at `~/.claude/bin/aide-hud.ts` without an AIDE marker are left untouched.

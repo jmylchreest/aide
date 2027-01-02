@@ -1,14 +1,25 @@
 {
   "name": "@jmylchreest/aide-plugin",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "description": "aide plugin for OpenCode, Pi, Codex CLI, and Google Antigravity — multi-agent orchestration, memory, skills, and persistence",
   "type": "module",
   "pi": {
-    "extensions": ["./src/pi/index.ts"],
-    "skills": ["./skills/*/SKILL.md", "!skills/context-usage/SKILL.md"]
+    "extensions": [
+      "./src/pi/index.ts"
+    ],
+    "skills": [
+      "./skills/*/SKILL.md",
+      "!skills/context-usage/SKILL.md"
+    ]
   },
-  "peerDependencies": { "@earendil-works/pi-coding-agent": "*" },
-  "peerDependenciesMeta": { "@earendil-works/pi-coding-agent": { "optional": true } },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    }
+  },
   "main": "./src/opencode/index.ts",
   "exports": {
     ".": {
@@ -41,6 +52,7 @@
     "opencode",
     "pi-package",
     "pi-coding-agent",
+    "pi-extension",
     "codex",
     "antigravity",
     "ai",
@@ -67,11 +79,11 @@
     "which": "^7.0.0"
   },
   "optionalDependencies": {
-    "@jmylchreest/aide-binary-darwin-amd64": "0.4.5",
-    "@jmylchreest/aide-binary-darwin-arm64": "0.4.5",
-    "@jmylchreest/aide-binary-linux-amd64": "0.4.5",
-    "@jmylchreest/aide-binary-linux-arm64": "0.4.5",
-    "@jmylchreest/aide-binary-windows-amd64": "0.4.5",
-    "@jmylchreest/aide-binary-windows-arm64": "0.4.5"
+    "@jmylchreest/aide-binary-darwin-amd64": "0.4.6",
+    "@jmylchreest/aide-binary-darwin-arm64": "0.4.6",
+    "@jmylchreest/aide-binary-linux-amd64": "0.4.6",
+    "@jmylchreest/aide-binary-linux-arm64": "0.4.6",
+    "@jmylchreest/aide-binary-windows-amd64": "0.4.6",
+    "@jmylchreest/aide-binary-windows-arm64": "0.4.6"
   }
 }

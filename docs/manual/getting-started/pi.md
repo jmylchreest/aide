@@ -4,7 +4,9 @@ Use Pi 1.12.0 or newer with its built-in MCP support. Install AIDE once as a Pi 
 
 ## Install
 
-Prefer npm. It installs the native AIDE binary for your platform alongside the extension. AIDE 0.4.5 and earlier do not include Pi support. Until the first Pi-enabled release, use the Git option below.
+If you tested Git or a development checkout, [switch sources](./upgrading.md#aide-046-pi-and-opencode) before installing the npm package. Run `pi list` to check for duplicate installations.
+
+Use npm for AIDE 0.4.6 or newer. It installs the native AIDE binary for your platform alongside the extension. No separate Bun installation is required.
 
 ```bash
 pi install npm:@jmylchreest/aide-plugin
@@ -23,6 +25,8 @@ The repository's `package.json` is the Git package manifest. A source checkout u
 ## Verify
 
 Start a fresh Pi session in a trusted Git repository or an existing AIDE project. The extension skips untrusted projects and directories without a project marker. Run `/mcp` **inside Pi** and look for `aide`. The shell command `pi mcp list` does not load extensions. An existing `aide` entry in `mcp.json` takes precedence over the extension registration.
+
+Ask Pi to call AIDE's `instance_info` tool. Check the project root, executable and version, including the daemon version if present.
 
 Try `/skill:debug investigate a failing test`, or describe the problem in your own words. Pi loads the bundled skills, and AIDE matches relevant workflows on ordinary prompts. The OpenCode-only `context-usage` skill is excluded. AIDE tools use deferred exposure: Pi can discover them with `tool_search` instead of putting every tool definition into each request.
 

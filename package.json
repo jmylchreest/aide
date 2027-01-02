@@ -1,6 +1,6 @@
 {
   "name": "aide",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "description": "AI Development Environment - Multi-agent orchestration for Claude Code, Google Antigravity, OpenCode, Pi, and Codex CLI",
   "pi": {
     "extensions": ["./src/pi/index.ts"],
@@ -17,7 +17,8 @@
     "prepare": "lefthook install || true"
   },
   "keywords": [
-    "ai",
+    "pi-coding-agent",
+    "pi-extension",
     "claude",
     "agents",
     "orchestration",
