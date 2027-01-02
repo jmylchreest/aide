@@ -178,6 +178,20 @@ it("reports the exact workspace shadow without executing the package", () => {
   expect(output).toContain("entry point missing or non-executable");
 });
 
+it("rejects project env without a bootstrap command even with a cached marketplace server", () => {
+  put("work/.codex/config.toml", `[mcp_servers.aide.env]\nTOKEN = "${secret}"\n`);
+  put(".codex/config.toml", '[plugins."aide@aide"]\nenabled=true\n');
+  put(".codex/plugins/cache/aide/aide/0.4.6/.codex-plugin/plugin.json", {
+    version: "0.4.6", mcpServers: { aide: { command: "bunx", args: argv("0.4.6").slice(1).concat("mcp") } },
+  });
+  const result = run("codex", 1);
+  expect(result).toContain("marketplace MCP 0.4.6");
+  expect(result).toContain("[mcp_servers.aide.env]");
+  expect(result).not.toContain("inherits user MCP");
+  put(".codex/config.toml", '[mcp_servers.aide]\nurl="https://example.org"\n');
+  expect(run("codex", 1)).toContain("[mcp_servers.aide.env]");
+});
+
 it("recognises a project environment override without counting a second Codex server", () => {
   put("work/.codex/config.toml", '[mcp_servers.aide.env]\nAIDE_CODE_WATCH = "1"\n');
   expect(run("codex", 1)).toContain("no user server");

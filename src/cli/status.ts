@@ -135,7 +135,7 @@ function showCodexStatus(): void {
 
   console.log(`Project config: ${projectConfig}`);
   console.log(`Project hooks:  ${projectHooks}`);
-  console.log(`  mcp:   ${describeCodexMcp(projectStatus.mcp, managed, true)}`);
+  console.log(`  mcp:   ${projectStatus.overlayProblem ?? describeCodexMcp(projectStatus.mcp, managed, true)}`);
   console.log(`  hooks: ${projectStatus.hooks ? "registered" : "not found"}`);
 }
 

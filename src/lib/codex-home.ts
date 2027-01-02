@@ -22,7 +22,16 @@ export function isAideHookCommand(command?: string): boolean {
   );
 }
 
-/** A project can add environment variables to the inherited user server. */
+/** Codex validates the merged TOML before registering marketplace servers.
+ * Only an explicit stdio command can receive a project env overlay. */
+export function codexOverlayProblem(project: unknown, user: unknown): string | undefined {
+  if (!codexEnvOverlay(project)) return;
+  if (user && typeof user === "object" && "command" in user &&
+      typeof user.command === "string" && user.command.trim() && !("url" in user)) return;
+  return "Project .codex/config.toml has [mcp_servers.aide.env] but no user server with a stdio command. " +
+    "Codex validates this before loading marketplace MCP. Back up the file and move custom settings before removing the orphaned table.";
+}
+
 export function codexEnvOverlay(entry: unknown): boolean {
   if (!entry || typeof entry !== "object" || !("env" in entry)) return false;
   return (

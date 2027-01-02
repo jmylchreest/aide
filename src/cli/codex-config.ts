@@ -13,7 +13,7 @@ import {
 import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
-import { codexEnvOverlay, getCodexGlobalConfigDir, isAideHookCommand } from "../lib/codex-home.js";
+import { codexEnvOverlay, codexOverlayProblem, getCodexGlobalConfigDir, isAideHookCommand } from "../lib/codex-home.js";
 import { getRunningPluginVersion } from "../lib/plugin-version.js";
 import { homedir } from "os";
 import * as TOML from "smol-toml";
@@ -158,6 +158,14 @@ function readCodexToml(path: string): CodexTomlConfig {
   } catch (cause) {
     throw new Error(`Cannot read Codex configuration at ${path}`, { cause });
   }
+}
+
+function checkCodexOverlay(scope: "user" | "project", proposed: CodexTomlConfig): void {
+  const project = scope === "project" ? proposed : readCodexToml(getCodexConfigTomlPath("project"));
+  if (!codexEnvOverlay(project.mcp_servers?.aide)) return;
+  const user = scope === "user" ? proposed : readCodexToml(getCodexConfigTomlPath("user"));
+  const problem = codexOverlayProblem(project.mcp_servers?.aide, user.mcp_servers?.aide);
+  if (problem) throw new Error(problem);
 }
 
 function writeCodexToml(path: string, config: CodexTomlConfig): void {
@@ -634,6 +642,10 @@ export function installCodex(scope: "user" | "project"): {
     }
   }
 
+  // Check the proposed state before probing Codex. A bootstrap failure looks
+  // like absent bundled hooks and would otherwise install duplicates.
+  checkCodexOverlay(scope, config);
+
   const existingHooks = readCodexHooks(hooksPath);
   const inline = config.hooks as CodexHooksJson["hooks"] | undefined;
   if (inline && Object.values(inline).some(groups => Array.isArray(groups) &&
@@ -803,6 +815,7 @@ export function uninstallCodex(scope: "user" | "project"): {
       } else {
         config.mcp_servers = mcpServers;
       }
+      if (scope === "user") checkCodexOverlay(scope, config);
       writeCodexToml(configPath, config);
       configRemoved = true;
     }
@@ -821,21 +834,21 @@ export function uninstallCodex(scope: "user" | "project"): {
 export function isCodexConfigured(scope: "user" | "project"): {
   mcp: boolean;
   hooks: boolean;
+  overlayProblem?: string;
 } {
   const configPath = getCodexConfigTomlPath(scope);
   const hooksPath = getCodexHooksJsonPath(scope);
 
-  let mcp = false;
-  if (existsSync(configPath)) {
-    const config = readCodexToml(configPath);
-    const mcpServers = (config.mcp_servers || {}) as Record<string, unknown>;
-    mcp = MCP_SERVER_NAME in mcpServers &&
-      !(scope === "project" && codexEnvOverlay(mcpServers[MCP_SERVER_NAME]));
-  }
+  const server = readCodexToml(configPath).mcp_servers?.aide;
+  const overlay = scope === "project" && codexEnvOverlay(server);
+  const mcp = server !== undefined && !overlay;
+  const overlayProblem = overlay
+    ? codexOverlayProblem(server, readCodexToml(getCodexConfigTomlPath("user")).mcp_servers?.aide)
+    : undefined;
 
   const hooks = readCodexHooks(hooksPath).hooks.SessionStart?.some((group) =>
     group.hooks.some((hook) => isAideHookCommand(hook.command)),
   ) ?? false;
 
-  return { mcp, hooks };
+  return overlayProblem ? { mcp, hooks, overlayProblem } : { mcp, hooks };
 }

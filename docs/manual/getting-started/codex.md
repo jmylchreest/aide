@@ -4,8 +4,7 @@
 
 The promoted catalog bundles the Codex MCP server, skills and hooks together.
 Use this route with a Codex version that supports plugin hooks. We exercised
-0.180.0. The catalog becomes available after the first successful marketplace
-promotion. Until then use the standalone installation below.
+0.180.0. Use the `marketplace` branch rather than the repository's default branch so Codex gets the tested hook bundle.
 
 ```bash
 codex plugin marketplace add jmylchreest/aide --ref marketplace
@@ -64,6 +63,14 @@ To keep a standalone installation, leave the bundled plugin disabled and run
 in the original scope. Review updated commands as in step 4. If you need to
 roll back, restore the backed-up settings and the corresponding plugin version
 together, then restart all hosts sharing the project.
+
+### Fix `invalid transport` in `mcp_servers.aide`
+
+If `codex plugin marketplace list` works outside the repository but fails inside it, inspect the project's `.codex/config.toml`. Codex merges TOML settings before loading plugins. A project `[mcp_servers.aide.env]` table can extend a user-level `[mcp_servers.aide]` with a `command`, but it cannot inherit a transport from the marketplace plugin or pass environment variables to an HTTP server.
+
+Back up the project file. If the orphaned table only sets `AIDE_CODE_WATCH = "1"` and `AIDE_CODE_WATCH_DELAY = "30s"`, remove that table and its two entries. Those values are the defaults. Preserve any other tables. For custom values, move them to the appropriate [AIDE configuration](./configuration.md) or the launching environment first. Do not add a second MCP server to work around the error.
+
+Run `codex plugin marketplace list` again from the project. Confirm `codex mcp list` shows one AIDE server. After changing installation sources, review the new hooks in `/hooks`.
 
 ### Repair a legacy installation
 
