@@ -106,7 +106,7 @@ export function findAideBinary(opts: FindBinaryOptions = {}): string | null {
  * Ensure a directory is on PATH so child processes can find the aide binary.
  * Only prepends if not already present.
  */
-function ensureBinInPath(binDir: string): void {
+export function ensureBinInPath(binDir: string): void {
   const currentPath = process.env.PATH || "";
   const sep = process.platform === "win32" ? ";" : ":";
   if (!currentPath.split(sep).includes(binDir)) {

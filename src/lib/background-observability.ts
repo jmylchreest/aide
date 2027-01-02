@@ -93,7 +93,9 @@ function flush(): void {
   running = true;
   try {
     const worker = fileURLToPath(
-      new URL("./observation-worker.ts", import.meta.url),
+      // Node cannot execute TypeScript in node_modules or resolve .js imports
+      // to .ts by itself. Pi runs on either Node or a compiled Bun runtime.
+      new URL(process.versions.bun ? "./observation-worker.ts" : "./observation-node.mjs", import.meta.url),
     );
     const child = spawn(process.execPath, [worker], {
       detached: true,

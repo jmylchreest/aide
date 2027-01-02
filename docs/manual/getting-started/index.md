@@ -10,6 +10,7 @@ Choose the application you use to run your coding agent.
 - [Google Antigravity](./antigravity.md) · Install the native plugin or configure hooks, MCP, and skills.
 - [Codex CLI](./codex.md) · Install the plugin and register the hooks.
 - [OpenCode](./opencode.md) · Install the plugin with the package installer.
+- [Pi](./pi.md) · Install the extension, MCP server and skills as one Pi package.
 
 ## Let AIDE manage memory
 

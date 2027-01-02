@@ -69,7 +69,7 @@ func usageOrigin(e *observe.Event) string {
 }
 func parseUsage(e *observe.Event) (map[string]int64, bool) {
 	a := e.Attrs
-	sources := map[string]string{"codex": "codex.token_usage_record.v1", "claude-code": "claude.assistant_usage.v1", "opencode": "opencode.step_finish.v1"}
+	sources := map[string]string{"codex": "codex.token_usage_record.v1", "claude-code": "claude.assistant_usage.v1", "opencode": "opencode.step_finish.v1", "pi": "pi.assistant_usage.v1"}
 	if a["usage_invalid"] != "" || a["model_usage_version"] != "1" || usageIdentity(e) == "" || sources[a["host"]] == "" || sources[a["host"]] != a["usage_source"] || e.Timestamp.IsZero() || (a["usage_time_basis"] != "source" && a["usage_time_basis"] != "observed") {
 		return nil, false
 	}

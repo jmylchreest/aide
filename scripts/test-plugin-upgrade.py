@@ -722,9 +722,9 @@ def rehearse(work, old_binary, candidate_binary, claude_cli, opencode_cli, harne
             rehearse_opencode(work, registry, env, note, clients, opencode_cli)
         if harness in ("all", "claude"):
             rehearse_claude(work, registry, binaries, env, note, clients, claude_cli)
-        # OpenCode bootstraps its optional authoring SDK separately. It is not
-        # used by aide's runtime and is deliberately absent from this registry.
-        expected_missing = {"@opencode-ai/plugin"} if opencode_cli else set()
+        # OpenCode bootstraps its authoring SDK and probes the plugin's
+        # optional Pi peer. Neither SDK is needed to load AIDE in OpenCode.
+        expected_missing = {"@opencode-ai/plugin", "@earendil-works/pi-coding-agent"} if opencode_cli else set()
         check(not any(r["status"] == 404 and not r["path"].startswith("/github/")
                       and unquote(r["path"]).lstrip("/") not in expected_missing
                       for r in registry.requests),

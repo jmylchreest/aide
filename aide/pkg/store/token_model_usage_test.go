@@ -215,17 +215,17 @@ func TestModelUsageInvalidSourceTimeCannotMaskValidEvidence(t *testing.T) {
 func TestModelUsageKeepsHostsModelsAndCounterCoverageSeparate(t *testing.T) {
 	a := newModelUsage()
 	at := time.Now()
-	for _, host := range []string{"codex", "claude-code", "opencode"} {
+	for _, host := range []string{"codex", "claude-code", "opencode", "pi"} {
 		e := usageEvent("same-id", at, map[string]string{"input_tokens": "0"})
 		e.Attrs["host"] = host
-		e.Attrs["usage_source"] = map[string]string{"codex": "codex.token_usage_record.v1", "claude-code": "claude.assistant_usage.v1", "opencode": "opencode.step_finish.v1"}[host]
+		e.Attrs["usage_source"] = map[string]string{"codex": "codex.token_usage_record.v1", "claude-code": "claude.assistant_usage.v1", "opencode": "opencode.step_finish.v1", "pi": "pi.assistant_usage.v1"}[host]
 		a.observe(e)
 	}
 	e := usageEvent("other-model", at, map[string]string{"input_tokens": "10"})
 	e.Attrs["model"] = "other"
 	a.observe(e)
 	got := a.result("", time.Time{}, time.Time{})
-	if got.Observations != 4 || len(got.BySource) != 4 {
+	if got.Observations != 5 || len(got.BySource) != 5 {
 		t.Fatalf("sources combined %+v", got)
 	}
 	for _, g := range got.BySource {

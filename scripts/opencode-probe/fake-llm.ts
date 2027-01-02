@@ -66,7 +66,8 @@ function decide(body: any): { tool?: { name: string; args: Record<string, unknow
   }
   if (tools.length === 0) return { text: "Probe title" };
   if (lastUser && text(lastUser.content).includes("PROBE-CONTINUE")) return { text: "continued" };
-  if (users.length > 1) return { text: "continued" };
+  // Pi also projects extension-authored context as user messages.
+  if (users.length > 1 && label !== "pi") return { text: "continued" };
   // Count tool results since the last real user prompt.
   const lastUserIdx = msgs.lastIndexOf(lastUser as Msg);
   const toolResults = msgs.slice(lastUserIdx + 1).filter((m) => m.role === "tool").length;

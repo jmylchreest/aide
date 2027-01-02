@@ -232,7 +232,7 @@ export function loadSkill(path: string): Skill | null {
  * @param cwd - Project working directory
  * @param pluginRoot - Optional plugin root for finding bundled skills
  */
-export function discoverSkills(cwd: string, pluginRoot?: string): Skill[] {
+export function discoverSkills(cwd: string, pluginRoot?: string, enabledPaths?: ReadonlySet<string>): Skill[] {
   const skills: Skill[] = [];
   const seenPaths = new Set<string>();
   // Dedupe by skill name too — the same skill (same `name:` frontmatter)
@@ -242,6 +242,7 @@ export function discoverSkills(cwd: string, pluginRoot?: string): Skill[] {
   const seenNames = new Set<string>();
 
   const add = (file: string) => {
+    if (enabledPaths && !enabledPaths.has(file)) return;
     if (seenPaths.has(file)) return;
     seenPaths.add(file);
     const skill = loadSkill(file);
