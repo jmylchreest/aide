@@ -4,7 +4,7 @@ FROM docker.io/library/node:24-bookworm
 ENV AGY_CLI_DISABLE_AUTO_UPDATE=1 OPENCODE_DISABLE_AUTOUPDATE=true OPENCODE_DISABLE_MODELS_FETCH=true AIDE_MCP_SYNC=0
 RUN test "$(uname -m)" = x86_64 && python3 --version && git --version
 RUN npm install --prefix /opt/tools --ignore-scripts --no-audit --no-fund \
-      @oven/bun-linux-x64@1.4.5 @anthropic-ai/claude-code-linux-x64@2.1.354 \
+      @oven/bun-linux-x64@1.5.0 @anthropic-ai/claude-code-linux-x64@2.1.354 \
       @openai/codex@0.180.0-linux-x64 opencode-linux-x64@1.19.5 \
       @opencode/cli-linux-x64@2.6.7 && \
     cd /opt/tools/node_modules && \

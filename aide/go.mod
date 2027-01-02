@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/blevesearch/bleve/v2 v2.6.4
-	github.com/bmatcuk/doublestar/v4 v4.10.7
+	github.com/bmatcuk/doublestar/v4 v4.10.9
 	github.com/ebitengine/purego v0.11.3
 	github.com/fatih/color v1.19.0
 	github.com/fsnotify/fsnotify v1.10.1
