@@ -86,10 +86,9 @@ function decide(body: any): { tool?: { name: string; args: Record<string, unknow
   }
   if (label === "pi" && toolResults === 3 && names.includes("tool_search"))
     return { tool: { name: "tool_search", args: { query: "instance_info" } } };
-  if (label === "pi" && toolResults === 4) {
-    const name = names.find(n => /^mcp__aide__instance_info$/.test(n));
-    if (name) return { tool: { name, args: {} } };
-  }
+  const instance = "mcp__aide__instance_info";
+  if (label === "pi" && toolResults === 4 && names.includes(instance))
+    return { tool: { name: instance, args: {} } };
   return { text: `done (tools seen: ${names.join(",")})` };
 }
 

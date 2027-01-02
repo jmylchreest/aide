@@ -339,6 +339,7 @@ function daemon(repo: string) {
 }
 
 function pi(out: Report) {
+  let mcpDisabled = false;
   for (const p of inspectPi(out.repo)) {
     if (p.saved) out.snapshot(p.state);
     if (p.mode === "mixed") out.problems.add("duplicate Pi packages");
@@ -348,9 +349,15 @@ function pi(out: Report) {
     if (p.saved && p.src !== p.owner) out.problems.add("Pi package differs from snapshot");
     if (record(read(join(p.dir, "mcp.json")).mcpServers).aide !== undefined)
       out.notes.add(p.scope + " mcp.json overrides extension MCP");
-    if (list(p.settings.extensions).includes("-builtin:mcp")) out.problems.add("built-in MCP disabled");
+    for (const filter of list(p.settings.extensions)) {
+      if (filter === "-builtin:mcp") mcpDisabled = true;
+      if (filter === "+builtin:mcp") mcpDisabled = false;
+    }
   }
-  if (out.owners.has("extension")) out.notes.add("session MCP: verify with /mcp inside Pi");
+  if (out.owners.has("extension")) {
+    if (mcpDisabled) out.problems.add("built-in MCP disabled");
+    out.notes.add("session MCP: verify with /mcp inside Pi");
+  }
 }
 
 const hosts = { codex, opencode, antigravity, claude, pi };

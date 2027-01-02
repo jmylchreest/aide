@@ -2,7 +2,8 @@
  * keep filters, unrelated settings and the separately managed mcp.json intact. */
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   checkDevOwner,
   sameLocalFile,
@@ -19,6 +20,8 @@ const git =
 const release = (v: unknown): v is string =>
   typeof v === "string" && (npm.test(v) || git.test(v));
 function absolute(path: string, dir: string) {
+  if (path.startsWith("file://")) return fileURLToPath(path);
+  if (path === "~") return homedir();
   return path.startsWith("~/")
     ? join(homedir(), path.slice(2))
     : resolve(dir, path);
@@ -56,6 +59,9 @@ export function inspectPi(repo: string) {
     if (
       saved &&
       (typeof saved.repo !== "string" ||
+        !isAbsolute(saved.repo) ||
+        typeof saved.hadPackages !== "boolean" ||
+        typeof saved.hadFile !== "boolean" ||
         !(saved.source === null || release(saved.source)))
     )
       throw new Error(`Invalid Pi snapshot: ${state}`);
@@ -65,7 +71,9 @@ export function inspectPi(repo: string) {
         return false;
       const root = absolute(v, dir);
       return (
-        sameLocalFile(root, owner ?? repo) ||
+        sameLocalFile(root, repo) ||
+        (owner !== undefined && sameLocalFile(root, owner)) ||
+        sameLocalFile(root, join(repo, "src/pi/index.ts")) ||
         (existsSync(join(root, "src/pi/index.ts")) &&
           existsSync(join(root, "skills/memorise/SKILL.md")))
       );
@@ -91,15 +99,18 @@ export function inspectPi(repo: string) {
         (v) =>
           typeof v === "string" &&
           !v.startsWith("-") &&
-          sameLocalFile(
-            absolute(v.replace(/^\+/, ""), dir),
-            join(repo, "src/pi/index.ts"),
-          ),
+          local(v.replace(/^\+/, "")),
       );
     const disabled =
       object(item) &&
       (item.autoload === false ||
-        (Array.isArray(item.extensions) && !item.extensions.length));
+        (Array.isArray(item.extensions) &&
+          (!item.extensions.length ||
+            item.extensions.some(
+              (v) =>
+                typeof v === "string" &&
+                /^[-!](?:\.\/)?src\/pi\/index\.ts$/.test(v),
+            ))));
     return {
       ...location,
       settings,
@@ -125,9 +136,8 @@ export function piToggle(
   const selected = all.filter((p) => scope === "both" || scope === p.scope);
   if (action === "mode") return selected.map((p) => p.mode).join("\n");
   if (action === "status") {
-    const detected = Bun.which("pi") || existsSync(all[0].dir);
     return [
-      detected ? "detected" : "CLI not found",
+      Bun.which("pi") ? "CLI detected" : "CLI not found",
       ...selected.map(
         (p) =>
           `${p.scope}: ${p.mode}${p.owner && p.owner !== repo ? ` (owned by ${p.owner})` : ""}${p.direct ? " (direct extension)" : ""}${p.disabled ? " (filtered)" : ""}`,
@@ -189,5 +199,7 @@ export function piToggle(
   if (!Object.keys(settings).length && !saved?.hadFile) rmSync(file);
   else writeSetting(file, JSON.stringify(settings, null, 2) + "\n");
   if (action === "prod") rmSync(state);
-  return `${target.scope}: ${action} (MCP via extension)`;
+  return action === "dev"
+    ? `${target.scope}: dev (MCP via extension)`
+    : `${target.scope}: ${next === null ? "temporary package removed" : "prod restored"}`;
 }

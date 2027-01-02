@@ -83,6 +83,21 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
+  "does not install a duplicate or defeat Pi resource exclusions",
+  () => {
+    for (const before of [
+      { extensions: [join(repo, "src/pi/index.ts")] },
+      { packages: [{ source: npm, extensions: ["-src/pi/index.ts"] }] },
+      { packages: [{ source: npm, extensions: [] }] },
+    ]) {
+      put(user, before);
+      expect(run("dev").status).toBe(1);
+      expect(read(user)).toEqual(before);
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
   "restores Git pins and filters, preserving edits and a manual MCP server",
   () => {
     const source = "git:github.com/jmylchreest/aide@feature/branch";
