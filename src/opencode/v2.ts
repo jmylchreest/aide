@@ -114,6 +114,11 @@ export async function v2Setup(
   });
 }
 
+interface PendingCompaction {
+  previousFirstId?: string;
+  restored: boolean;
+}
+
 /** Wire an engine to a V2 context. Exported for tests. */
 export async function wireV2(
   ctx: V2Context,
@@ -123,7 +128,7 @@ export async function wireV2(
   const regs: V2Disposable[] = [];
   const meter = new OpenCodeMeter();
   const started = new Set<string>();
-  const compactions = new Map<string, "pending" | "restored">();
+  const compactions = new Map<string, PendingCompaction>();
   const ac = new AbortController();
 
   /**
@@ -201,9 +206,11 @@ export async function wireV2(
           // compaction.ended. Only bridge that gap during a known compaction.
           const first = typeof checkpoint.content === "string"
             ? checkpoint.content : checkpoint.content[0]?.text;
-          if (compactions.get(e.sessionID) === "pending" && first?.startsWith("<conversation-checkpoint>")) {
+          const pending = compactions.get(e.sessionID);
+          if (pending && !pending.restored && id !== pending.previousFirstId &&
+              first?.startsWith("<conversation-checkpoint>")) {
             engine.compacted(e.sessionID);
-            compactions.set(e.sessionID, "restored");
+            pending.restored = true;
           }
           engine.restoreCheckpoint(e.sessionID, id, text => hidden.attachMessage(e.sessionID, id, text));
         }
@@ -225,7 +232,8 @@ export async function wireV2(
         await ensureStarted(e.sessionID);
         const context: string[] = [];
         await engine.compaction({ sessionID: e.sessionID }, { context });
-        compactions.set(e.sessionID, "pending");
+        // A subsequent compaction may start with the previous checkpoint.
+        compactions.set(e.sessionID, { previousFirstId: e.messages?.[0]?.id, restored: false });
         for (const text of context) e.system.push({ type: "text", text });
         debug(SOURCE, `hook session.compaction session=${e.sessionID.slice(0, 12)} injected=${context.length}`);
       }),
@@ -400,7 +408,7 @@ export async function wireV2(
 
 async function onEvent(
   engine: AideEngine, started: Set<string>, meter: OpenCodeMeter,
-  compactions: Map<string, "pending" | "restored">, ev: V2Event,
+  compactions: Map<string, PendingCompaction>, ev: V2Event,
 ): Promise<void> {
   const data = ev.data ?? {};
   const sessionId = typeof data.sessionID === "string" ? data.sessionID : "";
@@ -418,7 +426,7 @@ async function onEvent(
       compactions.delete(sessionId);
       break;
     case "session.compaction.ended": {
-      const restored = compactions.get(sessionId) === "restored";
+      const restored = compactions.get(sessionId)?.restored;
       compactions.delete(sessionId);
       if (data.error || data.status === "failed") break;
       debug(SOURCE, `event ${ev.type} session=${sessionId.slice(0, 12)}`);

@@ -84,7 +84,7 @@ interface Driver {
   start(sessionId: string, prompt: string): Promise<string>;
   /** Run the per-request system hook; return text aide added. */
   system(sessionId: string): Promise<string[]>;
-  compaction(sessionId: string): Promise<string[]>;
+  compaction(sessionId: string, messages?: unknown[]): Promise<string[]>;
   /** Fixture-shaped read of a missing file: before + after (error on V2). */
   readCall(sessionId: string): Promise<void>;
   /** Host's "agent finished its turn" signal. */
@@ -364,8 +364,9 @@ async function v2Driver(location?: V2Context["location"], beforeAdmission?: (tex
       await call("session.context", e);
       return e.system.slice(1).map((p: { text: string }) => p.text);
     },
-    async compaction(sid) {
+    async compaction(sid, messages) {
       const e = { ...fx("v2", "hook_session.compaction.json"), sessionID: sid, system: [] as { text: string }[] };
+      if (messages) e.messages = messages;
       await call("session.compaction", e);
       return e.system.map((p: { text: string }) => p.text);
     },
@@ -836,14 +837,19 @@ describe("OpenCode v2 specifics", () => {
       expect(original).toContain("SKILLBODY");
       const prefix = await d.system(sid);
       vi.mocked(readSessionContext).mockReturnValueOnce(context);
-      await d.compaction(sid);
-      const assembled = () => [
-        { id: "checkpoint", role: "user", content: [{ type: "text", text: "<conversation-checkpoint>summary" }] },
+      const assembled = (id = "checkpoint") => [
+        { id, role: "user", content: [{ type: "text", text: "<conversation-checkpoint>summary" }] },
         { role: "system", content: [{ type: "text", text: "catalog update" }] },
         { id: "shell", role: "user", content: [{ type: "text", text: "shell result" }] },
       ];
-      const first = assembled();
+      // A second compaction can fail while the previous checkpoint is still
+      // the first message. Its replay must not count as a new checkpoint.
+      const previous = assembled("previous");
+      await d.compaction(sid, assembled("previous"));
+      await d.contextCall(sid, previous);
+      expect(previous).toEqual(assembled("previous"));
       await d.compactionFailed(sid);
+      const first = assembled();
       await d.contextCall(sid, first);
       expect(first).toEqual(assembled());
       vi.mocked(readSessionContext).mockReturnValueOnce(context);
