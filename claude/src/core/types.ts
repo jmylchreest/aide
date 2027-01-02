@@ -313,6 +313,7 @@ export const MAX_PERSISTENCE_ITERATIONS = 20;
 export type AidePlatform =
   | "claude-code"
   | "opencode"
+  | "pi"
   | "codex"
   | "antigravity"
   | "unknown";

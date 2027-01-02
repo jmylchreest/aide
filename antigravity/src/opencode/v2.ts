@@ -25,9 +25,8 @@
  * context hook instead. See ./hidden.ts.
  */
 
-import type { AideEngine } from "./core/engine.js";
-import { createEngine } from "./core/engine.js";
-import type { HostLogLevel, HostPort } from "./core/host.js";
+import { createEngine, type AideEngine } from "./core/adapter.js";
+import type { HostLogLevel, HostPort } from "../core/engine/host.js";
 import { resolveRootFrom } from "./resolve-root.js";
 import { OpenCodeMeter } from "./meter.js";
 import { createHiddenContext, type HiddenContext } from "./hidden.js";
@@ -115,6 +114,11 @@ export async function v2Setup(
   });
 }
 
+interface PendingCompaction {
+  previousFirstId?: string;
+  restored: boolean;
+}
+
 /** Wire an engine to a V2 context. Exported for tests. */
 export async function wireV2(
   ctx: V2Context,
@@ -124,6 +128,7 @@ export async function wireV2(
   const regs: V2Disposable[] = [];
   const meter = new OpenCodeMeter();
   const started = new Set<string>();
+  const compactions = new Map<string, PendingCompaction>();
   const ac = new AbortController();
 
   /**
@@ -197,6 +202,16 @@ export async function wireV2(
         if (checkpoint?.role === "user" && checkpoint.id &&
             (typeof checkpoint.content === "string" || Array.isArray(checkpoint.content))) {
           const id = checkpoint.id;
+          // V2 can assemble the new checkpoint before its event stream delivers
+          // compaction.ended. Only bridge that gap during a known compaction.
+          const first = typeof checkpoint.content === "string"
+            ? checkpoint.content : checkpoint.content[0]?.text;
+          const pending = compactions.get(e.sessionID);
+          if (pending && !pending.restored && id !== pending.previousFirstId &&
+              first?.startsWith("<conversation-checkpoint>")) {
+            engine.compacted(e.sessionID);
+            pending.restored = true;
+          }
           engine.restoreCheckpoint(e.sessionID, id, text => hidden.attachMessage(e.sessionID, id, text));
         }
         const hiddenApplied = hidden.replay(e.sessionID, e.messages);
@@ -217,6 +232,8 @@ export async function wireV2(
         await ensureStarted(e.sessionID);
         const context: string[] = [];
         await engine.compaction({ sessionID: e.sessionID }, { context });
+        // A subsequent compaction may start with the previous checkpoint.
+        compactions.set(e.sessionID, { previousFirstId: e.messages?.[0]?.id, restored: false });
         for (const text of context) e.system.push({ type: "text", text });
         debug(SOURCE, `hook session.compaction session=${e.sessionID.slice(0, 12)} injected=${context.length}`);
       }),
@@ -363,7 +380,7 @@ export async function wireV2(
             hidden.forget(sessionId);
           }
         }
-        await guard(`event ${ev?.type}`, () => onEvent(engine, started, meter, ev));
+        await guard(`event ${ev?.type}`, () => onEvent(engine, started, meter, compactions, ev));
       }
     } catch (err) {
       if (!ac.signal.aborted) debug(SOURCE, `event loop ended: ${err}`);
@@ -389,7 +406,10 @@ export async function wireV2(
   });
 }
 
-async function onEvent(engine: AideEngine, started: Set<string>, meter: OpenCodeMeter, ev: V2Event): Promise<void> {
+async function onEvent(
+  engine: AideEngine, started: Set<string>, meter: OpenCodeMeter,
+  compactions: Map<string, PendingCompaction>, ev: V2Event,
+): Promise<void> {
   const data = ev.data ?? {};
   const sessionId = typeof data.sessionID === "string" ? data.sessionID : "";
   // The event stream can carry other locations' sessions; only act on ours.
@@ -401,11 +421,19 @@ async function onEvent(engine: AideEngine, started: Set<string>, meter: OpenCode
       debug(SOURCE, `event ${ev.type} session=${sessionId.slice(0, 12)}`);
       engine.sessionStopped(sessionId);
       break;
-    case "session.compaction.ended":
+    case "session.compaction.failed":
+      // A prior checkpoint may still be present on the next model call.
+      compactions.delete(sessionId);
+      break;
+    case "session.compaction.ended": {
+      const restored = compactions.get(sessionId)?.restored;
+      compactions.delete(sessionId);
       if (data.error || data.status === "failed") break;
       debug(SOURCE, `event ${ev.type} session=${sessionId.slice(0, 12)}`);
-      engine.compacted(sessionId);
+      // Do not reset delivery again after the first inference already used it.
+      if (!restored) engine.compacted(sessionId);
       break;
+    }
     case "session.step.started":
     case "session.usage.updated":
     case "session.step.ended": {
@@ -418,6 +446,7 @@ async function onEvent(engine: AideEngine, started: Set<string>, meter: OpenCode
       debug(SOURCE, `event ${ev.type} session=${sessionId.slice(0, 12)}`);
       meter.clear(sessionId);
       started.delete(sessionId);
+      compactions.delete(sessionId);
       const drained = await drainObservations();
       if (!drained) debug(SOURCE, `Timed out draining observations for deleted session ${sessionId.slice(0, 12)}`);
       await engine.sessionEnded(sessionId);

@@ -6,14 +6,14 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook session-start",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.6 aide-plugin hook session-start",
             "additionalContextLimit": 8000,
             "timeout": 60,
             "statusMessage": "Initializing aide session"
           },
           {
             "type": "command",
-            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook usage-catchup",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.6 aide-plugin hook usage-catchup",
             "timeout": 15,
             "async": true
           }
@@ -26,7 +26,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook subagent-tracker",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.6 aide-plugin hook subagent-tracker",
             "additionalContextLimit": 8000,
             "timeout": 30,
             "statusMessage": "Initializing aide subagent"
@@ -40,7 +40,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook pre-compact",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.6 aide-plugin hook pre-compact",
             "timeout": 10
           }
         ]
@@ -52,7 +52,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook post-compact",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.6 aide-plugin hook post-compact",
             "timeout": 10
           }
         ]
@@ -64,14 +64,14 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook skill-injector",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.6 aide-plugin hook skill-injector",
             "additionalContextLimit": 8000,
             "timeout": 5,
             "statusMessage": "Matching aide skills"
           },
           {
             "type": "command",
-            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook usage-catchup",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.6 aide-plugin hook usage-catchup",
             "timeout": 15,
             "async": true
           }
@@ -84,7 +84,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook tool-tracker",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.6 aide-plugin hook tool-tracker",
             "timeout": 15,
             "async": true
           }
@@ -95,7 +95,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook write-guard",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.6 aide-plugin hook write-guard",
             "additionalContextLimit": 8000,
             "timeout": 3
           }
@@ -106,7 +106,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook pre-tool-enforcer",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.6 aide-plugin hook pre-tool-enforcer",
             "additionalContextLimit": 8000,
             "timeout": 3
           }
@@ -117,7 +117,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook context-guard",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.6 aide-plugin hook context-guard",
             "additionalContextLimit": 8000,
             "timeout": 2
           }
@@ -128,7 +128,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook search-enrichment",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.6 aide-plugin hook search-enrichment",
             "additionalContextLimit": 8000,
             "timeout": 3
           }
@@ -141,13 +141,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook tool-observe",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.6 aide-plugin hook tool-observe",
             "timeout": 15,
             "async": true
           },
           {
             "type": "command",
-            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook post-tool-tracker",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.6 aide-plugin hook post-tool-tracker",
             "timeout": 15,
             "async": true
           }
@@ -158,7 +158,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook comment-checker",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.6 aide-plugin hook comment-checker",
             "additionalContextLimit": 8000,
             "timeout": 3
           }
@@ -171,23 +171,23 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook persistence",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.6 aide-plugin hook persistence",
             "timeout": 5
           },
           {
             "type": "command",
-            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook session-summary",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.6 aide-plugin hook session-summary",
             "timeout": 15,
             "async": true
           },
           {
             "type": "command",
-            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook agent-cleanup",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.6 aide-plugin hook agent-cleanup",
             "timeout": 5
           },
           {
             "type": "command",
-            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.5 aide-plugin hook session-end",
+            "command": "bunx --bun --package @jmylchreest/aide-plugin@0.4.6 aide-plugin hook session-end",
             "timeout": 10
           }
         ]

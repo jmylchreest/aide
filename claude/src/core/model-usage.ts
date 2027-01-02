@@ -13,7 +13,7 @@ import { hookCommandTimeout } from "../lib/hook-budget.js";
 import { debug } from "../lib/logger.js";
 import type { ObserveBatchEvent } from "./read-tracking.js";
 
-type Host = "claude-code" | "codex" | "opencode" | "antigravity";
+type Host = "claude-code" | "codex" | "opencode" | "pi" | "antigravity";
 type RecordValue = Record<string, unknown>;
 function object(value: unknown): RecordValue | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -234,6 +234,27 @@ function codexReader(session: string) {
     if (next?.attrs && setting) next.attrs.reasoning_effort = setting;
     return next;
   };
+}
+
+/** Pi reports cache reads/writes separately; output already includes reasoning. */
+export function piUsageEvent(message: unknown, session: string, entryId: string): ObserveBatchEvent | null {
+  const row = object(message);
+  const usage = object(row?.usage);
+  if (row?.role !== "assistant" || !usage || !id(entryId) || !id(session)) return null;
+  const time = typeof row.timestamp === "number" ? new Date(row.timestamp) : undefined;
+  const result = event("pi", "pi.assistant_usage.v1", session, entryId,
+    time && Number.isFinite(time.valueOf()) ? time.toISOString() : undefined);
+  const attrs = result.attrs!;
+  if (id(row.model)) attrs.model = row.model;
+  if (id(row.provider)) attrs.provider = row.provider;
+  counter(attrs, "uncached_input_tokens", usage.input);
+  counter(attrs, "cache_read_input_tokens", usage.cacheRead);
+  counter(attrs, "cache_write_input_tokens", usage.cacheWrite);
+  summedInput(attrs);
+  counter(attrs, "output_tokens", usage.output);
+  counter(attrs, "reasoning_output_tokens", usage.reasoning);
+  counter(attrs, "total_tokens", usage.totalTokens);
+  return result;
 }
 
 export function openCodeUsageEvent(

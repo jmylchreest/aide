@@ -18,17 +18,7 @@
 import { isAbsolute, resolve } from "path";
 import { canonicalToolName } from "../../core/tool-observe.js";
 
-export interface NormalisedTool {
-  /** Name as the host sent it (for raw_tool attribution). */
-  raw: string;
-  /** Canonical aide/Claude Code name ("Bash", "Read", ...) or `raw` if unknown. */
-  name: string;
-  /** Copy of the host args with canonical keys (`file_path`) added. */
-  args: Record<string, unknown>;
-  filePath?: string;
-  command?: string;
-  description?: string;
-}
+import type { NormalisedTool } from "../../core/engine/host.js";
 
 /** OpenCode-specific names that the shared alias table doesn't cover. */
 const OPENCODE_ALIASES: Record<string, string> = {

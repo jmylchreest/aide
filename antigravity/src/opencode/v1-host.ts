@@ -3,7 +3,7 @@
  * `client.*` directly.
  */
 
-import type { HostLogLevel, HostPort } from "./core/host.js";
+import type { HostLogLevel, HostPort } from "../core/engine/host.js";
 import type { OpenCodeClient } from "./types.js";
 import { debug } from "../lib/logger.js";
 
