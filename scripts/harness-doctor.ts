@@ -13,6 +13,7 @@ import * as TOML from "smol-toml";
 import { inspectPi } from "./pi-dev-toggle.js";
 import {
   codexEnvOverlay,
+  codexOverlayProblem,
   getCodexGlobalConfigDir,
   isAideHookCommand,
 } from "../src/lib/codex-home.js";
@@ -177,14 +178,17 @@ function codexHooks(out: Report, scope: string, file: string) {
 
 function codex(out: Report) {
   const home = getCodexGlobalConfigDir();
+  let userServer: unknown;
   for (const dir of new Set([home, join(out.repo, ".codex")])) {
     const scope = dir === home ? "user" : "project";
     const cfg = read(join(dir, "config.toml"));
     out.snapshot(join(dir, "aide-dev-toggle/state.json"));
     const aide = record(cfg.mcp_servers).aide;
+    if (scope === "user") userServer = aide;
     if (scope === "project" && codexEnvOverlay(aide)) {
-      if (out.owners.has("MCP")) out.notes.add("project inherits user MCP with environment overrides");
-      else out.problems.add("project MCP environment has no user server");
+      const problem = codexOverlayProblem(aide, userServer);
+      if (problem) out.problems.add(problem);
+      else out.notes.add("project inherits user MCP with environment overrides");
     } else out.mcp(scope, aide);
     codexHooks(out, scope, join(dir, "hooks.json"));
     if (cfg.hooks) codexHooks(out, scope + " inline", join(dir, "config.toml"));

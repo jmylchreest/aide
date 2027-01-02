@@ -303,6 +303,29 @@ describe("Codex config generator", () => {
     rmSync(tempHome, { recursive: true, force: true });
   });
 
+  it("does not install loose hooks or drop the only transport under a project overlay", async () => {
+    const { installCodex, isCodexConfigured } = await import("../cli/codex-config.js");
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(projectDir);
+    try {
+      const user = join(tempHome, ".codex/config.toml");
+      const project = join(projectDir, ".codex/config.toml");
+      for (const root of [tempHome, projectDir]) mkdirSync(join(root, ".codex"));
+      const overlay = '[mcp_servers.aide.env]\nCUSTOM = "preserve"\n';
+      const plugin = '[plugins."aide@aide"]\nenabled=true\n';
+      writeFileSync(project, overlay);
+      writeFileSync(user, plugin);
+      expect(isCodexConfigured("project")).toMatchObject({ mcp: false, overlayProblem: expect.stringContaining("[mcp_servers.aide.env]") });
+      for (const scope of ["user", "project"] as const)
+        expect(() => installCodex(scope)).toThrow(/mcp_servers\.aide\.env/);
+      const mixed = plugin + '[mcp_servers.aide]\ncommand="bunx"\nargs=["-y", "@jmylchreest/aide-plugin", "mcp"]\n';
+      writeFileSync(user, mixed);
+      expect(() => installCodex("user")).toThrow(/mcp_servers\.aide\.env/);
+      expect(readFileSync(user, "utf8")).toBe(mixed);
+      expect(readFileSync(project, "utf8")).toBe(overlay);
+      for (const root of [tempHome, projectDir]) expect(existsSync(join(root, ".codex/hooks.json"))).toBe(false);
+    } finally { cwd.mockRestore(); }
+  });
+
   it("registers only handlers available through the hook dispatcher", async () => {
     const { generateHooksJson } = await import("../cli/codex-config.js");
     const { listHooks } = await import("../cli/hook.js");

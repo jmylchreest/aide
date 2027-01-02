@@ -3,8 +3,46 @@ import http.server
 import json
 from pathlib import Path
 import re
+import subprocess
+import tempfile
 import threading
 import time
+
+
+def check_overlay(home, env, installer):
+    """Codex validates trusted project TOML before loading plugin transports."""
+    user = Path(env["CODEX_HOME"]) / "config.toml"
+    original = user.read_bytes()
+    with tempfile.TemporaryDirectory(dir=home) as directory:
+        project = Path(directory)
+        (project / ".git").mkdir()
+        config = project / ".codex/config.toml"
+        config.parent.mkdir()
+        overlay = '[mcp_servers.aide.env]\nAIDE_CODE_WATCH = "1"\n'
+        trusted = original + f'\n[projects.{json.dumps(directory)}]\ntrust_level="trusted"\n'.encode()
+        def check(argv, error=None):
+            result = subprocess.run(argv, cwd=project, env=env, capture_output=True, text=True, timeout=60)
+            if error is None:
+                result.check_returncode()
+            elif not result.returncode or error not in result.stderr + result.stdout:
+                raise RuntimeError(f"Expected {error}: {result}")
+        try:
+            user.write_bytes(trusted)
+            listing = ["codex", "plugin", "marketplace", "list"]
+            check(listing)
+            config.write_text(overlay)
+            check(listing, "invalid transport")
+            check(installer, "[mcp_servers.aide.env]")
+            if (config.read_text() != overlay or user.read_bytes() != trusted or
+                    any((p.parent / "hooks.json").exists() for p in (config, user))):
+                raise RuntimeError("Orphaned overlay changed during install")
+            user.write_bytes(trusted + b'\n[mcp_servers.aide]\ncommand="bunx"\n')
+            check(listing)
+            user.write_bytes(trusted)
+            config.unlink()
+            check(listing)
+        finally:
+            user.write_bytes(original)
 
 
 # The loopback service provides model responses only. Codex chooses which

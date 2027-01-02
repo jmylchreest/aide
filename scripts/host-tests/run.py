@@ -13,7 +13,7 @@ import tarfile
 import tomllib
 import tempfile
 
-from codex import lifecycle
+from codex import check_overlay, lifecycle
 
 ROOT = Path("/candidate")
 TOOLS = runpy.run_path(str(ROOT / "test-plugin-upgrade.py"))
@@ -122,7 +122,9 @@ def codex(home, env, version):
     [prompt] = [h for h in hooks if h["command"].endswith(" hook skill-injector")]
     invoke_hook(shlex.split(prompt["command"]), home, dict(env,PLUGIN_ROOT=str(root)))
     lifecycle(MCP, run, ["codex"], home, env, hooks)
-    run(*[cmd["command"], *cmd["args"][:-1], "install", "--platform", "codex"], cwd=home, env=env)
+    installer = [cmd["command"], *cmd["args"][:-1], "install", "--platform", "codex"]
+    check_overlay(home, env, installer)
+    run(*installer, cwd=home, env=env)
     if (home / ".codex/hooks.json").exists():
         raise RuntimeError("Installer duplicated the native Codex hooks")
     plugin("remove","aide@aide")
