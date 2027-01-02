@@ -60,7 +60,8 @@ vi.mock("../core/memory-query.js", async (original) => ({
 import { getState, incrementState } from "../core/aide-client.js";
 import { buildWelcomeContext, runSessionInit, readSessionContext } from "../core/session-init.js";
 import { recordToolEvent } from "../core/tool-observe.js";
-import { createEngine } from "../opencode/core/engine.js";
+import { createEngine } from "../opencode/core/adapter.js";
+import { createEngine as createSharedEngine } from "../core/engine/index.js";
 import dualPlugin, { AidePlugin } from "../opencode/index.js";
 import { v1Hooks } from "../opencode/v1.js";
 import { createV1Host } from "../opencode/v1-host.js";
@@ -83,7 +84,7 @@ interface Driver {
   start(sessionId: string, prompt: string): Promise<string>;
   /** Run the per-request system hook; return text aide added. */
   system(sessionId: string): Promise<string[]>;
-  compaction(sessionId: string): Promise<string[]>;
+  compaction(sessionId: string, messages?: unknown[]): Promise<string[]>;
   /** Fixture-shaped read of a missing file: before + after (error on V2). */
   readCall(sessionId: string): Promise<void>;
   /** Host's "agent finished its turn" signal. */
@@ -104,6 +105,7 @@ interface Driver {
 interface V2Driver extends Driver {
   dispose(): Promise<void>;
   compacted(sessionId: string, data?: Record<string, unknown>): Promise<void>;
+  compactionFailed(sessionId: string): Promise<void>;
   writeResult(sessionId: string, status?: "failed" | "empty"): Promise<string>;
   writeCall(sessionId: string, path: string, content?: string): Promise<void>;
   commandPrompt(): Parameters<V2Context["session"]["prompt"]>[0] | undefined;
@@ -328,6 +330,10 @@ async function v2Driver(location?: V2Context["location"], beforeAdmission?: (tex
   return {
     dispose,
     compacted: (sid, data) => emit("session.compaction.ended", sid, data),
+    compactionFailed: (sid) => {
+      const failure = fx<V2Event>("v2", "event_session.compaction.failed.json");
+      return emit(failure.type, sid, { ...failure.data, sessionID: sid });
+    },
     async writeResult(sid, status) {
       if (status === "failed") {
         await call("tool.execute.after", { sessionID: sid, id: "write", tool: "write", input: {}, status: "error", error: new Error("failed") });
@@ -358,8 +364,9 @@ async function v2Driver(location?: V2Context["location"], beforeAdmission?: (tex
       await call("session.context", e);
       return e.system.slice(1).map((p: { text: string }) => p.text);
     },
-    async compaction(sid) {
+    async compaction(sid, messages) {
       const e = { ...fx("v2", "hook_session.compaction.json"), sessionID: sid, system: [] as { text: string }[] };
+      if (messages) e.messages = messages;
       await call("session.compaction", e);
       return e.system.map((p: { text: string }) => p.text);
     },
@@ -433,6 +440,34 @@ const jobs = (kind: string) =>
     .mocked(enqueueObservation)
     .mock.calls.map(([j]) => j as unknown as Record<string, any>)
     .filter((j) => j.kind === kind);
+
+it("keeps platform identity and tool conventions local to each engine", async () => {
+  const host = { log: vi.fn(), continueSession: vi.fn() };
+  const options = { cwd: "/tmp", worktree: "/tmp", host };
+  const openCode = await createEngine(options);
+  const other = await createSharedEngine(options, {
+    platform: "test-host",
+    canonicalToolName: () => "Bash",
+    normaliseTool: (raw) => ({ raw, name: "Bash", args: { command: "pwd" } }),
+    shellExitCode: (result) => result.metadata?.status,
+  });
+  const env: Record<string, string> = {};
+  await other.shellEnv({}, { env });
+  expect(env.AIDE_PLATFORM).toBe("test-host");
+  await openCode.shellEnv({}, { env });
+  expect(env.AIDE_PLATFORM).toBe("opencode");
+
+  const input = { sessionID: "same-session", callID: "call", tool: "shell" };
+  const result = { metadata: { exit: 1, status: 2, args: { command: "ls" } } };
+  await other.toolAfter(input, result);
+  expect(recordToolEvent).toHaveBeenLastCalledWith("aide", "/tmp", expect.objectContaining({
+    host: "test-host", exitCode: 2, toolInput: expect.objectContaining({ command: "pwd" }),
+  }));
+  await openCode.toolAfter(input, result);
+  expect(recordToolEvent).toHaveBeenLastCalledWith("aide", "/tmp", expect.objectContaining({
+    host: "opencode", exitCode: 1, toolInput: expect.objectContaining({ command: "ls" }),
+  }));
+});
 
 describe.each([
   ["v1", v1Driver],
@@ -786,7 +821,10 @@ describe("OpenCode v2 specifics", () => {
     expect(synthetic).toHaveBeenCalledExactlyOnceWith({ sessionID: "ses_unknown", text: "", delivery: "queue" });
   });
 
-  it.each([true, false])("restores guidance on the first checkpoint inference before a prompt (brief=%s)", async (brief) => {
+  it.each([
+    { brief: true, eventFirst: true }, { brief: false, eventFirst: true },
+    { brief: true, eventFirst: false }, { brief: false, eventFirst: false },
+  ])("restores guidance on the first checkpoint inference (brief=$brief, eventFirst=$eventFirst)", async ({ brief, eventFirst }) => {
     const d = await v2Driver();
     const sid = "ses_checkpoint";
     const context = {
@@ -799,25 +837,36 @@ describe("OpenCode v2 specifics", () => {
       expect(original).toContain("SKILLBODY");
       const prefix = await d.system(sid);
       vi.mocked(readSessionContext).mockReturnValueOnce(context);
-      await d.compaction(sid);
-      const assembled = () => [
-        { id: "checkpoint", role: "user", content: [{ type: "text", text: "<conversation-checkpoint>summary" }] },
+      const assembled = (id = "checkpoint") => [
+        { id, role: "user", content: [{ type: "text", text: "<conversation-checkpoint>summary" }] },
         { role: "system", content: [{ type: "text", text: "catalog update" }] },
         { id: "shell", role: "user", content: [{ type: "text", text: "shell result" }] },
       ];
+      // A second compaction can fail while the previous checkpoint is still
+      // the first message. Its replay must not count as a new checkpoint.
+      const previous = assembled("previous");
+      await d.compaction(sid, assembled("previous"));
+      await d.contextCall(sid, previous);
+      expect(previous).toEqual(assembled("previous"));
+      await d.compactionFailed(sid);
       const first = assembled();
+      await d.contextCall(sid, first);
+      expect(first).toEqual(assembled());
+      vi.mocked(readSessionContext).mockReturnValueOnce(context);
+      await d.compaction(sid);
       await d.compacted(sid, { status: "failed" });
       await d.contextCall(sid, first);
       expect(first).toEqual(assembled());
       vi.mocked(readSessionContext).mockReturnValueOnce(context);
       await d.compaction(sid);
-      await d.compacted(sid);
+      if (eventFirst) await d.compacted(sid);
       const reads = vi.mocked(readSessionContext).mock.calls.length;
       await d.contextCall(sid, []);
       expect(await d.modelText(sid)).toBe(original);
       await d.contextCall(sid, first);
       expect(first[0].content.map(p => p.text).join("")).toContain("current rule");
       expect(first.slice(1)).toEqual(assembled().slice(1));
+      if (!eventFirst) await d.compacted(sid);
       const next = assembled();
       await d.contextCall(sid, [...next, { role: "assistant", content: "more work" }]);
       expect(next).toEqual(first);
