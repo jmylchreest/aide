@@ -5,14 +5,11 @@
 
 Persistent memory, code intelligence, and multi-agent orchestration for AI coding assistants. Works with **Claude Code**, **Google Antigravity**, **OpenCode**, **Pi**, and **Codex CLI**.
 
-Install [Bun](https://bun.sh/) on the host's PATH. Claude Code and native Antigravity also use Node.js for hook startup.
+Pi runs the extension directly without a separate Bun installation. For the other hosts, install [Bun](https://bun.sh/) on the host's PATH. Claude Code and native Antigravity also use Node.js for hook startup.
 
 ## Install
 
-Use the `marketplace` branch after its first successful promotion. Before then, use
-a published tag for Claude Code or the standalone npm installer for Codex and
-Antigravity. See the [upgrade guide](docs/manual/getting-started/upgrading.md)
-before switching an existing marketplace source.
+Use the `marketplace` branch for marketplace installs. See the [upgrade guide](docs/manual/getting-started/upgrading.md) before switching an existing installation source.
 
 **Claude Code:**
 
@@ -42,7 +39,7 @@ bunx @jmylchreest/aide-plugin@latest install
 pi install npm:@jmylchreest/aide-plugin
 ```
 
-The Pi package includes the extension, skills and MCP registration. See [Pi setup](docs/manual/getting-started/pi.md) for project-local and Git installs. Releases through 0.4.5 predate Pi support; use Git until the next npm release.
+AIDE 0.4.6 adds native Pi support. Restart Pi in a trusted project and run `/mcp` inside Pi to check the AIDE server. The extension loads project decisions, memories and skills automatically. See [Pi setup](docs/manual/getting-started/pi.md) for project-local and Git installs.
 
 **Codex CLI:**
 
@@ -266,6 +263,9 @@ claude --plugin-dir /path/to/aide
 # OpenCode
 (cd packages/opencode-plugin && bun run copy-src)
 bun src/cli/index.ts install opencode --project --plugin-path .
+
+# Pi: use this checkout until you run the matching prod toggle
+./aide-dev-toggle.sh dev --platform pi --scope user --skip-build
 ```
 
 ## Troubleshooting

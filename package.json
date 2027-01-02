@@ -17,7 +17,8 @@
     "prepare": "lefthook install || true"
   },
   "keywords": [
-    "ai",
+    "pi-coding-agent",
+    "pi-extension",
     "claude",
     "agents",
     "orchestration",
