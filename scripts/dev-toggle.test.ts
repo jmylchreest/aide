@@ -69,6 +69,7 @@ it.skipIf(process.platform === "win32")(
           env: {
             ...process.env,
             HOME: home,
+            PI_CODING_AGENT_DIR: join(home, ".pi/agent"),
             XDG_CONFIG_HOME: home,
             CODEX_HOME: codex,
             ANTIGRAVITY_CONFIG_DIR: ag,
@@ -114,6 +115,14 @@ it.skipIf(process.platform === "win32")(
         originalToml,
       );
       expect(run(owner, "prod", "--platform", "claude").status).toBe(1);
+      const pi = join(home, ".pi/agent/settings.json");
+      mkdirSync(join(home, ".pi/agent"), { recursive: true });
+      const piProd = { packages: ["npm:@jmylchreest/aide-plugin"] };
+      writeFileSync(pi, JSON.stringify(piProd));
+      for (const root of [owner, next]) {
+        mkdirSync(join(root, "src/pi"), { recursive: true });
+        writeFileSync(join(root, "src/pi/index.ts"), "");
+      }
       const start = run(owner, "dev");
       expect(start.status, start.stderr).toBe(0);
       const saved = oc + ".aide-dev.json";
@@ -124,7 +133,8 @@ it.skipIf(process.platform === "win32")(
       ]);
       const status = run(next, "status");
       expect(status.status, status.stderr).toBe(0);
-      expect(status.stdout.split(`owned by ${owner}`)).toHaveLength(4);
+      expect(status.stdout.split(`owned by ${owner}`)).toHaveLength(5);
+      expect(JSON.parse(readFileSync(pi, "utf8")).packages).toEqual([owner]);
       expect(status.stdout).toContain("Dashboard");
       for (const args of [[], ["dev"], ["prod"]]) {
         const blocked = run(next, ...args);
@@ -139,6 +149,7 @@ it.skipIf(process.platform === "win32")(
       }
       const release = run(owner, "prod");
       expect(release.status, release.stderr).toBe(0);
+      expect(JSON.parse(readFileSync(pi, "utf8"))).toEqual(piProd);
       expect(
         readFileSync(join(owner, "packages/opencode-plugin/bin/aide"), "utf8"),
       ).toBe("previous binary");

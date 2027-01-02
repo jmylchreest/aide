@@ -125,7 +125,7 @@ aide share import
 ### Test a host in isolation
 
 Run `bun install --frozen-lockfile` from the repository root and put the
-host CLI on PATH. Choose one of `claude`, `codex`, `opencode` or
+host CLI on PATH. Choose one of `claude`, `codex`, `opencode`, [Pi](./pi.md) (`pi`) or
 `antigravity`. For OpenCode, put the major version being tested first on
 PATH. Each profile needs a new directory with an existing parent.
 
@@ -160,6 +160,8 @@ bun scripts/dev-toggle.ts doctor --platform codex
 bun scripts/dev-toggle.ts dev --platform codex --scope user
 bun scripts/dev-toggle.ts prod --platform codex --scope user
 ```
+
+For Pi, use `--platform pi` to switch an existing npm or Git package or to try a checkout without installing a release. [Pi development mode](./pi.md#development-mode) explains how to restore the original package. Pi always restores the saved source rather than applying `--version`.
 
 Plain `prod` restores saved settings without a registry lookup. When the
 saved release is missing or ambiguous, choose a release for that managed

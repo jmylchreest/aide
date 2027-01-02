@@ -23,20 +23,36 @@ EOF
 cd "$work/project"
 echo original > existing.ts
 "$repo/bin/aide" decision set probe-rule PI-PROBE-RULE
-"$pi" --offline --no-session --approve -e "${PI_PACKAGE:-$repo/packages/opencode-plugin}" \
-  --model probe/probe-model -p 'Please debug this failing build' > "$work/result"
-log=.aide/_logs/debug.log
-grep -q 'Matched .*debug' "$log"
-grep -q 'session end .* ok' "$log"
-grep -q 'PI-PROBE-RULE' "$work/requests-pi.jsonl"
-grep -q 'Systematic debugging workflow' "$work/requests-pi.jsonl"
-if grep -q 'Analyze current session context and token usage from OpenCode' "$work/requests-pi.jsonl"; then
-  echo 'OpenCode-only skill leaked into Pi' >&2; exit 1
-fi
-grep -q 'mcp__aide' "$work/requests-pi.jsonl"
-"$repo/bin/aide" observe list > "$work/events"
-grep -q 'model_usage' "$work/events"
-grep -q 'Queued Bash execute/shell' "$log"
-grep -q 'Write guard blocked' "$log"
-grep -qx original existing.ts
-echo 'Pi: native skills, context, tool tracking, write guard and cleanup passed'
+"$repo/bin/aide" memory add --category=learning PI-PROBE-MEMORY
+# Exercise the packed layout and a real dev registration independently.
+probe() {
+  rm -f "$work/requests-pi.jsonl" .aide/_logs/debug.log
+  "$pi" --offline --no-session --approve "$@" \
+    --model probe/probe-model -p 'Please debug this failing build' > "$work/result"
+  local log=.aide/_logs/debug.log
+  grep -q 'Matched .*debug' "$log"
+  grep -q 'session end .* ok' "$log"
+  grep -q 'Systematic debugging workflow' "$work/requests-pi.jsonl"
+  if grep -q 'Analyze current session context and token usage from OpenCode' "$work/requests-pi.jsonl"; then
+    echo 'OpenCode-only skill leaked into Pi' >&2; exit 1
+  fi
+  # Require first-request context and a live response from the deferred tool,
+  # not just a mention of the server in the system prompt.
+  jq -es --arg root "$(pwd -P)" '
+    (.[0].body.messages | tostring | contains("PI-PROBE-RULE") and contains("PI-PROBE-MEMORY")) and
+    any(.[]; .decision.tool.name == "mcp__aide__instance_info") and
+    any(.[].body.messages[]; .role == "tool" and ((.content | fromjson? | .real_project_root) == $root))
+  ' "$work/requests-pi.jsonl" >/dev/null
+  "$repo/bin/aide" observe list > "$work/events"
+  grep -q 'model_usage' "$work/events"
+  grep -q 'Queued Bash execute/shell' "$log"
+  grep -q 'Write guard blocked' "$log"
+  grep -qx original existing.ts
+  echo 'Pi: native skills, context, MCP instance_info, tool tracking, write guard and cleanup passed'
+}
+probe -e "${PI_PACKAGE:-$repo/packages/opencode-plugin}"
+bun "$repo/scripts/dev-toggle.ts" dev --platform pi --scope user --skip-build
+probe
+bun "$repo/scripts/dev-toggle.ts" prod --platform pi --scope user
+test ! -e "$PI_CODING_AGENT_DIR/mcp.json"
+test ! -e "$PI_CODING_AGENT_DIR/settings.json"
