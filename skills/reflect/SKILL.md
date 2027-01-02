@@ -1,6 +1,6 @@
 ---
 name: reflect
-description: Run the instinct parser catalogue against this session's observe events to surface candidate patterns for promotion to memories. Two-pass: gather candidates, judge intent, write proposals.
+description: "Run the instinct parser catalogue against this session's observe events to surface candidate patterns for promotion to memories. Two-pass: gather candidates, judge intent, write proposals."
 triggers:
   - reflect on this
   - reflect on the session
