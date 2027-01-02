@@ -125,6 +125,14 @@ it("allows matching v1 and v2 registrations, detects a second layer and ignores 
   expect(output).toContain("duplicate plugin");
   expect(output).toContain("floating");
 });
+it("distinguishes a blank Antigravity MCP file from malformed settings", () => {
+  const file = ".gemini/config/mcp_config.json";
+  put(file, "");
+  expect(run("antigravity", 0)).toContain("antigravity no detected registrations");
+  put(file, `{${secret}`);
+  expect(run("antigravity", 1)).toContain("malformed settings");
+});
+
 it("detects a native and standalone Antigravity collision", () => {
   const root = ".gemini/config/plugins/aide/";
   put(root + "plugin.json", { name: "aide", version: "1.2.3" });

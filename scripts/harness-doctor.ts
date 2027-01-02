@@ -27,6 +27,7 @@ import {
   collectBundleCommands,
   getAntigravityGlobalConfigDir,
   getInstalledAntigravityPluginDir,
+  readAntigravityMcpConfig,
 } from "../src/cli/antigravity-config.js";
 
 const record = (value: unknown) => configRecord(value) ?? {};
@@ -278,7 +279,7 @@ function antigravity(out: Report) {
       );
       if (read(join(root, "hooks.json")).aide) out.add("native", "hooks", pin);
     }
-    out.mcp(scope, record(read(join(dir, "mcp_config.json")).mcpServers).aide);
+    out.mcp(scope, readAntigravityMcpConfig(join(dir, "mcp_config.json")).mcpServers?.aide);
     const hooks = record(read(join(dir, "hooks.json")).aide);
     if (hooks.enabled === false) continue;
     const commands = collectBundleCommands(hooks);

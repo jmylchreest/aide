@@ -545,6 +545,18 @@ describe("Antigravity CLI installer and dev toggle", () => {
     repo: projectDir,
     isUserScope: true,
   });
+  it.each(["", " \n\t"])("leaves blank Antigravity MCP settings %j untouched during dev detection", (text) => {
+    mkdirSync(configDir);
+    const file = getAntigravityMcpConfigPath();
+    writeFileSync(file, text);
+    expect(antigravityDevMode(globalPaths())).toBe("not-installed");
+    expect(switchAntigravityDev(globalPaths(), "dev")).toBe("not-installed");
+    expect(readFileSync(file, "utf8")).toBe(text);
+    installAntigravity("user", { cwd: projectDir });
+    expect(switchAntigravityDev(globalPaths(), "dev")).toBe("dev");
+    expect(switchAntigravityDev(globalPaths(), "prod")).toBe("prod");
+  });
+
   it("never cleans global settings because a project plugin exists or a global plugin is disabled", () => {
     installAntigravity("user", { cwd: projectDir });
     projectPlugin(join(projectDir, ".agents"));
