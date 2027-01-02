@@ -45,6 +45,7 @@ def prepare(out, binary, tarball=None):
     for path in [".claude-plugin/marketplace.json", ".codex-plugin/plugin.json",
                  ".antigravity-plugin/plugin.json", "hooks.json", "mcp_config.json",
                  "scripts/dev-toggle.ts", "scripts/antigravity-dev-toggle.ts",
+                 "scripts/pi-dev-toggle.ts",
                  "scripts/stage-marketplace.ts"]:
         (out / path).parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(ROOT / path, out / path)

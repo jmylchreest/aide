@@ -29,6 +29,7 @@ import {
 import { getCodexGlobalConfigDir } from "../src/lib/codex-home.js";
 import { getGlobalConfigPath } from "../src/lib/opencode-config.js";
 import { stageMarketplace } from "./stage-marketplace.js";
+import { piLocations, piToggle } from "./pi-dev-toggle.js";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -85,13 +86,14 @@ function invoke(script: string, args: string[]) {
   }
 }
 function host(name: string, action: string) {
+  if (name === "pi") return piToggle(repo, scope, platform === "pi", action);
   return invoke(name + "-dev-toggle", [
     action,
     repo,
     ...(name === "opencode" ? oc : []),
   ]);
 }
-const hosts = ["codex", "antigravity", "opencode"].filter(selected);
+const hosts = ["codex", "antigravity", "opencode", "pi"].filter(selected);
 function ocMajor() {
   try {
     return execFileSync("opencode", ["--version"], {
@@ -157,6 +159,7 @@ function profileLauncher(
     XDG_DATA_HOME: join(profile, ".local", "share"),
     XDG_STATE_HOME: join(profile, ".local", "state"),
     CODEX_HOME: join(profile, ".codex"),
+    PI_CODING_AGENT_DIR: join(profile, ".pi", "agent"),
     CLAUDE_CONFIG_DIR: join(profile, ".claude"),
     ANTIGRAVITY_CONFIG_DIR: join(profile, ".gemini", "config"),
     AIDE_PROJECT_ROOT: join(profile, "project"),
@@ -235,10 +238,10 @@ function stage(profile: string) {
     copyFileSync(binary, join(root, "bin", "aide" + ext));
     copyDeps(repo, root);
     profileLauncher(profile, root, ["--plugin-dir", root]);
-  } else if (platform === "codex") {
+  } else if (platform === "codex" || platform === "pi") {
     const pkg = join(profile, "package");
     for (const source of [
-      "src/opencode",
+      platform === "pi" ? "src/pi" : "src/opencode",
       "src/core",
       "src/hooks",
       "src/cli",
@@ -251,6 +254,10 @@ function stage(profile: string) {
     mkdirSync(join(pkg, "bin"));
     const local = join(pkg, "bin", "aide" + ext);
     copyFileSync(binary, local);
+    if (platform === "pi") {
+      profileLauncher(profile, pkg, ["-e", pkg]);
+      return buildInfo(profile);
+    }
     const dir = join(profile, ".codex");
     mkdirSync(dir);
     writeSetting(
@@ -353,6 +360,9 @@ function files() {
       );
     }
   }
+  if (selected("pi"))
+    for (const p of piLocations(repo))
+      if (scope === "both" || scope === p.scope) paths.push(p.file, p.state);
   if (platform === "all" && scope !== "project") paths.push(dashboard);
   return [...new Set(paths.map((file) => resolve(file)))];
 }
@@ -458,7 +468,7 @@ function releasePackage() {
 function main() {
   if (
     !["user", "project", "both"].includes(scope) ||
-    !["all", "codex", "claude", "opencode", "antigravity"].includes(platform) ||
+    !["all", "codex", "claude", "opencode", "antigravity", "pi"].includes(platform) ||
     positionals.length > 1
   )
     throw new Error("Expected one platform and --scope user, project or both");
@@ -469,6 +479,8 @@ function main() {
   if (action === "package" || action === "npm") action = "prod";
   if (values.version && action !== "prod")
     throw new Error("--version requires prod");
+  if (platform === "pi" && values.version)
+    throw new Error("Pi prod restores the saved package; use pi install to change versions.");
   if (values.profile && action !== "dev")
     throw new Error("--profile requires dev");
   if (values.profile) return stage(resolve(values.profile));
@@ -494,6 +506,7 @@ function main() {
   // A dotfiles link is valid, but the same backing file cannot serve as
   // both sides of a scoped transaction.
   const pairs = [
+    ...(selected("pi") ? [piLocations(repo).map(p => p.file), piLocations(repo).map(p => p.state)] : []),
     ...(selected("opencode")
       ? [[getGlobalConfigPath(), join(repo, "opencode.json")]]
       : []),

@@ -10,6 +10,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import * as TOML from "smol-toml";
+import { inspectPi } from "./pi-dev-toggle.js";
 import {
   codexEnvOverlay,
   getCodexGlobalConfigDir,
@@ -337,7 +338,29 @@ function daemon(repo: string) {
   return entry.version.match(/^v?(\d+\.\d+\.\d+)(?:\+[-\w.]+)?$/)?.[1];
 }
 
-const hosts = { codex, opencode, antigravity, claude };
+function pi(out: Report) {
+  let mcpDisabled = false;
+  for (const p of inspectPi(out.repo)) {
+    if (p.saved) out.snapshot(p.state);
+    if (p.mode === "mixed") out.problems.add("duplicate Pi packages");
+    if (p.direct) out.add(p.scope, "extension", "dev");
+    if (p.mode !== "not-installed") out.add(p.scope, "extension", p.mode);
+    if (p.disabled) out.problems.add("Pi extension filtered out");
+    if (p.saved && p.src !== p.owner) out.problems.add("Pi package differs from snapshot");
+    if (record(read(join(p.dir, "mcp.json")).mcpServers).aide !== undefined)
+      out.notes.add(p.scope + " mcp.json overrides extension MCP");
+    for (const filter of list(p.settings.extensions)) {
+      if (filter === "-builtin:mcp") mcpDisabled = true;
+      if (filter === "+builtin:mcp") mcpDisabled = false;
+    }
+  }
+  if (out.owners.has("extension")) {
+    if (mcpDisabled) out.problems.add("built-in MCP disabled");
+    out.notes.add("session MCP: verify with /mcp inside Pi");
+  }
+}
+
+const hosts = { codex, opencode, antigravity, claude, pi };
 function doctor(repo: string, filter: string) {
   if (!Object.hasOwn(hosts, filter) && filter !== "all")
     throw new Error("Invalid platform");
@@ -380,7 +403,7 @@ if (import.meta.main) {
     process.exitCode = doctor(process.argv[2], process.argv[3] ?? "all");
   } catch {
     console.error(
-      "Could not inspect checkout. Usage: bun scripts/harness-doctor.ts <repo> [codex|opencode|antigravity|claude|all]",
+      "Could not inspect checkout. Usage: bun scripts/harness-doctor.ts <repo> [codex|opencode|antigravity|claude|pi|all]",
     );
     process.exitCode = 2;
   }

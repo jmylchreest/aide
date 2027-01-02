@@ -50,6 +50,8 @@ package-lock.json
 .claude-prod-path
 opencode.json.aide-dev.json
 .agents/aide-dev-toggle/
+.pi/settings.json
+.pi/aide-dev-toggle/
 *.bak
 
 # Codex CLI local config
