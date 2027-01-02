@@ -25,58 +25,6 @@
         "vitest": "^5.1.2",
       },
     },
-    "packages/aide-binary-darwin-amd64": {
-      "name": "@jmylchreest/aide-binary-darwin-amd64",
-      "version": "0.4.5",
-    },
-    "packages/aide-binary-darwin-arm64": {
-      "name": "@jmylchreest/aide-binary-darwin-arm64",
-      "version": "0.4.5",
-    },
-    "packages/aide-binary-linux-amd64": {
-      "name": "@jmylchreest/aide-binary-linux-amd64",
-      "version": "0.4.5",
-    },
-    "packages/aide-binary-linux-arm64": {
-      "name": "@jmylchreest/aide-binary-linux-arm64",
-      "version": "0.4.5",
-    },
-    "packages/aide-binary-windows-amd64": {
-      "name": "@jmylchreest/aide-binary-windows-amd64",
-      "version": "0.4.5",
-    },
-    "packages/aide-binary-windows-arm64": {
-      "name": "@jmylchreest/aide-binary-windows-arm64",
-      "version": "0.4.5",
-    },
-    "packages/opencode-plugin": {
-      "name": "@jmylchreest/aide-plugin",
-      "version": "0.4.5",
-      "bin": {
-        "aide-plugin": "./src/cli/index.ts",
-        "aide-wrapper": "./bin/aide-wrapper.ts",
-      },
-      "dependencies": {
-        "cross-spawn": "^8.0.0",
-        "jiti": "^2.7.0",
-        "smol-toml": "^1.9.1",
-        "which": "^7.0.0",
-      },
-      "optionalDependencies": {
-        "@jmylchreest/aide-binary-darwin-amd64": "0.4.5",
-        "@jmylchreest/aide-binary-darwin-arm64": "0.4.5",
-        "@jmylchreest/aide-binary-linux-amd64": "0.4.5",
-        "@jmylchreest/aide-binary-linux-arm64": "0.4.5",
-        "@jmylchreest/aide-binary-windows-amd64": "0.4.5",
-        "@jmylchreest/aide-binary-windows-arm64": "0.4.5",
-      },
-      "peerDependencies": {
-        "@earendil-works/pi-coding-agent": "*",
-      },
-      "optionalPeers": [
-        "@earendil-works/pi-coding-agent",
-      ],
-    },
   },
   "trustedDependencies": [
     "lefthook",
@@ -173,20 +121,6 @@
     "@humanwhocodes/retry": ["@humanwhocodes/retry@0.4.3", "", {}, "sha512-bV0Tgo9K4hfPCek+aMAn81RppFKv2ySDQeMoSZuvTASywNTnVJCArCZE2FWqpvIatKu7VMRLWlR1EazvVhDyhQ=="],
 
     "@isaacs/nonrecursive-glob-match": ["@isaacs/nonrecursive-glob-match@1.1.0", "", {}, "sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw=="],
-
-    "@jmylchreest/aide-binary-darwin-amd64": ["@jmylchreest/aide-binary-darwin-amd64@workspace:packages/aide-binary-darwin-amd64"],
-
-    "@jmylchreest/aide-binary-darwin-arm64": ["@jmylchreest/aide-binary-darwin-arm64@workspace:packages/aide-binary-darwin-arm64"],
-
-    "@jmylchreest/aide-binary-linux-amd64": ["@jmylchreest/aide-binary-linux-amd64@workspace:packages/aide-binary-linux-amd64"],
-
-    "@jmylchreest/aide-binary-linux-arm64": ["@jmylchreest/aide-binary-linux-arm64@workspace:packages/aide-binary-linux-arm64"],
-
-    "@jmylchreest/aide-binary-windows-amd64": ["@jmylchreest/aide-binary-windows-amd64@workspace:packages/aide-binary-windows-amd64"],
-
-    "@jmylchreest/aide-binary-windows-arm64": ["@jmylchreest/aide-binary-windows-arm64@workspace:packages/aide-binary-windows-arm64"],
-
-    "@jmylchreest/aide-plugin": ["@jmylchreest/aide-plugin@workspace:packages/opencode-plugin"],
 
     "@jridgewell/resolve-uri": ["@jridgewell/resolve-uri@3.1.3", "", {}, "sha512-lhTtjtoEArWBjismtfS761S9Hlyn+nIZqOZVYoZ1Xn82PMNMVnk+jj/NhC4fAXGTs7ydONcJiR5vyQBTMDu27g=="],
 

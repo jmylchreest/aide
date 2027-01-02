@@ -7,9 +7,6 @@
     "skills": ["./skills/*/SKILL.md", "!skills/context-usage/SKILL.md"]
   },
   "type": "module",
-  "workspaces": [
-    "packages/*"
-  ],
   "scripts": {
     "build": "tsc",
     "watch": "tsc --watch",
